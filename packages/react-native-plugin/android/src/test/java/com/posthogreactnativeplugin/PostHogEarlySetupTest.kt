@@ -1,6 +1,7 @@
 package com.posthogreactnativeplugin
 
 import android.content.ContextWrapper
+import android.content.SharedPreferences
 import com.facebook.react.bridge.BridgeReactContext
 import com.posthog.PostHog
 import com.posthog.PostHogConfig
@@ -23,7 +24,7 @@ class PostHogEarlySetupTest {
   }
 
   @Test
-  fun `builds the config from the manifest keys and the mirrored opt-out`() {
+  fun `builds the config from the manifest keys`() {
     val config =
       buildEarlyConfig(
         mapOf(
@@ -33,7 +34,6 @@ class PostHogEarlySetupTest {
           "com.posthog.posthog.CAPTURE_PUSH_NOTIFICATION_OPENED" to false,
           "com.posthog.posthog.CAPTURE_PUSH_NOTIFICATION_SUBSCRIPTIONS" to false,
         ),
-        mirroredOptOut = false,
       )!!
 
     assertEquals("phc_test", config.projectToken)
@@ -50,19 +50,18 @@ class PostHogEarlySetupTest {
 
   @Test
   fun `defaults the host, debug and push flags`() {
-    val config = buildEarlyConfig(mapOf(token to "phc_test", "com.posthog.posthog.POSTHOG_HOST" to " "), mirroredOptOut = true)!!
+    val config = buildEarlyConfig(mapOf(token to "phc_test", "com.posthog.posthog.POSTHOG_HOST" to " "))!!
 
     assertEquals(PostHogConfig.DEFAULT_HOST, config.host)
     assertFalse(config.debug)
-    assertTrue(config.optOut)
     assertTrue(config.capturePushNotificationOpened)
     assertTrue(config.capturePushNotificationSubscriptions)
   }
 
   @Test
   fun `builds nothing without a project token`() {
-    assertNull(buildEarlyConfig(mapOf(token to " "), mirroredOptOut = false))
-    assertNull(buildEarlyConfig(emptyMap(), mirroredOptOut = false))
+    assertNull(buildEarlyConfig(mapOf(token to " ")))
+    assertNull(buildEarlyConfig(emptyMap()))
   }
 
   @Test
@@ -74,9 +73,12 @@ class PostHogEarlySetupTest {
     assertFalse(earlySetupKeysActive(emptyMap()))
   }
 
-  private fun isNativeSetUp(): Any? {
+  private fun isNativeSetUp(
+    projectToken: String = "phc_test",
+    host: String = "http://localhost:1",
+  ): Any? {
     val promise = FakePromise()
-    PosthogReactNativePluginModule(BridgeReactContext(ContextWrapper(null))).isNativeSetUp(promise)
+    PosthogReactNativePluginModule(BridgeReactContext(ContextWrapper(null))).isNativeSetUp(projectToken, host, promise)
     return promise.value
   }
 
@@ -87,6 +89,35 @@ class PostHogEarlySetupTest {
     PosthogReactNativePlugin.ownConfig = config
 
     assertEquals(true, isNativeSetUp())
+  }
+
+  @Test
+  fun `isNativeSetUp is false for another project or host than the plugin's own instance`() {
+    val config = PostHogAndroidConfig("phc_test", "http://localhost:1").apply { cachePreferences = PostHogMemoryPreferences() }
+    PostHog.setup(config)
+    PosthogReactNativePlugin.ownConfig = config
+
+    assertEquals(false, isNativeSetUp(projectToken = "phc_other"))
+    assertEquals(false, isNativeSetUp(host = "https://eu.i.posthog.com"))
+  }
+
+  @Test
+  fun `the opt-out mirror is scoped to the project and host`() {
+    val context =
+      object : ContextWrapper(null) {
+        val preferences = FakeSharedPreferences()
+
+        override fun getSharedPreferences(
+          name: String?,
+          mode: Int,
+        ): SharedPreferences = preferences
+      }
+
+    writeOptOutMirror(context, "phc_other", PostHogConfig.DEFAULT_HOST, false)
+    writeOptOutMirror(context, "phc_early", "https://eu.i.posthog.com", false)
+
+    assertNull(readOptOutMirror(context, "phc_early", PostHogConfig.DEFAULT_HOST))
+    assertEquals(false, readOptOutMirror(context, " phc_early ", "HTTPS://EU.I.POSTHOG.COM/"))
   }
 
   @Test

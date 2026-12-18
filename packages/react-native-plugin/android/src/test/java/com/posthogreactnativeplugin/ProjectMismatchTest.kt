@@ -78,7 +78,7 @@ class ProjectMismatchTest {
     module.setOptOut(true, FakePromise())
     module.setOptOut(false, FakePromise())
 
-    assertEquals(true, context.preferences.values["optOut"])
+    assertEquals(true, context.preferences.values[optOutMirrorKey("phc_running", "http://localhost:1")])
   }
 
   @Test

@@ -213,6 +213,80 @@ describe('native set up before JS', () => {
     expect(native.setup).toHaveBeenCalledTimes(1)
   })
 
+  describe('with native set up by a primary JS client', () => {
+    let pluginSetUp: boolean
+
+    beforeEach(() => {
+      pluginSetUp = false
+      // Native answers only for the project it was set up for.
+      native.isNativeSetUp.mockImplementation(
+        async (projectToken: string) => pluginSetUp && projectToken === 'phc_primary'
+      )
+      native.setup.mockImplementation(async () => {
+        pluginSetUp = true
+      })
+    })
+
+    afterEach(() => {
+      native.setup.mockImplementation(async () => {})
+    })
+
+    const startPrimary = async (): Promise<void> => {
+      const primary = new PostHog('phc_primary', { customStorage: storage, flushInterval: 0 })
+      clients.push(primary)
+      await primary.ready()
+      await waitForExpect(200, () => expect(native.setup).toHaveBeenCalledTimes(1))
+      native.setOptOut.mockClear()
+    }
+
+    it('asks native about the client project', async () => {
+      await startPrimary()
+
+      const secondary = new PostHog('phc_secondary', { customStorage: storage, flushInterval: 0, ...pushOff })
+      clients.push(secondary)
+      await secondary.ready()
+
+      await waitForExpect(200, () =>
+        expect(native.isNativeSetUp).toHaveBeenCalledWith('phc_secondary', expect.stringContaining('posthog.com'))
+      )
+    })
+
+    it("doesn't opt the primary out from another project's disabled client", async () => {
+      await startPrimary()
+
+      const secondary = new PostHog('phc_secondary', { customStorage: storage, flushInterval: 0, disabled: true })
+      clients.push(secondary)
+      await secondary.ready()
+      await new Promise((resolve) => setTimeout(resolve, 50))
+
+      expect(native.setOptOut).not.toHaveBeenCalledWith(true)
+    })
+
+    it("doesn't opt the primary out from another project's optOut()", async () => {
+      await startPrimary()
+
+      const secondary = new PostHog('phc_secondary', { customStorage: storage, flushInterval: 0, ...pushOff })
+      clients.push(secondary)
+      await secondary.ready()
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      await secondary.optOut()
+      await new Promise((resolve) => setTimeout(resolve, 30))
+
+      expect(native.setOptOut).not.toHaveBeenCalledWith(true)
+    })
+
+    it("doesn't opt the primary out from a disabled client for the same project", async () => {
+      await startPrimary()
+
+      const duplicate = new PostHog('phc_primary', { customStorage: storage, flushInterval: 0, disabled: true })
+      clients.push(duplicate)
+      await duplicate.ready()
+      await new Promise((resolve) => setTimeout(resolve, 50))
+
+      expect(native.setOptOut).not.toHaveBeenCalledWith(true)
+    })
+  })
+
   it('leaves native alone when it is not set up', async () => {
     native.isNativeSetUp.mockResolvedValue(false)
 

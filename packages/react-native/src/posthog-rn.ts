@@ -1031,7 +1031,7 @@ export class PostHog extends PostHogCoreBase {
       return
     }
     try {
-      if ((await plugin.isNativeSetUp()) !== true) {
+      if ((await plugin.isNativeSetUp(this.projectToken, this.host)) !== true) {
         return
       }
     } catch (e) {
@@ -1040,6 +1040,10 @@ export class PostHog extends PostHogCoreBase {
     }
     this._nativeSetUpBeforeJs = true
     if (this.isDisabled) {
+      // A disabled duplicate of the client that owns native mustn't opt that client out.
+      if (nativeSessionOwner && nativeSessionOwner !== this && this._isSameProjectAs(nativeSessionOwner)) {
+        return
+      }
       // A disabled client tracks nothing, so native captures nothing either, on later launches too.
       try {
         await plugin.setOptOut(true)

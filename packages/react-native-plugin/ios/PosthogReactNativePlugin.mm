@@ -82,7 +82,9 @@ RCT_EXTERN_METHOD(capturePushNotificationOpened:(NSDictionary)properties
                  resolve:(RCTPromiseResolveBlock)resolve
                  reject:(RCTPromiseRejectBlock)reject)
 
-RCT_EXTERN_METHOD(isNativeSetUp:(RCTPromiseResolveBlock)resolve
+RCT_EXTERN_METHOD(isNativeSetUp:(NSString)projectToken
+                  host:(NSString)host
+                  resolve:(RCTPromiseResolveBlock)resolve
                   reject:(RCTPromiseRejectBlock)reject)
 
 RCT_EXTERN_METHOD(providePushIdentityToken:(NSString)requestId

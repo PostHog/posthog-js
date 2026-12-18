@@ -145,7 +145,7 @@ class PosthogReactNativePluginModule(
                   "so it keeps its own identity and settings until the app restarts.",
               )
               if (theOptOut) {
-                writeOptOutMirror(context, true)
+                PostHog.getConfig<PostHogConfig>()?.let { writeOptOutMirror(context, it.projectToken, it.host, true) }
                 PostHog.optOut()
               }
               // The JS push identity provider now belongs to another project.
@@ -156,7 +156,7 @@ class PosthogReactNativePluginModule(
           // Stored for early setup on the next launch. Only this project's opt-in: another
           // project's would start this one opted in. Default true: an older JS layer doesn't send it.
           PosthogReactNativePlugin.mirrorsOptIn = getBoolean(sdkOptions, "persistOptIn", true)
-          writeOptOutMirror(context, theOptOut || !PosthogReactNativePlugin.mirrorsOptIn)
+          writeOptOutMirror(context, projectToken, host, theOptOut || !PosthogReactNativePlugin.mirrorsOptIn)
 
           PostHogSessionManager.setSessionId(uuid)
           // Set before setup so the cold-start push open captured below carries it. The shared
@@ -440,8 +440,15 @@ class PosthogReactNativePluginModule(
     try {
       // Withdrawing consent always reaches native, even an instance from another project.
       if (!PosthogReactNativePlugin.bridgesIdentity && !optOut) return
-      // Also stored for early setup on the next launch, even before native is set up.
-      writeOptOutMirror(reactApplicationContext, optOut || !PosthogReactNativePlugin.mirrorsOptIn)
+      // Also stored for early setup on the next launch, under the project it applies to: the
+      // running one, or before setup the manifest's, which only an opt-out can safely reach.
+      val running = if (isSharedInstanceSetUp()) PostHog.getConfig<PostHogConfig>() else null
+      val project =
+        running?.let { it.projectToken to it.host }
+          ?: manifestProject(readManifestMetaData(reactApplicationContext))?.takeIf { optOut }
+      project?.let { (projectToken, host) ->
+        writeOptOutMirror(reactApplicationContext, projectToken, host, optOut || !PosthogReactNativePlugin.mirrorsOptIn)
+      }
       if (optOut) {
         PostHog.optOut()
       } else {
@@ -455,19 +462,31 @@ class PosthogReactNativePluginModule(
   }
 
   /**
-   * Resolves whether the plugin set the shared instance up at launch from AndroidManifest keys, or
-   * would have if JS had run before, so JS knows to set it up even when no JS feature needs native.
+   * Resolves whether the plugin set the shared instance up for [projectToken] and [host], or would
+   * have at launch from AndroidManifest keys if JS had run before, so JS knows to set it up even when
+   * no JS feature needs native. Another project's client gets false, so it leaves the instance alone.
    */
   @ReactMethod
-  override fun isNativeSetUp(promise: Promise) {
+  override fun isNativeSetUp(
+    projectToken: String,
+    host: String,
+    promise: Promise,
+  ) {
     try {
       if (!isSharedInstanceSetUp()) {
-        promise.resolve(earlySetupKeysActive(readManifestMetaData(reactApplicationContext)))
+        val metaData = readManifestMetaData(reactApplicationContext)
+        val manifest = manifestProject(metaData)
+        promise.resolve(
+          earlySetupKeysActive(metaData) &&
+            manifest != null &&
+            optOutMirrorKey(manifest.first, manifest.second) == optOutMirrorKey(projectToken, host),
+        )
         return
       }
       // Only an instance the plugin set up: JS must not take over one the app's own code set up.
       val ownConfig = PosthogReactNativePlugin.ownConfig
-      promise.resolve(ownConfig != null && ownConfig === PostHog.getConfig<PostHogConfig>())
+      val running = PostHog.getConfig<PostHogConfig>()
+      promise.resolve(ownConfig != null && ownConfig === running && isSameProjectAsRunning(running, ownConfig, projectToken, host))
     } catch (e: Throwable) {
       logError("isNativeSetUp", e)
       promise.resolve(false)

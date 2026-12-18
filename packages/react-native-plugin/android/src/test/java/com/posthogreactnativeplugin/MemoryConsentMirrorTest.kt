@@ -48,7 +48,7 @@ class MemoryConsentMirrorTest {
 
     module.setOptOut(false, FakePromise())
 
-    assertEquals(true, context.preferences.values["optOut"])
+    assertEquals(true, context.preferences.values[optOutMirrorKey("phc_test", "http://localhost:1")])
     assertFalse(PostHog.isOptOut())
   }
 
@@ -56,6 +56,6 @@ class MemoryConsentMirrorTest {
   fun `stores the opt-in by default`() {
     module.setOptOut(false, FakePromise())
 
-    assertEquals(false, context.preferences.values["optOut"])
+    assertEquals(false, context.preferences.values[optOutMirrorKey("phc_test", "http://localhost:1")])
   }
 }

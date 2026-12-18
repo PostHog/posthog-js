@@ -21,13 +21,13 @@ describe('isNativeSetUp', () => {
   ])('resolves native %p to %p', async (native, expected) => {
     nativeModule.isNativeSetUp = vi.fn(() => Promise.resolve(native))
 
-    await expect(PostHogReactNativePlugin.isNativeSetUp()).resolves.toBe(expected)
+    await expect(PostHogReactNativePlugin.isNativeSetUp('phc_test', 'https://us.i.posthog.com')).resolves.toBe(expected)
   })
 
   it('resolves false when the native build lacks the method', async () => {
     nativeModule.isNativeSetUp = undefined
 
-    await expect(PostHogReactNativePlugin.isNativeSetUp()).resolves.toBe(false)
+    await expect(PostHogReactNativePlugin.isNativeSetUp('phc_test', 'https://us.i.posthog.com')).resolves.toBe(false)
   })
   it('resolves false when the plugin is not linked', async () => {
     vi.resetModules()
@@ -38,7 +38,7 @@ describe('isNativeSetUp', () => {
     }))
     try {
       const unlinked = await import('../index')
-      await expect(unlinked.isNativeSetUp()).resolves.toBe(false)
+      await expect(unlinked.isNativeSetUp('phc_test', 'https://us.i.posthog.com')).resolves.toBe(false)
     } finally {
       vi.doUnmock('react-native')
     }
