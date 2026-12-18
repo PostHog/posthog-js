@@ -720,10 +720,10 @@ class PosthogReactNativePluginModule(
   }
 
   // posthog-android's open-capture integration registers ActivityLifecycleCallbacks during
-  // setup(), which the bridge reaches only after the launch Activity was created — so the
-  // cold-start tray tap it exists for is the one creation it can never observe here. Read
-  // the launch intent directly, then strip the marker so the integration (or a re-run)
-  // can't capture the same tap again from this intent object.
+  // setup(). When the bridge sets it up, the launch Activity was already created, so the
+  // cold-start tray tap it exists for is the one creation it never observed: capture it from
+  // the launch intent. Early setup ran before the Activity was created, so the integration did
+  // capture it: posthog-android dedupes by message id, so this doesn't count it again.
   private fun captureColdStartPushOpenIfNeeded(config: PostHogAndroidConfig) {
     if (!config.capturePushNotificationOpened) {
       return
@@ -734,23 +734,7 @@ class PosthogReactNativePluginModule(
     if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) {
       return
     }
-    try {
-      intent.getStringExtra(GOOGLE_MESSAGE_ID) ?: return
-      // Unmarshalling extras throws BadParcelableException on a Parcelable class this
-      // classloader lacks; read before stripping the marker so a failed read leaves the
-      // intent as the native integration expects it.
-      val payload =
-        intent.extras?.let { bundle ->
-          bundle.keySet().associateWith { key ->
-            @Suppress("DEPRECATION")
-            bundle.get(key)
-          }
-        }
-      intent.removeExtra(GOOGLE_MESSAGE_ID)
-      PostHog.capturePushNotificationOpened(null, null, payload, null)
-    } catch (e: Throwable) {
-      logError("capturePushNotificationOpened", e)
-    }
+    PostHogAndroid.capturePushNotificationOpened(intent)
   }
 
   @ReactMethod
@@ -794,7 +778,6 @@ class PosthogReactNativePluginModule(
 
     // FCM stamps this extra on the tray-tap launch intent; mirrors posthog-android's
     // PostHogActivityLifecycleCallbackIntegration.
-    private const val GOOGLE_MESSAGE_ID = "google.message_id"
 
     // Default session replay configuration values
     const val DEFAULT_MASK_ALL_TEXT_INPUTS = true
