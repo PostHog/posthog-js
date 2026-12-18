@@ -1,6 +1,7 @@
 import { expect, test, WindowWithPostHog } from '../utils/posthog-playwright-test-base'
 import { start, waitForSessionRecordingToStart } from '../utils/setup'
 import { Page } from '@playwright/test'
+import { getSessionId } from './helpers'
 
 const FIVE_MINUTES = 5 * 60 * 1000
 const THIRTY_MINUTES = 30 * 60 * 1000
@@ -42,12 +43,6 @@ async function snapshotEvents(page: Page): Promise<SnapshotEvent[]> {
                 payload: event.data?.payload,
             }))
         )
-}
-
-async function getSessionId(page: Page): Promise<string> {
-    const id = await page.evaluate(() => (window as WindowWithPostHog).posthog?.get_session_id())
-    expect(id).toBeDefined()
-    return id!
 }
 
 function pageNow(page: Page): Promise<number> {

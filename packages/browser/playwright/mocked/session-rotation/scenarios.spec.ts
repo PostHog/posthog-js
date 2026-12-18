@@ -1,6 +1,13 @@
 import { expect, test, WindowWithPostHog } from '../utils/posthog-playwright-test-base'
-import { start, waitForSessionRecordingToStart } from '../utils/setup'
+import { start } from '../utils/setup'
 import { Page } from '@playwright/test'
+import {
+    expireSession,
+    getSessionId,
+    startWithRecording,
+    triggerForcedIdleTimeout,
+    typeAndWaitForSnapshots,
+} from './helpers'
 
 function summariseSnapshot(snapshot: any, initialSessionId: string, newSessionId: string) {
     const sessionId = snapshot.properties.$session_id
@@ -37,35 +44,11 @@ async function simulateSessionExpiry(page: Page): Promise<void> {
     })
 }
 
-async function simulateFrozenTabIdle(page: Page): Promise<void> {
-    await page.evaluate(() => {
-        const ph = (window as WindowWithPostHog).posthog
-        const persistence = ph?.persistence as any
-        const sessionManager = ph?.sessionManager as any
-
-        const [, sessionId, startTimestamp] = persistence.props['$sesid']
-        // register a NEW array: register() skips reference-equal values, and the
-        // doctored timestamp must reach localStorage because the cross-tab
-        // refresh re-reads it from storage before declaring the session idle
-        persistence.register({ $sesid: [Date.now() - 35 * 60 * 1000, sessionId, startTimestamp] })
-        persistence.flush?.()
-        sessionManager._sessionActivityTimestamp = null
-    })
-}
+const simulateFrozenTabIdle = (page: Page) => expireSession(page, 'idle', 35 * 60 * 1000)
 
 test.beforeEach(async ({ page }) => {
     await page.clock.install()
 })
-
-async function triggerForcedIdleTimeout(page: Page): Promise<void> {
-    await page.clock.fastForward(35 * 60 * 1000)
-}
-
-async function getSessionId(page: Page): Promise<string> {
-    const id = await page.evaluate(() => (window as WindowWithPostHog).posthog?.get_session_id())
-    expect(id).toBeDefined()
-    return id!
-}
 
 const startOptions = {
     options: {
@@ -85,22 +68,13 @@ const startOptions = {
 
 test.describe('Session rotation scenarios', () => {
     test.beforeEach(async ({ page, context }) => {
-        await page.waitingForNetworkCausedBy({
-            urlPatternsToWaitFor: ['**/*recorder.js*'],
-            action: async () => {
-                await start(startOptions, page, context)
-            },
+        await startWithRecording(page, context, {
+            ...startOptions,
+            options: { session_idle_timeout_seconds: undefined, ...startOptions.options },
         })
-        await waitForSessionRecordingToStart(page)
         await page.expectCapturedEventsToBe(['$pageview'])
         await page.resetCapturedEvents()
-
-        await page.waitingForNetworkCausedBy({
-            urlPatternsToWaitFor: ['**/ses/*'],
-            action: async () => {
-                await page.locator('[data-cy-input]').type('baseline activity')
-            },
-        })
+        await typeAndWaitForSnapshots(page, 'baseline activity')
         await page.resetCapturedEvents()
     })
 
@@ -347,10 +321,17 @@ test.describe('Session rotation scenarios', () => {
         expect(nonPlugin[0]?.type).toEqual(4)
         expect(nonPlugin[1]?.type).toEqual(2)
 
-        const allCustomTags = snapshotData.filter((s: any) => s.type === 5).map((s: any) => s.data?.tag)
-        expect(allCustomTags).not.toContain('$session_ending')
-        expect(allCustomTags).not.toContain('$session_starting')
-        expect(allCustomTags).toContain('$session_id_change')
+        const allPostResetEvents = snapshots.flatMap((s: any) => s.properties.$snapshot_data || [])
+        const allPostResetTags = allPostResetEvents.filter((e: any) => e.type === 5).map((e: any) => e.data?.tag)
+        expect(allPostResetTags).not.toContain('$session_ending')
+        expect(allPostResetTags).not.toContain('$session_starting')
+
+        const changeEvent = snapshotData.find((e: any) => e.data?.tag === '$session_id_change')
+        expect(changeEvent?.data?.payload?.changeReason).toMatchObject({
+            noSessionId: true,
+            activityTimeout: false,
+            sessionPastMaximumLength: false,
+        })
     })
 
     test('preserves session across page reload', async ({ page, context }) => {
@@ -441,20 +422,14 @@ test.describe('Session rotation without user interaction', () => {
             page,
             context,
         }) => {
-            const variantStartOptions = {
+            await startWithRecording(page, context, {
                 ...startOptions,
                 options: {
+                    session_idle_timeout_seconds: undefined,
                     ...startOptions.options,
                     session_recording: { compress_events: compressEvents },
                 },
-            }
-            await page.waitingForNetworkCausedBy({
-                urlPatternsToWaitFor: ['**/*recorder.js*'],
-                action: async () => {
-                    await start(variantStartOptions, page, context)
-                },
             })
-            await waitForSessionRecordingToStart(page)
             await page.resetCapturedEvents()
 
             const initialSessionId = await getSessionId(page)
