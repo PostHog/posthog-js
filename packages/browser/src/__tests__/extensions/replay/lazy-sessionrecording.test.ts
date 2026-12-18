@@ -234,7 +234,7 @@ describe('Lazy SessionRecording', () => {
 
     // staging for tests that are not about hold semantics: drop the fresh-start interaction hold
     function releaseInteractionHold(): void {
-        sessionRecording['_lazyLoadedSessionRecording']['_holdFlushUntilInteraction'] = false
+        sessionRecording['_lazyLoadedSessionRecording']['_setFlushHold'](undefined)
     }
     let simpleEventEmitter: SimpleEventEmitter
 
@@ -1372,7 +1372,7 @@ describe('Lazy SessionRecording', () => {
 
             it('drops idle custom events rather than appending to a nearly full buffer', () => {
                 const lazy = sessionRecording['_lazyLoadedSessionRecording']
-                lazy['_holdFlushUntilInteraction'] = false
+                lazy['_setFlushHold'](undefined)
                 const activeEvent = createCustomSnapshot({}, { marker: 'active' })
                 sessionRecording.onRRwebEmit(activeEvent)
                 expect(lazy['_buffer'].data).toEqual([activeEvent])
@@ -2168,7 +2168,7 @@ describe('Lazy SessionRecording', () => {
                         'past-cap-rotated-session-id'
                     )
                     expect(sessionRecording['_lazyLoadedSessionRecording']['_sessionId']).not.toEqual(idleSessionId)
-                    expect(sessionRecording['_lazyLoadedSessionRecording']['_holdFlushUntilInteraction']).toEqual(true)
+                    expect(sessionRecording['_lazyLoadedSessionRecording']['_isFlushHeld']).toEqual(true)
                 })
 
                 it('does not hold a rotation that happens while the user is active', () => {
@@ -2302,7 +2302,7 @@ describe('Lazy SessionRecording', () => {
                             expect.anything(),
                             expect.anything()
                         )
-                        expect(lazy()['_holdFlushUntilInteraction']).toEqual(true)
+                        expect(lazy()['_isFlushHeld']).toEqual(true)
                     })
 
                     it('keeps a rotation-born hold from shipping on unload after the restart', () => {
@@ -2380,16 +2380,16 @@ describe('Lazy SessionRecording', () => {
                         emitInactiveEvent(startingTimestamp + 100, 'unknown')
                         lazy()['_buffer'].size = RECORDING_MAX_EVENT_SIZE - 1
                         emitInactiveEvent(startingTimestamp + 150, 'unknown')
-                        expect(lazy()['_heldBufferOverflowed']).toEqual(true)
+                        expect(lazy()['_isHeldBufferOverflowed']).toEqual(true)
 
                         for (let i = 0; i < 30; i++) {
                             lazy().stop()
                             lazy().start()
-                            expect(lazy()['_heldBufferOverflowed']).toEqual(true)
+                            expect(lazy()['_isHeldBufferOverflowed']).toEqual(true)
                             emitInactiveEvent(startingTimestamp + 200 + i, 'unknown')
                         }
 
-                        expect(lazy()['_heldBufferOverflowed']).toEqual(true)
+                        expect(lazy()['_isHeldBufferOverflowed']).toEqual(true)
                         expect(lazy()['_buffer'].size).toBeLessThan(RECORDING_MAX_EVENT_SIZE)
                         expect(lazy()['_buffer'].data).toHaveLength(1)
                     })
@@ -2443,7 +2443,7 @@ describe('Lazy SessionRecording', () => {
                     lazyRecorder.overrideSampling()
                     lazyRecorder.start()
 
-                    expect(lazyRecorder['_holdFlushUntilInteraction']).toEqual(false)
+                    expect(lazyRecorder['_isFlushHeld']).toEqual(false)
                     const snapshot = emitInactiveEvent(startingTimestamp + 200, 'unknown')
                     vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
                     expect(posthog.capture).toHaveBeenCalledWith(
@@ -2563,9 +2563,7 @@ describe('Lazy SessionRecording', () => {
                     }
 
                     function expectHoldRetained(snapshot: eventWithTime) {
-                        expect(sessionRecording['_lazyLoadedSessionRecording']['_holdFlushUntilInteraction']).toEqual(
-                            true
-                        )
+                        expect(sessionRecording['_lazyLoadedSessionRecording']['_isFlushHeld']).toEqual(true)
                         expect(posthog.capture).not.toHaveBeenCalledWith(
                             '$snapshot',
                             expect.anything(),
@@ -2590,9 +2588,7 @@ describe('Lazy SessionRecording', () => {
                         simpleEventEmitter.emit('eventCaptured', { event: '$exception', properties: {} })
                         vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
 
-                        expect(sessionRecording['_lazyLoadedSessionRecording']['_holdFlushUntilInteraction']).toEqual(
-                            false
-                        )
+                        expect(sessionRecording['_lazyLoadedSessionRecording']['_isFlushHeld']).toEqual(false)
                         vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
                         expect(posthog.capture).toHaveBeenCalledWith(
                             '$snapshot',
@@ -2672,7 +2668,7 @@ describe('Lazy SessionRecording', () => {
                         ;(posthog.capture as Mock).mockClear()
 
                         expect(lazyRecorder['_sessionId']).toEqual('late-rotated-session-id')
-                        expect(lazyRecorder['_holdFlushUntilInteraction']).toEqual(true)
+                        expect(lazyRecorder['_isFlushHeld']).toEqual(true)
 
                         const snapshot = emitInactiveEvent(rotationTimestamp + 100, 'unknown')
                         vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
@@ -2685,7 +2681,7 @@ describe('Lazy SessionRecording', () => {
                         simpleEventEmitter.emit('eventCaptured', { event: '$exception', properties: {} })
                         vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
 
-                        expect(lazyRecorder['_holdFlushUntilInteraction']).toEqual(false)
+                        expect(lazyRecorder['_isFlushHeld']).toEqual(false)
                         vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
                         expect(posthog.capture).toHaveBeenCalledWith(
                             '$snapshot',
@@ -3043,7 +3039,7 @@ describe('Lazy SessionRecording', () => {
                             data: { source: 0 } as any,
                         }) as eventWithTime
                     )
-                    expect(lazy['_heldBufferOverflowed']).toEqual(true)
+                    expect(lazy['_isHeldBufferOverflowed']).toEqual(true)
 
                     const rotations = runExternalRotations(startingTimestamp, 1)
 
@@ -3476,14 +3472,14 @@ describe('Lazy SessionRecording', () => {
                 )
                 lazy['_buffer'].size = RECORDING_MAX_EVENT_SIZE - 1
                 sessionRecording.onRRwebEmit(createCustomSnapshot({}) as eventWithTime)
-                expect(lazy['_heldBufferOverflowed']).toEqual(true)
+                expect(lazy['_isHeldBufferOverflowed']).toEqual(true)
 
                 // unload releases the hold and heals the cap gap immediately, so a
                 // cancelled navigation resumes a playable recording without waiting
                 // for the next interaction
                 takeFullSnapshot.mockClear()
                 lazy['_onBeforeUnload']()
-                expect(lazy['_heldBufferOverflowed']).toEqual(false)
+                expect(lazy['_isHeldBufferOverflowed']).toEqual(false)
                 expect(takeFullSnapshot).toHaveBeenCalledTimes(1)
 
                 // the next interaction takes no second snapshot
