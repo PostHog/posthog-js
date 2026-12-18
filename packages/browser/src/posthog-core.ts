@@ -1375,6 +1375,11 @@ export class PostHog implements PostHogInterface {
             }
         })
 
+        // A hidden page can be frozen and killed without ever firing `pagehide`, mostly on mobile.
+        if (document?.addEventListener) {
+            addEventListener(document, DOM_EVENT_VISIBILITYCHANGE, this._handle_visibility_change.bind(this))
+        }
+
         // We want to avoid promises for IE11 compatibility, so we use callbacks here
         if (config.segment) {
             setupSegmentIntegration(this, () => this._loaded())
@@ -1749,6 +1754,13 @@ export class PostHog implements PostHogInterface {
         this.logs?.flushLogs('sendBeacon')
         this._requestQueue?.unload()
         this._retryQueue?.unload()
+    }
+
+    // A hidden page usually comes back, so this sends the queue without the unload teardown or a $pageleave.
+    _handle_visibility_change(): void {
+        if (document?.visibilityState === 'hidden') {
+            this._requestQueue?.flush()
+        }
     }
 
     _send_request(options: QueuedRequestWithOptions): void {
