@@ -115,7 +115,7 @@ The plugin is still a CocoaPod, but it no longer depends on the `PostHog` pod. R
 
 #### Full Swift Package Manager apps
 
-Apps on React Native's full Swift Package Manager integration, with no CocoaPods, have no Podfile to change. The plugin's `ios/Package.swift` now uses Swift tools 6.2 and requires `posthog-ios` 4.0, so build with Xcode 26 or later and keep the app's deployment target at iOS 15 or later. If `Package.resolved` still pins `posthog-ios` 3.x, resolve packages again so it moves to 4.0. The plugin pins `posthog-ios` to 4.6.0 or a later 4.6.x version (`.upToNextMinor(from: "4.6.0")`), so if your app target also adds `posthog-ios` as a package, require a 4.6.x version from 4.6.0 there too. A requirement of 4.7 or later can't resolve until the plugin raises its own.
+Apps on React Native's full Swift Package Manager integration, with no CocoaPods, have no Podfile to change. The plugin's `ios/Package.swift` now uses Swift tools 6.2 and requires `posthog-ios` 4.0, so build with Xcode 26 or later and keep the app's deployment target at iOS 15 or later. If `Package.resolved` still pins `posthog-ios` 3.x, resolve packages again so it moves to 4.0. The plugin pins `posthog-ios` to 4.6.0 or a later 4.6.x version (`.upToNextMinor(from: "4.6.0")`). If your app target also adds `posthog-ios` as a package, require `from: "4.6.0"` (up to the next major version) there, not a single minor. The plugin's own pin keeps resolution on 4.6.x, and your requirement keeps resolving when a later plugin release raises its pin. A floor of 4.7 or later can't resolve until the plugin raises its own.
 
 **If ignored:** Xcode can't load the plugin's package on older versions, and package resolution fails while another requirement holds `posthog-ios` at 3.x.
 
