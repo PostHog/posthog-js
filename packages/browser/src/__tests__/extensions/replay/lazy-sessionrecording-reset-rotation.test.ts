@@ -1710,5 +1710,89 @@ describe('real-core reset rotation', () => {
                 nowSpy.mockRestore()
             }
         })
+
+        it('before_send calling posthog.shutdown() during default 30m idle-rotation flush does not resurrect recorder', async () => {
+            captured = []
+            installFakeRRweb()
+            const phRef: { current?: PostHog } = {}
+            let shouldStopOnNextSnapshot = false
+            let shutdownTriggered = false
+            const posthog: PostHog = await createPosthogInstance(
+                uuidv7(),
+                {
+                    disable_session_recording: false,
+                    advanced_disable_flags: true,
+                    session_recording: { compress_events: false },
+                    before_send: (cr: any) => {
+                        if (cr && shouldStopOnNextSnapshot && cr.event === '$snapshot') {
+                            shouldStopOnNextSnapshot = false
+                            shutdownTriggered = true
+                            phRef.current?.shutdown()
+                        }
+                        return null
+                    },
+                },
+                { sessionRecording: { endpoint: '/s/' } } as any
+            )
+            phRef.current = posthog
+            await waitFor(() => expect(_emit).toBeDefined())
+            const t0 = Date.now()
+            const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(t0)
+            try {
+                _emit({
+                    type: EventType.IncrementalSnapshot,
+                    data: { source: IncrementalSource.MouseInteraction, type: 2, id: 1, x: 1, y: 1 },
+                    timestamp: t0,
+                })
+                await drain()
+                shouldStopOnNextSnapshot = true
+                nowSpy.mockReturnValue(t0 + 31 * 60 * 1000)
+                _emit({
+                    type: EventType.IncrementalSnapshot,
+                    data: { source: IncrementalSource.MouseInteraction, type: 2, id: 1, x: 2, y: 2 },
+                    timestamp: t0 + 31 * 60 * 1000,
+                })
+                await drain()
+                expect(shutdownTriggered).toBe(true)
+                expect(posthog.sessionRecording?.started).toBe(false)
+            } finally {
+                nowSpy.mockRestore()
+            }
+        })
+
+        it('forcedIdleReset wake shutdown during start does not leak _nextSessionIdListener to resurrect on a later session', async () => {
+            captured = []
+            installFakeRRweb()
+            const posthog: PostHog = await createPosthogInstance(
+                uuidv7(),
+                {
+                    disable_session_recording: false,
+                    advanced_disable_flags: true,
+                    session_recording: { compress_events: false },
+                    before_send: () => null,
+                },
+                { sessionRecording: { endpoint: '/s/' } } as any
+            )
+            await waitFor(() => expect(_emit).toBeDefined())
+            const lazy = (posthog.sessionRecording as any)['_lazyLoadedSessionRecording']
+
+            posthog.sessionManager!.resetSessionId()
+            ;(posthog.sessionManager as any)['_eventEmitter'].emit('forcedIdleReset', { idleSessionId: lazy.sessionId })
+            expect(posthog.sessionRecording?.started).toBe(false)
+
+            const recordMock = assignableWindow.__PosthogExtensions__!.rrweb!.record as any
+            const origImpl = recordMock.getMockImplementation()
+            recordMock.mockImplementationOnce((opts: any) => {
+                void posthog.shutdown()
+                return origImpl(opts)
+            })
+
+            posthog.sessionManager!.checkAndGetSessionAndWindowId(false, Date.now() + 1000)
+            expect(posthog.sessionRecording?.started).toBe(false)
+
+            posthog.sessionManager!.resetSessionId()
+            posthog.sessionManager!.checkAndGetSessionAndWindowId(false, Date.now() + 2000)
+            expect(posthog.sessionRecording?.started).toBe(false)
+        })
     })
 })
