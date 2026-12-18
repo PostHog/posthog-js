@@ -200,6 +200,28 @@ test.describe('SDK-wide session rotation', () => {
         }
     })
 
+    test('PageViewManager clears previous pageview context on reset() immediately after reload', async ({
+        page,
+        context,
+    }) => {
+        await start(BASE_ROTATION_START_OPTIONS, page, context)
+        const initial = await getSessionAndWindowId(page)
+
+        await start({ ...BASE_ROTATION_START_OPTIONS, type: 'reload' }, page, context)
+        const reloadedPv = (await page.capturedEvents()).at(-1)
+        expect(reloadedPv.properties.$session_id).toBe(initial.sessionId)
+        expect(reloadedPv.properties.$pageview_id).toBeTruthy()
+
+        await page.evaluate(() => (window as WindowWithPostHog).posthog!.reset())
+        await page.evaluate(() =>
+            window.history.pushState({}, '', '/playground/cypress/index.html?page=after-reload-reset')
+        )
+        const afterResetPv = await captureAndReadLastEvent(page, '$pageview')
+        expect(afterResetPv.properties.$session_id).not.toBe(initial.sessionId)
+        expect(afterResetPv.properties.$prev_pageview_id).toBeUndefined()
+        expect(afterResetPv.properties.$prev_pageview_pathname).toBeUndefined()
+    })
+
     test('onSessionId reports exact changeReason flags and supports deferred bootstrap sessionID on reset', async ({
         page,
         context,
