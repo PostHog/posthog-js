@@ -288,8 +288,20 @@ describe('fetch request instrumentation', () => {
 
   it.each([
     {
-      source: 'the enclosing context',
+      source: 'the enclosing context (both IDs)',
       enclosing: { distinctId: 'outer-user', sessionId: 'outer-session' },
+      headers: {},
+      ended: true,
+    },
+    {
+      source: 'the enclosing context (distinctId only, with session header)',
+      enclosing: { distinctId: 'outer-user' },
+      headers: { 'x-posthog-session-id': 'header-session' },
+      ended: true,
+    },
+    {
+      source: 'the enclosing context (sessionId only)',
+      enclosing: { sessionId: 'outer-session' },
       headers: {},
       ended: true,
     },
