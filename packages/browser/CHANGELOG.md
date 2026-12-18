@@ -1,5 +1,15 @@
 # posthog-js
 
+## 1.467.1
+
+### Patch Changes
+
+- [#6252](https://github.com/PostHog/posthog-js/pull/6252) [`9645be0`](https://github.com/PostHog/posthog-js/commit/9645be092bccea1a5028e0c83f4220f2a97bae64) Thanks [@fasyy612](https://github.com/fasyy612)! - Redact session replay network bodies that contain a credential keyword in any letter case, such as `accessToken`, `apiKey` or `Password`. The default scrubber matched only lowercase keywords.
+  (2026-12-18)
+- Updated dependencies [[`699453a`](https://github.com/PostHog/posthog-js/commit/699453af3fd2498a8db8e041204994d5bcc5e684), [`9645be0`](https://github.com/PostHog/posthog-js/commit/9645be092bccea1a5028e0c83f4220f2a97bae64)]:
+  - @posthog/core@1.74.0
+  - @posthog/browser-common@0.16.14
+
 ## 1.467.0
 
 ### Minor Changes

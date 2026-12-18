@@ -1,5 +1,17 @@
 # posthog-node
 
+## 6.13.0
+
+### Minor Changes
+
+- [#6238](https://github.com/PostHog/posthog-js/pull/6238) [`699453a`](https://github.com/PostHog/posthog-js/commit/699453af3fd2498a8db8e041204994d5bcc5e684) Thanks [@carlos-marchal-ph](https://github.com/carlos-marchal-ph)! - Size `captureAi()` events against the limit PostHog names for the project, 12000000 bytes until it does, add `captureAiMaxEventBytes` to configure it, and send an AI event PostHog refuses as too large once more without its content.
+  (2026-12-18)
+
+### Patch Changes
+
+- Updated dependencies [[`699453a`](https://github.com/PostHog/posthog-js/commit/699453af3fd2498a8db8e041204994d5bcc5e684)]:
+  - @posthog/core@1.74.0
+
 ## 6.12.0
 
 ### Minor Changes
