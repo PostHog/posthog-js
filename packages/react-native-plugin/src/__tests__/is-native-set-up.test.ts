@@ -29,4 +29,18 @@ describe('isNativeSetUp', () => {
 
     await expect(PostHogReactNativePlugin.isNativeSetUp()).resolves.toBe(false)
   })
+  it('resolves false when the plugin is not linked', async () => {
+    vi.resetModules()
+    vi.doMock('react-native', () => ({
+      TurboModuleRegistry: { get: () => null },
+      NativeEventEmitter: class {},
+      Platform: { OS: 'ios', select: (obj: any) => obj.ios ?? obj.default },
+    }))
+    try {
+      const unlinked = await import('../index')
+      await expect(unlinked.isNativeSetUp()).resolves.toBe(false)
+    } finally {
+      vi.doUnmock('react-native')
+    }
+  })
 })

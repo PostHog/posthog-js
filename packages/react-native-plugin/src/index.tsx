@@ -228,17 +228,23 @@ export function gzip(payload: string): Promise<string | null> {
 
 /**
  * Resolves `true` when the native SDK was set up before JS, such as at launch from Info.plist or
- * AndroidManifest keys. Resolves `false` otherwise, and when the native build predates this method.
+ * AndroidManifest keys. Resolves `false` otherwise, when the native build predates this method, and
+ * when the plugin is not linked.
  *
  * @internal Used by `posthog-react-native` to set native up even when no JS feature needs it, so native
  * follows JS identity and consent. Not part of the public API.
  */
-export function isNativeSetUp(): Promise<boolean> {
-  // An OTA-updated JS bundle can run on a native build that predates this method.
-  if (typeof PosthogReactNativePlugin.isNativeSetUp !== 'function') {
-    return Promise.resolve(false)
+export async function isNativeSetUp(): Promise<boolean> {
+  try {
+    // An OTA-updated JS bundle can run on a native build that predates this method.
+    if (typeof PosthogReactNativePlugin.isNativeSetUp !== 'function') {
+      return false
+    }
+    return (await PosthogReactNativePlugin.isNativeSetUp()) === true
+  } catch {
+    // An unlinked plugin throws on every property read.
+    return false
   }
-  return PosthogReactNativePlugin.isNativeSetUp().then((setUp) => setUp === true)
 }
 
 export function registerPushNotificationToken(deviceToken: string, appId: string | null): Promise<void> {
