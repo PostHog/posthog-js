@@ -626,14 +626,153 @@ export function isAutocapturePrivacyBlocked(el: Element): boolean {
         }
         seen.add(curEl)
 
-        const classes = getClassNames(curEl)
-        if (includes(classes, 'ph-sensitive') || includes(classes, 'ph-no-capture')) {
+        if (hasPrivacyBlockingClass(curEl)) {
             return true
         }
         const parent: ParentNode | null = curEl.assignedSlot || curEl.parentNode
         curEl = isShadowRoot(parent) ? parent.host : parent && isElementNode(parent) ? parent : null
     }
     return false
+}
+
+function hasPrivacyBlockingClass(el: Element): boolean {
+    const classes = getClassNames(el)
+    return includes(classes, 'ph-sensitive') || includes(classes, 'ph-no-capture')
+}
+
+/*
+ * Check whether a selection touches text that autocapture must not send.
+ * A selection can start outside a ph-no-capture or ph-sensitive element and run into it,
+ * so every element the selection's ranges intersect is checked, not only the event target.
+ * @param {Selection} selection - the selection to check
+ * @returns {boolean} whether the selection is inside, or intersects, a privacy-blocked element
+ */
+export function isSelectionPrivacyBlocked(selection: Selection): boolean {
+    const scanned = new Set<Node>()
+    for (let i = 0; i < (selection.rangeCount || 0); i++) {
+        const range = selection.getRangeAt(i)
+        // Ancestors of the start boundary contain part of the range but come before it in document order.
+        const startElement = closestComposedElement(range.startContainer)
+        if (startElement && isAutocapturePrivacyBlocked(startElement)) {
+            return true
+        }
+        // WebKit reports a selection inside a shadow root, and browsers report one inside an input or textarea,
+        // as a range collapsed just before the host or control, while Selection.toString() still returns the text.
+        if (range.collapsed) {
+            const { startContainer, startOffset } = range
+            const holder = isCharacterDataLike(startContainer)
+                ? startContainer
+                : startContainer.childNodes[startOffset] || startContainer
+            if (isNodePrivacyBlocked(holder, scanned)) {
+                return true
+            }
+            continue
+        }
+        // Every node between the two boundaries in document order is in the range, so one linear walk
+        // covers the rest without Range.intersectsNode (missing in IE11, and per-node work in Chromium).
+        const end = boundaryNode(range.endContainer, range.endOffset)
+        for (
+            let node = boundaryNode(range.startContainer, range.startOffset, true);
+            node && node !== end;
+            node = node.firstChild || nodeAfterSubtree(node)
+        ) {
+            if (isNodePrivacyBlocked(node, scanned)) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+// Masking follows the composed tree, like isAutocapturePrivacyBlocked: a slotted node is masked by its slot's
+// ancestors, and a host's open shadow tree can hold masked text that Selection.toString() still returns.
+// The whole shadow tree is checked because ranges can't say which part of it is selected, so this fails closed.
+function isNodePrivacyBlocked(node: Node, scanned: Set<Node>): boolean {
+    const slot = (node as Element | Text).assignedSlot
+    if (slot && isAutocapturePrivacyBlocked(slot)) {
+        return true
+    }
+    if (!isElementNode(node)) {
+        return false
+    }
+    if (hasPrivacyBlockingClass(node)) {
+        return true
+    }
+    if (node.shadowRoot && isSubtreePrivacyBlocked(node.shadowRoot, scanned)) {
+        return true
+    }
+    // Light DOM nodes projected into a slot are rendered, and selected, as part of the shadow tree.
+    const assigned = (isTag(node, 'slot') && (node as HTMLSlotElement).assignedNodes?.()) || []
+    for (let i = 0; i < assigned.length; i++) {
+        const assignedNode = assigned[i]
+        if (assignedNode && isSubtreePrivacyBlocked(assignedNode, scanned)) {
+            return true
+        }
+    }
+    return false
+}
+
+// Nested hosts slot each other's light DOM, so a subtree can be reached from more than one shadow tree.
+// Each one is walked once per selection, which keeps the scan linear however deeply hosts nest.
+function isSubtreePrivacyBlocked(root: Node, scanned: Set<Node>): boolean {
+    if (scanned.has(root)) {
+        return false
+    }
+    for (let node: Node | null = root; node;) {
+        const skipChildren = scanned.has(node)
+        if (!skipChildren && isNodePrivacyBlocked(node, scanned)) {
+            return true
+        }
+        node = nextNodeInSubtree(node, root, skipChildren || scanned.has(node))
+    }
+    scanned.add(root)
+    return false
+}
+
+function nextNodeInSubtree(node: Node, root: Node, skipChildren: boolean): Node | null {
+    if (node.firstChild && !skipChildren) {
+        return node.firstChild
+    }
+    for (let current: Node | null = node; current && current !== root; current = current.parentNode) {
+        if (current.nextSibling) {
+            return current.nextSibling
+        }
+    }
+    return null
+}
+
+function closestComposedElement(node: Node): Element | null {
+    if (isElementNode(node)) {
+        return node
+    }
+    if (isShadowRoot(node)) {
+        return node.host
+    }
+    const parent = node.parentNode
+    return isShadowRoot(parent) ? parent.host : isElementNode(parent) ? parent : null
+}
+
+// The first node at or after a range boundary in document order. In text, comment and processing-instruction
+// nodes the offset counts characters, so the boundary resolves to the node itself at the start (it is in the
+// range) and to the node after it at the end (exclusive). Elsewhere the offset indexes child nodes.
+function boundaryNode(container: Node, offset: number, isStart = false): Node | null {
+    if (isCharacterDataLike(container)) {
+        return isStart ? container : nodeAfterSubtree(container)
+    }
+    return container.childNodes[offset] || nodeAfterSubtree(container)
+}
+
+function isCharacterDataLike(node: Node): boolean {
+    const type = node.nodeType
+    return type === 3 || type === 4 || type === 7 || type === 8
+}
+
+function nodeAfterSubtree(node: Node): Node | null {
+    let current: Node | null = node
+    while (current && !current.nextSibling) {
+        current = current.parentNode
+    }
+    return current ? current.nextSibling : null
 }
 
 /*

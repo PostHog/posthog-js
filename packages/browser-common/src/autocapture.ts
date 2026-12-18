@@ -14,6 +14,7 @@ import {
     getSafeText,
     isAngularStyleAttr,
     isAutocapturePrivacyBlocked,
+    isSelectionPrivacyBlocked,
     isSensitiveElement,
     makeSafeText,
     MAX_DOM_ANCESTOR_DEPTH,
@@ -799,9 +800,15 @@ export class Autocapture implements Extension {
 
                 // Don't add the contents for paste events, as usually the page emits an input change with the new value
                 if (clipType !== 'paste') {
-                    const selectedText = getWindow()?.getSelection()?.toString()
+                    // ph-sensitive doesn't stop the event earlier, and a copy from a text control may report no range
+                    if (isAutocapturePrivacyBlocked(target)) {
+                        return false
+                    }
+                    const selection = getWindow()?.getSelection()
+                    const selectedText = selection?.toString()
                     const selectedContent = makeSafeText(selectedText)
-                    if (!selectedContent) {
+                    // Empty and oversized selections are dropped before walking the DOM for masked nodes
+                    if (!selectedContent || (selection && isSelectionPrivacyBlocked(selection))) {
                         return false
                     }
                     props['$selected_content'] = selectedContent

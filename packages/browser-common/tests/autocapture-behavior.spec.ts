@@ -1335,6 +1335,216 @@ describe('Autocapture behavior', () => {
 
                 expect(() => autocapture['_captureEvent'](fakeEvent)).not.toThrow()
             })
+
+            describe.each(['ph-no-capture', 'ph-sensitive'])('selection touching a %s element', (maskClass) => {
+                let text: Record<'public' | 'masked' | 'trailing', Text>
+                let target: HTMLParagraphElement
+
+                beforeEach(() => {
+                    document.body.innerHTML = `<p id="public">public text</p><div class="${maskClass}"><span id="masked">secret value</span></div><p id="trailing">more public</p>`
+                    target = document.getElementById('public') as HTMLParagraphElement
+                    const textOf = (id: string) => document.getElementById(id)!.firstChild as Text
+                    text = { public: textOf('public'), masked: textOf('masked'), trailing: textOf('trailing') }
+                })
+
+                function rangeOver(start: Text, end: Text): Range {
+                    const range = document.createRange()
+                    range.setStart(start, 0)
+                    range.setEnd(end, end.length)
+                    return range
+                }
+
+                function copySelection(start: Text, end: Text, makeEvent = makeCopyEvent): void {
+                    const selection = window.getSelection()!
+                    selection.removeAllRanges()
+                    selection.addRange(rangeOver(start, end))
+                    autocapture['_captureEvent'](makeEvent({ target }), '$copy_autocapture')
+                }
+
+                function copyStubbedSelection(
+                    ranges: Range[],
+                    selectedText: string,
+                    eventTarget: Element = target
+                ): void {
+                    vi.spyOn(window, 'getSelection').mockReturnValue({
+                        rangeCount: ranges.length,
+                        getRangeAt: (i: number) => ranges[i],
+                        toString: () => selectedText,
+                    } as unknown as Selection)
+                    autocapture['_captureEvent'](makeCopyEvent({ target: eventTarget }), '$copy_autocapture')
+                }
+
+                it.each([
+                    ['starts outside and ends inside it', 'public', 'masked'],
+                    ['starts inside and ends outside it', 'masked', 'trailing'],
+                    ['is fully inside it', 'masked', 'masked'],
+                    ['contains it', 'public', 'trailing'],
+                ] as const)('drops the event when it %s', (_, start, end) => {
+                    copySelection(text[start], text[end])
+
+                    expect(client.capturedEvents).toHaveLength(0)
+                })
+
+                it('drops a cut event too', () => {
+                    copySelection(text.public, text.masked, makeCutEvent)
+
+                    expect(client.capturedEvents).toHaveLength(0)
+                })
+
+                it('drops the event when only a later range touches it', () => {
+                    copyStubbedSelection(
+                        [rangeOver(text.public, text.public), rangeOver(text.masked, text.masked)],
+                        'public text secret value'
+                    )
+
+                    expect(client.capturedEvents).toHaveLength(0)
+                })
+
+                it('drops the event when the target is masked and no range is reported', () => {
+                    const input = document.createElement('input')
+                    input.className = maskClass
+                    document.body.appendChild(input)
+
+                    copyStubbedSelection([], 'secret value', input)
+
+                    expect(client.capturedEvents).toHaveLength(0)
+                })
+
+                it('does not rely on Range.intersectsNode, which IE11 lacks', () => {
+                    vi.spyOn(Range.prototype, 'intersectsNode').mockImplementation(() => {
+                        throw new TypeError('intersectsNode is not a function')
+                    })
+
+                    copySelection(text.public, text.trailing)
+
+                    expect(client.capturedEvents).toHaveLength(0)
+                })
+
+                describe('across shadow DOM', () => {
+                    function addHost(shadowHtml: string, lightHtml = ''): HTMLElement {
+                        const host = document.createElement('div')
+                        host.innerHTML = lightHtml
+                        host.attachShadow({ mode: 'open' }).innerHTML = shadowHtml
+                        document.body.insertBefore(host, document.getElementById('trailing'))
+                        return host
+                    }
+
+                    it.each([
+                        [
+                            'a light DOM element slotted into it',
+                            `<div class="${maskClass}"><slot></slot></div>`,
+                            '<span>slotted secret</span>',
+                        ],
+                        [
+                            'light DOM text slotted into it',
+                            `<div class="${maskClass}"><slot></slot></div>`,
+                            'slotted secret',
+                        ],
+                        ['it inside a shadow root', `<span class="${maskClass}">shadow secret</span>`, ''],
+                    ])('drops the event when the selection covers %s', (_, shadowHtml, lightHtml) => {
+                        document.getElementById('masked')!.parentElement!.className = ''
+                        addHost(shadowHtml, lightHtml)
+
+                        copySelection(text.public, text.trailing)
+
+                        expect(client.capturedEvents).toHaveLength(0)
+                    })
+
+                    it('captures a selection across an unmasked shadow host', () => {
+                        document.getElementById('masked')!.parentElement!.className = ''
+                        addHost('<span>shadow text</span>')
+
+                        copySelection(text.public, text.trailing)
+
+                        expect(client.capturedEvents).toHaveLength(1)
+                    })
+                })
+
+                describe('when the browser reports a collapsed range before the selected text', () => {
+                    function copyCollapsedBefore(holder: Element, selectedText: string): void {
+                        const range = document.createRange()
+                        range.setStartBefore(holder)
+                        range.collapse(true)
+                        copyStubbedSelection([range], selectedText)
+                    }
+
+                    it('drops the event for a shadow host holding masked text', () => {
+                        const host = document.createElement('div')
+                        host.attachShadow({
+                            mode: 'open',
+                        }).innerHTML = `<span>shadow text</span><span class="${maskClass}">shadow secret</span>`
+                        document.body.appendChild(host)
+
+                        copyCollapsedBefore(host, 'shadow text shadow secret')
+
+                        expect(client.capturedEvents).toHaveLength(0)
+                    })
+
+                    it('drops the event for a shadow host slotting a masked light DOM descendant', () => {
+                        const host = document.createElement('div')
+                        host.innerHTML = `<div><span class="${maskClass}">slotted secret</span></div>`
+                        host.attachShadow({ mode: 'open' }).innerHTML = '<span>shadow text</span><slot></slot>'
+                        document.body.appendChild(host)
+
+                        copyCollapsedBefore(host, 'shadow text slotted secret')
+
+                        expect(client.capturedEvents).toHaveLength(0)
+                    })
+
+                    it('scans each slotted subtree once across nested shadow hosts', () => {
+                        const leaf = document.createElement('span')
+                        leaf.textContent = 'nested text'
+                        let host: HTMLElement = leaf
+                        for (let depth = 0; depth < 14; depth++) {
+                            const outer = document.createElement('div')
+                            outer.appendChild(host)
+                            outer.attachShadow({ mode: 'open' }).innerHTML = '<slot></slot>'
+                            host = outer
+                        }
+                        document.body.appendChild(host)
+                        const assignedNodes = vi.spyOn(HTMLSlotElement.prototype, 'assignedNodes')
+
+                        copyCollapsedBefore(host, 'nested text')
+
+                        expect(client.capturedEvents).toHaveLength(1)
+                        expect(assignedNodes).toHaveBeenCalledTimes(14)
+                    })
+
+                    it('captures an unmasked input next to a masked sibling', () => {
+                        const input = document.createElement('input')
+                        document.getElementById('masked')!.parentElement!.after(input)
+
+                        copyCollapsedBefore(input, 'typed value')
+
+                        expect(client.capturedEvents).toHaveLength(1)
+                        expect(client.capturedEvents[0].properties).toMatchObject({ $selected_content: 'typed value' })
+                    })
+
+                    it('captures an unmasked input that ends its container before a masked sibling', () => {
+                        const container = document.createElement('div')
+                        const input = document.createElement('input')
+                        container.appendChild(input)
+                        document.getElementById('masked')!.parentElement!.before(container)
+                        const range = document.createRange()
+                        range.setStartAfter(input)
+                        range.collapse(true)
+
+                        copyStubbedSelection([range], 'typed value')
+
+                        expect(client.capturedEvents).toHaveLength(1)
+                    })
+                })
+
+                it('captures a selection outside it', () => {
+                    copySelection(text.public, text.public)
+
+                    expect(client.capturedEvents).toHaveLength(1)
+                    expect(client.capturedEvents[0].properties).toMatchObject({
+                        $selected_content: 'public text',
+                        $clipboard_text_length: 11,
+                    })
+                })
+            })
         })
 
         it('should capture augment properties', () => {
