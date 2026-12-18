@@ -1413,6 +1413,42 @@ describe('Autocapture behavior', () => {
                     })
                 })
 
+                describe('when the browser reports a collapsed range before the selected text', () => {
+                    function copyCollapsedBefore(holder: Element, selectedText: string): void {
+                        const range = document.createRange()
+                        range.setStartBefore(holder)
+                        range.collapse(true)
+                        vi.spyOn(window, 'getSelection').mockReturnValue({
+                            rangeCount: 1,
+                            getRangeAt: () => range,
+                            toString: () => selectedText,
+                        } as unknown as Selection)
+                        autocapture['_captureEvent'](makeCopyEvent({ target }), '$copy_autocapture')
+                    }
+
+                    it('drops the event for a shadow host holding masked text', () => {
+                        const host = document.createElement('div')
+                        host.attachShadow({
+                            mode: 'open',
+                        }).innerHTML = `<span>shadow text</span><span class="${maskClass}">shadow secret</span>`
+                        document.body.appendChild(host)
+
+                        copyCollapsedBefore(host, 'shadow text shadow secret')
+
+                        expect(client.capturedEvents).toHaveLength(0)
+                    })
+
+                    it('captures an unmasked input next to a masked sibling', () => {
+                        const input = document.createElement('input')
+                        document.getElementById('masked')!.parentElement!.after(input)
+
+                        copyCollapsedBefore(input, 'typed value')
+
+                        expect(client.capturedEvents).toHaveLength(1)
+                        expect(client.capturedEvents[0].properties).toMatchObject({ $selected_content: 'typed value' })
+                    })
+                })
+
                 it('captures a selection outside it', () => {
                     copySelection(text.public, text.public)
 

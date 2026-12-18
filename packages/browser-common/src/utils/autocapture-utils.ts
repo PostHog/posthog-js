@@ -650,13 +650,19 @@ function hasPrivacyBlockingClass(el: Element): boolean {
 export function isSelectionPrivacyBlocked(selection: Selection): boolean {
     for (let i = 0; i < (selection.rangeCount || 0); i++) {
         const range = selection.getRangeAt(i)
-        if (range.collapsed) {
-            continue
-        }
         // Ancestors of the start boundary contain part of the range but come before it in document order.
         const startElement = closestComposedElement(range.startContainer)
         if (startElement && isAutocapturePrivacyBlocked(startElement)) {
             return true
+        }
+        // WebKit reports a selection inside a shadow root, and browsers report one inside an input or textarea,
+        // as a range collapsed just before the host or control, while Selection.toString() still returns the text.
+        if (range.collapsed) {
+            const holder = boundaryNode(range.startContainer, range.startOffset, true)
+            if (holder && isNodePrivacyBlocked(holder)) {
+                return true
+            }
+            continue
         }
         // Every node between the two boundaries in document order is in the range, so one linear walk
         // covers the rest without Range.intersectsNode (missing in IE11, and per-node work in Chromium).
