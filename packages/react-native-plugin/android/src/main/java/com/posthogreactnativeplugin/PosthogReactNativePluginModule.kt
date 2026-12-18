@@ -800,9 +800,6 @@ class PosthogReactNativePluginModule(
     const val NAME = "PosthogReactNativePlugin"
     const val POSTHOG_TAG = "PostHog"
 
-    // FCM stamps this extra on the tray-tap launch intent; mirrors posthog-android's
-    // PostHogActivityLifecycleCallbackIntegration.
-
     // Default session replay configuration values
     const val DEFAULT_MASK_ALL_TEXT_INPUTS = true
     const val DEFAULT_MASK_ALL_IMAGES = true
