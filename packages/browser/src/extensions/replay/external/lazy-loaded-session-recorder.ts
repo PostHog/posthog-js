@@ -1541,6 +1541,11 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                         windowId: oldWindowId,
                     })
                     this._flushBuffer()
+                    if (!this.isStarted) {
+                        this._sessionId = sessionId
+                        this._windowId = windowId || ''
+                        return
+                    }
                 }
             }
 
@@ -1685,12 +1690,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         }
     }
 
-    // kept through the restart that a new session runs: when that restart is refused, the next
-    // session checks again
     private _stopWaitingForNextSession(): void {
-        if (this._isRestartingForSessionIdChange) {
-            return
-        }
         this._nextSessionIdListener?.()
         this._nextSessionIdListener = undefined
     }
@@ -1848,7 +1848,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
     stop(preserveStyleRuleSourceHandoff = false) {
         this._stopGeneration += 1
-        this._stopWaitingForNextSession()
+        if (!preserveStyleRuleSourceHandoff) {
+            this._stopWaitingForNextSession()
+        }
         this._checkOptOut()
         // Stop rrweb first: its teardown synchronously flushes any deferred
         // stylesheet mutations through the emit path, and they must reach the
@@ -2059,8 +2061,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             }
             this.start('session_id_changed')
             if (
-                // a stop then start inside record()'s first emits cancels this replacement but leaves a recorder running
-                (cancellation.cancelled && !this.isStarted) ||
+                // a stop then start inside record()'s first emits cancels this replacement but leaves a recorder running;
+                // a refusal by another instance already ran _teardown() + _listenForNextSession() inside start()
+                (cancellation.cancelled && !this.isStarted && !rrwebOwnedByOther(this)) ||
                 this._instance.config.disable_session_recording ||
                 this._instance.has_opted_out_capturing()
             ) {
@@ -3339,7 +3342,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             event.timestamp
         )
 
-        if (!this.isStarted) {
+        const isStarting = !!this._rrwebStartInProgress && !this._rrwebStartInProgress.stopRequested
+        if (!this.isStarted && !isStarting) {
             return
         }
 

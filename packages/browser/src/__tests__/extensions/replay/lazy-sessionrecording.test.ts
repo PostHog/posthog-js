@@ -10976,5 +10976,30 @@ describe('Lazy SessionRecording', () => {
             expect(_addCustomEvent).not.toHaveBeenCalledWith('$session_starting', expect.anything())
             expect(sessionRecording['_lazyLoadedSessionRecording']?.['_sessionId']).toBe(rotatedSessionId)
         })
+
+        it('adopts a session rotation occurring during initial rrweb.record() synchronous emits', () => {
+            const rrwebRecord = assignableWindow.__PosthogExtensions__!.rrweb!.record as Mock
+            const originalImpl = rrwebRecord.getMockImplementation()
+            rrwebRecord.mockImplementationOnce((options: any) => {
+                _emit = options.emit
+                options.emit({
+                    type: EventType.Meta,
+                    timestamp: Date.now(),
+                    data: { href: 'https://example.com', width: 1024, height: 768 },
+                })
+                sessionManager.resetSessionId()
+                sessionIdGeneratorMock.mockImplementation(() => 'rotated-during-start')
+                options.emit(createFullSnapshot({ timestamp: Date.now() + 1 }))
+                return vi.fn()
+            })
+            try {
+                sessionRecording.onRemoteConfig(makeFlagsResponse({ sessionRecording: { endpoint: '/s/' } }))
+                expect(sessionRecording['_lazyLoadedSessionRecording']?.sessionId).toBe('rotated-during-start')
+            } finally {
+                if (originalImpl) {
+                    rrwebRecord.mockImplementation(originalImpl)
+                }
+            }
+        })
     })
 })
