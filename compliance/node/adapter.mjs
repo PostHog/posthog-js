@@ -192,6 +192,8 @@ app.get('/health', (req, res) => {
             'feature_flag_payloads',
             // /init honors feature_flags_polling_interval_ms and feature_flags_polling_default.
             'feature_flags_definition_polling_v1',
+            // featureFlagsPollingInterval accepts a negative value, which the SDK raises to 5000 ms.
+            'feature_flags_definition_polling_negative_interval_v1',
         ],
     })
 })
