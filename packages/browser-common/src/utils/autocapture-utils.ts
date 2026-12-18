@@ -650,25 +650,49 @@ function hasPrivacyBlockingClass(el: Element): boolean {
 export function isSelectionPrivacyBlocked(selection: Selection): boolean {
     for (let i = 0; i < (selection.rangeCount || 0); i++) {
         const range = selection.getRangeAt(i)
-        const root = range.commonAncestorContainer
-        const rootElement = isElementNode(root) ? root : root.parentElement
-        if (rootElement && isAutocapturePrivacyBlocked(rootElement)) {
+        if (range.collapsed) {
+            continue
+        }
+        // Ancestors of the start boundary contain part of the range but come before it in document order.
+        const startElement = isElementNode(range.startContainer)
+            ? range.startContainer
+            : range.startContainer.parentElement
+        if (startElement && isAutocapturePrivacyBlocked(startElement)) {
             return true
         }
-        const ownerDocument = root.ownerDocument || (root as Document)
-        // Rejecting a node that is outside the range skips its subtree, so only the selected part is walked.
-        const walker = ownerDocument.createTreeWalker(root, 1 /* NodeFilter.SHOW_ELEMENT */, {
-            acceptNode: (node) => (range.intersectsNode(node) ? 1 /* FILTER_ACCEPT */ : 2 /* FILTER_REJECT */),
-        })
-        let node = walker.nextNode()
-        while (node) {
-            if (hasPrivacyBlockingClass(node as Element)) {
+        // Every node between the two boundaries in document order is in the range, so one linear walk
+        // covers the rest without Range.intersectsNode (missing in IE11, and per-node work in Chromium).
+        const end = boundaryNode(range.endContainer, range.endOffset)
+        for (
+            let node = boundaryNode(range.startContainer, range.startOffset, true);
+            node && node !== end;
+            node = node.firstChild || nodeAfterSubtree(node)
+        ) {
+            if (isElementNode(node) && hasPrivacyBlockingClass(node)) {
                 return true
             }
-            node = walker.nextNode()
         }
     }
     return false
+}
+
+// The first node at or after a range boundary in document order. In text, comment and processing-instruction
+// nodes the offset counts characters, so the boundary resolves to the node itself at the start (it is in the
+// range) and to the node after it at the end (exclusive). Elsewhere the offset indexes child nodes.
+function boundaryNode(container: Node, offset: number, isStart = false): Node | null {
+    const type = container.nodeType
+    if (type === 3 || type === 4 || type === 7 || type === 8) {
+        return isStart ? container : nodeAfterSubtree(container)
+    }
+    return container.childNodes[offset] || nodeAfterSubtree(container)
+}
+
+function nodeAfterSubtree(node: Node): Node | null {
+    let current: Node | null = node
+    while (current && !current.nextSibling) {
+        current = current.parentNode
+    }
+    return current ? current.nextSibling : null
 }
 
 /*

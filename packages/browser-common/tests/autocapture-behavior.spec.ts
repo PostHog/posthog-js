@@ -1359,10 +1359,21 @@ describe('Autocapture behavior', () => {
 
                 it.each([
                     ['starts outside and ends inside it', 'public', 'masked'],
+                    ['starts inside and ends outside it', 'masked', 'trailing'],
                     ['is fully inside it', 'masked', 'masked'],
                     ['contains it', 'public', 'trailing'],
                 ] as const)('drops the event when it %s', (_, start, end) => {
                     copySelection(text[start], text[end])
+
+                    expect(client.capturedEvents).toHaveLength(0)
+                })
+
+                it('does not rely on Range.intersectsNode, which IE11 lacks', () => {
+                    vi.spyOn(Range.prototype, 'intersectsNode').mockImplementation(() => {
+                        throw new TypeError('intersectsNode is not a function')
+                    })
+
+                    copySelection(text.public, text.trailing)
 
                     expect(client.capturedEvents).toHaveLength(0)
                 })
