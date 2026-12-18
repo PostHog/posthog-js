@@ -86,4 +86,4 @@ export {
   serializePostHogCookie,
   uuidv7,
 } from '@posthog/core'
-export type { CookieStore, PostHogCookieState } from '@posthog/core'
+export type { CookieStore, CookieStoreFromHeaderOptions, PostHogCookieState } from '@posthog/core'

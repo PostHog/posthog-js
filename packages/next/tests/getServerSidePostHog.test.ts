@@ -81,6 +81,41 @@ describe('getServerSidePostHog', () => {
         expect(mockGetAllFlags).toHaveBeenCalledWith()
     })
 
+    it('uses the first PostHog identity cookie when duplicate identity cookies are present', async () => {
+        const firstCookie = encodeURIComponent(
+            JSON.stringify({
+                distinct_id: 'first-user',
+                $device_id: 'first-device',
+                $sesid: [1708700000000, 'first-session', 1708700000000],
+            })
+        )
+        const secondCookie = encodeURIComponent(
+            JSON.stringify({
+                distinct_id: 'second-user',
+                $device_id: 'second-device',
+                $sesid: [1708700000000, 'second-session', 1708700000000],
+            })
+        )
+        const ctx = createMockContext(
+            {},
+            {
+                cookie: `ph_phc_test123_posthog=${firstCookie}; ph_phc_test123_posthog=${secondCookie}`,
+            }
+        )
+
+        const posthog = await getServerSidePostHog(ctx, 'phc_test123')
+        posthog.getAllFlags()
+
+        expect(mockWithContext).toHaveBeenCalledWith(
+            {
+                distinctId: 'first-user',
+                sessionId: 'first-session',
+                properties: { $session_id: 'first-session', $device_id: 'first-device' },
+            },
+            expect.any(Function)
+        )
+    })
+
     it('reads projectToken from NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN env when not provided', async () => {
         process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN = 'phc_env_key'
         const ctx = createMockContext({
@@ -276,6 +311,37 @@ describe('getServerSidePostHog', () => {
             expect(await posthog.getAllFlags()).toEqual({})
             expect(mockWithContext).not.toHaveBeenCalled()
             expect(mockGetAllFlags).not.toHaveBeenCalled()
+        })
+
+        it('uses the first consent cookie when duplicate consent cookies are present', async () => {
+            const phCookie = encodeURIComponent(JSON.stringify({ distinct_id: 'cookie-user' }))
+            const optedOutFirstCtx = createMockContext(
+                {},
+                {
+                    cookie: `ph_phc_test123_posthog=${phCookie}; __ph_opt_in_out_phc_test123=0; __ph_opt_in_out_phc_test123=1`,
+                }
+            )
+
+            const optedOutClient = await getServerSidePostHog(optedOutFirstCtx, 'phc_test123')
+            optedOutClient.capture({ event: 'should_not_send' })
+            expect(await optedOutClient.getAllFlags()).toEqual({})
+            expect(mockWithContext).not.toHaveBeenCalled()
+            expect(mockGetAllFlags).not.toHaveBeenCalled()
+
+            const optedInFirstCtx = createMockContext(
+                {},
+                {
+                    cookie: `ph_phc_test123_posthog=${phCookie}; __ph_opt_in_out_phc_test123=1; __ph_opt_in_out_phc_test123=0`,
+                }
+            )
+
+            const optedInClient = await getServerSidePostHog(optedInFirstCtx, 'phc_test123')
+            await optedInClient.getAllFlags()
+            expect(mockWithContext).toHaveBeenCalledWith(
+                expect.objectContaining({ distinctId: 'cookie-user' }),
+                expect.any(Function)
+            )
+            expect(mockGetAllFlags).toHaveBeenCalled()
         })
     })
 })

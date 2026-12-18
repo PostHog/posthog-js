@@ -23,7 +23,7 @@ export async function getServerSidePostHog(
         return client
     }
 
-    const cookieStore = cookieStoreFromHeader(ctx.req.headers.cookie || '')
+    const cookieStore = cookieStoreFromHeader(ctx.req.headers.cookie || '', { duplicatePrecedence: 'first' })
 
     if (isOptedOut(cookieStore, resolvedProjectToken, consent)) {
         return createOptedOutPostHogProxy(client)
