@@ -38,7 +38,8 @@ export class PostHog extends PostHogCore {
     }
 
     // A flush started on the way out awaits compression and any flush in flight, so the page unloads
-    // before it reaches the network.
+    // before it reaches the network. A hidden page can be frozen and then discarded without `pagehide`
+    // (mobile app switches), so the queue is handed over when the page goes hidden too.
     const browserWindow = this.getWindow()
     if (typeof browserWindow?.addEventListener === 'function') {
       this._lifecycleListeners = [
@@ -50,6 +51,14 @@ export class PostHog extends PostHogCore {
           },
         ],
         ['pageshow', () => (this._unloading = false)],
+        [
+          'visibilitychange',
+          () => {
+            if (this.isPageHidden()) {
+              this.sendQueueOnUnload()
+            }
+          },
+        ],
       ]
       for (const [type, listener] of this._lifecycleListeners) {
         browserWindow.addEventListener(type, listener)
@@ -64,6 +73,10 @@ export class PostHog extends PostHogCore {
 
   private getWindow(): Window | undefined {
     return typeof window !== 'undefined' ? window : undefined
+  }
+
+  private isPageHidden(): boolean {
+    return this.getWindow()?.document?.visibilityState === 'hidden'
   }
 
   getPersistedProperty<T>(key: PostHogPersistedProperty): T | undefined {
@@ -100,11 +113,12 @@ export class PostHog extends PostHogCore {
   }
 
   /**
-   * Between `pagehide` and `pageshow`, flushing hands the queue to the browser the same way, so events
-   * an app captures and flushes in its own `pagehide` listener still go out.
+   * Between `pagehide` and `pageshow`, and while the page is hidden, flushing hands the queue to the
+   * browser the same way, so events an app captures and flushes in its own `pagehide` or
+   * `visibilitychange` listener still go out.
    */
   flush(): Promise<void> {
-    if (this._unloading) {
+    if (this._unloading || this.isPageHidden()) {
       this.sendQueueOnUnload()
       return Promise.resolve()
     }
@@ -120,11 +134,15 @@ export class PostHog extends PostHogCore {
 
   /**
    * Hands the queue to the browser in one uncompressed `keepalive` request, within the keepalive byte
-   * budget. Events past the budget stay queued for the next visit. Handed-off events leave the queue,
-   * since the page is usually gone before the response arrives; a page that survives (back/forward
-   * cache) puts them back if the request fails on the network.
+   * budget. Events past the budget stay queued for the next flush or visit. Handed-off events leave the
+   * queue, since the page may be gone before the response arrives and a flush meanwhile would send them
+   * twice; a page that survives (hidden, back/forward cache) puts them back if the request fails.
    */
   private sendQueueOnUnload(): void {
+    // Cleared as a regular flush clears it, so a flush the interval timer runs while the page is hidden
+    // does not leave a spent timer that stops the next capture from scheduling one.
+    clearTimeout(this._flushTimer)
+    this._flushTimer = undefined
     if (this.disabled || !getFetch() || this.getWindow()?.navigator?.onLine === false) {
       return
     }
