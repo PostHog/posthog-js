@@ -2166,8 +2166,10 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         if (cancellation.cancelled || (!this.isStarted && !this._rrwebStartInProgress?.startRequested)) {
             return
         }
+        const overflowed = this._flushHold.status === 'held' && this._flushHold.overflowed
         this._setFlushHold(holdNextEpoch ? 'no_interaction_since_session_rotated' : undefined, {
             shipsOnUnload: false,
+            overflowed,
         })
     }
 
@@ -2230,7 +2232,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         if (!this.isStarted) {
             this._suppressNextFreshStartHold = true
         }
-        if (!this._isFlushHeld) {
+        if (this._flushHold.status === 'suppressing' || !this._isFlushHeld) {
             return
         }
         const wasOverflowed = this._isHeldBufferOverflowed

@@ -490,6 +490,44 @@ describe('LazyLoadedSessionRecording compression paths', () => {
         expect(lazyLoadedSessionRecording['_pendingCompressionEvents']).toEqual([])
     })
 
+    it('tracks overflow and skips remaining main-thread compression when a restart drain hits the buffer cap', async () => {
+        const gzipCompress = vi.fn(() => new Promise<Blob>(() => {}))
+        const { emit, lazyLoadedSessionRecording } = await setupLazyLoadedSessionRecording({
+            gzipSupported: true,
+            gzipCompress,
+        })
+        const { RECORDING_MAX_EVENT_SIZE } =
+            await import('../../../extensions/replay/external/lazy-loaded-session-recorder')
+        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_recording_started', { shipsOnUnload: true })
+        lazyLoadedSessionRecording['_buffer'] = {
+            ...lazyLoadedSessionRecording['_buffer'],
+            data: [createFullSnapshot({ content: 'already buffered' }) as any],
+            size: RECORDING_MAX_EVENT_SIZE - 1,
+        }
+
+        emit(createFullSnapshot({ content: 'hits the cap during drain' }))
+        emit(createFullSnapshot({ content: 'must skip sync compression' }))
+        lazyLoadedSessionRecording.stop()
+
+        let secondEventAttempts = 0
+        const originalStringify = JSON.stringify
+        const stringifySpy = vi.spyOn(JSON, 'stringify').mockImplementation((value: any, ...rest: any[]) => {
+            const serialized = originalStringify(value, ...rest)
+            if (serialized && serialized.indexOf('must skip sync compression') !== -1) {
+                secondEventAttempts += 1
+            }
+            return serialized
+        })
+        try {
+            lazyLoadedSessionRecording.start()
+        } finally {
+            stringifySpy.mockRestore()
+        }
+
+        expect(secondEventAttempts).toBe(0)
+        expect(lazyLoadedSessionRecording['_isHeldBufferOverflowed']).toBe(true)
+    })
+
     it('keeps a held epoch stopped by an opt-out even when consent returns before compression finishes', async () => {
         let releaseCompression: () => void = () => {}
         const compressionGate = new Promise<void>((resolve) => {
