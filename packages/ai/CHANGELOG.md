@@ -1,5 +1,15 @@
 # posthog-ai
 
+## 8.25.2
+
+### Patch Changes
+
+- [#6255](https://github.com/PostHog/posthog-js/pull/6255) [`b961017`](https://github.com/PostHog/posthog-js/commit/b96101782fe689a976c1d2daec78bf5f4c031a29) Thanks [@pcbeingused33](https://github.com/pcbeingused33)! - Fix streaming cost calculation for Vercel AI SDK calls by sending the provider's original usage in `$ai_usage`
+  (2026-12-17)
+- Updated dependencies [[`1589227`](https://github.com/PostHog/posthog-js/commit/1589227dc4f2a10145310c518744c32930b714fa)]:
+  - @posthog/core@1.73.8
+  - posthog-node@6.10.3
+
 ## 8.25.1
 
 ### Patch Changes

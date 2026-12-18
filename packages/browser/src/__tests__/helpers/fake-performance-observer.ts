@@ -55,10 +55,12 @@ export class FakePerformanceObserver {
 export const resourceEntry = (
     name: string,
     startTime: number,
-    responseEnd: number
+    responseEnd: number,
+    timing: Partial<PerformanceResourceTiming> = {}
 ): Partial<PerformanceResourceTiming> => ({
     name,
     entryType: 'resource',
     startTime,
     responseEnd,
+    ...timing,
 })

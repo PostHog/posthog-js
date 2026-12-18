@@ -1411,6 +1411,22 @@ export interface BrowserMetricsConfig extends MetricsConfig {
      * within 5 seconds of the callback that no other `/flags` request from this copy
      * of the SDK to the same URL can own.
      *
+     * When that entry carries detailed timing in order, the attempt also splits network
+     * time into five histograms that add up to it: `posthog.flags.request.queue_duration`
+     * (time before the request is sent that is not DNS or connect, such as queueing,
+     * redirects, or waiting for a connection that started before this request),
+     * `posthog.flags.request.dns_duration`, `posthog.flags.request.connect_duration`
+     * (TCP and TLS), `posthog.flags.request.response_wait_duration` (from sending the
+     * request to the first response byte) and `posthog.flags.request.download_duration`
+     * (to the last byte). `posthog.flags.request.tls_duration` records the TLS part of
+     * connect time. These histograms add two attributes. `posthog.connection.reused` is
+     * true when the request used a connection that started before it. Its DNS and
+     * connect time are then 0. `posthog.connection.protocol` is the ALPN ID, such as `h2`.
+     * Browsers report detailed timing for a cross-origin request only when the response
+     * has a `Timing-Allow-Origin` header that allows the page's origin. An attempt that
+     * gets no response, such as one the SDK aborts on timeout, records no phases. Neither
+     * does a request that a service worker handles.
+     *
      * This option, the metric names, and their attributes may change or be removed
      * in any release.
      *
@@ -1688,7 +1704,7 @@ export interface PostHogConfig {
      * - An object: Capture the initial pageview and pageviews when any selected URL component changes
      *
      * With the slim bundle, history-based pageviews require `AnalyticsExtensions.historyAutocapture`
-     * from `posthog-js/extensions` in `__extensionClasses`. Without it, only the initial pageview is captured.
+     * from `posthog-js/extensions` in `extensionClasses`. Without it, only the initial pageview is captured.
      *
      * @default true (or `'history_change'` when `defaults` is `'2025-05-24'` or later)
      */

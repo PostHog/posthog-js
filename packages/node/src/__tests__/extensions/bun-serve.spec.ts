@@ -52,7 +52,7 @@ const call = (server: FakeServer, handler: (...args: any[]) => unknown, request:
   throw new Error('The handler did not throw')
 }
 
-let clients: PostHog[] = []
+const clients: PostHog[] = []
 
 beforeEach(() => {
   mockedFetch.mockClear()
@@ -60,11 +60,14 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
-  await Promise.all(clients.map((client) => client.shutdown()))
-  clients = []
-  resetExceptionAutocapture()
-  delete (globalThis as any).Bun
-  delete (globalThis as any)[Symbol.for('posthog-node.bun-serve.v1')]
+  const activeClients = clients.splice(0)
+  try {
+    await Promise.all(activeClients.map((client) => client.shutdown()))
+  } finally {
+    resetExceptionAutocapture()
+    delete (globalThis as any).Bun
+    delete (globalThis as any)[Symbol.for('posthog-node.bun-serve.v1')]
+  }
 })
 
 const track = (client: PostHog): PostHog => {
@@ -232,7 +235,11 @@ describe('Bun.serve', () => {
     let failures = 0
     const server = serve({
       fetch: () => {
-        throw new Error(`Stock ledger out of balance ${failures++}`)
+        // Pre-populate `stack` so shutting down MAX_HELD held errors in afterEach does not invoke
+        // Vitest's source-mapped Error.prepareStackTrace (with Error.stackTraceLimit = 100) 1,000 times.
+        const error = new Error(`Stock ledger out of balance ${failures++}`)
+        error.stack = `Error: ${error.message}\n    at fetch (/app/server.ts:1:1)`
+        throw error
       },
       error: stalling,
     })

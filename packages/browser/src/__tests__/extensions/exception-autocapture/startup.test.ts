@@ -229,13 +229,13 @@ describe('exception autocapture during startup', () => {
         let savedDefaults: typeof PostHog.__defaultExtensionClasses
 
         const load = (config: Partial<PostHogConfig> = {}) =>
-            init({ persistence_name, __extensionClasses: extensionClasses, ...config })
+            init({ persistence_name, extensionClasses: extensionClasses, ...config })
         const sentValues = () => beforeSend.mock.calls.map(([event]) => event!.properties.$exception_list[0].value)
 
         beforeEach(async () => {
             savedDefaults = PostHog.__defaultExtensionClasses
             if (extensionClasses) {
-                // The slim bundle has no default extensions, error tracking only comes in through __extensionClasses
+                // The slim bundle has no default extensions, error tracking only comes in through extensionClasses
                 PostHog.__defaultExtensionClasses = {}
             }
 

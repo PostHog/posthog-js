@@ -117,9 +117,16 @@ describe('instrumentFastMCP', () => {
 
     const results = await Promise.all(sessions.map((s) => s.callEcho()))
 
-    expect(results.map((r) => (r.content as unknown[])[0])).toEqual([
-      { type: 'text', text: '{"text":"hi"}' },
-      { type: 'text', text: '{"text":"hi"}' },
+    // The conversation id rides inside the single JSON-object block rather than a second block.
+    expect(
+      results.map((r) => {
+        const block = (r.content as { type: string; text: string }[])[0]
+        const { conversation_id, ...rest } = JSON.parse(block.text)
+        return { type: block.type, text: rest, hasConversationId: typeof conversation_id === 'string' }
+      })
+    ).toEqual([
+      { type: 'text', text: { text: 'hi' }, hasConversationId: true },
+      { type: 'text', text: { text: 'hi' }, hasConversationId: true },
     ])
     await vi.waitFor(() => expect(captures('$mcp_tool_call')).toHaveLength(2))
     for (const { properties } of captures('$mcp_tool_call')) {
