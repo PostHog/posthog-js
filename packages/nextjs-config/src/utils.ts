@@ -26,6 +26,18 @@ export async function resolveReleaseId(posthogOptions: ResolvedPluginConfig): Pr
   return resolveReleaseIdWithCli(posthogOptions)
 }
 
+/**
+ * Where this Next version reads `outputFileTracingExcludes`: at the top level from 15, under
+ * `experimental` from 13.2, and nowhere before that. A prerelease counts as its release, which
+ * most 15 prereleases match.
+ */
+export function outputFileTracingExcludesLocation(): 'top-level' | 'experimental' | undefined {
+  const nextJsVersion = getNextJsVersion()
+  if (semver.gte(nextJsVersion, '15.0.0-0')) return 'top-level'
+  if (semver.gte(nextJsVersion, '13.2.0-0')) return 'experimental'
+  return undefined
+}
+
 export function supportsTurbopackDebugIds(): boolean {
   return semver.gte(getNextJsVersion(), '16.0.0')
 }

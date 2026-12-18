@@ -195,10 +195,12 @@ describe('Snippet loader', () => {
         vi.spyOn(console, 'warn').mockImplementation(() => {})
         vi.spyOn(console, 'error').mockImplementation(() => {})
         const capture = vi.spyOn(PostHog.prototype, 'capture')
+        const markUserActivity = vi.spyOn(PostHog.prototype, 'markUserActivity')
         assignableWindow.posthog = createPostHogStub()
         const stub = assignableWindow.posthog
         stub.register({ early: true })
         stub.capture('early event')
+        stub.markUserActivity('voice_turn')
         stub.people.set({ plan: 'paid' })
 
         init_from_snippet()
@@ -216,6 +218,7 @@ describe('Snippet loader', () => {
         expect(posthog.get_property('early')).toBe(true)
         expect(capture.mock.calls.filter(([event]) => event === 'early event')).toHaveLength(1)
         expect(setPeople).toHaveBeenCalledWith({ plan: 'paid' })
+        expect(markUserActivity).toHaveBeenCalledWith('voice_turn')
         posthog.init('phc_late_init', snippetConfig())
         expect(capture.mock.calls.filter(([event]) => event === 'early event')).toHaveLength(1)
         expect(setPeople).toHaveBeenCalledTimes(1)

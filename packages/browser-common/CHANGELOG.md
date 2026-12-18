@@ -1,5 +1,44 @@
 # @posthog/browser-common
 
+## 0.16.13
+
+### Patch Changes
+
+- [#6230](https://github.com/PostHog/posthog-js/pull/6230) [`4bfc329`](https://github.com/PostHog/posthog-js/commit/4bfc329afb8f8a84d0bddae294e552f2ef927eba) Thanks [@josunghoon53](https://github.com/josunghoon53)! - Detect `$search_engine` from the referrer host only, so a referrer whose path or query mentions a search engine (such as `https://github.com/google/zx`) is no longer counted as a search referral. Google is matched on Google's own domains only, so ad referrers such as `googleadservices.com` no longer get `$search_engine=google`.
+  (2026-12-18)
+- Updated dependencies [[`30371e1`](https://github.com/PostHog/posthog-js/commit/30371e102a247a6caed723ce1a064fe8edda6b1e)]:
+  - @posthog/types@1.430.2
+
+## 0.16.12
+
+### Patch Changes
+
+- [#6178](https://github.com/PostHog/posthog-js/pull/6178) [`9bc952b`](https://github.com/PostHog/posthog-js/commit/9bc952b5e9d069b3be36da762ed5358258c67111) Thanks [@itsvedantkumar](https://github.com/itsvedantkumar)! - Show a survey's open choice label as written, so existing open choices lose the colon that was always added ("Other:" now shows as "Other"); to keep it, add the colon to the choice text.
+  (2026-12-17)
+
+## 0.16.11
+
+### Patch Changes
+
+- [#6231](https://github.com/PostHog/posthog-js/pull/6231) [`bd02d41`](https://github.com/PostHog/posthog-js/commit/bd02d41415350a33d140caa938cab246995c4bba) Thanks [@josunghoon53](https://github.com/josunghoon53)! - Read `$initial_ph_keyword` from the stored initial referrer instead of the current page referrer.
+  (2026-12-17)
+
+## 0.16.10
+
+### Patch Changes
+
+- [#5848](https://github.com/PostHog/posthog-js/pull/5848) [`b38619c`](https://github.com/PostHog/posthog-js/commit/b38619c66e8721ccac3a1851eb4feaf088552543) Thanks [@heavykenny](https://github.com/heavykenny)! - Recover a failed session replay upload when a supported browser reloads the same tab.
+  (2026-12-17)
+- Updated dependencies [[`1bbc80e`](https://github.com/PostHog/posthog-js/commit/1bbc80ea3101edfc99490a164acd7a7a37a3561d)]:
+  - @posthog/types@1.430.0
+
+## 0.16.9
+
+### Patch Changes
+
+- [#6239](https://github.com/PostHog/posthog-js/pull/6239) [`83375cd`](https://github.com/PostHog/posthog-js/commit/83375cd8bf469c464ca66fc87b7d231a4745a702) Thanks [@adboio](https://github.com/adboio)! - Remove leftover product tours handling from survey event matching. `SurveyEventProperties.PRODUCT_TOUR_ID` and `RemoteConfig.productTours` are now deprecated.
+  (2026-12-16)
+
 ## 0.16.8
 
 ### Patch Changes

@@ -26,8 +26,6 @@ import {
 } from '@posthog/core'
 import { getCookieValue } from './cookie-utils'
 
-const URL_REGEX_PREFIX = 'https?://(.*)'
-
 // CAMPAIGN_PARAMS and EVENT_TO_PERSON_PROPERTIES should be kept in sync with
 // https://github.com/PostHog/posthog/blob/master/plugin-server/src/utils/db/utils.ts#L60
 
@@ -132,22 +130,27 @@ function _getCampaignParamsFromCookie(): Record<string, string> {
     return params
 }
 
+// Match on the referrer's host only, so a path or query that mentions a search engine
+// (e.g. https://github.com/google/zx) is not read as a search referral.
+const SEARCH_ENGINES: [string, RegExp][] = [
+    // A Google host ends in google.<tld>, google.co.<cc> or google.com.<cc>, so hosts such as
+    // google.com.evil.io or google.github.io are not read as Google.
+    ['google', /^https?:\/\/([^/?#]*\.)?google\.([a-z]{2,3}|co\.[a-z]{2}|com\.[a-z]{2})([/?#:]|$)/i],
+    ['bing', /^https?:\/\/([^/?#]*\.)?bing\.com([/?#:]|$)/i],
+    ['yahoo', /^https?:\/\/([^/?#]*\.)?yahoo\.com([/?#:]|$)/i],
+    ['duckduckgo', /^https?:\/\/([^/?#]*\.)?duckduckgo\.com([/?#:]|$)/i],
+]
+
 function _getSearchEngine(referrer: string): string | null {
     if (!referrer) {
         return null
-    } else {
-        if (referrer.search(URL_REGEX_PREFIX + 'google.([^/?]*)') === 0) {
-            return 'google'
-        } else if (referrer.search(URL_REGEX_PREFIX + 'bing.com') === 0) {
-            return 'bing'
-        } else if (referrer.search(URL_REGEX_PREFIX + 'yahoo.com') === 0) {
-            return 'yahoo'
-        } else if (referrer.search(URL_REGEX_PREFIX + 'duckduckgo.com') === 0) {
-            return 'duckduckgo'
-        } else {
-            return null
+    }
+    for (const [engine, regex] of SEARCH_ENGINES) {
+        if (regex.test(referrer)) {
+            return engine
         }
     }
+    return null
 }
 
 function _getSearchInfoFromReferrer(referrer: string): Record<string, any> {
@@ -158,7 +161,7 @@ function _getSearchInfoFromReferrer(referrer: string): Record<string, any> {
     if (!isNull(search)) {
         ret['$search_engine'] = search
 
-        const keyword = document ? getQueryParam(document.referrer, param) : ''
+        const keyword = getQueryParam(referrer, param)
         if (keyword.length) {
             ret['ph_keyword'] = keyword
         }

@@ -1411,6 +1411,22 @@ export interface BrowserMetricsConfig extends MetricsConfig {
      * within 5 seconds of the callback that no other `/flags` request from this copy
      * of the SDK to the same URL can own.
      *
+     * When that entry carries detailed timing in order, the attempt also splits network
+     * time into five histograms that add up to it: `posthog.flags.request.queue_duration`
+     * (time before the request is sent that is not DNS or connect, such as queueing,
+     * redirects, or waiting for a connection that started before this request),
+     * `posthog.flags.request.dns_duration`, `posthog.flags.request.connect_duration`
+     * (TCP and TLS), `posthog.flags.request.response_wait_duration` (from sending the
+     * request to the first response byte) and `posthog.flags.request.download_duration`
+     * (to the last byte). `posthog.flags.request.tls_duration` records the TLS part of
+     * connect time. These histograms add two attributes. `posthog.connection.reused` is
+     * true when the request used a connection that started before it. Its DNS and
+     * connect time are then 0. `posthog.connection.protocol` is the ALPN ID, such as `h2`.
+     * Browsers report detailed timing for a cross-origin request only when the response
+     * has a `Timing-Allow-Origin` header that allows the page's origin. An attempt that
+     * gets no response, such as one the SDK aborts on timeout, records no phases. Neither
+     * does a request that a service worker handles.
+     *
      * This option, the metric names, and their attributes may change or be removed
      * in any release.
      *
@@ -1688,7 +1704,7 @@ export interface PostHogConfig {
      * - An object: Capture the initial pageview and pageviews when any selected URL component changes
      *
      * With the slim bundle, history-based pageviews require `AnalyticsExtensions.historyAutocapture`
-     * from `posthog-js/extensions` in `__extensionClasses`. Without it, only the initial pageview is captured.
+     * from `posthog-js/extensions` in `extensionClasses`. Without it, only the initial pageview is captured.
      *
      * @default true (or `'history_change'` when `defaults` is `'2025-05-24'` or later)
      */
@@ -2634,7 +2650,12 @@ export interface PostHogConfig {
      * There are three options:
      * - `person_profiles: 'always'` - we will process persons data for all events
      * - `person_profiles: 'never'` - we won't process persons for any event. This means that anonymous users will not be merged once they sign up or login, so you lose the ability to create funnels that track users from anonymous to identified. All events (including `$identify`) will be sent with `$process_person_profile: False`.
-     * - `person_profiles: 'identified_only'` _(default)_ - we will only process persons when you call `posthog.identify`, `posthog.alias`, `posthog.setPersonProperties`, `posthog.unsetPersonProperties`, `posthog.group`, `posthog.setPersonPropertiesForFlags` or `posthog.setGroupPropertiesForFlags` Anonymous users won't get person profiles.
+     * - `person_profiles: 'identified_only'` _(default)_ - we will only process persons once you call `posthog.identify`, `posthog.alias`, `posthog.group`, `posthog.setPersonProperties`, `posthog.unsetPersonProperties`, `posthog.createPersonProfile` or `posthog.setGroupPropertiesForFlags`. Anonymous users who never trigger one of these calls won't get person profiles.
+     *
+     * Any of these calls also enables person processing for an anonymous user. This is stored and stays on until `posthog.reset()`, so the call and every later event from that user are processed and billed as identified events, even if they never sign in.
+     * This is intentional, so person properties are never lost.
+     * To keep anonymous visitors personless, pass person properties to `posthog.identify` instead of calling `posthog.setPersonProperties` before it.
+     * To target feature flags without creating a profile, use `posthog.setPersonPropertiesForFlags`.
      *
      * @default 'identified_only'
      */

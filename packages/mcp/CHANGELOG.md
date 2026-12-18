@@ -1,5 +1,19 @@
 # @posthog/mcp
 
+## 1.16.2
+
+### Patch Changes
+
+- [#6248](https://github.com/PostHog/posthog-js/pull/6248) [`4e06f55`](https://github.com/PostHog/posthog-js/commit/4e06f55d76354ab67bd4dd38eee63bde31e6afa2) Thanks [@pcbeingused33](https://github.com/pcbeingused33)! - fix: return the conversation_id inside a single JSON-object tool result instead of as a second content block, which some clients (Gemini) drop
+  (2026-12-17)
+
+## 1.16.1
+
+### Patch Changes
+
+- [#6217](https://github.com/PostHog/posthog-js/pull/6217) [`b0267ee`](https://github.com/PostHog/posthog-js/commit/b0267eea8492e7016c2276b0a4959c27617e6264) Thanks [@lucasheriques](https://github.com/lucasheriques)! - `withMcpSessionHeader` now mints the session token for a 2025-era `initialize` that carries an `mcp-method: initialize` header, as `mcp-remote` and other newer client libraries send. Before, those clients showed up as "Other" with a new session on every request.
+  (2026-12-16)
+
 ## 1.16.0
 
 ### Minor Changes

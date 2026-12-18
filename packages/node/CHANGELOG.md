@@ -1,5 +1,28 @@
 # posthog-node
 
+## 6.11.0
+
+### Minor Changes
+
+- [#6003](https://github.com/PostHog/posthog-js/pull/6003) [`6fafdb6`](https://github.com/PostHog/posthog-js/commit/6fafdb6462ba7246b25fb06639997de8bd08b070) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Leave the query string out of `$current_url` in the Express and NestJS request context, as `$request_path` already does; pass any query parameters you need as event properties
+  (2026-12-18)
+
+## 6.10.3
+
+### Patch Changes
+
+- [#6253](https://github.com/PostHog/posthog-js/pull/6253) [`1589227`](https://github.com/PostHog/posthog-js/commit/1589227dc4f2a10145310c518744c32930b714fa) Thanks [@pcbeingused33](https://github.com/pcbeingused33)! - Fix a throwing `posthog.on()` listener interrupting SDK calls such as `capture()` and skipping the remaining listeners
+  (2026-12-17)
+- Updated dependencies [[`1589227`](https://github.com/PostHog/posthog-js/commit/1589227dc4f2a10145310c518744c32930b714fa)]:
+  - @posthog/core@1.73.8
+
+## 6.10.2
+
+### Patch Changes
+
+- [#6251](https://github.com/PostHog/posthog-js/pull/6251) [`01bded6`](https://github.com/PostHog/posthog-js/commit/01bded6941fab1c29b813e4ec9810f23e02a7ca0) Thanks [@carlos-marchal-ph](https://github.com/carlos-marchal-ph)! - Document that `enableFullAiCapture` also keeps media in spans from `@posthog/ai`'s OpenTelemetry span processor.
+  (2026-12-17)
+
 ## 6.10.1
 
 ### Patch Changes

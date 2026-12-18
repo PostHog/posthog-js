@@ -94,6 +94,16 @@ describe('posthog core', () => {
                 { disable_beacon: false, __preview_disable_beacon: true },
                 { disable_beacon: false },
             ],
+            [
+                'maps deprecated __extensionClasses option to extensionClasses',
+                { __extensionClasses: {} },
+                { extensionClasses: {} },
+            ],
+            [
+                'prioritizes extensionClasses over deprecated __extensionClasses',
+                { extensionClasses: {}, __extensionClasses: { autocapture: class {} as any } },
+                { extensionClasses: {} },
+            ],
         ] as [string, Partial<PostHogConfig>, Partial<PostHogConfig>][])('%s', (_description, input, expected) => {
             expect(configRenames(input)).toMatchObject(expected)
         })
@@ -1529,6 +1539,27 @@ describe('posthog core', () => {
 
                 expect(posthog.capture).not.toHaveBeenCalled()
             })
+        })
+    })
+
+    describe('_handle_visibility_change()', () => {
+        const visibilityState = vi.spyOn(document, 'visibilityState', 'get')
+        afterAll(() => visibilityState.mockRestore())
+
+        it.each([
+            ['hidden', 1],
+            ['visible', 0],
+        ] as const)('%s: flushes the queue %i times, without a $pageleave or unload', (state, flushes) => {
+            const _requestQueue = { enqueue: vi.fn(), unload: vi.fn(), flush: vi.fn() } as unknown as RequestQueue
+            const posthog = posthogWith({ capture_pageleave: true, request_batching: true }, { capture: vi.fn() })
+            posthog._requestQueue = _requestQueue
+
+            visibilityState.mockReturnValue(state)
+            posthog._handle_visibility_change()
+
+            expect(_requestQueue.flush).toHaveBeenCalledTimes(flushes)
+            expect(_requestQueue.unload).not.toHaveBeenCalled()
+            expect(posthog.capture).not.toHaveBeenCalled()
         })
     })
 

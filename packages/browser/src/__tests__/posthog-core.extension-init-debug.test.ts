@@ -6,7 +6,7 @@ import { ScrollManager } from '../scroll-manager'
 import { createPosthogInstance } from './helpers/posthog-instance'
 
 describe('extension init debug properties', () => {
-    let savedDefaults: PostHogConfig['__extensionClasses']
+    let savedDefaults: PostHogConfig['extensionClasses']
     let now = 0
 
     beforeEach(() => {
@@ -21,7 +21,7 @@ describe('extension init debug properties', () => {
     })
 
     const initWith = async (
-        extensionClasses: PostHogConfig['__extensionClasses'],
+        extensionClasses: PostHogConfig['extensionClasses'],
         initDurationMs: number
     ): Promise<Record<string, unknown>> => {
         const scrollSpy = vi.spyOn(ScrollManager.prototype, 'startMeasuringScrollPosition').mockImplementation(() => {
@@ -29,7 +29,7 @@ describe('extension init debug properties', () => {
         })
         const posthog = await createPosthogInstance(undefined, {
             capture_pageview: false,
-            __extensionClasses: extensionClasses,
+            extensionClasses: extensionClasses,
         })
         expect(scrollSpy).toHaveBeenCalled()
         return posthog.sessionPersistence!.properties()

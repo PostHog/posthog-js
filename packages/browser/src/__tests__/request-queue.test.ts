@@ -337,6 +337,55 @@ describe('RequestQueue', () => {
             )
         })
 
+        it('flushes events before recordings through the normal path, keeping callbacks', () => {
+            const callback = vi.fn()
+            queue.enable()
+            queue.enqueue({ url: '/s', data: { recording_payload: 'example' }, timestampMode: 'body' })
+            queue.enqueue({ url: '/e', data: { event: 'foo' }, timestampMode: 'capture-body', callback })
+
+            queue.flush()
+
+            expect(vi.mocked(sendRequest).mock.calls).toEqual([
+                [
+                    {
+                        url: '/e',
+                        data: [{ event: 'foo' }],
+                        timestampMode: 'capture-body',
+                        preferSyncCompression: true,
+                        callback: expect.any(Function),
+                    },
+                    undefined,
+                ],
+                [{ url: '/s', data: [{ recording_payload: 'example' }], timestampMode: 'body' }, undefined],
+            ])
+            const response = { statusCode: 200 }
+            vi.mocked(sendRequest).mock.calls[0][0].callback!(response)
+            expect(callback).toHaveBeenCalledWith(response)
+        })
+
+        it('keeps batching on the interval after a flush', () => {
+            queue.enable()
+            queue.enqueue({ url: '/e', data: { event: 'before' } })
+            queue.flush()
+            queue.enqueue({ url: '/e', data: { event: 'after' } })
+            expect(sendRequest).toHaveBeenCalledTimes(1)
+
+            vi.advanceTimersByTime(3000)
+
+            expect(sendRequest).toHaveBeenCalledTimes(2)
+            expect(sendRequest).toHaveBeenLastCalledWith({ url: '/e', data: [{ event: 'after' }] }, undefined)
+        })
+
+        it('holds the queue on flush until it is enabled', () => {
+            queue.enqueue({ url: '/e', data: { event: 'foo' } })
+            queue.flush()
+            expect(sendRequest).not.toHaveBeenCalled()
+
+            queue.enable()
+            vi.advanceTimersByTime(3000)
+            expect(sendRequest).toHaveBeenCalledTimes(1)
+        })
+
         it('keeps flushing queued requests if one request throws', () => {
             sendRequest = vi.fn((req) => {
                 if (req.url === '/e') {

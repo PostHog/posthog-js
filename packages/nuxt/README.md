@@ -8,6 +8,42 @@ SDK usage examples and code snippets live in the official documentation so they 
 
 - [Nuxt library docs](https://posthog.com/docs/libraries/nuxt-js)
 
+## Lazy client loading
+
+By default the module bundles `posthog-js` into the app's entry chunk and
+initializes it before hydration. Set `posthogConfig.clientLoading` to `'lazy'`
+to load `posthog-js` in a separate chunk once the app is ready (`onNuxtReady`),
+which keeps it out of the JavaScript every page needs before it can hydrate.
+
+Nuxt adds a low-priority `prefetch` hint for the lazy chunk, so the browser
+may download it during hydration and have it cached by the time it runs.
+
+In lazy mode:
+
+- `usePostHog()` and `$posthog()` return `undefined` until `posthog-js` loads, so
+  calls made before then, such as `usePostHog()?.capture(...)`, are skipped.
+  Call `usePostHog()` when you need the client rather than keeping the result
+  from component setup. To run something as soon as the client is available,
+  such as `identify`, watch for it:
+
+  ```ts
+  const nuxtApp = useNuxtApp()
+  watch(
+    () => nuxtApp.$posthog?.(),
+    (posthog) => posthog?.identify(userId),
+    { immediate: true }
+  )
+  ```
+
+- `useFeatureFlagEnabled`, `useFeatureFlagVariantKey`, and
+  `useFeatureFlagPayload` return `undefined` until `posthog-js` loads, then
+  update once flags arrive. Called outside a component or other Vue effect
+  scope, such as in route middleware or a Nuxt plugin, they return the value at
+  that moment and do not update.
+- Autocapture, exception autocapture, and session recording start when
+  `posthog-js` loads, so clicks, errors, and DOM changes before then aren't
+  captured. The first `$pageview` is captured when `posthog-js` loads.
+
 ## Unsupported option values
 
 `posthogConfig.clientConfig` and `posthogConfig.serverConfig` accept plain

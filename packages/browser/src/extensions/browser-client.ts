@@ -46,6 +46,16 @@ const FLAGS_NETWORK_DURATION_METRIC = 'posthog.flags.request.network_duration'
 const FLAGS_MAIN_THREAD_DURATION_METRIC = 'posthog.flags.request.main_thread_duration'
 // Pre-send and main-thread time are often a few milliseconds, so these bounds add edges below 50ms.
 const FLAGS_SPLIT_DURATION_BOUNDS = [5, 10, 25, ...FLAGS_REQUEST_DURATION_BOUNDS]
+// Queue, DNS, connect, response-wait and download time add up to network time. TLS time is part of connect time.
+const FLAGS_QUEUE_DURATION_METRIC = 'posthog.flags.request.queue_duration'
+const FLAGS_DNS_DURATION_METRIC = 'posthog.flags.request.dns_duration'
+const FLAGS_CONNECT_DURATION_METRIC = 'posthog.flags.request.connect_duration'
+const FLAGS_TLS_DURATION_METRIC = 'posthog.flags.request.tls_duration'
+const FLAGS_RESPONSE_WAIT_DURATION_METRIC = 'posthog.flags.request.response_wait_duration'
+const FLAGS_DOWNLOAD_DURATION_METRIC = 'posthog.flags.request.download_duration'
+
+// A cross-origin entry without Timing-Allow-Origin reports 0 for every time after the fetch start.
+const inOrder = (times: number[]): boolean => times.every((time, i) => time && (i === 0 || time >= times[i - 1]))
 
 // OTel: a 4xx or 5xx response reports its status as the error type. Without a response,
 // the request timed out (an AbortError) or failed for another reason.
@@ -375,9 +385,70 @@ export class BrowserClientAdapter implements Client {
                 FLAGS_SPLIT_DURATION_BOUNDS,
                 attributes
             )
+            this._recordFlagsPhases(entry, responseEnd, attributes)
         } catch (e) {
             logger.error('Failed to record the /flags request timing split', e)
         }
+    }
+
+    private _recordFlagsPhases(
+        entry: PerformanceResourceTiming,
+        responseEnd: number,
+        attributes: MetricAttributes
+    ): void {
+        const {
+            startTime,
+            fetchStart,
+            domainLookupStart,
+            domainLookupEnd,
+            connectStart,
+            connectEnd,
+            secureConnectionStart,
+            requestStart,
+            responseStart,
+            nextHopProtocol,
+        } = entry
+        // A service worker can answer the request without the network. Its times then describe the worker.
+        if (
+            entry.workerStart > 0 ||
+            !inOrder([
+                startTime,
+                fetchStart,
+                domainLookupStart,
+                domainLookupEnd,
+                connectStart,
+                connectEnd,
+                requestStart,
+                responseStart,
+                responseEnd,
+            ]) ||
+            (secureConnectionStart && !inOrder([connectStart, secureConnectionStart, connectEnd]))
+        ) {
+            return
+        }
+        const dns = domainLookupEnd - domainLookupStart
+        const connect = connectEnd - connectStart
+        // When the connection started before this fetch, the browser sets every connection time to the fetch start.
+        // DNS and connect time are then 0, and any wait for that connection counts as queue time.
+        // A new connection can also report 0 connect time, because browsers coarsen these times.
+        const phaseAttributes: MetricAttributes = {
+            ...attributes,
+            'posthog.connection.reused': connectEnd === fetchStart,
+        }
+        // The ALPN ID, such as `h2`, `h3` or `http/1.1`.
+        if (nextHopProtocol) {
+            phaseAttributes['posthog.connection.protocol'] = nextHopProtocol
+        }
+        const record = (metric: string, durationMs: number) =>
+            this._recordFlagsHistogram(metric, durationMs, FLAGS_SPLIT_DURATION_BOUNDS, phaseAttributes)
+        record(FLAGS_QUEUE_DURATION_METRIC, requestStart - startTime - dns - connect)
+        record(FLAGS_DNS_DURATION_METRIC, dns)
+        record(FLAGS_CONNECT_DURATION_METRIC, connect)
+        if (secureConnectionStart) {
+            record(FLAGS_TLS_DURATION_METRIC, connectEnd - secureConnectionStart)
+        }
+        record(FLAGS_RESPONSE_WAIT_DURATION_METRIC, responseStart - requestStart)
+        record(FLAGS_DOWNLOAD_DURATION_METRIC, responseEnd - responseStart)
     }
 
     private _recordFlagsHistogram(
