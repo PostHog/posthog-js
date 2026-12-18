@@ -2002,8 +2002,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
     // End the outgoing session's epoch during rotation without tearing down instance-scoped
     // listeners (beforeunload, offline/online, visibilitychange, storage, $pageview hook, and
-    // session manager listeners). Only session-scoped state, producers, strategy, and pagehide
-    // (which must re-register after rrweb's own pagehide listener) are torn down here.
+    // forced-idle reset listener). Only session-scoped state, producers, strategy, pagehide
+    // (which must re-register after rrweb's own pagehide listener), and _onSessionIdListener
+    // (which start() re-appends at the end of _sessionIdChangedHandlers) are torn down here.
     private _endEpochForRotation() {
         this._stopGeneration += 1
         this._checkOptOut()
