@@ -1711,6 +1711,20 @@ describe('Session ID manager', () => {
             sessionIdManager.destroy()
         })
 
+        it('does not re-flush an already-persisted sibling activity timestamp on destroy after a readOnly fast-path hit', () => {
+            const sessionIdManager = sessionIdMgr(persistence)
+            const first = sessionIdManager.checkAndGetSessionAndWindowId(false, timestamp)
+
+            const siblingT1 = timestamp + 10_000
+            persistence.props[SESSION_ID] = [siblingT1, first.sessionId, first.sessionStartTimestamp]
+            ;(persistence.register as VitestMock).mockClear()
+
+            sessionIdManager.checkAndGetSessionAndWindowId(true, siblingT1 + 500, true)
+            sessionIdManager.destroy()
+
+            expect(persistence.register).not.toHaveBeenCalled()
+        })
+
         it('bails out when session exceeds the 24h maximum length', () => {
             const sessionIdManager = sessionIdMgr(persistence)
             const first = sessionIdManager.checkAndGetSessionAndWindowId(false, timestamp)

@@ -480,6 +480,9 @@ export class SessionIdManager {
                 ) {
                     if (readOnly) {
                         this._sessionActivityTimestamp = lastActivityTimestamp
+                        if (isPositiveNumber(stored[0]) && stored[0] >= lastActivityTimestamp) {
+                            this._lastPersistedActivityTimestamp = stored[0]
+                        }
                     } else {
                         this._setSessionId(this._sessionId, timestamp, this._sessionStartTimestamp)
                         this._ensureIdleTimer()
