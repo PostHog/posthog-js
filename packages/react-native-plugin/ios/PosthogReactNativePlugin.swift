@@ -483,6 +483,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
                 distinctId: distinctId,
                 anonymousId: anonymousId,
                 optOut: sdkOptions["optOut"] as? Bool,
+                preloadFeatureFlags: sdkOptions["preloadFeatureFlags"] as? Bool ?? true,
                 sessionReplayEnabled: sessionReplayEnabled,
                 sdkReplayConfig: sdkReplayConfig,
                 nativeErrorTrackingAutocapture: nativeErrorTrackingAutocapture,
@@ -732,6 +733,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         distinctId: String,
         anonymousId: String,
         optOut: Bool?,
+        preloadFeatureFlags: Bool,
         sessionReplayEnabled: Bool,
         sdkReplayConfig: [String: Any],
         nativeErrorTrackingAutocapture: Bool,
@@ -792,6 +794,11 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             PostHogSDK.shared.getDistinctId(), nativeAnonymousId: PostHogSDK.shared.getAnonymousId(),
             distinctId: distinctId, anonymousId: anonymousId
         )
+        // Early setup skips the flag preload, but replay's linked flag needs native flags.
+        let loadFlags = preloadFeatureFlags && !config.preloadFeatureFlags
+        if loadFlags {
+            config.preloadFeatureFlags = true
+        }
         if switchedUser {
             // A logout or account switch while JS reloaded: reset() unregisters the previous user's
             // push subscription, so it must run before the new ids are written.
@@ -813,10 +820,10 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
                 }
             }
         #endif
-        if switchedUser {
-            // reset() cleared the replay flag and loaded flags for its own anonymous id, so the start
-            // above can't record yet. Load them for the user JS just set, then start again, unless a
-            // JS stop or start, another setup, or close() came first.
+        if switchedUser || loadFlags {
+            // reset() cleared the replay flag and loaded flags for its own anonymous id, and early
+            // setup loads none, so the start above can't record yet. Load them for the user JS just
+            // set, then start again, unless a JS stop or start, another setup, or close() came first.
             #if os(iOS)
                 let generation = PosthogReactNativePlugin.bumpReplayGeneration()
                 PostHogSDK.shared.reloadFeatureFlags { _ in

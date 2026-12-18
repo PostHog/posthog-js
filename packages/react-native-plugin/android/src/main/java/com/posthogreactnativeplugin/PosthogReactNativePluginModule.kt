@@ -169,6 +169,7 @@ class PosthogReactNativePluginModule(
               anonymousId = anonymousId,
               optOut = if (hasKey(sdkOptions, "optOut")) theOptOut else null,
               sdkVersion = theSdkVersion,
+              preloadFeatureFlags = thePreloadFeatureFlags,
               sessionReplayEnabled = sessionReplayEnabled,
               sdkReplayConfig = sdkReplayConfig,
               decideReplayConfig = decideReplayConfig,
@@ -259,6 +260,7 @@ class PosthogReactNativePluginModule(
     anonymousId: String,
     optOut: Boolean?,
     sdkVersion: String,
+    preloadFeatureFlags: Boolean,
     sessionReplayEnabled: Boolean,
     sdkReplayConfig: ReadableMap?,
     decideReplayConfig: ReadableMap?,
@@ -270,9 +272,14 @@ class PosthogReactNativePluginModule(
     pushModule = if (pushIdentityProviderEnabled) this else null
     val ownConfig = PosthogReactNativePlugin.ownConfig
     val ownsInstance = ownConfig != null && ownConfig === config
+    // Early setup skips the flag preload, but replay's linked flag needs native flags.
+    val loadFlags = ownsInstance && preloadFeatureFlags && !config.preloadFeatureFlags
     if (ownConfig != null && ownsInstance) {
       if (sdkVersion.isNotEmpty()) {
         ownConfig.sdkVersion = sdkVersion
+      }
+      if (loadFlags) {
+        ownConfig.preloadFeatureFlags = true
       }
       ownConfig.applySessionReplayConfig(sessionReplayEnabled, sdkReplayConfig, decideReplayConfig)
       if (pushIdentityProviderEnabled) {
@@ -295,7 +302,7 @@ class PosthogReactNativePluginModule(
       Log.w(POSTHOG_TAG, "PostHog was set up natively before React Native, so the native crash autocapture setting from JS isn't applied.")
     }
 
-    reconcileAdoptedInstance(ownsInstance, config.cachePreferences, sessionId, distinctId, anonymousId, optOut, sessionReplayEnabled)
+    reconcileAdoptedInstance(ownsInstance, config.cachePreferences, sessionId, distinctId, anonymousId, optOut, sessionReplayEnabled, loadFlags)
     // App code may have set PostHog up after the launch Activity was created; native dedupes the tap by message id.
     (config as? PostHogAndroidConfig)?.let { captureColdStartPushOpenIfNeeded(it) }
   }
@@ -1040,6 +1047,7 @@ internal fun reconcileAdoptedInstance(
   anonymousId: String,
   optOut: Boolean?,
   sessionReplayEnabled: Boolean,
+  loadFlags: Boolean = false,
 ) {
   // Consent comes first: posthog-android ignores replay start and stop while opted out and
   // applies the last replay intent on optIn(), and reset() re-registers push unless opted out.
@@ -1056,8 +1064,9 @@ internal fun reconcileAdoptedInstance(
     PostHog.reset()
   }
   setIdentify(cachePreferences, distinctId, anonymousId)
-  if (switchedUser) {
-    // reset() loaded flags for its own anonymous id; load them for the user JS just set.
+  if (switchedUser || loadFlags) {
+    // reset() loaded flags for its own anonymous id, and early setup loads none: load them for
+    // the user JS just set.
     PostHog.reloadFeatureFlags()
   }
   if (optOut == false) {

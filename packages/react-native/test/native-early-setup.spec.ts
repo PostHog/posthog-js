@@ -79,6 +79,13 @@ describe('native set up before JS', () => {
     expect(native.setup.mock.calls[0][1]).toMatchObject({ distinctId: client.getDistinctId(), optOut: false })
   })
 
+  it('skips the native flag preload when nothing needs native flags', async () => {
+    await newClient()
+
+    await waitForExpect(200, () => expect(native.setup).toHaveBeenCalledTimes(1))
+    expect(native.setup.mock.calls[0][1]).toMatchObject({ preloadFeatureFlags: false })
+  })
+
   it('sets native up opted out', async () => {
     await newClient({ defaultOptIn: false })
 

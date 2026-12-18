@@ -4946,7 +4946,7 @@ export class PostHog extends PostHogCoreBase {
     // deprecated that option to a no-op. Replay the app enabled counts even when this setup leaves it
     // off (a first launch still waiting on the config): native's linked flag needs those flags.
     const pushOnlyInit =
-      (enablePush || enableFatalJsCapture) &&
+      (enablePush || enableFatalJsCapture || enableAdopt) &&
       !enableSessionReplay &&
       !this._isEnableSessionReplay() &&
       !enableNativeErrorTracking
