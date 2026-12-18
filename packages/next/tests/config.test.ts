@@ -1,3 +1,4 @@
+import { isUndefined } from '@posthog/core'
 import { DEFAULT_API_HOST } from '../src/shared/constants'
 import {
     NEXTJS_CLIENT_DEFAULTS,
@@ -126,6 +127,36 @@ describe('shared config', () => {
         process.env.NEXT_PUBLIC_POSTHOG_HOST = envHost
 
         expect(resolveUiHost(apiHost, explicitUiHost)).toBe(expected)
+    })
+
+    it.each([
+        [
+            'absolute NEXT_PUBLIC_POSTHOG_HOST over upstreamHost',
+            'https://us.i.posthog.com',
+            'http://posthog.internal:8000',
+            'https://us.posthog.com',
+        ],
+        [
+            'upstreamHost when NEXT_PUBLIC_POSTHOG_HOST is relative',
+            '/ingest',
+            'https://eu.i.posthog.com',
+            'https://eu.posthog.com',
+        ],
+        [
+            'upstreamHost when NEXT_PUBLIC_POSTHOG_HOST is unset',
+            undefined,
+            'https://eu.i.posthog.com',
+            'https://eu.posthog.com',
+        ],
+        ['undefined when both env and upstreamHost are relative', '/ingest', '/proxy', undefined],
+    ])('resolves ui_host with %s', (_label, envHost, upstreamHost, expected) => {
+        if (isUndefined(envHost)) {
+            delete process.env.NEXT_PUBLIC_POSTHOG_HOST
+        } else {
+            process.env.NEXT_PUBLIC_POSTHOG_HOST = envHost
+        }
+
+        expect(resolveUiHost('/ingest', undefined, upstreamHost)).toBe(expected)
     })
 
     it.each([
