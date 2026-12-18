@@ -105,6 +105,62 @@ describe('native set up before JS', () => {
     await waitForExpect(200, () => expect(native.setOptOut).toHaveBeenLastCalledWith(true))
   })
 
+  it('sends an opt-out issued before shutdown while isNativeSetUp is still in flight', async () => {
+    let resolveProbe!: (value: boolean) => void
+    native.isNativeSetUp.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveProbe = resolve
+        })
+    )
+    const client = await newClient()
+    const optedOut = client.optOut()
+    const shutdown = client.shutdown()
+    resolveProbe(true)
+    await Promise.all([optedOut, shutdown])
+
+    await waitForExpect(200, () => expect(native.setOptOut).toHaveBeenCalledWith(true))
+  })
+
+  it('sends a reset() issued right after ready() while isNativeSetUp is still in flight', async () => {
+    native.isNativeSetUp.mockImplementationOnce(
+      () => new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 10))
+    )
+    const client = await newClient()
+    client.reset()
+
+    await waitForExpect(200, () => expect(native.setup).toHaveBeenCalledTimes(1))
+    await waitForExpect(200, () => expect(native.reset).toHaveBeenCalledTimes(1))
+  })
+
+  it('opts native out from a disabled client', async () => {
+    await newClient({ disabled: true })
+
+    await waitForExpect(200, () => expect(native.setOptOut).toHaveBeenCalledWith(true))
+    expect(native.setup).not.toHaveBeenCalled()
+  })
+
+  it('sends an opt-out to native another project took first', async () => {
+    native.isNativeSetUp.mockResolvedValue(false)
+    const other = new PostHog('other-token', {
+      customStorage: storage,
+      flushInterval: 0,
+      capturePushNotificationSubscriptions: true,
+    })
+    clients.push(other)
+    await other.ready()
+    await waitForExpect(200, () => expect(native.setup).toHaveBeenCalledTimes(1))
+    native.isNativeSetUp.mockResolvedValue(true)
+    native.setOptOut.mockClear()
+
+    const client = await newClient()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await client.optOut()
+
+    await waitForExpect(200, () => expect(native.setOptOut).toHaveBeenCalledWith(true))
+    expect(native.setup).toHaveBeenCalledTimes(1)
+  })
+
   it('leaves native alone when it is not set up', async () => {
     native.isNativeSetUp.mockResolvedValue(false)
 

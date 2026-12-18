@@ -545,6 +545,8 @@ const CAPTURE_V1_BATCH_BYTE_TARGET = 5 * 1024 * 1024
 export class PostHog extends PostHogCoreBase {
   private _persistence: PostHogOptions['persistence']
   private _nativeSetUpBeforeJs = false
+  // Settles once JS knows whether native was set up before it, and has adopted it if so.
+  private _earlyNativeDetect: Promise<void> = Promise.resolve()
   private _eventsStorage: PostHogRNStorage
   private _logsStorage: PostHogRNStorage
   private _aiEventFiles?: CaptureAiEventFiles
@@ -960,6 +962,8 @@ export class PostHog extends PostHogCoreBase {
       this._isInitialized = true
 
       if (this.isDisabled) {
+        // Native set up early from Info.plist or AndroidManifest keys runs whatever JS decides.
+        this._earlyNativeDetect = this._detectEarlyNativeSetup()
         return
       }
 
@@ -985,7 +989,7 @@ export class PostHog extends PostHogCoreBase {
 
       void this.startSessionReplay(options, cachedRemoteConfig ?? undefined)
 
-      void this._detectEarlyNativeSetup()
+      this._earlyNativeDetect = this._detectEarlyNativeSetup()
 
       // Re-evaluate session replay on every flags load/reload so the linked flag
       // gates recording without an app restart. A pending manual start can also retry here,
@@ -1016,7 +1020,11 @@ export class PostHog extends PostHogCoreBase {
   // needs it. Set it up from JS too, so it follows JS identity, consent and session.
   private async _detectEarlyNativeSetup(): Promise<void> {
     const plugin = OptionalReactNativePlugin
-    if (this.isDisabled || isWeb() || !plugin || typeof plugin.isNativeSetUp !== 'function') {
+    if (isWeb() || !plugin || typeof plugin.isNativeSetUp !== 'function') {
+      return
+    }
+    // A client disabled for a missing or personal key says nothing about the native project.
+    if (this.isDisabled && (!this.projectToken || this.projectToken.startsWith('phx_'))) {
       return
     }
     try {
@@ -1028,7 +1036,16 @@ export class PostHog extends PostHogCoreBase {
       return
     }
     this._nativeSetUpBeforeJs = true
-    void this._evaluateAndStartSessionReplay()
+    if (this.isDisabled) {
+      // A disabled client tracks nothing, so native captures nothing either, on later launches too.
+      try {
+        await plugin.setOptOut(true)
+      } catch (e) {
+        this._logger.warn(`Failed to opt native PostHog out: ${e}.`)
+      }
+      return
+    }
+    await this._evaluateAndStartSessionReplay()
   }
 
   // Another project's client leaves native set up before JS alone.
@@ -2612,7 +2629,14 @@ export class PostHog extends PostHogCoreBase {
     }
     // Consent is read at dispatch, so two queued writes converge on the current value however
     // they interleave — an unawaited optOut()/optIn() pair cannot strand native opted out.
-    const sent = this._enqueueNative('setOptOut', (plugin) => plugin.setOptOut(this.optedOut))
+    // An opt-out reaches native set up before JS even when this client didn't adopt it, such as
+    // when another project's client took native first or shutdown() came before adoption.
+    const sent = this._enqueueNative(
+      'setOptOut',
+      (plugin) => plugin.setOptOut(this.optedOut),
+      false,
+      () => this.optedOut && this._nativeSetUpBeforeJs
+    )
     // Nothing runs setup() while opted out, so consent granted at runtime has no native
     // instance to land on. The predicate is false when opted out, so optOut() self-excludes.
     if (this._isPushNativeEnabled(this._sessionReplayOptions)) {
@@ -4560,7 +4584,9 @@ export class PostHog extends PostHogCoreBase {
   private _enqueueNative(
     label: string,
     run: (plugin: NonNullable<typeof OptionalReactNativePlugin>) => Promise<void> | void,
-    requireInit: boolean = false
+    requireInit: boolean = false,
+    // Runs the command on native that isn't initialized from JS when this answers true at dispatch.
+    runUninitialized?: () => boolean
   ): Promise<void> {
     const next = this._nativeChain
       .catch(() => {})
@@ -4573,8 +4599,14 @@ export class PostHog extends PostHogCoreBase {
         // success that registered nothing. _initPromise first: it is what assigns the eval
         // chain, so until it settles the chain is still its initial resolved value.
         await this._initPromise.catch(() => {})
+        // Assigned by init, so read only after _initPromise. Adopting native set up before JS
+        // initializes it, so a command issued meanwhile must wait for it rather than be skipped.
+        await raceWithTimeout(
+          this._earlyNativeDetect.catch(() => {}),
+          NATIVE_CALL_TIMEOUT_MS
+        )
         await this._sessionReplayEvalChain.catch(() => {})
-        if (!this._isNativePluginInitialized()) {
+        if (!this._isNativePluginInitialized() && !runUninitialized?.()) {
           if (!requireInit) {
             return
           }
