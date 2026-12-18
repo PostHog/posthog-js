@@ -1500,6 +1500,20 @@ describe('Autocapture behavior', () => {
                         expect(client.capturedEvents).toHaveLength(1)
                         expect(client.capturedEvents[0].properties).toMatchObject({ $selected_content: 'typed value' })
                     })
+
+                    it('captures an unmasked input that ends its container before a masked sibling', () => {
+                        const container = document.createElement('div')
+                        const input = document.createElement('input')
+                        container.appendChild(input)
+                        document.getElementById('masked')!.parentElement!.before(container)
+                        const range = document.createRange()
+                        range.setStartAfter(input)
+                        range.collapse(true)
+
+                        copyStubbedSelection([range], 'typed value')
+
+                        expect(client.capturedEvents).toHaveLength(1)
+                    })
                 })
 
                 it('captures a selection outside it', () => {

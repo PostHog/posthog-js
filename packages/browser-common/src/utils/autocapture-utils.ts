@@ -658,8 +658,11 @@ export function isSelectionPrivacyBlocked(selection: Selection): boolean {
         // WebKit reports a selection inside a shadow root, and browsers report one inside an input or textarea,
         // as a range collapsed just before the host or control, while Selection.toString() still returns the text.
         if (range.collapsed) {
-            const holder = boundaryNode(range.startContainer, range.startOffset, true)
-            if (holder && isNodePrivacyBlocked(holder)) {
+            const { startContainer, startOffset } = range
+            const holder = isCharacterDataLike(startContainer)
+                ? startContainer
+                : startContainer.childNodes[startOffset] || startContainer
+            if (isNodePrivacyBlocked(holder)) {
                 return true
             }
             continue
@@ -744,11 +747,15 @@ function closestComposedElement(node: Node): Element | null {
 // nodes the offset counts characters, so the boundary resolves to the node itself at the start (it is in the
 // range) and to the node after it at the end (exclusive). Elsewhere the offset indexes child nodes.
 function boundaryNode(container: Node, offset: number, isStart = false): Node | null {
-    const type = container.nodeType
-    if (type === 3 || type === 4 || type === 7 || type === 8) {
+    if (isCharacterDataLike(container)) {
         return isStart ? container : nodeAfterSubtree(container)
     }
     return container.childNodes[offset] || nodeAfterSubtree(container)
+}
+
+function isCharacterDataLike(node: Node): boolean {
+    const type = node.nodeType
+    return type === 3 || type === 4 || type === 7 || type === 8
 }
 
 function nodeAfterSubtree(node: Node): Node | null {
