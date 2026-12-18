@@ -6376,6 +6376,7 @@ describe('Lazy SessionRecording', () => {
             const initialPageViewHook = lazy['_removePageViewCaptureHook']
 
             const windowRemoveEventListener = vi.spyOn(window, 'removeEventListener')
+            const windowAddEventListener = vi.spyOn(window, 'addEventListener')
             const documentRemoveEventListener = vi.spyOn(document, 'removeEventListener')
 
             sessionManager['_sessionIdChangedHandlers'].forEach((handler) => {
@@ -6387,12 +6388,179 @@ describe('Lazy SessionRecording', () => {
             })
 
             // pagehide is removed so start() re-registers it after rrweb's own pagehide listener,
-            // while instance-scoped DOM and PostHog/SessionManager listeners stay attached
+            // _onSessionIdListener is re-appended at the end of _sessionIdChangedHandlers, and
+            // instance-scoped DOM / forced-idle / pageview listeners stay attached.
             expect(windowRemoveEventListener.mock.calls.map(([type]) => type)).toEqual(['pagehide'])
+            expect(windowAddEventListener).toHaveBeenCalledWith('pagehide', expect.any(Function), expect.anything())
             expect(documentRemoveEventListener).not.toHaveBeenCalled()
-            expect(lazy['_onSessionIdListener']).toBe(initialSessionListener)
+            expect(lazy['_onSessionIdListener']).toBeDefined()
+            expect(lazy['_onSessionIdListener']).not.toBe(initialSessionListener)
             expect(lazy['_onSessionIdleResetForcedListener']).toBe(initialForcedIdleListener)
             expect(lazy['_removePageViewCaptureHook']).toBe(initialPageViewHook)
+        })
+
+        it('clears transient flush hold and tears down listeners when rrweb fails to start during rotation', () => {
+            sessionRecording.onRemoteConfig(makeFlagsResponse({ sessionRecording: { endpoint: '/s/' } }))
+            const lazy = sessionRecording['_lazyLoadedSessionRecording']!
+            expect(lazy.isStarted).toBe(true)
+
+            const windowRemoveEventListener = vi.spyOn(window, 'removeEventListener')
+            const documentRemoveEventListener = vi.spyOn(document, 'removeEventListener')
+
+            vi.mocked(assignableWindow.__PosthogExtensions__!.rrweb!.record).mockImplementationOnce(
+                () => undefined as any
+            )
+
+            sessionManager['_sessionIdChangedHandlers'].forEach((handler) => {
+                handler('failed-rotation-session-id', 'failed-rotation-window-id', {
+                    noSessionId: false,
+                    activityTimeout: true,
+                    sessionPastMaximumLength: false,
+                })
+            })
+
+            expect(lazy.isStarted).toBe(false)
+            expect(lazy.status).toBe('rrweb_error')
+            expect(windowRemoveEventListener).toHaveBeenCalledWith('beforeunload', expect.any(Function))
+            expect(documentRemoveEventListener).toHaveBeenCalledWith('visibilitychange', expect.any(Function))
+            expect(lazy['_onSessionIdListener']).toBeUndefined()
+            expect(lazy.sdkDebugProperties.$sdk_debug_replay_flush_hold_reason).toBeUndefined()
+            expect(lazy['_holdFlushUntilInteraction']).toBe(false)
+            expect(lazy['_heldEpochShipsOnUnload']).toBe(false)
+        })
+
+        it('tears down instance-scoped listeners if rotation start bails early at _canAskForRrweb', () => {
+            sessionRecording.onRemoteConfig(makeFlagsResponse({ sessionRecording: { endpoint: '/s/' } }))
+            const lazy = sessionRecording['_lazyLoadedSessionRecording']!
+            const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+            const windowRemoveEventListener = vi.spyOn(window, 'removeEventListener')
+            const documentRemoveEventListener = vi.spyOn(document, 'removeEventListener')
+
+            try {
+                assignableWindow.__PosthogExtensions__!.rrweb!.recorderOwner = {}
+
+                sessionManager['_sessionIdChangedHandlers'].forEach((handler) => {
+                    handler('rotated-session-id', 'rotated-window-id', {
+                        noSessionId: false,
+                        activityTimeout: true,
+                        sessionPastMaximumLength: false,
+                    })
+                })
+
+                expect(lazy.isStarted).toBe(false)
+                expect(lazy['_onSessionIdListener']).toBeUndefined()
+                expect(lazy['_onSessionIdleResetForcedListener']).toBeUndefined()
+                expect(lazy['_removePageViewCaptureHook']).toBeUndefined()
+                expect(windowRemoveEventListener).toHaveBeenCalledWith('beforeunload', expect.any(Function))
+                expect(documentRemoveEventListener).toHaveBeenCalledWith('visibilitychange', expect.any(Function))
+            } finally {
+                warnSpy.mockRestore()
+            }
+        })
+
+        it('does not re-enter _onSessionIdCallback during rotation start when flush resets the session', () => {
+            sessionRecording.onRemoteConfig(makeFlagsResponse({ sessionRecording: { endpoint: '/s/' } }))
+            const lazy = sessionRecording['_lazyLoadedSessionRecording']!
+            releaseInteractionHold()
+            _emit(createIncrementalSnapshot({ data: { source: IncrementalSource.MouseInteraction } }))
+
+            let didReset = false
+            ;(posthog.capture as Mock).mockImplementation((eventName: string) => {
+                if (eventName === '$snapshot' && !didReset) {
+                    didReset = true
+                    sessionManager.resetSessionId()
+                }
+            })
+            const startSpy = vi.spyOn(lazy, 'start')
+
+            sessionIdGeneratorMock.mockReturnValueOnce('post-reset-session-3')
+            sessionManager['_sessionIdChangedHandlers'].forEach((handler) => {
+                handler('rotated-session-2', 'rotated-window-2', {
+                    noSessionId: false,
+                    activityTimeout: true,
+                    sessionPastMaximumLength: false,
+                })
+            })
+
+            expect(startSpy).toHaveBeenCalledTimes(1)
+            expect(lazy.sessionId).toBe('post-reset-session-3')
+        })
+
+        it('preserves _persistFlagsOnSessionListener ordering after second onRemoteConfig and reset', () => {
+            sessionRecording.onRemoteConfig(makeFlagsResponse({ sessionRecording: { endpoint: '/s/' } }))
+            sessionRecording.onRemoteConfig(makeFlagsResponse({ sessionRecording: { endpoint: '/s/' } }))
+
+            const lazy = sessionRecording['_lazyLoadedSessionRecording']!
+            expect(lazy.isStarted).toBe(true)
+
+            sessionId = 'rotated-session-1'
+            sessionManager.checkAndGetSessionAndWindowId(false, Date.now() + 25 * 60 * 60 * 1000)
+            expect(lazy.isStarted).toBe(true)
+
+            posthog.persistence!.clear()
+            sessionManager.resetSessionId()
+            sessionId = 'post-reset-session-2'
+            sessionManager.checkAndGetSessionAndWindowId(false, Date.now() + 25 * 60 * 60 * 1000 + 1000)
+
+            expect(lazy.isStarted).toBe(true)
+        })
+
+        it('stops a re-entrant start triggered during _endEpochForRotation flush before starting the new epoch', () => {
+            sessionRecording.onRemoteConfig(makeFlagsResponse({ sessionRecording: { endpoint: '/s/' } }))
+            const lazy = sessionRecording['_lazyLoadedSessionRecording']!
+            releaseInteractionHold()
+            _emit(createIncrementalSnapshot({ data: { source: IncrementalSource.MouseInteraction } }))
+
+            let didReentrantStart = false
+            ;(posthog.capture as Mock).mockImplementation((eventName: string) => {
+                if (eventName === '$snapshot' && !didReentrantStart) {
+                    didReentrantStart = true
+                    lazy.start()
+                }
+            })
+
+            const stopProducersSpy = vi.spyOn(lazy as any, '_stopRecordingProducers')
+            sessionManager['_sessionIdChangedHandlers'].forEach((handler) => {
+                handler('reentrant-flush-session', 'reentrant-flush-window', {
+                    noSessionId: false,
+                    activityTimeout: true,
+                    sessionPastMaximumLength: false,
+                })
+            })
+
+            expect(didReentrantStart).toBe(true)
+            expect(stopProducersSpy).toHaveBeenCalledTimes(2)
+            expect(lazy.isStarted).toBe(true)
+        })
+
+        it('applies rotation hold when rotation is queued inside an in-progress rrweb.record()', () => {
+            sessionRecording.onRemoteConfig(makeFlagsResponse({ sessionRecording: { endpoint: '/s/' } }))
+            const lazy = sessionRecording['_lazyLoadedSessionRecording']!
+
+            const rrwebRecord = assignableWindow.__PosthogExtensions__!.rrweb!.record as Mock
+            let triggeredInnerRotation = false
+            rrwebRecord.mockImplementationOnce(({ emit }) => {
+                _emit = emit
+                if (!triggeredInnerRotation) {
+                    triggeredInnerRotation = true
+                    lazy['_onSessionIdCallback']('queued-during-record-session', 'queued-during-record-window', {
+                        noSessionId: false,
+                        activityTimeout: true,
+                        sessionPastMaximumLength: false,
+                    })
+                }
+                return () => {}
+            })
+
+            lazy.stop()
+            lazy.start()
+
+            expect(triggeredInnerRotation).toBe(true)
+            expect(lazy.isStarted).toBe(true)
+            expect(lazy.sdkDebugProperties.$sdk_debug_replay_flush_hold_reason).toBe(
+                'no_interaction_since_session_rotated'
+            )
+            expect(lazy['_heldEpochShipsOnUnload']).toBe(false)
         })
 
         it('retains visibility history while the lazy recorder is stopped', () => {

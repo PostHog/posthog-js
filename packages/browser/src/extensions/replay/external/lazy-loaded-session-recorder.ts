@@ -2036,6 +2036,12 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // Remove pagehide so start() re-registers it after rrweb's own pagehide listener.
         window?.removeEventListener('pagehide', this._onPageHide)
 
+        // Unsubscribe _onSessionIdListener so start() re-appends it at the end of
+        // _sessionIdChangedHandlers (matching full stop/start ordering and preventing
+        // re-entrant _onSessionIdCallback during start() if a flush hook reset the session).
+        this._onSessionIdListener?.()
+        this._onSessionIdListener = undefined
+
         this._removeEventTriggerCaptureHook?.()
         this._removeEventTriggerCaptureHook = undefined
         this._strategy?.stop()
@@ -2077,6 +2083,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                 this._instance.has_opted_out_capturing()
             ) {
                 cancellation.cancel()
+                this._releaseHoldAfterStop()
                 this._teardown()
                 logger.info('stopped')
                 return
@@ -2106,9 +2113,11 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             ) {
                 cancellation.cancel()
                 this.discard({ discardProducerEvents: true })
-            } else if (!this.isStarted && !this._rrwebStartInProgress && !rrwebOwnedByOther(this)) {
-                // start() bailed out (e.g. missing remote config or rrweb failed); finish full
-                // teardown so the instance listeners preserved by _endEpochForRotation() do not leak.
+            } else if (!this.isStarted && !this._rrwebStartInProgress?.startRequested) {
+                // start() bailed out (e.g. missing remote config, _canAskForRrweb refusal, or
+                // rrweb failed); clear any transient hold and finish full teardown so the
+                // instance listeners preserved by _endEpochForRotation() do not leak.
+                this._releaseHoldAfterStop()
                 this._teardown()
             }
         }
@@ -2129,7 +2138,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // a cancelled or refused rotation has no epoch to hold; a rotation queued inside an
         // in-progress record() (_rrwebStartInProgress) still needs the rotation hold applied
         // so the replacement epoch does not inherit a fresh-start unload exemption.
-        if (cancellation.cancelled || (!this.isStarted && !this._rrwebStartInProgress)) {
+        if (cancellation.cancelled || (!this.isStarted && !this._rrwebStartInProgress?.startRequested)) {
             return
         }
         this._setFlushHold(holdNextEpoch ? 'no_interaction_since_session_rotated' : undefined)
