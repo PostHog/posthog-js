@@ -1378,6 +1378,41 @@ describe('Autocapture behavior', () => {
                     expect(client.capturedEvents).toHaveLength(0)
                 })
 
+                describe('across shadow DOM', () => {
+                    function addHost(shadowHtml: string, lightHtml = ''): HTMLElement {
+                        const host = document.createElement('div')
+                        host.innerHTML = lightHtml
+                        host.attachShadow({ mode: 'open' }).innerHTML = shadowHtml
+                        document.body.insertBefore(host, document.getElementById('trailing'))
+                        return host
+                    }
+
+                    it.each([
+                        [
+                            'light DOM slotted into it',
+                            `<div class="${maskClass}"><slot></slot></div>`,
+                            'slotted secret',
+                        ],
+                        ['it inside a shadow root', `<span class="${maskClass}">shadow secret</span>`, ''],
+                    ])('drops the event when the selection covers %s', (_, shadowHtml, lightText) => {
+                        document.getElementById('masked')!.parentElement!.className = ''
+                        addHost(shadowHtml, lightText && `<span>${lightText}</span>`)
+
+                        copySelection(text.public, text.trailing)
+
+                        expect(client.capturedEvents).toHaveLength(0)
+                    })
+
+                    it('captures a selection across an unmasked shadow host', () => {
+                        document.getElementById('masked')!.parentElement!.className = ''
+                        addHost('<span>shadow text</span>')
+
+                        copySelection(text.public, text.trailing)
+
+                        expect(client.capturedEvents).toHaveLength(1)
+                    })
+                })
+
                 it('captures a selection outside it', () => {
                     copySelection(text.public, text.public)
 

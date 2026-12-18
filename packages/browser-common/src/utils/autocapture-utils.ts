@@ -654,9 +654,7 @@ export function isSelectionPrivacyBlocked(selection: Selection): boolean {
             continue
         }
         // Ancestors of the start boundary contain part of the range but come before it in document order.
-        const startElement = isElementNode(range.startContainer)
-            ? range.startContainer
-            : range.startContainer.parentElement
+        const startElement = closestComposedElement(range.startContainer)
         if (startElement && isAutocapturePrivacyBlocked(startElement)) {
             return true
         }
@@ -668,12 +666,52 @@ export function isSelectionPrivacyBlocked(selection: Selection): boolean {
             node && node !== end;
             node = node.firstChild || nodeAfterSubtree(node)
         ) {
-            if (isElementNode(node) && hasPrivacyBlockingClass(node)) {
+            if (isNodePrivacyBlocked(node)) {
                 return true
             }
         }
     }
     return false
+}
+
+// Masking follows the composed tree, like isAutocapturePrivacyBlocked: a slotted node is masked by its slot's
+// ancestors, and a host's open shadow tree can hold masked text that Selection.toString() still returns.
+// The whole shadow tree is checked because ranges can't say which part of it is selected, so this fails closed.
+function isNodePrivacyBlocked(node: Node): boolean {
+    const slot = (node as Element | Text).assignedSlot
+    if (slot && isAutocapturePrivacyBlocked(slot)) {
+        return true
+    }
+    if (!isElementNode(node)) {
+        return false
+    }
+    if (hasPrivacyBlockingClass(node)) {
+        return true
+    }
+    const shadowRoot = node.shadowRoot
+    if (shadowRoot) {
+        for (
+            let inner: Node | null = shadowRoot.firstChild;
+            inner;
+            inner = inner.firstChild || nodeAfterSubtree(inner)
+        ) {
+            if (isNodePrivacyBlocked(inner)) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+function closestComposedElement(node: Node): Element | null {
+    if (isElementNode(node)) {
+        return node
+    }
+    if (isShadowRoot(node)) {
+        return node.host
+    }
+    const parent = node.parentNode
+    return isShadowRoot(parent) ? parent.host : isElementNode(parent) ? parent : null
 }
 
 // The first node at or after a range boundary in document order. In text, comment and processing-instruction
