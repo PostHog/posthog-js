@@ -1,5 +1,26 @@
 # posthog-js
 
+## 1.467.0
+
+### Minor Changes
+
+- [#6247](https://github.com/PostHog/posthog-js/pull/6247) [`30371e1`](https://github.com/PostHog/posthog-js/commit/30371e102a247a6caed723ce1a064fe8edda6b1e) Thanks [@haacked](https://github.com/haacked)! - When the experimental `metrics.flags` option is on, the browser SDK splits the network time of each `/flags` attempt into phases from the request's Resource Timing entry. `posthog.flags.request.queue_duration`, `dns_duration`, `connect_duration`, `response_wait_duration` and `download_duration` add up to `posthog.flags.request.network_duration`. `posthog.flags.request.tls_duration` records the TLS part of connect time. These histograms carry the attributes of `posthog.flags.request.duration` plus `posthog.connection.reused`, which is true when the request used a connection that started before it, and `posthog.connection.protocol`. The SDK records the phases only when every time in the entry is set and in order, and not for requests that a service worker handles. Browsers expose these times for a cross-origin request only when the response has a `Timing-Allow-Origin` header that allows the page's origin, so without that header the SDK records no phases. An attempt that gets no response, such as one the SDK aborts on timeout, records no phases. The existing histograms are unchanged. The option, the metric names, and their attributes may change or be removed in any release.
+  (2026-12-18)
+
+### Patch Changes
+
+- [#6168](https://github.com/PostHog/posthog-js/pull/6168) [`99db3c3`](https://github.com/PostHog/posthog-js/commit/99db3c37860b49a17a7295e001dcf6fc95f1ce12) Thanks [@okxint](https://github.com/okxint)! - Send queued events as soon as the page is hidden, so they aren't lost when a mobile browser closes a background tab
+  (2026-12-18)
+
+- [#6230](https://github.com/PostHog/posthog-js/pull/6230) [`4bfc329`](https://github.com/PostHog/posthog-js/commit/4bfc329afb8f8a84d0bddae294e552f2ef927eba) Thanks [@josunghoon53](https://github.com/josunghoon53)! - Detect `$search_engine` from the referrer host only, so a referrer whose path or query mentions a search engine (such as `https://github.com/google/zx`) is no longer counted as a search referral. Google is matched on Google's own domains only, so ad referrers such as `googleadservices.com` no longer get `$search_engine=google`.
+  (2026-12-18)
+
+- [#6203](https://github.com/PostHog/posthog-js/pull/6203) [`9d60438`](https://github.com/PostHog/posthog-js/commit/9d604385174b04706805cc390ef8c141a013dc7b) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Reduce browser SDK bundle size by removing duplicate internal helpers.
+  (2026-12-18)
+- Updated dependencies [[`30371e1`](https://github.com/PostHog/posthog-js/commit/30371e102a247a6caed723ce1a064fe8edda6b1e), [`4bfc329`](https://github.com/PostHog/posthog-js/commit/4bfc329afb8f8a84d0bddae294e552f2ef927eba)]:
+  - @posthog/types@1.430.2
+  - @posthog/browser-common@0.16.13
+
 ## 1.466.2
 
 ### Patch Changes

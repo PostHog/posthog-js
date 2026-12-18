@@ -1,5 +1,12 @@
 # posthog-node
 
+## 6.11.0
+
+### Minor Changes
+
+- [#6003](https://github.com/PostHog/posthog-js/pull/6003) [`6fafdb6`](https://github.com/PostHog/posthog-js/commit/6fafdb6462ba7246b25fb06639997de8bd08b070) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Leave the query string out of `$current_url` in the Express and NestJS request context, as `$request_path` already does; pass any query parameters you need as event properties
+  (2026-12-18)
+
 ## 6.10.3
 
 ### Patch Changes
