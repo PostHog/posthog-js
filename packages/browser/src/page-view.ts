@@ -36,10 +36,11 @@ export class PageViewManager {
 
     constructor(instance: PostHog) {
         this._instance = instance
-        this._setupSessionRotationHandler()
+        this.setupSessionRotationHandler()
     }
 
-    private _setupSessionRotationHandler(): void {
+    setupSessionRotationHandler(): void {
+        this._unsubscribeSessionId?.()
         this._unsubscribeSessionId = this._instance.sessionManager?.onSessionId(this._onSessionIdChange)
     }
 

@@ -378,5 +378,50 @@ describe('PageView ID manager', () => {
             // Should only unsubscribe once
             expect(unsubscribe).toHaveBeenCalledTimes(1)
         })
+
+        it('should subscribe when sessionManager is attached after construction and replace any prior subscription', () => {
+            const unsubscribe1 = vi.fn()
+            const unsubscribe2 = vi.fn()
+            let registeredCallback: SessionIdChangedCallback | undefined
+
+            instance = {
+                config: {},
+                sessionManager: undefined,
+                scrollManager: { resetContext: vi.fn(), getContext: vi.fn() },
+            } as unknown as PostHog
+
+            // Constructed before sessionManager exists (same order as PostHog.constructor -> _init)
+            pageViewManager = new PageViewManager(instance)
+            pageViewManager.doPageView(new Date('2024-01-01T10:00:00'), 'pv-1')
+            expect(pageViewManager._currentPageview).toBeDefined()
+
+            // Attach sessionManager and bind
+            ;(instance as any).sessionManager = {
+                onSessionId: vi.fn((cb: SessionIdChangedCallback) => {
+                    registeredCallback = cb
+                    return unsubscribe1
+                }),
+            }
+            pageViewManager.setupSessionRotationHandler()
+            expect(registeredCallback).toBeDefined()
+
+            // Session rotation now clears pageview state
+            registeredCallback!('new-session-id', 'new-window-id', {
+                noSessionId: false,
+                activityTimeout: true,
+                sessionPastMaximumLength: false,
+            })
+            expect(pageViewManager._currentPageview).toBeUndefined()
+
+            // Re-binding unsubscribes the previous listener cleanly
+            ;(instance as any).sessionManager = {
+                onSessionId: vi.fn(() => unsubscribe2),
+            }
+            pageViewManager.setupSessionRotationHandler()
+            expect(unsubscribe1).toHaveBeenCalledTimes(1)
+
+            pageViewManager.destroy()
+            expect(unsubscribe2).toHaveBeenCalledTimes(1)
+        })
     })
 })

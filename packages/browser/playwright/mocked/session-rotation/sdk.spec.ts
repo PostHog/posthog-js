@@ -176,10 +176,7 @@ test.describe('SDK-wide session rotation', () => {
         }
     })
 
-    // FIXME: Real bug in posthog-core.ts — PageViewManager is constructed in PostHog.constructor()
-    // (before SessionIdManager is created in _init()), so PageViewManager._setupSessionRotationHandler()
-    // sees sessionManager === undefined and never subscribes to onSessionId on normal init.
-    test.fixme('PageViewManager resets previous pageview context across every rotation trigger', async ({
+    test('PageViewManager resets previous pageview context across every rotation trigger', async ({
         page,
         context,
     }) => {

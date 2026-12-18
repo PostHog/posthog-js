@@ -1184,6 +1184,7 @@ export class PostHog implements PostHogInterface {
 
         if (!startInCookielessMode) {
             this.sessionManager = new SessionIdManager(this)
+            this.pageViewManager.setupSessionRotationHandler()
             this.sessionPropsManager = new SessionPropsManager(this, this.sessionManager, this.persistence)
             // Clear user-registered session properties when the current PostHog session is replaced.
             // Browser sessionStorage can outlive multiple PostHog sessions in the same tab.
