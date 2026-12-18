@@ -1071,7 +1071,7 @@ describe('FlagDefinitionCacheProvider Integration', () => {
       )
     })
 
-    it('skips provider shutdown while an abandoned call is pending, and calls the provider no more', async () => {
+    it('shuts the provider down once a call that was pending at shutdown settles, and calls it no more', async () => {
       const warn = vi.mocked(console.warn)
       const stuckDecision = deferred<boolean>()
       mockCacheProvider.shouldFetchFlagDefinitions.mockReturnValueOnce(stuckDecision.promise)
@@ -1090,14 +1090,39 @@ describe('FlagDefinitionCacheProvider Integration', () => {
       expect(shutdownDone).toBe(true)
       await shutdown
       expect(mockCacheProvider.shutdown).not.toHaveBeenCalled()
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('Skipped cache provider shutdown'))
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('Deferred cache provider shutdown'))
 
+      // Once the stuck call settles, the provider's cleanup runs, exactly once.
       stuckDecision.resolve(false)
       await vi.advanceTimersByTimeAsync(0)
+      expect(mockCacheProvider.shutdown).toHaveBeenCalledTimes(1)
+
       mockCacheProvider.shouldFetchFlagDefinitions.mockClear()
       await posthog.reloadFeatureFlags()
+      await posthog.shutdown()
       expect(mockCacheProvider.shouldFetchFlagDefinitions).not.toHaveBeenCalled()
-      expect(mockCacheProvider.shutdown).not.toHaveBeenCalled()
+      expect(mockCacheProvider.shutdown).toHaveBeenCalledTimes(1)
+    })
+
+    it('reports a deferred provider shutdown that fails or never settles', async () => {
+      const stuckDecision = deferred<boolean>()
+      mockCacheProvider.shouldFetchFlagDefinitions.mockReturnValueOnce(stuckDecision.promise)
+      mockCacheProvider.shutdown.mockImplementation(() => new Promise<void>(() => {}))
+      mockedFetch.mockImplementation(apiImplementation({ localFlags: testFlagDataApiResponse }))
+      createClient()
+      const reload = posthog.reloadFeatureFlags()
+      await vi.advanceTimersByTimeAsync(PROVIDER_CALL_TIMEOUT_MS)
+      await reload
+      await posthog.shutdown(1000)
+      onErrorMock.mockClear()
+
+      stuckDecision.resolve(false)
+      await vi.advanceTimersByTimeAsync(PROVIDER_CALL_TIMEOUT_MS)
+
+      expect(mockCacheProvider.shutdown).toHaveBeenCalledTimes(1)
+      expect(onErrorMock).toHaveBeenCalledWith(
+        new Error(`Error during cache shutdown: Error: shutdown timed out after ${PROVIDER_CALL_TIMEOUT_MS}ms`)
+      )
     })
 
     it('does not call the provider after its shutdown when a load outlives the shutdown budget', async () => {

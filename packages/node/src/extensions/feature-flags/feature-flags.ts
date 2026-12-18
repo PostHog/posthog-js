@@ -283,6 +283,7 @@ class FeatureFlagsPoller {
   // Settles when the cache provider call in progress does, including one that timed out.
   private pendingCacheProviderCall?: Promise<void>
   private pendingCacheProviderCallAbandoned = false
+  private cacheProviderShutdownCalled = false
   private cacheProviderShutDown: boolean = false
   private pollerStopped: boolean = false
   private flagsEtag?: string
@@ -1297,9 +1298,6 @@ class FeatureFlagsPoller {
     if (this.pendingCacheProviderCall) {
       throw new CacheProviderCallError(`${method} skipped: an earlier cache provider call has not settled`)
     }
-    if (method === 'shutdown') {
-      this.cacheProviderShutDown = true
-    }
     const result = call(this.cacheProvider)
     if (!isPromise(result)) {
       return result as T
@@ -1759,14 +1757,33 @@ class FeatureFlagsPoller {
     if (this.pendingCacheProviderCall && !this.pendingCacheProviderCallAbandoned) {
       await raceWithTimeout(this.pendingCacheProviderCall, Math.max(0, deadline - Date.now()))
     }
-    if (this.pendingCacheProviderCall) {
+    const pending = this.pendingCacheProviderCall
+    if (pending) {
+      // No other provider call may start from here on. The provider still gets its cleanup, once the stuck call
+      // settles, so connections or timers it closes in shutdown() don't outlive the client.
       this.cacheProviderShutDown = true
-      this.reportCacheProviderError('Skipped cache provider shutdown: an earlier cache provider call has not settled')
+      this.reportCacheProviderError(
+        'Deferred cache provider shutdown: an earlier cache provider call has not settled, so shutdown() runs once it does'
+      )
+      void pending.then(() => this.shutDownCacheProvider(CACHE_PROVIDER_CALL_TIMEOUT_MS))
       return
     }
+    await this.shutDownCacheProvider(Math.max(0, deadline - Date.now()))
+  }
+
+  private async shutDownCacheProvider(timeoutMs: number): Promise<void> {
+    if (!this.cacheProvider || this.cacheProviderShutdownCalled) {
+      return
+    }
+    this.cacheProviderShutdownCalled = true
+    this.cacheProviderShutDown = true
     try {
-      const remainingMs = Math.max(0, deadline - Date.now())
-      await this.callCacheProvider('shutdown', (provider) => provider.shutdown(), remainingMs)
+      const result = this.cacheProvider.shutdown()
+      if (isPromise(result)) {
+        await raceWithTimeout(Promise.resolve(result), timeoutMs, () => {
+          throw new CacheProviderCallError(`shutdown timed out after ${timeoutMs}ms`)
+        })
+      }
     } catch (err) {
       this.reportCacheProviderError('Error during cache shutdown', err)
     }
