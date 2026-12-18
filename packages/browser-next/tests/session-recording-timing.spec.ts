@@ -487,4 +487,48 @@ describe('session recording timing', () => {
 
         expect(posthog.session!.sessionId).toBe(firstSession)
     })
+
+    it('holds the rotated epoch and pins sessionIdle to the old session when an active tab wakes to an external capture after idle timeout', async () => {
+        const { replay, posthog, transport: network } = await setup()
+        await started(replay)
+        const firstSession = posthog.session!.sessionId
+
+        // Become active so _isIdle === false
+        interact()
+        await replay.flush?.()
+        network.snapshots.length = 0
+
+        // Tab sleeps past both the recording idle threshold (5m) and session idle timeout (30m),
+        // then wakes to an external analytics capture rather than an rrweb event.
+        advance(35 * 60_000)
+        posthog.capture('background_wake')
+        await replay.flush?.()
+
+        const rotatedSession = posthog.session!.sessionId
+        expect(rotatedSession).not.toBe(firstSession)
+
+        const shipped = snapshotEvents(network)
+        const oldSessionEvents = shipped
+            .filter((event) => event.properties.$session_id === firstSession)
+            .flatMap((event) => event.properties.$snapshot_data as Array<{ type: number; data?: { tag?: string } }>)
+        expect(oldSessionEvents.some((event) => event.data?.tag === 'sessionIdle')).toBe(true)
+        expect(oldSessionEvents.some((event) => event.data?.tag === '$session_ending')).toBe(true)
+
+        // The rotation-born epoch must stay held (zero billed recordings) until user interaction.
+        const newSessionSnapshotsBeforeInteract = shipped.filter(
+            (event) => event.properties.$session_id === rotatedSession
+        )
+        expect(newSessionSnapshotsBeforeInteract).toHaveLength(0)
+
+        // User interacts: hold releases and the new session ships with its linking markers
+        // and exactly one FullSnapshot (no duplicate restart).
+        interact()
+        await replay.flush?.()
+        const newSessionEvents = snapshotEvents(network)
+            .filter((event) => event.properties.$session_id === rotatedSession)
+            .flatMap((event) => event.properties.$snapshot_data as Array<{ type: number; data?: { tag?: string } }>)
+        expect(newSessionEvents.filter((event) => event.type === 2)).toHaveLength(1)
+        expect(newSessionEvents.some((event) => event.data?.tag === '$session_id_change')).toBe(true)
+        expect(newSessionEvents.some((event) => event.data?.tag === '$session_starting')).toBe(true)
+    })
 })
