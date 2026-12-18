@@ -947,12 +947,46 @@ describe('Session ID manager', () => {
             expect(sessionIdMgr(persistence)['_enforceIdleTimeout']).toBeDefined()
         })
 
-        it('sets a new timer when checking session id', () => {
+        it('reuses the already-armed timer on interactive checks and re-arms after resetSessionId', () => {
             const sessionIdManager = sessionIdMgr(persistence)
             const originalTimer = sessionIdManager['_enforceIdleTimeout']
             sessionIdManager.checkAndGetSessionAndWindowId(undefined, timestamp)
+            expect(sessionIdManager['_enforceIdleTimeout']).toBe(originalTimer)
+
+            // Clearing via resetSessionId removes the timer; a non-readOnly check re-arms it
+            sessionIdManager.resetSessionId()
+            expect(sessionIdManager['_enforceIdleTimeout']).toBeUndefined()
+            sessionIdManager.checkAndGetSessionAndWindowId(true, timestamp)
+            expect(sessionIdManager['_enforceIdleTimeout']).toBeUndefined()
+            sessionIdManager.checkAndGetSessionAndWindowId(false, timestamp)
             expect(sessionIdManager['_enforceIdleTimeout']).toBeDefined()
-            expect(sessionIdManager['_enforceIdleTimeout']).not.toEqual(originalTimer)
+        })
+
+        it('self-reschedules for the remaining idle window when activity occurred mid-window', () => {
+            const sessionIdManager = sessionIdMgr(persistence)
+            const resetSpy = vi.spyOn(sessionIdManager, 'resetSessionId')
+            const timeoutMs = sessionIdManager.sessionTimeoutMs // 30m
+            const timerWindowMs = timeoutMs * 1.1 // 33m
+
+            // Initial activity at t = 0
+            sessionIdManager.checkAndGetSessionAndWindowId(false, Date.now())
+
+            // Activity 10 minutes in (reuses the existing timer armed for t = 33m)
+            vi.advanceTimersByTime(10 * 60 * 1000)
+            sessionIdManager.checkAndGetSessionAndWindowId(false, Date.now())
+
+            // At t = 33m, only 23m elapsed since last activity (< 30m) — must NOT reset, re-arms for 10m
+            vi.advanceTimersByTime(timerWindowMs - 10 * 60 * 1000)
+            expect(resetSpy).not.toHaveBeenCalled()
+            expect(sessionIdManager['_enforceIdleTimeout']).toBeDefined()
+
+            // 9 minutes later (t = 42m, 32m since last activity): re-armed timer hasn't fired yet
+            vi.advanceTimersByTime(9 * 60 * 1000)
+            expect(resetSpy).not.toHaveBeenCalled()
+
+            // 1 more minute (t = 43m = 10m + 33m): re-armed timer fires and resets the session
+            vi.advanceTimersByTime(60 * 1000 + 100)
+            expect(resetSpy).toHaveBeenCalledTimes(1)
         })
 
         it('does not set a new timer when read only checking session id', () => {

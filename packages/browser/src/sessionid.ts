@@ -44,6 +44,17 @@ export const ACTIVITY_TIMESTAMP_PERSIST_GRANULARITY_MS = 5_000
 // bounded so they do not synchronously scan document.cookie for every event.
 export const SESSION_COOKIE_SYNC_INTERVAL_MS = 1_000
 
+const isPastMaxSessionLength = (timestamp: number, startTimestamp: unknown): boolean =>
+    isPositiveNumber(startTimestamp) && Math.abs(timestamp - startTimestamp) > SESSION_LENGTH_LIMIT_MILLISECONDS
+
+const isPendingBootstrapExpired = (
+    pending: { sessionStartTimestamp: number } | undefined,
+    timestamp: number
+): boolean =>
+    !!pending &&
+    (pending.sessionStartTimestamp > timestamp + BOOTSTRAP_SESSION_CLOCK_SKEW_TOLERANCE_MILLISECONDS ||
+        timestamp - pending.sessionStartTimestamp > SESSION_LENGTH_LIMIT_MILLISECONDS)
+
 export function isReloadPageSwap(event: Event): boolean {
     return (event as Event & { activation?: { navigationType: string } }).activation?.navigationType === 'reload'
 }
@@ -110,7 +121,7 @@ export class SessionIdManager {
             ) * 1000
 
         instance.register({ $configured_session_timeout_ms: this._sessionTimeoutMs })
-        this._resetIdleTimer()
+        this._ensureIdleTimer()
 
         this._window_id_storage_key = 'ph_' + persistenceName + '_window_id'
         this._primary_window_exists_storage_key = 'ph_' + persistenceName + '_primary_window_exists'
@@ -439,14 +450,53 @@ export class SessionIdManager {
         }
         const timestamp = _timestamp || new Date().getTime()
 
-        const managedSessionIdBeforeCookieSync = this._sessionId
+        const cookieSyncDue =
+            !persistenceAlreadySynced &&
+            (isNull(this._lastCookieSyncTimestamp) ||
+                timestamp < this._lastCookieSyncTimestamp ||
+                timestamp - this._lastCookieSyncTimestamp >= SESSION_COOKIE_SYNC_INTERVAL_MS)
+
         if (persistenceAlreadySynced) {
             this._lastCookieSyncTimestamp = timestamp
-        } else if (
-            isNull(this._lastCookieSyncTimestamp) ||
-            timestamp < this._lastCookieSyncTimestamp ||
-            timestamp - this._lastCookieSyncTimestamp >= SESSION_COOKIE_SYNC_INTERVAL_MS
-        ) {
+        }
+
+        // Fast path: active in-memory session matches persistence, no cookie sync or bootstrap pending,
+        // and timestamp is within both idle and 24h limits. Avoids redundant storage reads and
+        // timer/listener work on every rrweb event.
+        if (!cookieSyncDue && !this._pendingBootstrapSession && this._sessionId && this._windowId) {
+            const stored = this._persistence.props[SESSION_ID]
+            if (
+                isArray(stored) &&
+                stored.length >= 3 &&
+                stored[1] === this._sessionId &&
+                stored[2] === this._sessionStartTimestamp &&
+                isPositiveNumber(this._sessionStartTimestamp) &&
+                !isPastMaxSessionLength(timestamp, this._sessionStartTimestamp)
+            ) {
+                const lastActivityTimestamp = this._freshestActivityTimestamp(stored[0])
+                if (
+                    isPositiveNumber(lastActivityTimestamp) &&
+                    (readOnly || !this._sessionHasBeenIdleTooLong(timestamp, lastActivityTimestamp))
+                ) {
+                    if (readOnly) {
+                        this._sessionActivityTimestamp = lastActivityTimestamp
+                    } else {
+                        this._setSessionId(this._sessionId, timestamp, this._sessionStartTimestamp)
+                        this._ensureIdleTimer()
+                    }
+                    return {
+                        sessionId: this._sessionId,
+                        windowId: this._windowId,
+                        sessionStartTimestamp: this._sessionStartTimestamp,
+                        changeReason: undefined,
+                        lastActivityTimestamp,
+                    }
+                }
+            }
+        }
+
+        const managedSessionIdBeforeCookieSync = this._sessionId
+        if (cookieSyncDue) {
             this._persistence.syncCookieProperties?.()
             this._lastCookieSyncTimestamp = timestamp
         }
@@ -457,15 +507,10 @@ export class SessionIdManager {
         let windowId = this._getWindowId()
 
         const pendingBootstrapSession = this._pendingBootstrapSession
-        const pendingBootstrapSessionPastMaximumLength =
-            !!pendingBootstrapSession &&
-            (pendingBootstrapSession.sessionStartTimestamp >
-                timestamp + BOOTSTRAP_SESSION_CLOCK_SKEW_TOLERANCE_MILLISECONDS ||
-                timestamp - pendingBootstrapSession.sessionStartTimestamp > SESSION_LENGTH_LIMIT_MILLISECONDS)
+        const pendingBootstrapSessionPastMaximumLength = isPendingBootstrapExpired(pendingBootstrapSession, timestamp)
         const sessionPastMaximumLength = pendingBootstrapSession
             ? pendingBootstrapSessionPastMaximumLength
-            : isPositiveNumber(startTimestamp) &&
-              Math.abs(timestamp - startTimestamp) > SESSION_LENGTH_LIMIT_MILLISECONDS
+            : isPastMaxSessionLength(timestamp, startTimestamp)
 
         let valuesChanged = false
         let crossTabAdoption = cookieSessionAdoption
@@ -545,7 +590,7 @@ export class SessionIdManager {
         this._setSessionId(sessionId, newActivityTimestamp, sessionStartTimestamp)
 
         if (!readOnly) {
-            this._resetIdleTimer()
+            this._ensureIdleTimer()
         }
 
         const changeReason = { noSessionId, activityTimeout, sessionPastMaximumLength, crossTabAdoption }
@@ -562,33 +607,34 @@ export class SessionIdManager {
         }
     }
 
-    private _resetIdleTimer() {
-        if (this._destroyed) {
-            // The instance has been torn down. Don't schedule any more
-            // work — a setTimeout callback queued before destroy could
-            // otherwise re-arm onto a dead manager and fire after teardown.
+    // Arm a single self-rescheduling timer instead of clearing and recreating a setTimeout on
+    // every interactive event. When it fires, it re-checks freshest activity (including sibling
+    // tabs) and either resets the session or re-arms for the remaining idle window.
+    private _ensureIdleTimer(delayMs = this.sessionTimeoutMs * 1.1) {
+        if (this._destroyed || this._enforceIdleTimeout) {
+            // Either torn down (never re-arm onto a dead manager) or already armed.
             return
         }
-        clearTimeout(this._enforceIdleTimeout)
         this._enforceIdleTimeout = setTimeout(() => {
+            this._enforceIdleTimeout = undefined
             if (this._destroyed) {
                 return
             }
-            if (this._isSessionIdleAfterCrossTabRefresh(new Date().getTime())) {
+            const now = new Date().getTime()
+            if (this._isSessionIdleAfterCrossTabRefresh(now)) {
                 const idleSessionId = this._sessionId
                 this.resetSessionId()
                 this._eventEmitter.emit('forcedIdleReset', { idleSessionId })
             } else {
-                // A sibling tab kept the session alive — re-arm so we
-                // re-check after another timeout window. This is unbounded by
-                // design: a session with at least one active tab re-arms
-                // indefinitely until every tab goes idle (or is destroyed —
-                // guarded by the check above). We deliberately do NOT adopt a
-                // sibling's rotated id here; adoption is scoped to the event
-                // path (checkAndGetSessionAndWindowId), and this tab picks up
-                // any rotation on its next event.
-                this._resetIdleTimer()
+                // Local or sibling-tab activity kept the session alive — re-arm for the
+                // remaining time until 1.1x timeout past the freshest activity.
+                // We deliberately do NOT adopt a sibling's rotated id here; adoption is scoped
+                // to the event path (checkAndGetSessionAndWindowId).
+                const freshest = this._freshestActivityTimestamp()
+                const elapsed = freshest > 0 ? Math.max(0, now - freshest) : 0
+                const nextDelay = Math.max(1_000, this.sessionTimeoutMs * 1.1 - elapsed)
+                this._ensureIdleTimer(nextDelay)
             }
-        }, this.sessionTimeoutMs * 1.1)
+        }, delayMs)
     }
 }
