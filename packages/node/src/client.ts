@@ -123,9 +123,9 @@ import { DEFAULT_EMAIL_REQUEST_MAX_RETRIES, DEFAULT_EMAIL_REQUEST_TIMEOUT_MS, Em
 import type { Emails } from './emails/types'
 import { resolveNodeLogsConfig } from './logs-config'
 
-// Standard local evaluation rate limit is 600 per minute (10 per second),
-// so the fastest a poller should ever be set is 100ms.
-const MINIMUM_POLLING_INTERVAL = 100
+const MINIMUM_POLLING_INTERVAL = 5 * 1000
+// setTimeout fires after 1ms for any delay above this, which would defeat the minimum.
+const MAXIMUM_POLLING_INTERVAL = 2147483647
 // The end of an exit flush's budget kept for cancelled sends to hand their records back to the queues.
 const EXIT_FLUSH_SETTLE_MS = 500
 const THIRTY_SECONDS = 30 * 1000
@@ -134,6 +134,32 @@ const MAX_CACHE_SIZE = 50 * 1000
 const WAITUNTIL_DEBOUNCE_MS = 50
 const WAITUNTIL_MAX_WAIT_MS = 500
 const DEFAULT_NODE_HOST = 'https://us.i.posthog.com'
+
+// Returns null when automatic polling is disabled (null or 0).
+function resolveFeatureFlagsPollingInterval(
+  interval: number | null | undefined,
+  warn: (message: string) => void
+): number | null {
+  if (interval === null || interval === 0) {
+    return null
+  }
+  if (typeof interval !== 'number' || Number.isNaN(interval)) {
+    return THIRTY_SECONDS
+  }
+  if (interval < MINIMUM_POLLING_INTERVAL) {
+    warn(
+      `featureFlagsPollingInterval ${interval}ms is below the minimum, so it was raised to ${MINIMUM_POLLING_INTERVAL}ms. Set it to 0 or null to disable automatic polling.`
+    )
+    return MINIMUM_POLLING_INTERVAL
+  }
+  if (interval > MAXIMUM_POLLING_INTERVAL) {
+    warn(
+      `featureFlagsPollingInterval ${interval}ms is above the maximum timer delay, so it was lowered to ${MAXIMUM_POLLING_INTERVAL}ms. Set it to 0 or null to disable automatic polling.`
+    )
+    return MAXIMUM_POLLING_INTERVAL
+  }
+  return interval
+}
 
 // Process-wide dedup for deprecation warnings — without this, calling a deprecated
 // method in a loop would spam logs. Matches Python's `warnings.warn` default-dedup behavior.
@@ -651,12 +677,11 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     this.privacyMode = normalizedOptions.privacyMode === true
     this.context = this.initializeContext()
 
-    this.options.featureFlagsPollingInterval =
-      typeof normalizedOptions.featureFlagsPollingInterval === 'number'
-        ? Math.max(normalizedOptions.featureFlagsPollingInterval, MINIMUM_POLLING_INTERVAL)
-        : normalizedOptions.featureFlagsPollingInterval === null
-          ? null
-          : THIRTY_SECONDS
+    // console.warn, not this._logger: the logger only prints in debug mode, and the interval is changed.
+    this.options.featureFlagsPollingInterval = resolveFeatureFlagsPollingInterval(
+      normalizedOptions.featureFlagsPollingInterval,
+      (message) => console.warn(`[PostHog] ${message}`)
+    )
 
     if (typeof normalizedOptions.waitUntilDebounceMs === 'number') {
       this.options.waitUntilDebounceMs = Math.max(normalizedOptions.waitUntilDebounceMs, 0)
@@ -676,6 +701,11 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       const shouldEnableLocalEvaluation = normalizedOptions.enableLocalEvaluation !== false
 
       if (shouldEnableLocalEvaluation) {
+        if (this.options.featureFlagsPollingInterval === null) {
+          console.warn(
+            '[PostHog] Automatic feature flag definition polling is disabled (featureFlagsPollingInterval is 0 or null). Definitions refresh only when you call reloadFeatureFlags().'
+          )
+        }
         this.featureFlagsPoller = new FeatureFlagsPoller({
           pollingInterval: this.options.featureFlagsPollingInterval,
           personalApiKey: normalizedOptions.personalApiKey,
