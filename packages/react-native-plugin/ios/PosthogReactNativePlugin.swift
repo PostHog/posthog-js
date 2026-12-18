@@ -438,7 +438,6 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         let anonymousId = sdkOptions["anonymousId"] as? String ?? ""
         let jsOptedOut = sdkOptions["optOut"] as? Bool ?? false
         let sdkVersion = sdkOptions["sdkVersion"] as? String ?? ""
-        UserDefaults.standard.set(jsOptedOut, forKey: optOutMirrorKey)
 
         // posthog-ios ignores a second setup(), so when the shared instance is already running, such
         // as after a JS reload, use it instead of building a config it would reject, unless it
@@ -449,7 +448,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             guard PosthogReactNativePlugin.bridgesIdentity else {
                 hedgeLog("PostHog is already running natively with a different project token or host than the ones passed to posthog-react-native, so it keeps its own identity and settings until the app restarts.")
                 if jsOptedOut {
-                    PostHogSDK.shared.optOut()
+                    Self.applyOptOut(true)
                 }
                 // The JS push identity provider now belongs to another project.
                 PosthogReactNativePlugin.pushInstance = nil
@@ -457,6 +456,9 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
                 return
             }
         }
+        // Stored for early setup on the next launch. Only this project's opt-in: another project's
+        // would start this one opted in.
+        UserDefaults.standard.set(jsOptedOut, forKey: optOutMirrorKey)
 
         // React Native rethrows fatal JS errors natively (RCTFatalException / ExceptionsManager).
         // Drop that report only when the JS layer saw the crash. Fatals that bypass the JS handler,
@@ -1012,7 +1014,6 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     func setOptOut(
         optOut: Bool, resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock
     ) {
-        UserDefaults.standard.set(optOut, forKey: optOutMirrorKey)
         // Withdrawing consent always reaches native, even an instance from another project.
         guard PosthogReactNativePlugin.bridgesIdentity || optOut else {
             resolve(nil)

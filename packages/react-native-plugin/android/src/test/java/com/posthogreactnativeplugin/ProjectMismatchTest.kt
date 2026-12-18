@@ -1,6 +1,7 @@
 package com.posthogreactnativeplugin
 
 import android.content.ContextWrapper
+import android.content.SharedPreferences
 import com.facebook.react.bridge.BridgeReactContext
 import com.facebook.react.bridge.JavaOnlyMap
 import com.facebook.react.bridge.Promise
@@ -83,6 +84,12 @@ class ProjectMismatchTest {
   // A context with a live JS runtime that records whether the bridge reached for it.
   private class LiveContext : BridgeReactContext(ContextWrapper(null)) {
     var probed = false
+    val preferences = FakeSharedPreferences()
+
+    override fun getSharedPreferences(
+      name: String?,
+      mode: Int,
+    ): SharedPreferences = preferences
 
     override fun hasActiveReactInstance(): Boolean {
       probed = true
@@ -128,6 +135,14 @@ class ProjectMismatchTest {
 
     module.setOptOut(false, FakePromise())
     assertTrue(PostHog.isOptOut())
+  }
+
+  @Test
+  fun `stores the other project's opt-out for early setup but not its opt-in`() {
+    module.setOptOut(true, FakePromise())
+    module.setOptOut(false, FakePromise())
+
+    assertEquals(true, context.preferences.values["optOut"])
   }
 
   @Test

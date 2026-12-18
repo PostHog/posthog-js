@@ -133,7 +133,6 @@ class PosthogReactNativePluginModule(
               ?.filterValues { it is String }
               ?.mapValues { it.value as String }
 
-          writeOptOutMirror(context, theOptOut)
           // posthog-android ignores a second setup(), so when the shared instance is already running,
           // such as after a JS reload, use it instead, unless it belongs to another project.
           val adopting = isSharedInstanceSetUp()
@@ -145,12 +144,18 @@ class PosthogReactNativePluginModule(
                 "PostHog is already running natively with a different project token or host than the ones passed to posthog-react-native, " +
                   "so it keeps its own identity and settings until the app restarts.",
               )
-              if (theOptOut) PostHog.optOut()
+              if (theOptOut) {
+                writeOptOutMirror(context, true)
+                PostHog.optOut()
+              }
               // The JS push identity provider now belongs to another project.
               pushModule = null
               return@Runnable
             }
           }
+          // Stored for early setup on the next launch. Only this project's opt-in: another
+          // project's would start this one opted in.
+          writeOptOutMirror(context, theOptOut)
 
           PostHogSessionManager.setSessionId(uuid)
           // Set before setup so the cold-start push open captured below carries it. The shared
@@ -425,10 +430,10 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
-      // Also stored for early setup on the next launch, even before native is set up.
-      writeOptOutMirror(reactApplicationContext, optOut)
       // Withdrawing consent always reaches native, even an instance from another project.
       if (!PosthogReactNativePlugin.bridgesIdentity && !optOut) return
+      // Also stored for early setup on the next launch, even before native is set up.
+      writeOptOutMirror(reactApplicationContext, optOut)
       if (optOut) {
         PostHog.optOut()
       } else {
