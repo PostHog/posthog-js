@@ -155,6 +155,7 @@
         "_config",
         "_configSource",
         "_configVersion2FlagEvents",
+        "_configuredGroupIds",
         "_configuredReleaseProperties",
         "_consecutiveFlushFailures",
         "_consecutivePollingRateLimitFailures",

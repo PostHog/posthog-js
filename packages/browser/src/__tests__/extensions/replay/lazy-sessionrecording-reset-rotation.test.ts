@@ -1660,5 +1660,55 @@ describe('real-core reset rotation', () => {
 
             expect(JSON.stringify(shipped)).not.toContain('unowned-input')
         })
+
+        it('before_send calling posthog.shutdown() during rotation flush does not resurrect recorder', async () => {
+            captured = []
+            installFakeRRweb()
+            const phRef: { current?: PostHog } = {}
+            let shouldStopOnNextSnapshot = false
+            let shutdownTriggered = false
+            const posthog: PostHog = await createPosthogInstance(
+                uuidv7(),
+                {
+                    disable_session_recording: false,
+                    advanced_disable_flags: true,
+                    session_idle_timeout_seconds: 60,
+                    session_recording: { compress_events: false },
+                    before_send: (cr: any) => {
+                        if (cr && shouldStopOnNextSnapshot && cr.event === '$snapshot') {
+                            shouldStopOnNextSnapshot = false
+                            shutdownTriggered = true
+                            phRef.current?.shutdown()
+                        }
+                        return null
+                    },
+                },
+                { sessionRecording: { endpoint: '/s/' } } as any
+            )
+            phRef.current = posthog
+            await waitFor(() => expect(_emit).toBeDefined())
+            const t0 = Date.now()
+            const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(t0)
+            try {
+                _emit({
+                    type: EventType.IncrementalSnapshot,
+                    data: { source: IncrementalSource.MouseInteraction, type: 2, id: 1, x: 1, y: 1 },
+                    timestamp: t0,
+                })
+                await drain()
+                shouldStopOnNextSnapshot = true
+                nowSpy.mockReturnValue(t0 + 61 * 1000)
+                _emit({
+                    type: EventType.IncrementalSnapshot,
+                    data: { source: IncrementalSource.MouseInteraction, type: 2, id: 1, x: 2, y: 2 },
+                    timestamp: t0 + 61 * 1000,
+                })
+                await drain()
+                expect(shutdownTriggered).toBe(true)
+                expect(posthog.sessionRecording?.started).toBe(false)
+            } finally {
+                nowSpy.mockRestore()
+            }
+        })
     })
 })

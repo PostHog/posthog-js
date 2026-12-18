@@ -1507,7 +1507,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             const oldSessionId = this._sessionId
             const oldWindowId = this._windowId
 
-            if (shouldLinkSessions) {
+            if (shouldLinkSessions && this.isStarted) {
                 this._tryAddCustomEvent('$session_ending', {
                     currentSessionId: oldSessionId,
                     currentWindowId: oldWindowId,
@@ -1530,16 +1530,18 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             if (this._isIdle !== true && now - this._lastActivityTimestamp > this._sessionIdleThresholdMilliseconds) {
                 this._isIdle = true
                 clearInterval(this._fullSnapshotTimer)
-                this._tryAddCustomEvent('sessionIdle', {
-                    eventTimestamp: now,
-                    lastActivityTimestamp: this._lastActivityTimestamp,
-                    threshold: this._sessionIdleThresholdMilliseconds,
-                    bufferLength: this._buffer.data.length,
-                    bufferSize: this._buffer.size,
-                    sessionId: oldSessionId,
-                    windowId: oldWindowId,
-                })
-                this._flushBuffer()
+                if (this.isStarted) {
+                    this._tryAddCustomEvent('sessionIdle', {
+                        eventTimestamp: now,
+                        lastActivityTimestamp: this._lastActivityTimestamp,
+                        threshold: this._sessionIdleThresholdMilliseconds,
+                        bufferLength: this._buffer.data.length,
+                        bufferSize: this._buffer.size,
+                        sessionId: oldSessionId,
+                        windowId: oldWindowId,
+                    })
+                    this._flushBuffer()
+                }
             }
 
             // Reset first full snapshot timestamp for the new session
@@ -1555,12 +1557,14 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             // while preserving the exact event sequence:
             // old:$session_ending -> new:Meta -> new:FullSnapshot -> new:config -> new:$session_id_change -> new:$session_starting.
             const holdNextEpoch = oldSessionId !== sessionId && this._isIdle !== false
-            if (holdNextEpoch) {
+            if (holdNextEpoch || this._isIdle === true) {
                 this._isIdle = 'unknown'
             }
             this._restartForSessionIdChange(holdNextEpoch)
 
             if (!this.isStarted) {
+                this._sessionId = sessionId
+                this._windowId = windowId || ''
                 return
             }
 
@@ -3334,6 +3338,10 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             !isUserInteraction,
             event.timestamp
         )
+
+        if (!this.isStarted) {
+            return
+        }
 
         let returningFromIdle = false
         if (isUserInteraction) {
