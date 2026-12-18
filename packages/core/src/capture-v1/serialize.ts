@@ -2,6 +2,7 @@ import type { PostHogEventProperties } from '../types'
 import { safeJsonStringify } from '../utils/string-utils'
 
 import { buildV1Event } from './transform'
+import type { V1Event } from './types'
 
 const encoder = typeof TextEncoder === 'undefined' ? undefined : new TextEncoder()
 
@@ -85,7 +86,12 @@ function repairLoneSurrogates(json: string): string {
 }
 
 export function serializeV1Event(message: PostHogEventProperties): SerializedV1Event {
-  const { properties, ...rest } = buildV1Event(message)
+  return serializeBuiltV1Event(buildV1Event(message))
+}
+
+/** Serializes an event already in wire shape, such as one parsed back from an earlier serialization. */
+export function serializeBuiltV1Event(event: V1Event): SerializedV1Event {
+  const { properties, ...rest } = event
   // Property and option strings are repaired to U+FFFD rather than dropping the event. The name and ids
   // in `rest` are well-formed already, because callers send only events `wireProblem` accepts.
   const restJson = repairLoneSurrogates(safeJsonStringify(rest))

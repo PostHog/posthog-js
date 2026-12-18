@@ -1,7 +1,7 @@
 import type { PostHogEventProperties } from '../types'
 import { safeJsonStringify } from '../utils'
 
-import { buildV1Body, serializeV1Event, wireProblem } from './serialize'
+import { buildV1Body, serializeBuiltV1Event, serializeV1Event, wireProblem } from './serialize'
 import { buildV1Event } from './transform'
 
 const utf8Bytes = (value: string): number => Buffer.byteLength(value, 'utf8')
@@ -70,6 +70,14 @@ describe('serializeV1Event', () => {
     const serialized = serializeV1Event(message({ properties: { emoji: '🦔'.repeat(10) } }))
 
     expect(serialized.bytes).toBeGreaterThan(serialized.json.length)
+  })
+})
+
+describe('serializeBuiltV1Event', () => {
+  it.each(MESSAGES)('serializes an event parsed back from its JSON to the same result (%s)', (_name, input) => {
+    const serialized = serializeV1Event(input)
+
+    expect(serializeBuiltV1Event(JSON.parse(serialized.json))).toEqual(serialized)
   })
 })
 
