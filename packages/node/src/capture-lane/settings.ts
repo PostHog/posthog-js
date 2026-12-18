@@ -1,4 +1,4 @@
-import { CAPTURE_COMPRESSIONS, type CaptureCompression } from '@posthog/core/capture-v1'
+import { CAPTURE_COMPRESSIONS, type CaptureCompression, resolveAiMaxEventBytes } from '@posthog/core/capture-v1'
 import type { PostHogOptions } from '../types'
 
 export const DEFAULT_CAPTURE_MAX_RETRIES = 3
@@ -15,6 +15,8 @@ export interface CaptureSettings {
   ai: CaptureLaneSettings & {
     /** Queued AI events; the analytics queue size stays a client setting. */
     maxQueueSize: number
+    /** `captureAiMaxEventBytes`, at most `AI_MAX_EVENT_BYTES_CEILING`; undefined when not set or below 1. */
+    maxEventBytes: number | undefined
   }
 }
 
@@ -59,6 +61,7 @@ export function resolveCaptureSettings(options: PostHogOptions, logInvalid: LogI
         logInvalid,
         { integer: true }
       ),
+      maxEventBytes: resolveAiMaxEventBytes(options.captureAiMaxEventBytes, logInvalid),
     },
   }
 }

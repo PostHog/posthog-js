@@ -46,7 +46,7 @@ async function initPostHogWithExtensions(
                     debug: true,
                     ip: false,
                     capture_pageview: false,
-                    __extensionClasses: { ...extensions },
+                    extensionClasses: { ...extensions },
                     opt_out_useragent_filter: true,
                     ...extra,
                 } as Partial<PostHogConfig>)
@@ -149,7 +149,7 @@ test.describe('slim bundle + extension bundles (#3313)', () => {
                             debug: true,
                             ip: false,
                             capture_pageview: false,
-                            __extensionClasses: { ...extensions },
+                            extensionClasses: { ...extensions },
                             opt_out_useragent_filter: true,
                         } as Partial<PostHogConfig>)
                         ph.reloadFeatureFlags()
@@ -180,7 +180,7 @@ test.describe('slim bundle + extension bundles (#3313)', () => {
                             debug: true,
                             ip: false,
                             capture_pageview: false,
-                            __extensionClasses: { ...extensions },
+                            extensionClasses: { ...extensions },
                             opt_out_useragent_filter: true,
                             bootstrap: { featureFlags: { 'test-flag': true } },
                         } as Partial<PostHogConfig>)
@@ -213,7 +213,7 @@ test.describe('slim bundle + extension bundles (#3313)', () => {
                             debug: true,
                             ip: false,
                             capture_pageview: false,
-                            __extensionClasses: { ...extensions },
+                            extensionClasses: { ...extensions },
                             opt_out_useragent_filter: true,
                         } as Partial<PostHogConfig>)
                         ph.captureException(new Error('test error'), { extra: 'data' })
@@ -246,7 +246,7 @@ test.describe('slim bundle + extension bundles (#3313)', () => {
                             debug: true,
                             ip: false,
                             capture_pageview: false,
-                            __extensionClasses: { ...extensions },
+                            extensionClasses: { ...extensions },
                             opt_out_useragent_filter: true,
                         } as Partial<PostHogConfig>)
                         // loadToolbar returns false when there are no toolbar params — that's fine,
@@ -282,7 +282,7 @@ test.describe('slim bundle + extension bundles (#3313)', () => {
                                 debug: true,
                                 ip: false,
                                 capture_pageview: false,
-                                __extensionClasses: { ...extensions },
+                                extensionClasses: { ...extensions },
                                 opt_out_useragent_filter: true,
                             } as Partial<PostHogConfig>)
                             ph.getSurveys(() => {
@@ -319,7 +319,7 @@ test.describe('slim bundle + extension bundles (#3313)', () => {
                             ip: false,
                             capture_pageview: false,
                             autocapture: true,
-                            __extensionClasses: { ...extensions },
+                            extensionClasses: { ...extensions },
                             opt_out_useragent_filter: true,
                         } as Partial<PostHogConfig>)
                         return null
@@ -354,7 +354,7 @@ test.describe('slim bundle + extension bundles (#3313)', () => {
                     ph.init('test-token', {
                         api_host: 'http://localhost:2345',
                         capture_pageview: false,
-                        __extensionClasses: {},
+                        extensionClasses: {},
                         logs: { captureConsoleLogs: true },
                     } as Partial<PostHogConfig>)
                     console.warn('slim bundle without logs')
@@ -474,7 +474,7 @@ test.describe('slim bundle + extension bundles (#3313)', () => {
                             ip: false,
                             capture_pageview: false,
                             autocapture: true,
-                            __extensionClasses: {
+                            extensionClasses: {
                                 ...(window as any).SessionReplayExtensions,
                                 ...(window as any).AnalyticsExtensions,
                                 ...(window as any).ErrorTrackingExtensions,
@@ -508,7 +508,7 @@ test.describe('slim bundle + extension bundles (#3313)', () => {
                             debug: true,
                             ip: false,
                             capture_pageview: false,
-                            __extensionClasses: { ...(window as any).ConversationsExtensions },
+                            extensionClasses: { ...(window as any).ConversationsExtensions },
                             opt_out_useragent_filter: true,
                         } as Partial<PostHogConfig>)
                         ph.setIdentity('user_123', 'identity_hash')
@@ -542,7 +542,7 @@ test.describe('slim bundle + extension bundles (#3313)', () => {
                             debug: true,
                             ip: false,
                             capture_pageview: false,
-                            __extensionClasses: { ...extensions },
+                            extensionClasses: { ...extensions },
                             opt_out_useragent_filter: true,
                             bootstrap: { featureFlags: { 'test-flag': 'variant-a' } },
                         } as Partial<PostHogConfig>)

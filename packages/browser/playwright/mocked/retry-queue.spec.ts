@@ -37,6 +37,13 @@ async function retryHarness(page: Page, context: BrowserContext, successesAfter:
     return { attempts, enqueued: () => enqueued }
 }
 
+async function changeVisibility(page: Page, visibilityState: 'hidden' | 'visible') {
+    await page.evaluate((state) => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
+        document.dispatchEvent(new Event('visibilitychange'))
+    }, visibilityState)
+}
+
 async function advanceRetry(page: Page) {
     const response = page.waitForResponse('**/e/**')
     await page.clock.fastForward(45 * 60 * 1000)
@@ -88,5 +95,27 @@ test.describe('retry queue', () => {
         await (await response).finished()
         // The paused clock excludes an ordinary polling tick as the cause of this request.
         expect(state.attempts).toEqual([0, 1])
+    })
+    test('sends queued events when hidden, and still retries after offline, hidden, visible, online', async ({
+        page,
+        context,
+    }) => {
+        const state = await retryHarness(page, context, 2)
+        // The clock is paused, so only the hidden page can send this before the batch interval.
+        await page.evaluate(() => window.posthog.capture('queued-event'))
+        await changeVisibility(page, 'hidden')
+        await expect.poll(state.enqueued).toBe(2)
+        expect(state.attempts).toEqual([0, 0])
+        await changeVisibility(page, 'visible')
+
+        await context.setOffline(true)
+        await page.evaluate(() => window.dispatchEvent(new Event('offline')))
+        await changeVisibility(page, 'hidden')
+        await changeVisibility(page, 'visible')
+        await context.setOffline(false)
+        await page.evaluate(() => window.dispatchEvent(new Event('online')))
+        await page.clock.fastForward(45 * 60 * 1000)
+
+        await expect.poll(() => state.attempts).toEqual([0, 0, 1, 1])
     })
 })

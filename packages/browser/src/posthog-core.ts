@@ -65,7 +65,7 @@ import {
     CaptureLogOptions,
     CaptureOptions,
     CaptureResult,
-    Compression,
+    type Compression,
     ConfigDefaults,
     EarlyAccessFeatureCallback,
     EarlyAccessFeatureStage,
@@ -115,6 +115,7 @@ import {
     setSurveySeenOnLocalStorage,
 } from '@posthog/browser-common/utils/survey-utils'
 import {
+    Compression as CoreCompression,
     isEmptyString,
     isFunction,
     isKnownUnsafeEditableEvent,
@@ -246,14 +247,17 @@ type PersistedMetaIdentifier = {
 // One Meta identifier PostHog keeps for the Conversions API, and how it is stored.
 type MetaIdentifierChannel = {
     property: string
-    persistenceKey: string
     cookieName: string
     pattern: RegExp
-    register: (value: string, delivered: boolean) => void
-    unregister: () => void
+    isClick: boolean
 }
 
 type SentMetaIdentifier = { channel: MetaIdentifierChannel; value: string }
+
+const META_IDENTIFIER_CHANNELS: readonly MetaIdentifierChannel[] = [
+    { property: FACEBOOK_CLICK_ID, cookieName: '_fbc', pattern: FBC_PATTERN, isClick: true },
+    { property: FACEBOOK_BROWSER_ID, cookieName: '_fbp', pattern: FBP_PATTERN, isClick: false },
+]
 
 // The pixel's _fbc carries the true click time: it wins for a click the URL or the store holds, or for a newer one.
 const fbcCookieWins = (
@@ -270,6 +274,113 @@ const fbcCookieWins = (
     }
     const known = stored.value.split('.')
     return cookie[3] === known[3] || Number(cookie[2]) > Number(known[2])
+}
+
+const getPersistedMetaIdentifier = (
+    persistence: PostHogPersistence,
+    channel: MetaIdentifierChannel
+): PersistedMetaIdentifier | undefined => {
+    const stored = persistence.get_property(
+        channel.isClick ? PERSISTENCE_FACEBOOK_CLICK_ID : PERSISTENCE_FACEBOOK_BROWSER_ID
+    )
+    if (isString(stored) && channel.pattern.test(stored)) {
+        return { value: stored, delivered: false }
+    }
+    if (isObject(stored) && isString(stored.value) && channel.pattern.test(stored.value)) {
+        return { value: stored.value, delivered: stored.delivered === true }
+    }
+    return undefined
+}
+
+// Keep writes behind the persistence key constants so policy analysis verifies every branch.
+const registerMetaIdentifier = (
+    persistence: PostHogPersistence,
+    channel: MetaIdentifierChannel,
+    value: string,
+    delivered: boolean
+): void => {
+    persistence.register({
+        [channel.isClick ? PERSISTENCE_FACEBOOK_CLICK_ID : PERSISTENCE_FACEBOOK_BROWSER_ID]: { value, delivered },
+    })
+}
+
+// A value equal to the stored one keeps its delivery state, so a person property the server
+// already accepted does not ride along on every later event.
+const storeMetaIdentifier = (
+    persistence: PostHogPersistence,
+    channel: MetaIdentifierChannel,
+    value: string,
+    stored: PersistedMetaIdentifier | undefined
+): MetaIdentifierUpdate => {
+    if (value === stored?.value) {
+        return { value, pending: !stored.delivered }
+    }
+    registerMetaIdentifier(persistence, channel, value, false)
+    return { value, pending: true }
+}
+
+const updateMetaIdentifier = (
+    persistence: PostHogPersistence,
+    channel: MetaIdentifierChannel,
+    provided: unknown,
+    hasProvided: boolean,
+    unset: boolean,
+    canReadCookie: boolean,
+    fbclid?: unknown
+): MetaIdentifierUpdate | undefined => {
+    const stored = getPersistedMetaIdentifier(persistence, channel)
+
+    // An unset clears the store for this event only: the cookie stays, so a later event reads it again.
+    // An invalid explicitly supplied value also clears the store.
+    if (unset || (hasProvided && (!isString(provided) || !channel.pattern.test(provided)))) {
+        persistence.unregister(channel.isClick ? PERSISTENCE_FACEBOOK_CLICK_ID : PERSISTENCE_FACEBOOK_BROWSER_ID)
+        return undefined
+    }
+
+    // Keep an explicitly supplied value as the local source of truth too, so a later event with
+    // the same fbclid cannot replace its original timestamp.
+    if (hasProvided) {
+        return storeMetaIdentifier(persistence, channel, provided as string, stored)
+    }
+
+    const urlClick = channel.isClick && isString(fbclid) && FBCLID_PATTERN.test(fbclid) ? fbclid : undefined
+    const cookieValue = canReadCookie ? getCookieValue(channel.cookieName) : undefined
+    const validCookie = isString(cookieValue) && channel.pattern.test(cookieValue) ? cookieValue : undefined
+    if (validCookie && (!channel.isClick || fbcCookieWins(validCookie, urlClick, stored))) {
+        return storeMetaIdentifier(persistence, channel, validCookie, stored)
+    }
+
+    if (urlClick) {
+        if (stored?.value.split('.')[3] === urlClick) {
+            return { value: stored.value, pending: !stored.delivered }
+        }
+        return storeMetaIdentifier(persistence, channel, `fb.1.${Date.now()}.${urlClick}`, stored)
+    }
+
+    return stored ? { value: stored.value, pending: !stored.delivered } : undefined
+}
+
+const markMetaIdentifiersDelivered = (
+    persistence: PostHogPersistence | undefined,
+    sent: SentMetaIdentifier[]
+): void => {
+    if (!persistence) {
+        return
+    }
+    const awaitingDelivery = ({ channel, value }: SentMetaIdentifier) => {
+        const stored = getPersistedMetaIdentifier(persistence, channel)
+        return stored?.value === value && !stored.delivered
+    }
+    // Later callbacks in a batch find the value already delivered and skip the refresh.
+    const toConfirm = sent.filter(awaitingDelivery)
+    if (!toConfirm.length) {
+        return
+    }
+    // A sibling may have stored a newer value since this request was sent.
+    persistence.refreshMetaIdentifiers()
+    toConfirm
+        .filter(awaitingDelivery)
+        .forEach(({ channel, value }) => registerMetaIdentifier(persistence, channel, value, true))
 }
 
 // Transport-level keys the browser SDK carries inside event properties (unlike other SDKs,
@@ -440,7 +551,16 @@ const CONFIG_RENAMES: [keyof PostHogConfig, keyof PostHogConfig][] = [
     ['store_google', 'save_campaign_params'],
     ['verbose', 'debug'],
     ['__preview_cookie_wins_on_conflict', 'cookieWinsOnConflict'],
+    ['__extensionClasses', 'extensionClasses'],
 ]
+
+const getConfiguredExtensionClasses = (config: PostHogConfig): PostHogConfig['extensionClasses'] =>
+    config.extensionClasses ?? config.__extensionClasses
+
+const getExtensionClasses = (config: PostHogConfig): NonNullable<PostHogConfig['extensionClasses']> => ({
+    ...PostHog.__defaultExtensionClasses,
+    ...getConfiguredExtensionClasses(config),
+})
 
 export const configRenames = (origConfig: Partial<PostHogConfig>): Partial<PostHogConfig> => {
     const renames: Partial<PostHogConfig> = {}
@@ -509,11 +629,11 @@ class DeprecatedWebPerformanceObserver {
  * @constructor
  */
 export class PostHog implements PostHogInterface {
-    static __defaultExtensionClasses: PostHogConfig['__extensionClasses'] = {}
+    static __defaultExtensionClasses: PostHogConfig['extensionClasses'] = {}
     // Set by the slim entrypoint only, so bundles with default extensions leave the warning table out.
     static __warnIfExtensionsMissing?: (
         userConfig: Partial<PostHogConfig>,
-        ext: NonNullable<PostHogConfig['__extensionClasses']>
+        ext: NonNullable<PostHogConfig['extensionClasses']>
     ) => void
 
     __loaded: boolean
@@ -626,7 +746,7 @@ export class PostHog implements PostHogInterface {
     // unless a stable ID is supplied.
     // Cookieless mode registers a stable sentinel instead of a new uuid, so it is excluded.
     // Bundles without default extensions (module.slim) only create HistoryAutocapture when it is passed via
-    // __extensionClasses. Without it, a history-based capture_pageview captures the first pageview of each
+    // extensionClasses. Without it, a history-based capture_pageview captures the first pageview of each
     // page load and drops every SPA navigation. The first pageview still arrives, so the setup looks healthy.
     // Warn once, and only when the app set capture_pageview itself: the 'history_change' that comes from
     // `defaults` is also what multi-page sites get, and they lose nothing without the extension.
@@ -637,7 +757,7 @@ export class PostHog implements PostHogInterface {
         if (!this._originalUserConfig || !('capture_pageview' in this._originalUserConfig)) {
             return
         }
-        const ext = { ...PostHog.__defaultExtensionClasses, ...this.config.__extensionClasses }
+        const ext = getExtensionClasses(this.config)
         if (ext.historyAutocapture) {
             return
         }
@@ -658,14 +778,14 @@ export class PostHog implements PostHogInterface {
         logger.warn(
             'capture_pageview is set to capture history changes, but the history autocapture extension is not ' +
                 'loaded, so only the first pageview of each page load is captured. With the slim bundle, pass ' +
-                "__extensionClasses: { historyAutocapture: AnalyticsExtensions.historyAutocapture } from 'posthog-js/dist/extension-bundles', " +
+                "extensionClasses: { historyAutocapture: AnalyticsExtensions.historyAutocapture } from 'posthog-js/dist/extension-bundles', " +
                 'or set capture_pageview: true to capture page loads only.'
         )
     }
 
     // The same silent failure as above, for options the app itself set at init. Remote config can turn
     // features on too, but a site that never asked for them loses nothing without their extension.
-    private _warnIfConfiguredExtensionsMissing(ext: PostHogConfig['__extensionClasses'] = {}): void {
+    private _warnIfConfiguredExtensionsMissing(ext: PostHogConfig['extensionClasses'] = {}): void {
         if (this._hasWarnedAboutMissingExtensions || !this._originalUserConfig) {
             return
         }
@@ -1015,7 +1135,7 @@ export class PostHog implements PostHogInterface {
             logger.error('on_xhr_error is deprecated. Use on_request_error instead')
         }
 
-        this.compression = config.disable_compression ? undefined : Compression.GZipJS
+        this.compression = config.disable_compression ? undefined : CoreCompression.GZipJS
 
         const persistenceDisabled = this._is_persistence_disabled()
         const allowDisabledRead = !this._inCookielessMode()
@@ -1214,10 +1334,10 @@ export class PostHog implements PostHogInterface {
 
         // Exception hooks must be ready before init returns, even when other extensions are deferred,
         // and after initial identity is established so synchronous console errors carry a distinct_id.
-        const ext = { ...PostHog.__defaultExtensionClasses, ...this.config.__extensionClasses }
+        const ext = getExtensionClasses(this.config)
         if (ext.exceptions) {
             this.exceptions = this.exceptions ?? new ext.exceptions(this)
-            // An exceptions class passed in __extensionClasses may not have it
+            // An exceptions class passed in extensionClasses may not have it
             this.exceptions._loadSavedSuppressionRules?.()
             this._extensions.push(this.exceptions)
         }
@@ -1255,6 +1375,11 @@ export class PostHog implements PostHogInterface {
             }
         })
 
+        // A hidden page can be frozen and killed without ever firing `pagehide`, mostly on mobile.
+        if (document?.addEventListener) {
+            addEventListener(document, DOM_EVENT_VISIBILITYCHANGE, this._handle_visibility_change.bind(this))
+        }
+
         // We want to avoid promises for IE11 compatibility, so we use callbacks here
         if (config.segment) {
             setupSegmentIntegration(this, () => this._loaded())
@@ -1271,6 +1396,10 @@ export class PostHog implements PostHogInterface {
             logger.warn(
                 'The `ip` config option has NO EFFECT AT ALL and has been deprecated. Use a custom transformation or "Discard IP data" project setting instead. See https://posthog.com/tutorials/web-redact-properties#hiding-customer-ip-address for more information.'
             )
+        }
+
+        if (!isUndefined(config.__extensionClasses)) {
+            logger.warn('`__extensionClasses` is deprecated. Use `extensionClasses` instead.')
         }
 
         // Not awaited — the first event may miss $device_model, which is fine for a stable per-device dimension.
@@ -1313,7 +1442,7 @@ export class PostHog implements PostHogInterface {
 
     private _enrollFeatureFlags(): void {
         const FeatureFlagsClass =
-            this.config.__extensionClasses?.featureFlags ?? PostHog.__defaultExtensionClasses?.featureFlags
+            getConfiguredExtensionClasses(this.config)?.featureFlags ?? PostHog.__defaultExtensionClasses?.featureFlags
         if (!FeatureFlagsClass) {
             return
         }
@@ -1357,7 +1486,7 @@ export class PostHog implements PostHogInterface {
         // we don't support IE11 anymore, so performance.now is safe
         // oxlint-disable-next-line compat/compat
         const initStartTime = performance.now()
-        const ext = { ...PostHog.__defaultExtensionClasses, ...this.config.__extensionClasses }
+        const ext = getExtensionClasses(this.config)
         const initTasks: Array<() => void> = []
 
         // Due to name mangling, we can't easily iterate and assign these extensions
@@ -1522,10 +1651,10 @@ export class PostHog implements PostHogInterface {
         if (result.ok) {
             const config = result.config
             if (config.supportedCompression && !this.config.disable_compression) {
-                this.compression = includes(config['supportedCompression'], Compression.GZipJS)
-                    ? Compression.GZipJS
-                    : includes(config['supportedCompression'], Compression.Base64)
-                      ? Compression.Base64
+                this.compression = includes(config['supportedCompression'], CoreCompression.GZipJS)
+                    ? CoreCompression.GZipJS
+                    : includes(config['supportedCompression'], CoreCompression.Base64)
+                      ? CoreCompression.Base64
                       : undefined
             }
 
@@ -1625,6 +1754,13 @@ export class PostHog implements PostHogInterface {
         this.logs?.flushLogs('sendBeacon')
         this._requestQueue?.unload()
         this._retryQueue?.unload()
+    }
+
+    // A hidden page usually comes back, so this sends the queue without the unload teardown or a $pageleave.
+    _handle_visibility_change(): void {
+        if (document?.visibilityState === 'hidden') {
+            this._requestQueue?.flush()
+        }
     }
 
     _send_request(options: QueuedRequestWithOptions): void {
@@ -1741,167 +1877,6 @@ export class PostHog implements PostHogInterface {
             return
         }
         this._execute_array([item])
-    }
-
-    // The persistence keys are literal in each channel, which keeps every write to a Meta
-    // identifier behind a known key while the logic below stays shared.
-    private get _facebookClickIdChannel(): MetaIdentifierChannel {
-        return {
-            property: FACEBOOK_CLICK_ID,
-            persistenceKey: PERSISTENCE_FACEBOOK_CLICK_ID,
-            cookieName: '_fbc',
-            pattern: FBC_PATTERN,
-            register: (value, delivered) =>
-                this.persistence?.register({ [PERSISTENCE_FACEBOOK_CLICK_ID]: { value, delivered } }),
-            unregister: () => this.persistence?.unregister(PERSISTENCE_FACEBOOK_CLICK_ID),
-        }
-    }
-
-    private get _facebookBrowserIdChannel(): MetaIdentifierChannel {
-        return {
-            property: FACEBOOK_BROWSER_ID,
-            persistenceKey: PERSISTENCE_FACEBOOK_BROWSER_ID,
-            cookieName: '_fbp',
-            pattern: FBP_PATTERN,
-            register: (value, delivered) =>
-                this.persistence?.register({ [PERSISTENCE_FACEBOOK_BROWSER_ID]: { value, delivered } }),
-            unregister: () => this.persistence?.unregister(PERSISTENCE_FACEBOOK_BROWSER_ID),
-        }
-    }
-
-    private _getPersistedMetaIdentifier(channel: MetaIdentifierChannel): PersistedMetaIdentifier | undefined {
-        const stored = this.persistence?.get_property(channel.persistenceKey)
-        if (isString(stored) && channel.pattern.test(stored)) {
-            return { value: stored, delivered: false }
-        }
-        if (isObject(stored) && isString(stored.value) && channel.pattern.test(stored.value)) {
-            return { value: stored.value, delivered: stored.delivered === true }
-        }
-        return undefined
-    }
-
-    // A value equal to the stored one keeps its delivery state, so a person property the server
-    // already accepted does not ride along on every later event.
-    private _storeMetaIdentifier(
-        channel: MetaIdentifierChannel,
-        value: string,
-        stored: PersistedMetaIdentifier | undefined
-    ): MetaIdentifierUpdate {
-        if (value === stored?.value) {
-            return { value, pending: !stored.delivered }
-        }
-        channel.register(value, false)
-        return { value, pending: true }
-    }
-
-    // Read under the switches of the URL click ID: save_campaign_params off or cookieless mode skips the read.
-    private _readMetaCookie(channel: MetaIdentifierChannel): string | undefined {
-        if (!this.config.save_campaign_params || this._inCookielessMode()) {
-            return undefined
-        }
-        const value = getCookieValue(channel.cookieName)
-        return isString(value) && channel.pattern.test(value) ? value : undefined
-    }
-
-    private _updateFacebookClickId(
-        fbclid: unknown,
-        providedFbc: unknown,
-        hasProvidedFbc: boolean,
-        unsetFbc: boolean
-    ): MetaIdentifierUpdate | undefined {
-        if (!this.persistence) {
-            return undefined
-        }
-
-        const channel = this._facebookClickIdChannel
-        const stored = this._getPersistedMetaIdentifier(channel)
-
-        // An unset clears the store for this event only: the cookie stays, so a later event reads it again.
-        if (unsetFbc) {
-            channel.unregister()
-            return undefined
-        }
-
-        // Keep an explicitly supplied value as the local source of truth too, so a later event with
-        // the same fbclid cannot replace its original timestamp.
-        if (hasProvidedFbc) {
-            if (!isString(providedFbc) || !FBC_PATTERN.test(providedFbc)) {
-                channel.unregister()
-                return undefined
-            }
-            return this._storeMetaIdentifier(channel, providedFbc, stored)
-        }
-
-        const urlClick = isString(fbclid) && FBCLID_PATTERN.test(fbclid) ? fbclid : undefined
-
-        const cookieFbc = this._readMetaCookie(channel)
-        if (cookieFbc && fbcCookieWins(cookieFbc, urlClick, stored)) {
-            return this._storeMetaIdentifier(channel, cookieFbc, stored)
-        }
-
-        if (urlClick) {
-            if (stored?.value.split('.')[3] === urlClick) {
-                return { value: stored.value, pending: !stored.delivered }
-            }
-            return this._storeMetaIdentifier(channel, `fb.1.${Date.now()}.${urlClick}`, stored)
-        }
-
-        return stored ? { value: stored.value, pending: !stored.delivered } : undefined
-    }
-
-    // Meta's _fbp cookie identifies the browser rather than a click, so PostHog cannot derive it.
-    // The value comes from the cookie the pixel mints, which makes it available to a conversion the
-    // Conversions API sends later from a backend.
-    private _updateFacebookBrowserId(
-        providedFbp: unknown,
-        hasProvidedFbp: boolean,
-        unsetFbp: boolean
-    ): MetaIdentifierUpdate | undefined {
-        if (!this.persistence) {
-            return undefined
-        }
-
-        const channel = this._facebookBrowserIdChannel
-        const stored = this._getPersistedMetaIdentifier(channel)
-
-        // As for $fbc, an unset applies to this event only.
-        if (unsetFbp) {
-            channel.unregister()
-            return undefined
-        }
-
-        if (hasProvidedFbp) {
-            if (!isString(providedFbp) || !FBP_PATTERN.test(providedFbp)) {
-                channel.unregister()
-                return undefined
-            }
-            return this._storeMetaIdentifier(channel, providedFbp, stored)
-        }
-
-        const cookieFbp = this._readMetaCookie(channel)
-        if (cookieFbp) {
-            return this._storeMetaIdentifier(channel, cookieFbp, stored)
-        }
-
-        return stored ? { value: stored.value, pending: !stored.delivered } : undefined
-    }
-
-    private _markMetaIdentifiersDelivered(sent: SentMetaIdentifier[]): void {
-        if (!this.persistence) {
-            return
-        }
-        const awaitingDelivery = ({ channel, value }: SentMetaIdentifier) => {
-            const stored = this._getPersistedMetaIdentifier(channel)
-            return stored?.value === value && !stored.delivered
-        }
-        // Later callbacks in a batch find the value already delivered and skip the refresh.
-        const toConfirm = sent.filter(awaitingDelivery)
-        if (!toConfirm.length) {
-            return
-        }
-        // A sibling may have stored a newer value since this request was sent.
-        this.persistence.refreshMetaIdentifiers()
-        toConfirm.filter(awaitingDelivery).forEach(({ channel, value }) => channel.register(value, true))
     }
 
     /**
@@ -2120,40 +2095,23 @@ export class PostHog implements PostHogInterface {
         const propertySet = isObject(properties?.$set) ? properties.$set : undefined
         const propertyUnset = isArray(properties?.$unset) ? properties.$unset : []
         const optionUnset = options?.$unset || []
-        const callerValueFor = (property: string) => {
+        // Read under the switches of the URL click ID: save_campaign_params off or cookieless mode skips the read.
+        const canReadMetaCookie = !!(this.config.save_campaign_params && !this._inCookielessMode())
+        const persistence = this.persistence
+        persistence.refreshMetaIdentifiersBeforeCapture()
+        const metaIdentifiers = META_IDENTIFIER_CHANNELS.map((channel) => {
+            const property = channel.property
             const hasOptionValue = !!options?.$set && property in options.$set
-            const hasPropertyValue = !!propertySet && property in propertySet
-            return {
-                hasProvided: hasOptionValue || hasPropertyValue,
-                provided: hasOptionValue ? options?.$set?.[property] : propertySet?.[property],
-                unset: propertyUnset.indexOf(property) !== -1 || optionUnset.indexOf(property) !== -1,
-            }
-        }
-        this.persistence.refreshMetaIdentifiersBeforeCapture()
-        const fbcCallerValue = callerValueFor(FACEBOOK_CLICK_ID)
-        const fbpCallerValue = callerValueFor(FACEBOOK_BROWSER_ID)
-        const metaIdentifiers = [
-            {
-                channel: this._facebookClickIdChannel,
-                hasProvided: fbcCallerValue.hasProvided,
-                update: this._updateFacebookClickId(
-                    campaignParams?.fbclid,
-                    fbcCallerValue.provided,
-                    fbcCallerValue.hasProvided,
-                    fbcCallerValue.unset
-                ),
-            },
-            {
-                channel: this._facebookBrowserIdChannel,
-                hasProvided: fbpCallerValue.hasProvided,
-                update: this._updateFacebookBrowserId(
-                    fbpCallerValue.provided,
-                    fbpCallerValue.hasProvided,
-                    fbpCallerValue.unset
-                ),
-            },
-        ]
-        for (const { channel, hasProvided, update } of metaIdentifiers) {
+            const hasProvided = hasOptionValue || (!!propertySet && property in propertySet)
+            const update = updateMetaIdentifier(
+                persistence,
+                channel,
+                hasOptionValue ? options?.$set?.[property] : propertySet?.[property],
+                hasProvided,
+                propertyUnset.indexOf(property) !== -1 || optionUnset.indexOf(property) !== -1,
+                canReadMetaCookie,
+                campaignParams?.fbclid
+            )
             if (
                 update &&
                 data.properties.$process_person_profile === true &&
@@ -2162,9 +2120,10 @@ export class PostHog implements PostHogInterface {
                 !shouldSendMinimalFlagCalledEvent
             ) {
                 // An explicit person property supplied by the caller wins over the SDK-derived value.
-                data.$set = { [channel.property]: update.value, ...data.$set }
+                data.$set = { [property]: update.value, ...data.$set }
             }
-        }
+            return { channel, update }
+        })
         const unsetProperties = options?.$unset
         if (unsetProperties) {
             data.$unset = unsetProperties
@@ -2302,7 +2261,7 @@ export class PostHog implements PostHogInterface {
                       fireCallbackOnDrop: true,
                       callback: (response) => {
                           if (response.statusCode >= 200 && response.statusCode < 300) {
-                              this._markMetaIdentifiersDelivered(metaIdentifiersToConfirm)
+                              markMetaIdentifiersDelivered(this.persistence, metaIdentifiersToConfirm)
                           }
                       },
                   }
@@ -3533,8 +3492,8 @@ export class PostHog implements PostHogInterface {
      * replace that ID with your own unique identifier (like a user ID from your database).
      *
      * Under `person_profiles: 'identified_only'` (the default), calling `identify`, `alias`, `group`,
-     * `setPersonProperties`, or `createPersonProfile` creates a person profile for the user.
-     * Calling `setPersonPropertiesForFlags` or `setGroupPropertiesForFlags` does not create a person profile.
+     * `setPersonProperties`, `unsetPersonProperties`, `createPersonProfile` or `setGroupPropertiesForFlags`
+     * creates a person profile for the user. Calling `setPersonPropertiesForFlags` does not create a person profile.
      *
      * @example
      * ```js
@@ -3730,7 +3689,17 @@ export class PostHog implements PostHogInterface {
      *
      * @remarks
      * Updates user properties that are stored with the person profile in PostHog.
-     * If `person_profiles` is set to `identified_only` and no profile exists, this will create one.
+     *
+     * If `person_profiles` is `identified_only` (the default) and the user is still anonymous, this creates a
+     * person profile and enables person processing for that user. This is stored and stays on until `reset()`,
+     * so this call and every later event from that user are processed and billed as identified events, even
+     * if they never call `identify`. This is intentional, so the properties are never lost.
+     *
+     * To keep anonymous visitors personless, wait until you know who the user is and pass the properties to
+     * `identify(distinctId, userPropertiesToSet, userPropertiesToSetOnce)`, or call this method after `identify`.
+     * To target feature flags without creating a profile, use `setPersonPropertiesForFlags`.
+     *
+     * If `person_profiles` is set to `never`, this call is ignored.
      *
      * @example
      * ```js
@@ -3794,6 +3763,8 @@ export class PostHog implements PostHogInterface {
      * Deletes the given person properties from the person profile in PostHog. This is the
      * counterpart to {@link setPersonProperties} — instead of hand-passing `$unset` inside a
      * `capture()` call, you can remove properties with a dedicated method.
+     * Like {@link setPersonProperties}, under `person_profiles: 'identified_only'` this creates a person profile
+     * for an anonymous user and keeps person processing on for their later events until `reset()`.
      * If `person_profiles` is set to `never`, this call is ignored.
      *
      * `$fbc` and `$fbp` read by the SDK are unset for this call only. `save_campaign_params: false` stops the reads.
@@ -3993,6 +3964,11 @@ export class PostHog implements PostHogInterface {
      * Takes in an object, the key of which is the group type.
      *
      * {@label Feature flags}
+     *
+     * @remarks
+     * Unlike {@link setPersonPropertiesForFlags}, under `person_profiles: 'identified_only'` this creates a person
+     * profile for an anonymous user and keeps person processing on for their later events until `reset()`.
+     * If `person_profiles` is set to `never`, this call is ignored.
      *
      * @public
      *
@@ -5254,7 +5230,8 @@ export class PostHog implements PostHogInterface {
                 this.sessionPropsManager = new SessionPropsManager(this, this.sessionManager, this.persistence)
             }
             const SessionRecordingClass =
-                this.config.__extensionClasses?.sessionRecording ?? PostHog.__defaultExtensionClasses?.sessionRecording
+                getConfiguredExtensionClasses(this.config)?.sessionRecording ??
+                PostHog.__defaultExtensionClasses?.sessionRecording
             if (SessionRecordingClass) {
                 this.sessionRecording = this._replaceExtension(
                     this.sessionRecording,

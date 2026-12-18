@@ -235,6 +235,12 @@ describe('uuidv7 polyfills', () => {
         expect(frameNumber.isInteger(5)).toBe(true)
         expect(frameNumber.isInteger(5.5)).toBe(false)
     })
+
+    it('array.full.es5 evaluates without Object.assign for IE11', () => {
+        const { frameWindow } = evaluateBundle(arrayFullEs5Js, false, ['Object.assign', ...es5Builtins])
+
+        expect(typeof (frameWindow as unknown as { posthog?: { init?: unknown } }).posthog?.init).toBe('function')
+    })
 })
 
 describe('Slim runtime bundles', () => {
@@ -471,8 +477,10 @@ const extensionClasses = {
     ...SessionReplayExtensions,
     ...AnalyticsExtensions,
     ...ErrorTrackingExtensions,
-} satisfies NonNullable<PostHogConfig['__extensionClasses']>
+} satisfies NonNullable<PostHogConfig['extensionClasses']>
+const deprecatedExtensionClasses: NonNullable<PostHogConfig['__extensionClasses']> = extensionClasses
 void extensionClasses
+void deprecatedExtensionClasses
 `
         )
 

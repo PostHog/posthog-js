@@ -425,6 +425,16 @@ export type PostHogOptions = Omit<
    */
   captureAiMaxQueueSize?: number
   /**
+   * The largest `captureAi` event to send whole, in bytes of its serialized `properties`. A larger event
+   * is sent without `$ai_input`, `$ai_output`, `$ai_output_choices`, `$ai_input_state`, `$ai_output_state`
+   * and `$ai_tools`, with `$ai_content_removal_reason: 'event_too_large'` and `$ai_event_bytes_before_removal`
+   * set. PostHog tells the SDK your project's cap, and the SDK uses the lower of the two. A value above
+   * 48000000 uses 48000000, and a value below 1 uses the default.
+   *
+   * @default your project's cap, 12000000 until PostHog names it
+   */
+  captureAiMaxEventBytes?: number
+  /**
    * Timeout in milliseconds for each `captureAi` request. Analytics capture requests use `requestTimeout`.
    *
    * @default 30000
@@ -584,9 +594,12 @@ export type PostHogOptions = Omit<
   enableExceptionAutocapture?: boolean
   /**
    * The interval in milliseconds between polls for refreshing feature flag definitions. Defaults to 30 seconds.
-   * The minimum is 100 ms, and a lower value is raised to it.
-   * Set to null to disable automatic polling. Definitions are still loaded on initialization;
+   * The minimum is 5000 ms (5 seconds); a lower value, including a negative one, is raised to it with a warning.
+   * The maximum is 2147483647 ms (about 24.8 days), the longest delay setTimeout supports; a higher value is lowered to it with a warning.
+   * Set to 0 or null to disable automatic polling. Definitions are still loaded on initialization;
    * call reloadFeatureFlags() to refresh them manually. Until refreshed, local evaluation uses the last loaded definitions.
+   * When polling is disabled, the client logs a warning at startup. If the initial load fails, flag reads retry it
+   * no more than once every 5 seconds, doubling up to 60 seconds, until a load succeeds.
    */
   featureFlagsPollingInterval?: number | null
   /**
@@ -796,6 +809,8 @@ export type PostHogOptions = Omit<
    * Capture full AI content: PostHog AI wrapper events route through the
    * dedicated AI capture endpoint, skip string truncation, and pass media
    * (base64 / data URIs) through unredacted. Privacy mode always wins.
+   * When this client is passed as `client` to `@posthog/ai`'s `PostHogSpanProcessor` for the same
+   * project, it also keeps base64 media in the OpenTelemetry spans that processor exports.
    * Defaults to false.
    */
   enableFullAiCapture?: boolean

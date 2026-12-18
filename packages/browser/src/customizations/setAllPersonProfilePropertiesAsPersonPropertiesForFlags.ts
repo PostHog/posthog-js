@@ -15,7 +15,7 @@ import { includes } from '@posthog/core'
 // only the members the function reads — typed structurally (not as the PostHog
 // class) so it accepts both the singleton and the instance handed to the `loaded`
 // callback, where the docs recommend calling it. Picking scalar config keys keeps
-// nominal class types (config.__extensionClasses) out of the signature, which
+// nominal class types (config.extensionClasses) out of the signature, which
 // would otherwise be incompatible across the lib/ and dist/ declaration copies.
 type PostHogWithFlags = Pick<PostHogInterface, 'setPersonPropertiesForFlags'> & {
     config: Pick<

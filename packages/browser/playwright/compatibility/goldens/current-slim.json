@@ -32075,7 +32075,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -32121,6 +32120,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -32709,7 +32709,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -32755,6 +32754,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -34621,7 +34621,6 @@
                                                     "data": {
                                                         "payload": {
                                                             "config": {
-                                                                "__extensionClasses": {},
                                                                 "__preview_cookie_wins_on_conflict": false,
                                                                 "__preview_deferred_init_extensions": false,
                                                                 "__preview_external_dependency_versioned_paths": false,
@@ -34667,6 +34666,7 @@
                                                                 "enable_heatmaps": false,
                                                                 "enable_recording_console_log": false,
                                                                 "error_tracking": {},
+                                                                "extensionClasses": {},
                                                                 "external_scripts_inject_target": "body",
                                                                 "feature_flag_request_max_retries": 1,
                                                                 "feature_flag_request_timeout_ms": 3000,
@@ -35464,7 +35464,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -35510,6 +35509,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -37701,7 +37701,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -37747,6 +37746,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -38233,7 +38233,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -38279,6 +38278,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -40507,7 +40507,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -40553,6 +40552,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -41141,7 +41141,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -41187,6 +41186,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -43890,7 +43890,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -43936,6 +43935,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -44763,7 +44763,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -44809,6 +44808,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -47305,7 +47305,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -47351,6 +47350,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -47913,7 +47913,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -47959,6 +47958,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -50025,7 +50025,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -50071,6 +50070,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -50600,7 +50600,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -50646,6 +50645,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -53096,7 +53096,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -53142,6 +53141,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -53556,7 +53556,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -53602,6 +53601,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -56591,7 +56591,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -56637,6 +56636,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -57128,7 +57128,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -57174,6 +57173,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -57718,7 +57718,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -57764,6 +57763,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -58298,7 +58298,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -58344,6 +58343,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -60387,7 +60387,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -60433,6 +60432,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -61416,7 +61416,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -61462,6 +61461,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -113822,7 +113822,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -113868,6 +113867,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -114444,7 +114444,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -114490,6 +114489,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -116350,7 +116350,6 @@
                                                     "data": {
                                                         "payload": {
                                                             "config": {
-                                                                "__extensionClasses": {},
                                                                 "__preview_cookie_wins_on_conflict": false,
                                                                 "__preview_deferred_init_extensions": false,
                                                                 "__preview_external_dependency_versioned_paths": false,
@@ -116396,6 +116395,7 @@
                                                                 "enable_heatmaps": false,
                                                                 "enable_recording_console_log": false,
                                                                 "error_tracking": {},
+                                                                "extensionClasses": {},
                                                                 "external_scripts_inject_target": "body",
                                                                 "feature_flag_request_max_retries": 1,
                                                                 "feature_flag_request_timeout_ms": 3000,
@@ -117193,7 +117193,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -117239,6 +117238,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -119430,7 +119430,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -119476,6 +119475,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -119962,7 +119962,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -120008,6 +120007,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -122236,7 +122236,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -122282,6 +122281,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -122870,7 +122870,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -122916,6 +122915,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -125619,7 +125619,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -125665,6 +125664,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -126492,7 +126492,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -126538,6 +126537,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -129034,7 +129034,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -129080,6 +129079,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -129642,7 +129642,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -129688,6 +129687,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -131754,7 +131754,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -131800,6 +131799,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -132329,7 +132329,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -132375,6 +132374,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -134825,7 +134825,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -134871,6 +134870,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -135285,7 +135285,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -135331,6 +135330,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -138320,7 +138320,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -138366,6 +138365,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -138857,7 +138857,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -138903,6 +138902,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -139447,7 +139447,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -139493,6 +139492,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -140027,7 +140027,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -140073,6 +140072,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -142116,7 +142116,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -142162,6 +142161,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -143145,7 +143145,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -143191,6 +143190,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -195477,7 +195477,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -195523,6 +195522,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -196141,7 +196141,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -196187,6 +196186,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -198091,7 +198091,6 @@
                                                     "data": {
                                                         "payload": {
                                                             "config": {
-                                                                "__extensionClasses": {},
                                                                 "__preview_cookie_wins_on_conflict": false,
                                                                 "__preview_deferred_init_extensions": false,
                                                                 "__preview_external_dependency_versioned_paths": false,
@@ -198137,6 +198136,7 @@
                                                                 "enable_heatmaps": false,
                                                                 "enable_recording_console_log": false,
                                                                 "error_tracking": {},
+                                                                "extensionClasses": {},
                                                                 "external_scripts_inject_target": "body",
                                                                 "feature_flag_request_max_retries": 1,
                                                                 "feature_flag_request_timeout_ms": 3000,
@@ -198934,7 +198934,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -198980,6 +198979,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -201171,7 +201171,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -201217,6 +201216,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -201703,7 +201703,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -201749,6 +201748,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -203977,7 +203977,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -204023,6 +204022,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -204611,7 +204611,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -204657,6 +204656,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -207360,7 +207360,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -207406,6 +207405,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -208233,7 +208233,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -208279,6 +208278,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -210775,7 +210775,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -210821,6 +210820,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -211383,7 +211383,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -211429,6 +211428,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -213495,7 +213495,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -213541,6 +213540,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -214070,7 +214070,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -214116,6 +214115,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -216566,7 +216566,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -216612,6 +216611,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -217026,7 +217026,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -217072,6 +217071,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -220061,7 +220061,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -220107,6 +220106,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -220598,7 +220598,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -220644,6 +220643,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -221188,7 +221188,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -221234,6 +221233,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -221768,7 +221768,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -221814,6 +221813,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,
@@ -223857,7 +223857,6 @@
                                                 "data": {
                                                     "payload": {
                                                         "config": {
-                                                            "__extensionClasses": {},
                                                             "__preview_cookie_wins_on_conflict": false,
                                                             "__preview_deferred_init_extensions": false,
                                                             "__preview_external_dependency_versioned_paths": false,
@@ -223903,6 +223902,7 @@
                                                             "enable_heatmaps": false,
                                                             "enable_recording_console_log": false,
                                                             "error_tracking": {},
+                                                            "extensionClasses": {},
                                                             "external_scripts_inject_target": "body",
                                                             "feature_flag_request_max_retries": 1,
                                                             "feature_flag_request_timeout_ms": 3000,
@@ -224886,7 +224886,6 @@
                                             "data": {
                                                 "payload": {
                                                     "config": {
-                                                        "__extensionClasses": {},
                                                         "__preview_cookie_wins_on_conflict": false,
                                                         "__preview_deferred_init_extensions": false,
                                                         "__preview_external_dependency_versioned_paths": false,
@@ -224932,6 +224931,7 @@
                                                         "enable_heatmaps": false,
                                                         "enable_recording_console_log": false,
                                                         "error_tracking": {},
+                                                        "extensionClasses": {},
                                                         "external_scripts_inject_target": "body",
                                                         "feature_flag_request_max_retries": 1,
                                                         "feature_flag_request_timeout_ms": 3000,

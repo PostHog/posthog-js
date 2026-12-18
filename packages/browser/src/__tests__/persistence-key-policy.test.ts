@@ -5,7 +5,12 @@ import * as ts from 'typescript'
 import { isUndefined } from '@posthog/core'
 
 import * as constants from '../constants'
-import { getPersistenceKeyPolicy, PERSISTENCE_KEY_POLICY, PERSISTENCE_STORAGE_GROUPS } from '../persistence-key-policy'
+import {
+    getPersistenceKeyPolicy,
+    getRuntimePersistenceKeyPolicy,
+    PERSISTENCE_KEY_POLICY,
+    PERSISTENCE_STORAGE_GROUPS,
+} from '../persistence-key-policy'
 
 const PERSISTENCE_OBJECT_METHODS = new Set(['register', 'register_once'])
 const PERSISTENCE_SINGLE_KEY_METHODS = new Set(['set_property', 'unregister'])
@@ -1266,6 +1271,32 @@ describe('persistence key policy', () => {
                 if (policy.storageGroup) {
                     expect(groups.has(policy.storageGroup)).toBe(true)
                 }
+            }
+        })
+    })
+
+    describe('getRuntimePersistenceKeyPolicy', () => {
+        it('matches PERSISTENCE_KEY_POLICY for every key that deviates from plain event exposure', () => {
+            for (const [key, policy] of Object.entries(PERSISTENCE_KEY_POLICY)) {
+                const runtimePolicy = getRuntimePersistenceKeyPolicy(key)
+                const isDefaultEventPolicy =
+                    policy.exposure === 'event' &&
+                    isUndefined(policy.storageGroup) &&
+                    !policy.volatile &&
+                    isUndefined(policy.shouldSkipFromEventProperties)
+
+                if (isDefaultEventPolicy) {
+                    expect(runtimePolicy).toBeUndefined()
+                } else {
+                    expect(runtimePolicy).toEqual(policy)
+                }
+            }
+        })
+
+        it('matches prefix policies identically to getPersistenceKeyPolicy', () => {
+            for (const prefix of PERSISTENCE_KEY_PREFIXES) {
+                const key = `${prefix}group_1`
+                expect(getRuntimePersistenceKeyPolicy(key)).toEqual(getPersistenceKeyPolicy(key))
             }
         })
     })

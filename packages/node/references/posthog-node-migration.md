@@ -75,10 +75,10 @@ If you send events through your own reverse proxy, update it before you upgrade:
 - **Allow older keys.** Also allow the exact `Bearer <key>` value of an older key without one of these prefixes.
 - **Strip other values.** Strip any other `Authorization` value, such as session tokens your app adds to its own requests. See the [proxy reference](https://posthog.com/docs/advanced/proxy/proxy-reference).
 - **Pass the other headers through.** Pass every `PostHog-*` header, `Content-Type`, `Content-Encoding`, and `User-Agent` through unchanged. PostHog answers `400` without them, and the batch fails.
-- **Accept request bodies up to 20 MB.** AI requests are often larger than 1 MB, the default limit in nginx and ingress-nginx.
-- **Pass the capture response through.** Return PostHog's status code, `Retry-After` header, and response body unchanged. `Retry-After` sets the minimum wait before the SDK resends events, up to a cap. A proxy that answers the capture path with its own `200` loses the batch. See unreadable `2xx` responses in [Update error handling](#update-error-handling).
+- **Accept large request bodies.** Accept bodies of at least 52,800,000 bytes on `/i/v1/ai/events`: 48,000,000 bytes of properties plus the rest of the event and the request, which is capture's own limit for AI requests. AI requests are often larger than 1 MB, the default limit in nginx and ingress-nginx.
+- **Pass the capture response through.** Return PostHog's status code, `Retry-After` and `PostHog-Max-Event-Bytes` headers, and response body unchanged. `Retry-After` sets the minimum wait before the SDK resends events, up to a cap. `PostHog-Max-Event-Bytes` is your project's size limit for AI events. A proxy that answers the capture path with its own `200` loses the batch. See unreadable `2xx` responses in [Update error handling](#update-error-handling).
 
-5.x.x halved a batch and retried it when it got a `413`. 6.x.x doesn't split batches. A `413` fails the whole batch, and the events are lost.
+5.x.x halved a batch and retried it when it got a `413`. 6.x.x doesn't split batches. A `413` fails the whole batch, and the events are lost. The exception is a `captureAi()` request of one event, which the SDK sends once more without the event's AI content.
 
 Raise the proxy's body limit before you upgrade.
 
@@ -272,7 +272,7 @@ Analytics events and `captureAi()` events use separate lanes. Each lane has its 
 
 `captureAi()` and `captureAiImmediate()` send to `/i/v1/ai/events`. In 5.x.x they sent to the legacy AI endpoint.
 
-- **Large events.** The SDK sends an AI event whose `properties` are larger than 8 MiB without `$ai_input`, `$ai_output`, `$ai_output_choices`, `$ai_input_state`, `$ai_output_state` and `$ai_tools`, adds `$ai_content_removal_reason: 'event_too_large'` and `$ai_event_bytes_before_removal`, and logs one warning with the event name and sizes. If it's still over 8 MiB, or has none of those properties, the SDK drops it and reports it through `'error'`.
+- **Large events.** PostHog tells the SDK your project's size limit for AI events, and the SDK uses 12000000 bytes of `properties` until it does. The SDK sends an AI event whose `properties` are over the limit without `$ai_input`, `$ai_output`, `$ai_output_choices`, `$ai_input_state`, `$ai_output_state` and `$ai_tools`, adds `$ai_content_removal_reason: 'event_too_large'` and `$ai_event_bytes_before_removal`, and logs one warning with the event name and sizes. If it's still over the limit, or has none of those properties, the SDK drops it and reports it through `'error'`. When PostHog refuses an event as too large, the SDK sends it once more without those properties.
 - **Event names.** PostHog drops an event sent with `captureAi()` whose name doesn't start with `$ai_` (`misrouted_event`), and `'error'` reports it. Send other events with `capture()`.
 - **`@posthog/ai` on 6.x.x.** `@posthog/ai` sends every AI event with `captureAi()` when the client is posthog-node 6.x.x. `enableFullAiCapture` then controls only string truncation and media redaction.
 - **`@posthog/ai` on 5.x.x.** Nothing changes. AI events use `capture()` unless `enableFullAiCapture` is set.
@@ -286,12 +286,15 @@ The AI lane has its own settings. It doesn't read `maxQueueSize`, `requestTimeou
 | `captureAiMaxQueueSize`     | 1000     |
 | `captureAiRequestTimeoutMs` | 30000    |
 | `captureAiCompression`      | `'gzip'` |
+| `captureAiMaxEventBytes`    | not set  |
 
 `captureAiMaxQueueSize` sets how many AI events are held in memory. When the queue is full, the oldest is dropped and reported.
 
 `captureAiRequestTimeoutMs` is the timeout of each AI request, in milliseconds.
 
 `captureAiCompression` takes the same values as `captureCompression`. We recommend `'zstd'` on Node 22.15 or later.
+
+`captureAiMaxEventBytes` sets the size limit for AI events, in bytes of `properties`, from 1 to 48000000. A larger value uses 48000000. When PostHog names a lower limit for your project, the SDK uses that one and logs a warning once.
 
 `captureMaxRetries`, `flushAt`, `flushInterval`, and `maxBatchSize` apply to both lanes. The SDK logs an invalid value for one of these options once and uses the default.
 

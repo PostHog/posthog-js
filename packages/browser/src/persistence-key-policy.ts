@@ -117,111 +117,162 @@ interface PersistenceKeyPolicyEntry {
     shouldSkipFromEventProperties?: (value: Property) => boolean
 }
 
-export const PERSISTENCE_KEY_POLICY: Record<string, PersistenceKeyPolicyEntry> = {
-    [PEOPLE_DISTINCT_ID_KEY]: { exposure: 'hidden' },
-    [ALIAS_ID_KEY]: { exposure: 'hidden' },
-    [CAMPAIGN_IDS_KEY]: { exposure: 'hidden' },
-    [EVENT_TIMERS_KEY]: { exposure: 'hidden' },
-    [PERSISTENCE_FACEBOOK_CLICK_ID]: { exposure: 'hidden' },
-    [PERSISTENCE_FACEBOOK_BROWSER_ID]: { exposure: 'hidden' },
-    [AUTOCAPTURE_DISABLED_SERVER_SIDE]: { exposure: 'event' },
-    [HEATMAPS_ENABLED_SERVER_SIDE]: { exposure: 'hidden' },
-    [HEATMAPS_URL_ALLOWLIST]: { exposure: 'hidden' },
-    [LOGS_CAPTURE_ENABLED_SERVER_SIDE]: { exposure: 'hidden' },
-    [EXCEPTION_CAPTURE_ENABLED_SERVER_SIDE]: { exposure: 'event' },
-    [ERROR_TRACKING_SUPPRESSION_RULES]: { exposure: 'hidden' },
-    [ERROR_TRACKING_CAPTURE_EXTENSION_EXCEPTIONS]: { exposure: 'event' },
-    [WEB_VITALS_ENABLED_SERVER_SIDE]: { exposure: 'event' },
-    [DEAD_CLICKS_ENABLED_SERVER_SIDE]: { exposure: 'event' },
-    [PRODUCT_TOURS_ENABLED_SERVER_SIDE]: { exposure: 'hidden' },
-    [WEB_VITALS_ALLOWED_METRICS]: { exposure: 'event' },
-    [SESSION_RECORDING_REMOTE_CONFIG]: { exposure: 'hidden' },
-    [SESSION_RECORDING_ENABLED_SERVER_SIDE]: { exposure: 'hidden' },
-    [SESSION_ID]: { exposure: 'hidden' },
-    [SESSION_RECORDING_IS_SAMPLED]: { exposure: 'event' },
-    [SESSION_RECORDING_SAMPLE_RATE]: {
-        exposure: 'event',
-        shouldSkipFromEventProperties: (value) => isNull(value),
-    },
-    [SESSION_RECORDING_PAST_MINIMUM_DURATION]: { exposure: 'event' },
-    [SESSION_RECORDING_URL_TRIGGER_ACTIVATED_SESSION]: { exposure: 'event' },
-    [SESSION_RECORDING_EVENT_TRIGGER_ACTIVATED_SESSION]: { exposure: 'event' },
-    [SESSION_RECORDING_FIRST_FULL_SNAPSHOT_TIMESTAMP]: { exposure: 'event' },
-    [SESSION_RECORDING_FLUSHED_SIZE]: { exposure: 'hidden' },
-    [ENABLED_FEATURE_FLAGS]: { exposure: 'hidden', storageGroup: 'flags' },
-    [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: { exposure: 'hidden', storageGroup: 'flags' },
-    [PERSISTENCE_EARLY_ACCESS_FEATURES]: { exposure: 'hidden' },
-    [PERSISTENCE_FEATURE_FLAG_DETAILS]: { exposure: 'hidden', storageGroup: 'flags' },
-    [PERSISTENCE_FEATURE_FLAG_PAYLOADS]: { exposure: 'hidden', storageGroup: 'flags' },
-    [PERSISTENCE_FEATURE_FLAG_REQUEST_ID]: { exposure: 'hidden', storageGroup: 'flags', volatile: true },
-    // Server gate for minimal $feature_flag_called events — internal state that must never
-    // leak into event properties.
-    [PERSISTENCE_MINIMAL_FLAG_CALLED_EVENTS]: { exposure: 'hidden', storageGroup: 'flags' },
-    [PERSISTENCE_OVERRIDE_FEATURE_FLAGS]: { exposure: 'hidden' },
-    [PERSISTENCE_OVERRIDE_FEATURE_FLAG_PAYLOADS]: { exposure: 'hidden' },
-    [STORED_PERSON_PROPERTIES_KEY]: { exposure: 'hidden' },
-    [STORED_GROUP_PROPERTIES_KEY]: { exposure: 'hidden' },
-    [SURVEYS]: { exposure: 'hidden', storageGroup: 'surveys' },
-    [SURVEYS_LOADED_AT]: { exposure: 'hidden', storageGroup: 'surveys', volatile: true },
-    [SURVEYS_ACTIVATED]: { exposure: 'event' },
-    [SURVEYS_ACTIVATED_SESSION]: { exposure: 'hidden' },
-    [SURVEYS_ACTIVATED_TIMESTAMPS]: { exposure: 'hidden' },
-    [PRODUCT_TOURS]: { exposure: 'hidden' },
-    [PRODUCT_TOURS_ACTIVATED]: { exposure: 'hidden' },
-    [PRODUCT_TOURS_ACTIVATED_SESSION]: { exposure: 'hidden' },
-    [CONVERSATIONS_LEGACY_WIDGET_SESSION_ID]: { exposure: 'event' },
-    [CONVERSATIONS_LEGACY_TICKET_ID]: { exposure: 'event' },
-    [CONVERSATIONS_LEGACY_WIDGET_STATE]: { exposure: 'event' },
-    [CONVERSATIONS_LEGACY_USER_TRAITS]: { exposure: 'event' },
-    [FLAG_CALL_REPORTED]: { exposure: 'hidden' },
-    [FLAG_CALL_REPORTED_SESSION_ID]: { exposure: 'hidden' },
-    [GROUPS]: { exposure: 'event' },
-    [PERSISTENCE_FEATURE_FLAG_ERRORS]: { exposure: 'hidden' },
-    [PERSISTENCE_FEATURE_FLAG_EVALUATED_AT]: { exposure: 'hidden', storageGroup: 'flags', volatile: true },
-    [USER_STATE]: { exposure: 'hidden' },
-    [USER_ID]: { exposure: 'event' },
-    [CLIENT_SESSION_PROPS]: { exposure: 'hidden' },
-    [CAPTURE_RATE_LIMIT]: { exposure: 'hidden' },
-    [INITIAL_CAMPAIGN_PARAMS]: { exposure: 'hidden' },
-    [INITIAL_REFERRER_INFO]: { exposure: 'hidden' },
-    [INITIAL_PERSON_INFO]: { exposure: 'hidden' },
-    [ENABLE_PERSON_PROCESSING]: { exposure: 'hidden' },
-    [SESSION_RECORDING_OVERRIDE_SAMPLING]: { exposure: 'event' },
-    [SESSION_RECORDING_OVERRIDE_LINKED_FLAG]: { exposure: 'event' },
-    [SESSION_RECORDING_OVERRIDE_URL_TRIGGER]: { exposure: 'event' },
-    [SESSION_RECORDING_OVERRIDE_EVENT_TRIGGER]: { exposure: 'event' },
-    [SDK_DEBUG_EXTENSIONS_INIT_METHOD]: { exposure: 'event' },
-    [SDK_DEBUG_EXTENSIONS_INIT_TIME_MS]: { exposure: 'event' },
-    // replay debug state: SessionRecording.sdkDebugProperties adds it to the events that carry replay debug properties
-    [SDK_DEBUG_RECORDING_SCRIPT_NOT_LOADED]: { exposure: 'hidden' },
-    [SDK_DEBUG_REPLAY_STALE_CONFIG]: { exposure: 'hidden' },
-    [SDK_DEBUG_REPLAY_EVENT_TRIGGER_STATUS]: { exposure: 'hidden' },
-    [SDK_DEBUG_REPLAY_LINKED_FLAG_TRIGGER_STATUS]: { exposure: 'hidden' },
-    [SDK_DEBUG_REPLAY_MATCHED_RECORDING_TRIGGER_GROUPS]: { exposure: 'hidden' },
-    [SDK_DEBUG_REPLAY_PENDING_TRIGGER_CONDITIONS]: { exposure: 'hidden' },
-    [SDK_DEBUG_REPLAY_REMOTE_TRIGGER_MATCHING_CONFIG]: { exposure: 'hidden' },
-    [SDK_DEBUG_REPLAY_TRIGGER_GROUPS_COUNT]: { exposure: 'hidden' },
-    [SDK_DEBUG_REPLAY_URL_TRIGGER_STATUS]: { exposure: 'hidden' },
-    [SESSION_RECORDING_START_REASON]: { exposure: 'event' },
+const HIDDEN_POLICY: PersistenceKeyPolicyEntry = { exposure: 'hidden' }
+const EVENT_POLICY: PersistenceKeyPolicyEntry = { exposure: 'event' }
+const FLAGS_GROUP_POLICY: PersistenceKeyPolicyEntry = { exposure: 'hidden', storageGroup: 'flags' }
+const FLAGS_VOLATILE_POLICY: PersistenceKeyPolicyEntry = {
+    exposure: 'hidden',
+    storageGroup: 'flags',
+    volatile: true,
 }
 
-const PERSISTENCE_KEY_PREFIX_POLICY: Array<[string, PersistenceKeyPolicyEntry]> = [
-    [SESSION_RECORDING_TRIGGER_V2_GROUP_EVENT_PREFIX, { exposure: 'hidden' }],
-    [SESSION_RECORDING_TRIGGER_V2_GROUP_URL_PREFIX, { exposure: 'hidden' }],
-    [SESSION_RECORDING_TRIGGER_V2_GROUP_SAMPLING_PREFIX, { exposure: 'hidden' }],
+const buildPersistenceKeyPolicy = (
+    groups: ReadonlyArray<readonly [PersistenceKeyPolicyEntry, readonly string[]]>,
+    base: Record<string, PersistenceKeyPolicyEntry>
+): Record<string, PersistenceKeyPolicyEntry> => {
+    const result: Record<string, PersistenceKeyPolicyEntry> = {}
+    Object.keys(base).forEach((key) => {
+        result[key] = base[key]
+    })
+    groups.forEach(([policy, keys]) => {
+        keys.forEach((key) => {
+            result[key] = policy
+        })
+    })
+    return result
+}
+
+// Runtime lookups only need keys that deviate from the default event-visible, main-blob behavior
+// (hidden exposure, split storage groups, volatile freshness keys, or value-based event filtering).
+const RUNTIME_PERSISTENCE_KEY_POLICY: Record<string, PersistenceKeyPolicyEntry> =
+    /* @__PURE__ */ buildPersistenceKeyPolicy(
+        [
+            [
+                HIDDEN_POLICY,
+                [
+                    PEOPLE_DISTINCT_ID_KEY,
+                    ALIAS_ID_KEY,
+                    CAMPAIGN_IDS_KEY,
+                    EVENT_TIMERS_KEY,
+                    PERSISTENCE_FACEBOOK_CLICK_ID,
+                    PERSISTENCE_FACEBOOK_BROWSER_ID,
+                    HEATMAPS_ENABLED_SERVER_SIDE,
+                    HEATMAPS_URL_ALLOWLIST,
+                    LOGS_CAPTURE_ENABLED_SERVER_SIDE,
+                    ERROR_TRACKING_SUPPRESSION_RULES,
+                    PRODUCT_TOURS_ENABLED_SERVER_SIDE,
+                    SESSION_RECORDING_REMOTE_CONFIG,
+                    SESSION_RECORDING_ENABLED_SERVER_SIDE,
+                    SESSION_ID,
+                    SESSION_RECORDING_FLUSHED_SIZE,
+                    PERSISTENCE_EARLY_ACCESS_FEATURES,
+                    PERSISTENCE_OVERRIDE_FEATURE_FLAGS,
+                    PERSISTENCE_OVERRIDE_FEATURE_FLAG_PAYLOADS,
+                    STORED_PERSON_PROPERTIES_KEY,
+                    STORED_GROUP_PROPERTIES_KEY,
+                    SURVEYS_ACTIVATED_SESSION,
+                    SURVEYS_ACTIVATED_TIMESTAMPS,
+                    PRODUCT_TOURS,
+                    PRODUCT_TOURS_ACTIVATED,
+                    PRODUCT_TOURS_ACTIVATED_SESSION,
+                    FLAG_CALL_REPORTED,
+                    FLAG_CALL_REPORTED_SESSION_ID,
+                    PERSISTENCE_FEATURE_FLAG_ERRORS,
+                    USER_STATE,
+                    CLIENT_SESSION_PROPS,
+                    CAPTURE_RATE_LIMIT,
+                    INITIAL_CAMPAIGN_PARAMS,
+                    INITIAL_REFERRER_INFO,
+                    INITIAL_PERSON_INFO,
+                    ENABLE_PERSON_PROCESSING,
+                    // replay debug state: SessionRecording.sdkDebugProperties adds it to the events that carry replay debug properties
+                    SDK_DEBUG_RECORDING_SCRIPT_NOT_LOADED,
+                    SDK_DEBUG_REPLAY_STALE_CONFIG,
+                    SDK_DEBUG_REPLAY_EVENT_TRIGGER_STATUS,
+                    SDK_DEBUG_REPLAY_LINKED_FLAG_TRIGGER_STATUS,
+                    SDK_DEBUG_REPLAY_MATCHED_RECORDING_TRIGGER_GROUPS,
+                    SDK_DEBUG_REPLAY_PENDING_TRIGGER_CONDITIONS,
+                    SDK_DEBUG_REPLAY_REMOTE_TRIGGER_MATCHING_CONFIG,
+                    SDK_DEBUG_REPLAY_TRIGGER_GROUPS_COUNT,
+                    SDK_DEBUG_REPLAY_URL_TRIGGER_STATUS,
+                ],
+            ],
+            [
+                FLAGS_GROUP_POLICY,
+                [
+                    ENABLED_FEATURE_FLAGS,
+                    PERSISTENCE_ACTIVE_FEATURE_FLAGS,
+                    PERSISTENCE_FEATURE_FLAG_DETAILS,
+                    PERSISTENCE_FEATURE_FLAG_PAYLOADS,
+                    // Server gate for minimal $feature_flag_called events — internal state that must never
+                    // leak into event properties.
+                    PERSISTENCE_MINIMAL_FLAG_CALLED_EVENTS,
+                ],
+            ],
+            [FLAGS_VOLATILE_POLICY, [PERSISTENCE_FEATURE_FLAG_REQUEST_ID, PERSISTENCE_FEATURE_FLAG_EVALUATED_AT]],
+        ],
+        {
+            [SESSION_RECORDING_SAMPLE_RATE]: {
+                exposure: 'event',
+                shouldSkipFromEventProperties: isNull,
+            },
+            [SURVEYS]: { exposure: 'hidden', storageGroup: 'surveys' },
+            [SURVEYS_LOADED_AT]: { exposure: 'hidden', storageGroup: 'surveys', volatile: true },
+        }
+    )
+
+// Plain event-visible keys only; anything else belongs in RUNTIME_PERSISTENCE_KEY_POLICY.
+export const PERSISTENCE_KEY_POLICY: Record<string, PersistenceKeyPolicyEntry> =
+    /* @__PURE__ */ buildPersistenceKeyPolicy(
+        [
+            [
+                EVENT_POLICY,
+                [
+                    AUTOCAPTURE_DISABLED_SERVER_SIDE,
+                    EXCEPTION_CAPTURE_ENABLED_SERVER_SIDE,
+                    ERROR_TRACKING_CAPTURE_EXTENSION_EXCEPTIONS,
+                    WEB_VITALS_ENABLED_SERVER_SIDE,
+                    DEAD_CLICKS_ENABLED_SERVER_SIDE,
+                    WEB_VITALS_ALLOWED_METRICS,
+                    SESSION_RECORDING_IS_SAMPLED,
+                    SESSION_RECORDING_PAST_MINIMUM_DURATION,
+                    SESSION_RECORDING_URL_TRIGGER_ACTIVATED_SESSION,
+                    SESSION_RECORDING_EVENT_TRIGGER_ACTIVATED_SESSION,
+                    SESSION_RECORDING_FIRST_FULL_SNAPSHOT_TIMESTAMP,
+                    SURVEYS_ACTIVATED,
+                    CONVERSATIONS_LEGACY_WIDGET_SESSION_ID,
+                    CONVERSATIONS_LEGACY_TICKET_ID,
+                    CONVERSATIONS_LEGACY_WIDGET_STATE,
+                    CONVERSATIONS_LEGACY_USER_TRAITS,
+                    GROUPS,
+                    USER_ID,
+                    SESSION_RECORDING_OVERRIDE_SAMPLING,
+                    SESSION_RECORDING_OVERRIDE_LINKED_FLAG,
+                    SESSION_RECORDING_OVERRIDE_URL_TRIGGER,
+                    SESSION_RECORDING_OVERRIDE_EVENT_TRIGGER,
+                    SDK_DEBUG_EXTENSIONS_INIT_METHOD,
+                    SDK_DEBUG_EXTENSIONS_INIT_TIME_MS,
+                    SESSION_RECORDING_START_REASON,
+                ],
+            ],
+        ],
+        RUNTIME_PERSISTENCE_KEY_POLICY
+    )
+
+const HIDDEN_KEY_PREFIXES = [
+    SESSION_RECORDING_TRIGGER_V2_GROUP_EVENT_PREFIX,
+    SESSION_RECORDING_TRIGGER_V2_GROUP_URL_PREFIX,
+    SESSION_RECORDING_TRIGGER_V2_GROUP_SAMPLING_PREFIX,
 ]
 
-export const getPersistenceKeyPolicy = (key: string): PersistenceKeyPolicyEntry | undefined => {
-    const exactMatch = PERSISTENCE_KEY_POLICY[key]
-    if (exactMatch) {
-        return exactMatch
-    }
+const lookupPersistenceKeyPolicy = (
+    table: Record<string, PersistenceKeyPolicyEntry>,
+    key: string
+): PersistenceKeyPolicyEntry | undefined =>
+    table[key] || (HIDDEN_KEY_PREFIXES.some((prefix) => key.indexOf(prefix) === 0) ? HIDDEN_POLICY : undefined)
 
-    for (const [prefix, policy] of PERSISTENCE_KEY_PREFIX_POLICY) {
-        if (key.indexOf(prefix) === 0) {
-            return policy
-        }
-    }
+export const getRuntimePersistenceKeyPolicy = (key: string): PersistenceKeyPolicyEntry | undefined =>
+    lookupPersistenceKeyPolicy(RUNTIME_PERSISTENCE_KEY_POLICY, key)
 
-    return undefined
-}
+export const getPersistenceKeyPolicy = (key: string): PersistenceKeyPolicyEntry | undefined =>
+    lookupPersistenceKeyPolicy(PERSISTENCE_KEY_POLICY, key)

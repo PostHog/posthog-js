@@ -1636,28 +1636,96 @@ describe('PostHog Node.js', () => {
       )
     })
 
-    it('should use minimum featureFlagsPollingInterval of 100ms if set less to less than 100', async () => {
+    it.each([98, 4999, -1, -Infinity])(
+      'raises featureFlagsPollingInterval %s to the 5000ms minimum with a warning',
+      async (featureFlagsPollingInterval) => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        posthog = new PostHog('TEST_API_KEY', {
+          host: 'http://example.com',
+          fetchRetryCount: 0,
+          personalApiKey: 'TEST_PERSONAL_API_KEY',
+          featureFlagsPollingInterval,
+          disableCompression: true,
+        })
+
+        expect(posthog.options.featureFlagsPollingInterval).toEqual(5000)
+        const intervalWarnings = warnSpy.mock.calls.filter(([line]) =>
+          String(line).includes('featureFlagsPollingInterval')
+        )
+        expect(intervalWarnings).toEqual([
+          [
+            `[PostHog] featureFlagsPollingInterval ${featureFlagsPollingInterval}ms is below the minimum, so it was raised to 5000ms. Set it to 0 or null to disable automatic polling.`,
+          ],
+        ])
+        warnSpy.mockRestore()
+      }
+    )
+
+    it.each([365 * 24 * 60 * 60 * 1000, Infinity])(
+      'caps featureFlagsPollingInterval %s above the setTimeout limit with a warning',
+      async (featureFlagsPollingInterval) => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        posthog = new PostHog('TEST_API_KEY', {
+          host: 'http://example.com',
+          fetchRetryCount: 0,
+          personalApiKey: 'TEST_PERSONAL_API_KEY',
+          featureFlagsPollingInterval,
+          disableCompression: true,
+        })
+
+        expect(posthog.options.featureFlagsPollingInterval).toEqual(2147483647)
+        const intervalWarnings = warnSpy.mock.calls.filter(([line]) =>
+          String(line).includes('featureFlagsPollingInterval')
+        )
+        expect(intervalWarnings).toEqual([
+          [
+            `[PostHog] featureFlagsPollingInterval ${featureFlagsPollingInterval}ms is above the maximum timer delay, so it was lowered to 2147483647ms. Set it to 0 or null to disable automatic polling.`,
+          ],
+        ])
+        warnSpy.mockRestore()
+      }
+    )
+
+    it.each([
+      [undefined, 30000],
+      [NaN, 30000],
+      [5000, 5000],
+    ])('resolves featureFlagsPollingInterval %s to %s without a warning', async (input, expected) => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
       posthog = new PostHog('TEST_API_KEY', {
         host: 'http://example.com',
         fetchRetryCount: 0,
         personalApiKey: 'TEST_PERSONAL_API_KEY',
-        featureFlagsPollingInterval: 98,
+        featureFlagsPollingInterval: input,
         disableCompression: true,
       })
 
-      expect(posthog.options.featureFlagsPollingInterval).toEqual(100)
+      expect(posthog.options.featureFlagsPollingInterval).toEqual(expected)
+      expect(warnSpy.mock.calls.filter(([line]) => String(line).includes('featureFlagsPollingInterval'))).toEqual([])
+      warnSpy.mockRestore()
     })
 
-    it('should use default featureFlagsPollingInterval of 30000ms if none provided', async () => {
-      posthog = new PostHog('TEST_API_KEY', {
-        host: 'http://example.com',
-        fetchRetryCount: 0,
-        personalApiKey: 'TEST_PERSONAL_API_KEY',
-        disableCompression: true,
-      })
+    it.each([0, null])(
+      'logs one warning that automatic polling is disabled when featureFlagsPollingInterval is %s',
+      async (featureFlagsPollingInterval) => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        posthog = new PostHog('TEST_API_KEY', {
+          host: 'http://example.com',
+          fetchRetryCount: 0,
+          personalApiKey: 'TEST_PERSONAL_API_KEY',
+          featureFlagsPollingInterval,
+          disableCompression: true,
+        })
 
-      expect(posthog.options.featureFlagsPollingInterval).toEqual(30000)
-    })
+        expect(posthog.options.featureFlagsPollingInterval).toBeNull()
+        expect(warnSpy.mock.calls.filter(([line]) => String(line).includes('featureFlagsPollingInterval'))).toEqual([
+          [
+            '[PostHog] Automatic feature flag definition polling is disabled (featureFlagsPollingInterval is 0 or null). Definitions refresh only when you call reloadFeatureFlags().',
+          ],
+        ])
+        warnSpy.mockRestore()
+      }
+    )
 
     it('should trim whitespace-sensitive api keys and host during initialization', async () => {
       posthog = new PostHog('  TEST_API_KEY\n', {

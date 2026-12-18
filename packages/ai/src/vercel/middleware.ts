@@ -708,6 +708,7 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
           cacheReadInputTokens?: any
           cacheCreationInputTokens?: any
         } = {}
+        let rawChunkUsage: unknown = undefined
         let providerMetadata: unknown = undefined
         const mergedParams = {
           ...mergedOptions,
@@ -820,6 +821,7 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
 
             if (chunk.type === 'finish') {
               providerMetadata = chunk.providerMetadata
+              rawChunkUsage = chunk.usage
               const chunkUsage = (chunk.usage as Record<string, unknown>) || {}
               const additionalTokenValues = extractAdditionalTokenValues(providerMetadata, chunkUsage)
               usage = {
@@ -882,11 +884,11 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
                     ]
                   : []
 
-              const webSearchCount = extractWebSearchCount(providerMetadata, usage)
+              const webSearchCount = extractWebSearchCount(providerMetadata, rawChunkUsage)
               const finalUsage = {
                 ...usage,
                 webSearchCount,
-                rawUsage: privacyMode ? { usage } : { usage, providerMetadata },
+                rawUsage: privacyMode ? { usage: rawChunkUsage } : { usage: rawChunkUsage, providerMetadata },
               }
               applyCacheAccounting(model, modelId, provider, finalUsage)
 

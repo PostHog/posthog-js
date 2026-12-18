@@ -1,8 +1,17 @@
+import { createRequire } from 'node:module'
+import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base'
 import type { ReadableSpan } from '@opentelemetry/sdk-trace-base'
-import type { Attributes } from '@opentelemetry/api'
+import { diag, DiagLogLevel, SpanStatusCode, type Attributes, type Link, type Tracer } from '@opentelemetry/api'
 
 import { exportSequentially } from '../src/otel/export'
-import { fitSpan, packSpans, spanBytes } from '../src/otel/size'
+import { fitSpan, packSpans, resourceBytes, spanBytes } from '../src/otel/size'
+
+// Loaded from the packages that use them, so the test measures what the exporter really sends.
+const requireFrom = (dependent: string): NodeRequire => createRequire(createRequire(import.meta.url).resolve(dependent))
+const { JsonTraceSerializer } = requireFrom('@opentelemetry/exporter-trace-otlp-http')(
+  '@opentelemetry/otlp-transformer'
+)
+const { resourceFromAttributes } = requireFrom('@opentelemetry/sdk-trace-base')('@opentelemetry/resources')
 
 const SUCCESS = { code: 0 }
 const FAILURE = { code: 1, error: new Error('refused') }
@@ -102,6 +111,118 @@ describe('fitSpan', () => {
 
     expect(out?.attributes['$ai_content_removal_reason']).toBe('event_too_large')
   })
+
+  it('leaves the resource out while its async attributes are pending', () => {
+    const errors = vi.fn()
+    diag.setLogger(
+      { error: errors, warn: vi.fn(), info: vi.fn(), debug: vi.fn(), verbose: vi.fn() },
+      DiagLogLevel.ERROR
+    )
+    const span = {
+      ...spanWithMessages('hi'),
+      resource: resourceFromAttributes({ 'service.name': new Promise<string>(() => {}) }),
+    } as unknown as ReadableSpan
+
+    const out = fitSpan(span)
+
+    diag.disable()
+    expect(out).toBe(span)
+    expect(errors).not.toHaveBeenCalled()
+  })
+})
+
+describe('resourceBytes', () => {
+  it('counts a resource once its async attributes settle', async () => {
+    const resource = resourceFromAttributes({ 'service.name': Promise.resolve('B'.repeat(1_000)) })
+    const span = { ...spanWithMessages('hi'), resource } as unknown as ReadableSpan
+
+    expect(resourceBytes(span)).toBe(0)
+    await resource.waitForAsyncAttributes?.()
+
+    expect(resourceBytes(span)).toBeGreaterThan(1_000)
+  })
+})
+
+describe('request size estimate', () => {
+  const quoted = (text: string, times: number): string => `${text} "quoted" \\ \n`.repeat(times)
+  const errorText = JSON.stringify({
+    error: { type: 'invalid_request_error', message: 'messages.0: "content" is required', details: [] },
+    request: { messages: Array.from({ length: 2_000 }, (_, i) => ({ role: 'user', content: `turn "${i}"\n` })) },
+  })
+  const link = (attributes: Attributes): Link => ({
+    context: { traceId: 'a'.repeat(32), spanId: 'b'.repeat(16), traceFlags: 1 },
+    attributes,
+  })
+
+  function endedSpans(count: number, build: (tracer: Tracer) => void): ReadableSpan[] {
+    const exporter = new InMemorySpanExporter()
+    const provider = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] })
+    const tracer = provider.getTracer('posthog-ai-test', '1.0.0')
+    for (let i = 0; i < count; i++) {
+      build(tracer)
+    }
+    return exporter.getFinishedSpans()
+  }
+
+  it.each([
+    [
+      'plain chat spans',
+      (tracer) => tracer.startSpan('gen_ai.chat', { attributes: { ...metadata, 'gen_ai.input.messages': 'hi' } }).end(),
+    ],
+    [
+      'JSON error text in the status message',
+      (tracer) => {
+        const span = tracer.startSpan('gen_ai.chat', { attributes: metadata })
+        span.setStatus({ code: SpanStatusCode.ERROR, message: errorText })
+        span.end()
+      },
+    ],
+    ['an escaped span name', (tracer) => tracer.startSpan(`gen_ai.chat ${quoted('name', 500)}`).end()],
+    [
+      'escaped event names and attributes',
+      (tracer) => {
+        const span = tracer.startSpan('gen_ai.chat')
+        for (let i = 0; i < 20; i++) {
+          span.addEvent(quoted('event', 50), { 'gen_ai.prompt': quoted('prompt', 50) })
+        }
+        span.end()
+      },
+    ],
+    [
+      'links with attributes',
+      (tracer) =>
+        tracer
+          .startSpan('gen_ai.chat', {
+            links: Array.from({ length: 20 }, () => link({ 'link.note': quoted('link', 50), 'link.index': 1 })),
+          })
+          .end(),
+    ],
+    [
+      'every attribute type',
+      (tracer) =>
+        tracer
+          .startSpan('gen_ai.chat', {
+            attributes: {
+              'gen_ai.input.messages': quoted('表 🙂 message', 500),
+              'gen_ai.usage.input_tokens': 1240,
+              'gen_ai.request.temperature': 0.7,
+              'gen_ai.request.stream': true,
+              'gen_ai.response.finish_reasons': ['stop', quoted('reason', 10)],
+              'gen_ai.request.stop_sequences': [1, 2, 3],
+            },
+          })
+          .end(),
+    ],
+  ] satisfies [string, (tracer: Tracer) => void][])(
+    'never estimates fewer bytes than the OTLP JSON request for %s',
+    (_shape, build) => {
+      const spans = endedSpans(20, build)
+
+      const estimate = spans.reduce((bytes, span) => bytes + spanBytes(span), resourceBytes(spans[0]))
+
+      expect(estimate).toBeGreaterThanOrEqual(JsonTraceSerializer.serializeRequest(spans).byteLength)
+    }
+  )
 })
 
 describe('packSpans', () => {
@@ -126,6 +247,15 @@ describe('packSpans', () => {
     )
 
     expect(sizes(packSpans(spans))).toEqual([1, 1])
+  })
+
+  it('counts a resource already in the previous request again in the next one', () => {
+    const resource = { attributes: { 'service.instance.metadata': 'B'.repeat(1_000_000) } }
+    const spans = [1, 2, 3, 4, 5].map(
+      (i) => ({ ...spanWithMessages('A'.repeat(1_000_000), `s${i}`), resource }) as unknown as ReadableSpan
+    )
+
+    expect(sizes(packSpans(spans))).toEqual([2, 2, 1])
   })
 
   it('sends a span over the budget alone and keeps the order', () => {

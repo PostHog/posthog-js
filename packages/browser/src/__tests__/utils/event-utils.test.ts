@@ -5,6 +5,7 @@ import {
     getBrowserLanguagePrefix,
     getEventProperties,
     getInitialPersonPropsFromInfo,
+    getSearchInfo,
     getTimezone,
     getTimezoneOffset,
 } from '@posthog/browser-common/utils/event-utils'
@@ -324,6 +325,39 @@ describe(`event-utils`, () => {
             const properties = getEventProperties()
             expect(properties['$browser']).toBe('Chrome')
             expect(properties['$browser_version']).toBe(120.0)
+        })
+    })
+
+    describe('getSearchInfo', () => {
+        const withReferrer = (referrer: string) =>
+            vi.spyOn(globals, 'document', 'get').mockReturnValue({ referrer } as unknown as Document)
+
+        it.each([
+            ['https://www.google.com/search?q=bar', 'google'],
+            ['https://www.google.co.uk/', 'google'],
+            ['https://www.google.com.au/search?q=bar', 'google'],
+            ['https://www.google.de/', 'google'],
+            ['https://www.google.com:443/', 'google'],
+            ['https://www.bing.com/search?q=bar', 'bing'],
+            ['https://search.yahoo.com/search?p=bar', 'yahoo'],
+            ['https://duckduckgo.com/', 'duckduckgo'],
+        ])('detects %s as %s', (referrer, engine) => {
+            withReferrer(referrer)
+            expect(getSearchInfo()['$search_engine']).toBe(engine)
+        })
+
+        it.each([
+            'https://github.com/google/zx',
+            'https://www.reddit.com/r/bing.com/',
+            'https://example.com/?ref=yahoo.com',
+            'https://example.com/blog/duckduckgo.com-review',
+            'https://notgoogle.io/',
+            'https://google.com.evil.io/',
+            'https://google.github.io/',
+            'https://www.googleadservices.com/pagead/aclk',
+        ])('does not detect a search engine from %s', (referrer) => {
+            withReferrer(referrer)
+            expect(getSearchInfo()['$search_engine']).toBeUndefined()
         })
     })
 

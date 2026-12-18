@@ -534,7 +534,7 @@ export function MultipleChoiceQuestion({
                                         id={inputId}
                                         aria-controls={openInputId}
                                     />
-                                    <span>{isOpenChoice ? `${choice}:` : choice}</span>
+                                    <span>{choice}</span>
                                 </div>
                                 {isOpenChoice && (
                                     <input
