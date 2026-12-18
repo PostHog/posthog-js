@@ -105,11 +105,12 @@ export function resolveUiHost(
         return undefined
     }
 
+    const envHost = normalizeConfigValue(process.env.NEXT_PUBLIC_POSTHOG_HOST)
     const normalizedUpstream = normalizeConfigValue(upstreamHost)
     const candidateHost =
-        (normalizedUpstream && !normalizedUpstream.startsWith('/') ? normalizedUpstream : undefined) ??
-        normalizeConfigValue(process.env.NEXT_PUBLIC_POSTHOG_HOST)
-    if (!candidateHost || candidateHost.startsWith('/')) {
+        (envHost && !envHost.startsWith('/') ? envHost : undefined) ??
+        (normalizedUpstream && !normalizedUpstream.startsWith('/') ? normalizedUpstream : undefined)
+    if (!candidateHost) {
         return undefined
     }
 

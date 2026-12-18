@@ -425,40 +425,53 @@ describe('Next.js registerPostHog integration with shared node client cache', ()
         }
     })
 
-    it('prefers registered project host over absolute NEXT_PUBLIC_POSTHOG_HOST in PostHogProvider and derives EU ui_host for reverse proxy', async () => {
+    it('keeps NEXT_PUBLIC_POSTHOG_HOST ahead of registered server host in PostHogProvider and falls back to registered host when unset or relative', async () => {
         const { fetch } = createRecordingFetch()
         process.env.NEXT_PUBLIC_POSTHOG_HOST = 'https://us.i.posthog.com'
 
         await registerPostHog({
-            projectToken: 'phc_eu_override',
-            host: 'https://eu.i.posthog.com',
+            projectToken: 'phc_split_host',
+            host: 'http://posthog.internal:8000',
             serverOptions: { fetch, enableExceptionAutocapture: false },
         })
 
-        // Absolute NEXT_PUBLIC_POSTHOG_HOST does not override the project's registered EU host.
+        // Absolute NEXT_PUBLIC_POSTHOG_HOST stays ahead of a server-only registered host.
         const direct = (await PostHogProvider({
-            projectToken: 'phc_eu_override',
+            projectToken: 'phc_split_host',
             children: 'child',
         })) as unknown as { props: { options: Record<string, unknown> } }
-        expect(direct.props.options.api_host).toBe('https://eu.i.posthog.com')
+        expect(direct.props.options.api_host).toBe('https://us.i.posthog.com')
 
-        // Reverse-proxy api_host derives EU ui_host from the registered host (not the US env host).
+        // Reverse-proxy api_host derives ui_host from absolute NEXT_PUBLIC_POSTHOG_HOST instead of leaking the internal server host.
         const proxied = (await PostHogProvider({
-            projectToken: 'phc_eu_override',
+            projectToken: 'phc_split_host',
             clientOptions: { api_host: '/ingest' },
             children: 'child',
         })) as unknown as { props: { options: Record<string, unknown> } }
         expect(proxied.props.options.api_host).toBe('/ingest')
-        expect(proxied.props.options.ui_host).toBe('https://eu.posthog.com')
+        expect(proxied.props.options.ui_host).toBe('https://us.posthog.com')
 
-        // Relative NEXT_PUBLIC_POSTHOG_HOST ('/ingest') keeps the proxy path and derives EU ui_host.
+        // Relative NEXT_PUBLIC_POSTHOG_HOST ('/ingest') keeps the proxy path and derives ui_host from the registered host.
+        await registerPostHog({
+            projectToken: 'phc_eu_proxy',
+            host: 'https://eu.i.posthog.com',
+            serverOptions: { fetch, enableExceptionAutocapture: false },
+        })
         process.env.NEXT_PUBLIC_POSTHOG_HOST = '/ingest'
         const envProxied = (await PostHogProvider({
-            projectToken: 'phc_eu_override',
+            projectToken: 'phc_eu_proxy',
             children: 'child',
         })) as unknown as { props: { options: Record<string, unknown> } }
         expect(envProxied.props.options.api_host).toBe('/ingest')
         expect(envProxied.props.options.ui_host).toBe('https://eu.posthog.com')
+
+        // When NEXT_PUBLIC_POSTHOG_HOST is unset, PostHogProvider falls back to the registered host.
+        delete process.env.NEXT_PUBLIC_POSTHOG_HOST
+        const fallback = (await PostHogProvider({
+            projectToken: 'phc_eu_proxy',
+            children: 'child',
+        })) as unknown as { props: { options: Record<string, unknown> } }
+        expect(fallback.props.options.api_host).toBe('https://eu.i.posthog.com')
     })
 
     it('strips URL hashes in bare onRequestError even when a lazy client with disableCaptureUrlHashes is still initializing', async () => {

@@ -83,14 +83,13 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
             ['captureRequestError', 'function'],
             ['onRequestError', 'function'],
             ['createOnRequestError', 'function'],
-            ['registerPostHog', 'function'],
             ['withPostHogProxy', 'function'],
             ['DEFAULT_INGEST_PATH', 'string'],
         ])('exposes %s as %s', (name, expectedType) => {
             expect(typeof asRecord(indexNode)[name]).toBe(expectedType)
         })
 
-        it.each(['getPostHog', 'register', 'createRegister'])('omits %s', (name) => {
+        it.each(['getPostHog', 'register', 'createRegister', 'registerPostHog'])('omits %s', (name) => {
             expect(asRecord(indexNode)[name]).toBeUndefined()
         })
     })
@@ -101,7 +100,6 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
             ['captureRequestError', 'function'],
             ['onRequestError', 'function'],
             ['createOnRequestError', 'function'],
-            ['registerPostHog', 'function'],
             ['withPostHogProxy', 'function'],
             ['PostHogPageView', 'function'],
             ['DEFAULT_INGEST_PATH', 'string'],
@@ -109,7 +107,7 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
             expect(typeof asRecord(indexEdge)[name]).toBe(expectedType)
         })
 
-        it.each(['PostHogProvider', 'getPostHog', 'createPostHog', 'register', 'createRegister'])(
+        it.each(['PostHogProvider', 'getPostHog', 'createPostHog', 'register', 'createRegister', 'registerPostHog'])(
             'omits %s',
             (name) => {
                 expect(asRecord(indexEdge)[name]).toBeUndefined()
