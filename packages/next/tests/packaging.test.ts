@@ -142,9 +142,15 @@ describeIfBuilt('Transitive import closure of each built barrel', () => {
     })
 
     it.each([
-        ['pages.js', { 'server-only': false, 'posthog-node': true, 'posthog-node/edge': false }],
-        ['index.js', { 'server-only': true, 'posthog-node': true, 'posthog-node/edge': false }],
-        ['pages.edge.js', { 'server-only': false, 'posthog-node': false, 'posthog-node/edge': false }],
+        [
+            'pages.js',
+            { 'server-only': false, 'posthog-node': true, 'posthog-node/edge': false, 'next/cache.js': false },
+        ],
+        ['index.js', { 'server-only': true, 'posthog-node': true, 'posthog-node/edge': false, 'next/cache.js': true }],
+        [
+            'pages.edge.js',
+            { 'server-only': false, 'posthog-node': false, 'posthog-node/edge': false, 'next/cache.js': false },
+        ],
         ['server.edge.js', { 'server-only': false, 'posthog-node': true, 'posthog-node/edge': false }],
     ])('server/edge barrel %s keeps the expected bare imports', (file, expected) => {
         const imports = bareImportsReachableFrom(path.join(DIST_DIR, file))

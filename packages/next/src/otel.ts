@@ -1,12 +1,8 @@
 import type { IPostHog } from 'posthog-node'
 import { PostHogContextSpanProcessor, enrichCurrentSpan } from 'posthog-node/otel'
 import type { CreatePostHogConfig } from './server/createPostHog.js'
-import {
-    createOptedOutPostHogProxy,
-    getConfiguredPostHogClient,
-    guardSingletonMutators,
-    resolvePostHogRequest,
-} from './server/getPostHog.js'
+import { createOptedOutPostHogProxy, guardSingletonMutators } from './server/getPostHog.js'
+import { getConfiguredPostHogClient, resolvePostHogRequest } from './server/requestScope.js'
 import { getProjectTokenOption } from './shared/config.js'
 
 export interface PostHogSpanContext {
