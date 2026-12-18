@@ -1549,8 +1549,6 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                 getRRWeb()?.resetMaxDepthState?.()
             }
 
-            this._clearConditionalRecordingPersistence()
-
             // Restart explicitly here instead of relying on $session_id_change re-entering
             // _updateWindowAndSessionIds through rrweb's emit path. This guarantees a single
             // deterministic restart regardless of idle state, blocked URLs, or stopped state,
@@ -2028,6 +2026,10 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._styleRuleSourceHandoff = cancellation
         const restart = () => {
             this.stop(true)
+            // Clear conditional persistence (sampling/trigger overrides) AFTER the old epoch's
+            // final flush in stop(true) so a forced-in session does not lose its override before
+            // its buffered tail ships.
+            this._clearConditionalRecordingPersistence()
             if (
                 cancellation.cancelled ||
                 this._instance.config.disable_session_recording ||
