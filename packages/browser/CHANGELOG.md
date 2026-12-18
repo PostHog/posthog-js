@@ -1,5 +1,14 @@
 # posthog-js
 
+## 1.467.2
+
+### Patch Changes
+
+- [#6271](https://github.com/PostHog/posthog-js/pull/6271) [`c847a30`](https://github.com/PostHog/posthog-js/commit/c847a30bc4a28e362ce7dfc419245c3debd86be1) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Stop copy and cut autocapture (`capture_copied_text`) from sending the selected text when the selection includes a `ph-no-capture` or `ph-sensitive` element.
+  (2026-12-18)
+- Updated dependencies [[`c847a30`](https://github.com/PostHog/posthog-js/commit/c847a30bc4a28e362ce7dfc419245c3debd86be1)]:
+  - @posthog/browser-common@0.16.15
+
 ## 1.467.1
 
 ### Patch Changes

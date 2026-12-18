@@ -1,5 +1,20 @@
 # posthog-react-native
 
+## 5.5.0
+
+### Minor Changes
+
+- [#6162](https://github.com/PostHog/posthog-js/pull/6162) [`368a0a1`](https://github.com/PostHog/posthog-js/commit/368a0a199ddef5818ac25d4db3968ef337393a9e) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Keep `@posthog/react-native-plugin`'s app-launch setup on the JS user's identity, consent and session
+  (2026-12-18)
+
+- [#6162](https://github.com/PostHog/posthog-js/pull/6162) [`368a0a1`](https://github.com/PostHog/posthog-js/commit/368a0a199ddef5818ac25d4db3968ef337393a9e) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Add the `earlyNativeSetup` Expo config plugin option, which writes the keys `@posthog/react-native-plugin` reads to set PostHog up at app launch
+  (2026-12-18)
+
+### Patch Changes
+
+- Updated dependencies [[`368a0a1`](https://github.com/PostHog/posthog-js/commit/368a0a199ddef5818ac25d4db3968ef337393a9e), [`1323d35`](https://github.com/PostHog/posthog-js/commit/1323d35d617eb88df83c97f33f320b13f9450979)]:
+  - @posthog/react-native-plugin@3.1.0
+
 ## 5.4.5
 
 ### Patch Changes

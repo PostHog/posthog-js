@@ -1,5 +1,17 @@
 # @posthog/react-native-plugin
 
+## 3.1.0
+
+### Minor Changes
+
+- [#6162](https://github.com/PostHog/posthog-js/pull/6162) [`368a0a1`](https://github.com/PostHog/posthog-js/commit/368a0a199ddef5818ac25d4db3968ef337393a9e) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Set up PostHog at app launch when Info.plist or AndroidManifest has `com.posthog.posthog.PROJECT_TOKEN`, so events native code captures before JS starts, such as iOS App Intents and Android App Functions, are sent. Requires posthog-ios 4.6.x (from 4.6.0) and posthog-android 4.4.x (from 4.4.0)
+  (2026-12-18)
+
+### Patch Changes
+
+- [#6277](https://github.com/PostHog/posthog-js/pull/6277) [`1323d35`](https://github.com/PostHog/posthog-js/commit/1323d35d617eb88df83c97f33f320b13f9450979) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Require posthog-ios 4.6.0 or a later 4.6.x version, which fixes text and SVG icons going blank on screen with GPU session replay capture (`iOSCaptureMethod: 'gpu'`) on iOS 27. If your app target also adds `posthog-ios` as a Swift package pinned to 4.2.x, change that requirement to `from: "4.6.0"` and resolve packages again.
+  (2026-12-18)
+
 ## 3.0.2
 
 ### Patch Changes
