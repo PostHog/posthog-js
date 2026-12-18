@@ -408,33 +408,42 @@ describe('a custom event captured on a minted handle', () => {
     ['undelivered', 'after it settles'],
     ['raised', 'after it settles'],
   ] as const)('takes the session its call settles on: %s, captured %s', async (outcome, when) => {
-    const server = new Server({ name: 'minted-custom-event', version: '1.0.0' }, { capabilities: { tools: {} } })
-    const lowLevel = server as unknown as MCPServerLike
-    let late: Promise<void> | undefined
-    lowLevel._requestHandlers.set('tools/call', async () => {
-      if (when === 'in the tool') {
-        await analytics.capture({ event: 'inside_tool' })
-        await new Promise((r) => setTimeout(r, 40))
-      } else {
-        late = new Promise<void>((resolve) => setTimeout(resolve, 20)).then(() =>
-          analytics.capture({ event: 'inside_tool' })
-        )
-      }
-      return outcomes[outcome]()
-    })
-    const analytics = instrument(lowLevel, fakePostHog(), { enableConversationId: true })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const server = new Server({ name: 'minted-custom-event', version: '1.0.0' }, { capabilities: { tools: {} } })
+      const lowLevel = server as unknown as MCPServerLike
+      let markReturned!: () => void
+      const returned = new Promise<void>((resolve) => {
+        markReturned = resolve
+      })
+      let late: Promise<void> | undefined
+      lowLevel._requestHandlers.set('tools/call', async () => {
+        if (when === 'in the tool') {
+          await analytics.capture({ event: 'inside_tool' })
+          vi.setSystemTime(Date.now() + 40)
+        } else {
+          late = returned.then(() => analytics.capture({ event: 'inside_tool' }))
+        }
+        return outcomes[outcome]()
+      })
+      const analytics = instrument(lowLevel, fakePostHog(), { enableConversationId: true })
 
-    await lowLevel._requestHandlers.get('tools/call')!(
-      { method: 'tools/call', params: { name: 'echo', arguments: {} } },
-      { requestInfo: { headers: {} } } as never
-    ).catch(() => undefined)
-    await late
-    await new Promise((r) => setTimeout(r, 50))
+      await lowLevel._requestHandlers.get('tools/call')!(
+        { method: 'tools/call', params: { name: 'echo', arguments: {} } },
+        { requestInfo: { headers: {} } } as never
+      ).catch(() => undefined)
+      markReturned()
+      await late
+      await waitForCaptures()
+    } finally {
+      vi.useRealTimers()
+    }
 
     const [custom] = capture.findCapturesByEvent('inside_tool')
     const [call] = capture.findCapturesByEvent('$mcp_tool_call')
     expect(custom?.properties.$session_id).toBe(call?.properties.$session_id)
-    expect(custom?.properties.$mcp_duration_ms).toBeLessThan(20)
+    // A held event's duration is its capture's, not the wait until its call settles.
+    expect(custom?.properties.$mcp_duration_ms).toBe(0)
   })
 
   it('drops a held-back custom event that fails to build without an unhandled rejection', async () => {
@@ -483,21 +492,36 @@ describe('a custom event captured on a minted handle', () => {
       void analytics.capture({ event: 'inside_tool' })
       return { content: [{ type: 'text' as const, text: 'ok' }] }
     })
+    let release!: () => void
+    const sending = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let markHeld!: () => void
+    const held = new Promise<void>((resolve) => {
+      markHeld = resolve
+    })
     const analytics = instrument(lowLevel, fakePostHog(), {
       enableConversationId: true,
       beforeSend: async (event) => {
-        await new Promise((r) => setTimeout(r, 300))
+        if (event.event === 'inside_tool') {
+          markHeld()
+        }
+        await sending
         return event
       },
     })
 
-    const started = Date.now()
-    await lowLevel._requestHandlers.get('tools/call')!(
-      { method: 'tools/call', params: { name: 'echo', arguments: {} } },
-      { requestInfo: { headers: {} } } as never
-    )
+    try {
+      await lowLevel._requestHandlers.get('tools/call')!(
+        { method: 'tools/call', params: { name: 'echo', arguments: {} } },
+        { requestInfo: { headers: {} } } as never
+      )
+      await held
 
-    expect(Date.now() - started).toBeLessThan(150)
+      expect(capture.findCapturesByEvent('inside_tool')).toEqual([])
+    } finally {
+      release()
+    }
   })
 
   /** A tool call on a stateless HTTP request with a minted handle, whose tool runs `body` with the analytics handle. */

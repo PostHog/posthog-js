@@ -1233,34 +1233,28 @@ describe('PostHogMCP', () => {
     )
 
     it.each([
-      [
-        'answer keys',
-        (name: string, index: number) => ({ inputResponses: { [`${index}${name}`]: { action: 'accept' } } }),
-      ],
-      ['request keys', (name: string, index: number) => ({ inputRequests: { [`${index}${name}`]: { method: 'm' } } })],
-      ['methods', (name: string, index: number) => ({ inputRequests: { [index]: { method: name } } })],
+      ['answer keys', 256, (value: string) => ({ inputResponses: { [`0 ${value}`]: { action: 'accept' } } })],
+      ['request keys', 256, (value: string) => ({ inputRequests: { [`0 ${value}`]: { method: 'm' } } })],
+      ['methods', 256, (value: string) => ({ inputRequests: { k: { method: value } } })],
       [
         'messages',
-        (name: string, index: number) => ({
-          inputRequests: { [index]: { method: 'elicitation/create', params: { message: name } } },
-        }),
+        2048,
+        (value: string) => ({ inputRequests: { k: { method: 'elicitation/create', params: { message: value } } } }),
       ],
-    ])('costs the same for 100 %s of 1 MB as for short ones', async (_name, build) => {
-      const name = 'a1 2 3-4 '.repeat(110_000)
-      const parts = Array.from({ length: 100 }, (_, index) => build(name, index)) as Record<string, object>[]
-      const data = Object.assign(
-        {},
-        ...['inputRequests', 'inputResponses'].map((key) => ({
-          [key]: Object.assign({}, ...parts.map((part) => part[key])),
-        }))
-      )
-      const start = performance.now()
-      posthog.captureInputRequired({ toolName: 'connect', ...data })
-      const elapsed = performance.now() - start
+    ])('keeps text past the scan margin of 1 MB of %s out of the event', async (_kind, limit, build) => {
+      // Each token shrinks to `[redacted]` once sanitized. A pass that reads only
+      // the limit and the 1024-character scan margin never sees the marker, so it
+      // cannot reach the cut value. A route that sanitizes the whole value before
+      // cutting it shrinks the tokens and pulls the marker in.
+      const token = `phc_${'a'.repeat(296)}`
+      const marker = 'past scan margin'
+      const tokens = `${token} `.repeat(Math.ceil((limit + 1024 + 1) / (token.length + 1)))
+      const value = `${tokens}${marker}${' z'.repeat(500_000)}`
+
+      posthog.captureInputRequired({ toolName: 'connect', ...build(value) })
       await tick()
 
-      expect(elapsed).toBeLessThan(500)
-      onlyCapture(PostHogMCPAnalyticsEvent.InputRequired)
+      expect(JSON.stringify(onlyCapture(PostHogMCPAnalyticsEvent.InputRequired).properties)).not.toContain(marker)
     })
 
     it('replaces a name that is a binary blob', async () => {

@@ -10,6 +10,11 @@ import {
 } from '../extensions/mcp-payloads'
 import { redactRandomSecrets } from '../extensions/random-secrets'
 
+// A hang guard, not a speed check: linear work stays far below it on a loaded CI
+// runner with coverage, and the super-linear work these tests guard against
+// takes many times longer than it.
+const SUPER_LINEAR_BOUND_MS = 60_000
+
 const NAMES = 'checkout_latency_seconds_p95.orders_shipped_within_30_days.http_server_duration_p99.'
 
 describe('buildCapturedMcpParameters', () => {
@@ -170,7 +175,7 @@ describe('buildCapturedMcpParameters', () => {
       redact(long)
       redact(oneWord)
     }
-    expect(performance.now() - start).toBeLessThan(5000)
+    expect(performance.now() - start).toBeLessThan(SUPER_LINEAR_BOUND_MS)
   })
 
   it("leaves out a retry's answers and the server's requestState", () => {
@@ -595,12 +600,13 @@ describe('URL credential redaction', () => {
     // would recurse once per `#`. Depth is capped at two, so the third level is
     // dropped whole.
     ['a fragment nested once per `#`', `${'resource:x#'.repeat(5_900)}intro`, 'resource:x#resource:x#[redacted]'],
-    // Fields opened once, then thousands of addresses: deciding value position by
-    // scanning backwards made every one of them walk to the same `?`.
+    // Fields opened once, then many addresses: deciding value position by
+    // scanning backwards made every one of them walk to the same `?`. There are
+    // enough of them that this quadratic scan passes the bound.
     [
       'addresses run together after a query opens',
-      `https://a.test/?${'https://b.test/x,'.repeat(3_800)}`,
-      `https://a.test/?${'https://b.test/x,'.repeat(3_800)}`,
+      `https://a.test/?${'https://b.test/x,'.repeat(60_000)}`,
+      `https://a.test/?${'https://b.test/x,'.repeat(60_000)}`,
     ],
     // Addresses run together: one pass over every piece, not one frame each.
     [
@@ -609,21 +615,22 @@ describe('URL credential redaction', () => {
       `${'https://a.test/x,'.repeat(3_800)}https://%5Bredacted%5D@b.test/doc`,
     ],
   ])('sanitizes %s in one pass over the value', (_label, value, expected) => {
-    const start = Date.now()
+    const start = performance.now()
     expect(sanitizeCapturedValue(value)).toBe(expected)
-    // Coverage and concurrent monorepo tests can push this stress case past one second in CI.
-    expect(Date.now() - start).toBeLessThan(5000)
+    expect(performance.now() - start).toBeLessThan(SUPER_LINEAR_BOUND_MS)
   })
 
   it('splits trailing punctuation off long punctuation runs quickly', () => {
     // The worst case for a `$`-anchored trailing-punctuation pattern: a long run
     // that does *not* end the match, so every start position backtracks through
-    // it — ~40ms per URL, and a captured string can hold many. Each URL here
-    // stays under `MAX_URL_LENGTH` so the length bound does not short-circuit it.
-    const pathological = Array(50).fill(`https://example.com/${'.'.repeat(8_000)}a`)
-    const start = Date.now()
+    // it. Each URL stays under `MAX_URL_LENGTH` so the length bound does not
+    // short-circuit it, and has text before it because punctuation is split off
+    // a URL only when the URL is not the whole value. There are enough URLs that
+    // quadratic work per URL passes the bound while linear work stays far below it.
+    const pathological = Array(8_000).fill(`see https://example.com/${'.'.repeat(8_000)}a`)
+    const start = performance.now()
     expect(sanitizeCapturedValue(pathological)).toEqual(pathological)
-    expect(Date.now() - start).toBeLessThan(1000)
+    expect(performance.now() - start).toBeLessThan(SUPER_LINEAR_BOUND_MS)
   })
 
   it('skips authority searches for a large image inlined in HTML', () => {
