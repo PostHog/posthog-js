@@ -46,7 +46,7 @@ Use the same project token and host you pass to `posthog-react-native`. Other ke
 
 Native stays opted out until JS has run once, then follows the consent JS reports, including on later launches. Once JS starts, native follows JS identity, consent and session.
 
-Settings native reads only when it's set up come from these keys, not from JS: `requestHeaders`, native crash autocapture, rage clicks, `flushAt`, `debug` and the push flags. Early setup doesn't suit apps that need `requestHeaders`, such as for an authenticated proxy.
+Native reads some settings only when it's set up. `debug` and the push flags come from the keys above, not from JS. The others, `requestHeaders`, native crash autocapture, rage clicks and `flushAt`, have no keys, so they keep the native SDK's defaults and JS can't change them. Early setup doesn't suit apps that set them from JS, such as `requestHeaders` for an authenticated proxy, or native crash autocapture. It runs on iOS and Android, not macOS.
 
 If you pass `pushIdentityProvider` and your project requires identity verification, early setup subscribes to push before JS can provide a token, so that request is rejected. Set `com.posthog.posthog.CAPTURE_PUSH_NOTIFICATION_SUBSCRIPTIONS` to `false`, or don't use early setup.
 
