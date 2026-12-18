@@ -247,6 +247,10 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
 
     private static var _bridgesIdentity = true
 
+    /// Serializes setting the shared instance up: early setup runs on the main thread while JS's
+    /// setup() and isNativeSetUp() run on the module's queue.
+    private static let setupLock = NSLock()
+
     /// Whether JS identity, consent, the session id and the app language are written to the shared
     /// instance. `false` once a JS reload brings another project, so its state never reaches the old one.
     private static var bridgesIdentity: Bool {
@@ -419,6 +423,8 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         rageClickConfig: [String: Any],
         resolve: RCTPromiseResolveBlock
     ) {
+        Self.setupLock.lock()
+        defer { Self.setupLock.unlock() }
         PosthogReactNativePlugin.bumpReplayGeneration()
         if sessionId.isEmpty {
             hedgeLog("Invalid empty sessionId provided.")
@@ -871,18 +877,31 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         /// native code captures early, such as App Intents run in the background, aren't dropped.
         ///
         /// Runs only when the Info.plist has `com.posthog.posthog.PROJECT_TOKEN` and
-        /// `com.posthog.posthog.AUTO_INIT` isn't `false`. The config is the one the plugin builds
-        /// from JS, minus what only JS knows: no feature flag preload and no crash autocapture. It
-        /// takes the opt-out JS last reported, and stays opted out until JS has run once.
+        /// `com.posthog.posthog.AUTO_INIT` isn't `false`, and once JS has run. The config is the one
+        /// the plugin builds from JS, minus what only JS knows: no feature flag preload and no crash
+        /// autocapture. It takes the opt-out JS last reported.
         @objc static func setupEarlyFromInfoPlist() {
-            let projectToken = (infoPlistValue("PROJECT_TOKEN") as String? ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let projectToken = earlySetupProjectToken
             guard !projectToken.isEmpty else { return }
             if infoPlistValue("AUTO_INIT") as Bool? == false {
                 hedgeLog("com.posthog.posthog.AUTO_INIT is false, so PostHog is set up when JS starts.")
                 return
             }
+            // Never waits on the main thread: when JS's setup() holds the lock, it sets PostHog up.
+            guard setupLock.try() else {
+                hedgeLog("JS is setting PostHog up, so the Info.plist keys are ignored.")
+                return
+            }
+            defer { setupLock.unlock() }
             if isSharedInstanceSetUp {
                 hedgeLog("PostHog is already set up, so the Info.plist keys are ignored.")
+                return
+            }
+            // Until JS has run once, there's no consent to follow, so JS sets native up instead.
+            // Setting up opted out would capture nothing either, and would withdraw an existing push
+            // subscription and drop a held push open.
+            guard let mirroredOptOut = UserDefaults.standard.object(forKey: optOutMirrorKey) as? Bool else {
+                hedgeLog("JS hasn't run yet, so PostHog is set up when JS starts.")
                 return
             }
             let host = (infoPlistValue("POSTHOG_HOST") as String? ?? PostHogConfig.defaultHost)
@@ -892,7 +911,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             applyReactNativeDefaults(config)
             config.debug = infoPlistValue("DEBUG") as Bool? ?? false
             config.preloadFeatureFlags = false
-            config.optOut = UserDefaults.standard.object(forKey: optOutMirrorKey) as? Bool ?? true
+            config.optOut = mirroredOptOut
             config.capturePushNotificationOpened = plistCapturePushNotificationOpened
             config.capturePushNotificationSubscriptions = infoPlistValue("CAPTURE_PUSH_NOTIFICATION_SUBSCRIPTIONS") as Bool? ?? true
             setBeforeSend(config, setupWindow: nil)
@@ -1030,12 +1049,31 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         resolve(nil)
     }
 
-    /// Whether the shared instance is set up, such as at launch from Info.plist keys, so JS knows to
-    /// set it up even when no JS feature needs native.
+    /// Whether the plugin set the shared instance up at launch from Info.plist keys, or would have if
+    /// JS had run before, so JS knows to set it up even when no JS feature needs native.
     @objc(isNativeSetUp:reject:)
     func isNativeSetUp(resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock) {
+        Self.setupLock.lock()
+        defer { Self.setupLock.unlock() }
+        guard isSharedInstanceSetUp else {
+            resolve(Self.earlySetupKeysActive)
+            return
+        }
         // Only an instance the plugin set up: JS must not take over one the app's own code set up.
-        resolve(Self.runningConfig() != nil)
+        resolve(Self.activeOwnConfig() != nil)
+    }
+
+    /// Whether the Info.plist asks for early setup: a project token, and `AUTO_INIT` not `false`.
+    private static var earlySetupKeysActive: Bool {
+        #if os(iOS)
+            !earlySetupProjectToken.isEmpty && infoPlistValue("AUTO_INIT") as Bool? != false
+        #else
+            false
+        #endif
+    }
+
+    private static var earlySetupProjectToken: String {
+        (infoPlistValue("PROJECT_TOKEN") as String? ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     @objc(startRecording:resolve:reject:)

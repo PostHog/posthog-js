@@ -1017,7 +1017,8 @@ export class PostHog extends PostHogCoreBase {
   }
 
   // Native set up early, from Info.plist or AndroidManifest keys, runs whether or not a JS feature
-  // needs it. Set it up from JS too, so it follows JS identity, consent and session.
+  // needs it. Set it up from JS too, so it follows JS identity, consent and session. Early setup
+  // waits for JS to run once, so this also sets native up when the keys are there but it hasn't.
   private async _detectEarlyNativeSetup(): Promise<void> {
     const plugin = OptionalReactNativePlugin
     if (isWeb() || !plugin || typeof plugin.isNativeSetUp !== 'function') {

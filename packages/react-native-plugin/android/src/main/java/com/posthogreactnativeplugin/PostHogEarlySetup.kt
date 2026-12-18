@@ -4,7 +4,6 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import android.os.Bundle
 import android.os.Process
 import android.util.Log
 import androidx.startup.Initializer
@@ -54,43 +53,55 @@ private fun readOptOutMirror(context: Context): Boolean? {
   return if (preferences.contains(OPT_OUT_KEY)) preferences.getBoolean(OPT_OUT_KEY, false) else null
 }
 
-/** The opt-out JS last reported. Opted out until JS has run once. */
-internal fun earlyOptOut(mirroredOptOut: Boolean?): Boolean = mirroredOptOut ?: true
+/** The app's AndroidManifest `<application>` `<meta-data>`, or an empty map when it has none. */
+internal fun readManifestMetaData(context: Context): Map<String, Any?> {
+  @Suppress("DEPRECATION")
+  val bundle = context.packageManager.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA).metaData ?: return emptyMap()
+  @Suppress("DEPRECATION")
+  return bundle.keySet().associateWith { bundle.get(it) }
+}
+
+private fun Map<String, Any?>.string(key: String): String? = (this["$META_DATA_PREFIX$key"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+
+private fun Map<String, Any?>.boolean(
+  key: String,
+  default: Boolean,
+): Boolean = this["$META_DATA_PREFIX$key"] as? Boolean ?: default
+
+/** Whether the manifest asks for early setup: a project token, and `AUTO_INIT` not `false`. */
+internal fun earlySetupKeysActive(metaData: Map<String, Any?>): Boolean =
+  metaData.string("PROJECT_TOKEN") != null && metaData.boolean("AUTO_INIT", true)
 
 /**
  * The config early setup uses: the one the plugin builds from JS, minus what only JS knows. It
  * doesn't preload feature flags, since a process can start for a push message or a background job,
- * and it leaves crash autocapture off. It stays opted out until JS has run once.
+ * and it leaves crash autocapture off. It takes the opt-out JS last reported.
  */
 internal fun buildEarlyConfig(
-  metaData: Bundle,
-  mirroredOptOut: Boolean?,
+  metaData: Map<String, Any?>,
+  mirroredOptOut: Boolean,
 ): PostHogAndroidConfig? {
-  val projectToken = metaData.getString("${META_DATA_PREFIX}PROJECT_TOKEN")?.trim()
-  if (projectToken.isNullOrEmpty()) {
-    return null
-  }
-  val host = metaData.getString("${META_DATA_PREFIX}POSTHOG_HOST")?.trim()?.takeIf { it.isNotEmpty() } ?: PostHogConfig.DEFAULT_HOST
+  val projectToken = metaData.string("PROJECT_TOKEN") ?: return null
+  val host = metaData.string("POSTHOG_HOST") ?: PostHogConfig.DEFAULT_HOST
   return PostHogAndroidConfig(projectToken, host).apply {
     applyReactNativeDefaults()
     // Before setup: posthog-android reads it to leave session ids to JS.
     sdkName = "posthog-react-native"
-    debug = metaData.getBoolean("${META_DATA_PREFIX}DEBUG", false)
+    debug = metaData.boolean("DEBUG", false)
     preloadFeatureFlags = false
-    optOut = earlyOptOut(mirroredOptOut)
-    capturePushNotificationOpened = metaData.getBoolean("${META_DATA_PREFIX}CAPTURE_PUSH_NOTIFICATION_OPENED", true)
-    capturePushNotificationSubscriptions = metaData.getBoolean("${META_DATA_PREFIX}CAPTURE_PUSH_NOTIFICATION_SUBSCRIPTIONS", true)
+    optOut = mirroredOptOut
+    capturePushNotificationOpened = metaData.boolean("CAPTURE_PUSH_NOTIFICATION_OPENED", true)
+    capturePushNotificationSubscriptions = metaData.boolean("CAPTURE_PUSH_NOTIFICATION_SUBSCRIPTIONS", true)
     applyBeforeSend(fatalExceptionMarker = true)
   }
 }
 
 private fun setupEarlyFromManifest(context: Context) {
-  @Suppress("DEPRECATION")
-  val metaData = context.packageManager.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA).metaData ?: return
+  val metaData = readManifestMetaData(context)
   if (!metaData.containsKey("${META_DATA_PREFIX}PROJECT_TOKEN")) {
     return
   }
-  if (!metaData.getBoolean("${META_DATA_PREFIX}AUTO_INIT", true)) {
+  if (!metaData.boolean("AUTO_INIT", true)) {
     Log.i(PosthogReactNativePluginModule.POSTHOG_TAG, "com.posthog.posthog.AUTO_INIT is false, so PostHog is set up when JS starts.")
     return
   }
@@ -101,7 +112,14 @@ private fun setupEarlyFromManifest(context: Context) {
     Log.i(PosthogReactNativePluginModule.POSTHOG_TAG, "PostHog is already set up, so the AndroidManifest keys are ignored.")
     return
   }
-  val config = buildEarlyConfig(metaData, readOptOutMirror(context)) ?: return
+  // Until JS has run once, there's no consent to follow, so JS sets native up instead. Setting up
+  // opted out would capture nothing either, and would withdraw an existing push subscription.
+  val mirroredOptOut =
+    readOptOutMirror(context) ?: run {
+      Log.i(PosthogReactNativePluginModule.POSTHOG_TAG, "JS hasn't run yet, so PostHog is set up when JS starts.")
+      return
+    }
+  val config = buildEarlyConfig(metaData, mirroredOptOut) ?: return
   PostHogAndroid.setup(context, config)
   if (PostHog.getConfig<PostHogConfig>() === config) {
     PosthogReactNativePlugin.ownConfig = config

@@ -227,9 +227,9 @@ export function gzip(payload: string): Promise<string | null> {
 }
 
 /**
- * Resolves `true` when the native SDK was set up before JS, such as at launch from Info.plist or
- * AndroidManifest keys. Resolves `false` otherwise, when the native build predates this method, and
- * when the plugin is not linked.
+ * Resolves `true` when the plugin set the native SDK up at launch from Info.plist or AndroidManifest
+ * keys, or would have if JS had run before. Resolves `false` otherwise, when the native build
+ * predates this method, and when the plugin is not linked.
  *
  * @internal Used by `posthog-react-native` to set native up even when no JS feature needs it, so native
  * follows JS identity and consent. Not part of the public API.

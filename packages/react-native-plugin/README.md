@@ -44,7 +44,7 @@ Use the same project token and host you pass to `posthog-react-native`. Other ke
 - `com.posthog.posthog.DEBUG`: `true` turns on native debug logs.
 - `com.posthog.posthog.CAPTURE_PUSH_NOTIFICATION_OPENED` and `com.posthog.posthog.CAPTURE_PUSH_NOTIFICATION_SUBSCRIPTIONS`: `false` turns off native push capture.
 
-Native stays opted out until JS has run once, then follows the consent JS reports, including on later launches. Once JS starts, native follows JS identity, consent and session.
+Early setup waits until JS has run once, so it follows the consent JS reports, including on later launches. Until then, JS sets native up when it starts. Once JS starts, native follows JS identity, consent and session.
 
 Native reads some settings only when it's set up. `debug` and the push flags come from the keys above, not from JS. The others, `requestHeaders`, native crash autocapture, rage clicks and `flushAt`, have no keys, so they keep the native SDK's defaults and JS can't change them. Early setup doesn't suit apps that set them from JS, such as `requestHeaders` for an authenticated proxy, or native crash autocapture. It runs on iOS and Android, not macOS.
 

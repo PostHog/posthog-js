@@ -454,15 +454,19 @@ class PosthogReactNativePluginModule(
   }
 
   /**
-   * Resolves whether the shared instance is set up, such as at launch from AndroidManifest keys, so
-   * JS knows to set it up even when no JS feature needs native.
+   * Resolves whether the plugin set the shared instance up at launch from AndroidManifest keys, or
+   * would have if JS had run before, so JS knows to set it up even when no JS feature needs native.
    */
   @ReactMethod
   override fun isNativeSetUp(promise: Promise) {
     try {
+      if (!isSharedInstanceSetUp()) {
+        promise.resolve(earlySetupKeysActive(readManifestMetaData(reactApplicationContext)))
+        return
+      }
       // Only an instance the plugin set up: JS must not take over one the app's own code set up.
       val ownConfig = PosthogReactNativePlugin.ownConfig
-      promise.resolve(isSharedInstanceSetUp() && ownConfig != null && ownConfig === PostHog.getConfig<PostHogConfig>())
+      promise.resolve(ownConfig != null && ownConfig === PostHog.getConfig<PostHogConfig>())
     } catch (e: Throwable) {
       logError("isNativeSetUp", e)
       promise.resolve(false)
