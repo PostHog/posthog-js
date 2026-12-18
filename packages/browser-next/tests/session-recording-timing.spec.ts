@@ -531,4 +531,33 @@ describe('session recording timing', () => {
         expect(newSessionEvents.some((event) => event.data?.tag === '$session_id_change')).toBe(true)
         expect(newSessionEvents.some((event) => event.data?.tag === '$session_starting')).toBe(true)
     })
+
+    it('lets an application onNewSession stop listener registered after start block recording on a second rotation', async () => {
+        const { replay, posthog, transport: network } = await setup()
+        await started(replay)
+
+        // First rotation completes while recording is active
+        interact()
+        advance(25 * 60 * 60_000)
+        posthog.capture('first_rotation')
+        interact()
+        await replay.flush?.()
+
+        // Application registers an onNewSession policy AFTER replay started to block the next session
+        posthog.onNewSession(() => {
+            replay.stopSessionRecording()
+        })
+        network.snapshots.length = 0
+
+        // Second rotation: application listener must run before replay restarts, so 0 snapshots ship
+        advance(25 * 60 * 60_000)
+        posthog.capture('second_rotation_blocked')
+        await replay.flush?.()
+
+        const blockedSession = posthog.session!.sessionId
+        expect(replay.sessionRecordingStarted()).toBe(false)
+        expect(snapshotEvents(network).filter((event) => event.properties.$session_id === blockedSession)).toHaveLength(
+            0
+        )
+    })
 })
