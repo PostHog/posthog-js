@@ -14,7 +14,7 @@ If you only use the plugin through `posthog-react-native`, you don't need any Ja
 | iOS deployment target                               | 13.0                                                            | 15.0                                       |
 | macOS deployment target                             | 10.15                                                           | 12.0                                       |
 | How `posthog-ios` is installed                      | CocoaPods trunk, or Swift Package Manager with `posthog.useSpm` | Swift Package Manager                      |
-| `posthog-ios` version                               | 3.x                                                             | 4.5.12 or later 4.5.x                      |
+| `posthog-ios` version                               | 3.x                                                             | 4.6.0 or later 4.6.x                       |
 | `posthog-android` version                           | 3.x                                                             | 4.2.3 or later 4.2.x                       |
 | `posthog-react-native` version                      | 4.47.0 or later                                                 | 4.88.4 or later                            |
 | Xcode                                               | Set by `posthog-ios` 3.x                                        | 26 or later (26.3 or later with CocoaPods) |
@@ -80,7 +80,7 @@ end
 
 #### `posthog-ios` 4.0 and Xcode 26
 
-The plugin now requires `posthog-ios` 4.5.12 or a later 4.5.x version, which needs Xcode 26 or later on every iOS install path, and Xcode 26.3 or later with CocoaPods.
+The plugin now requires `posthog-ios` 4.6.0 or a later 4.6.x version, which needs Xcode 26 or later on every iOS install path, and Xcode 26.3 or later with CocoaPods.
 
 **If ignored:** on older Xcode versions, Swift Package Manager can't resolve `posthog-ios` and the build fails. With CocoaPods, `pod install` stops first with an error that names your Xcode version. If your build step uses a newer Xcode than the one `pod install` runs under, set `POSTHOG_SKIP_XCODE_VERSION_CHECK=1` to skip that check.
 
@@ -109,13 +109,13 @@ The plugin is still a CocoaPod, but it no longer depends on the `PostHog` pod. R
 
 **Changes with no install error:**
 
-- **Builds fetch `posthog-ios` from GitHub.** Xcode resolves it from `https://github.com/PostHog/posthog-ios.git`, so build machines need access to it. `Podfile.lock` no longer records its version: Xcode records it in `ios/<App>.xcworkspace/xcshareddata/swiftpm/Package.resolved`. Commit that file to keep every build on the same 4.5.x patch. Without it, each build resolves the newest 4.5.x release. Expo apps that regenerate `ios/` with `expo prebuild` don't keep the file, so their builds always resolve the newest 4.5.x.
+- **Builds fetch `posthog-ios` from GitHub.** Xcode resolves it from `https://github.com/PostHog/posthog-ios.git`, so build machines need access to it. `Podfile.lock` no longer records its version: Xcode records it in `ios/<App>.xcworkspace/xcshareddata/swiftpm/Package.resolved`. Commit that file to keep every build on the same 4.6.x patch. Without it, each build resolves the newest 4.6.x release. Expo apps that regenerate `ios/` with `expo prebuild` don't keep the file, so their builds always resolve the newest 4.6.x.
 - **Your own native code may stop compiling.** React Native's helper adds the package only to the plugin's pod target, not your app target. We haven't tested this case, but if your app target has `import PostHog` and it no longer resolves, add `posthog-ios` to that target as a Swift package with a compatible version.
 - **Custom dSYM upload scripts can stop working.** `${PODS_ROOT}/PostHog/build-tools/upload-symbols.sh` no longer exists. Use `${BUILD_DIR%/Build/*}/SourcePackages/checkouts/posthog-ios/build-tools/upload-symbols.sh`. The `uploadNativeSymbols` build phase from the Expo config plugin already checks both paths.
 
 #### Full Swift Package Manager apps
 
-Apps on React Native's full Swift Package Manager integration, with no CocoaPods, have no Podfile to change. The plugin's `ios/Package.swift` now uses Swift tools 6.2 and requires `posthog-ios` 4.0, so build with Xcode 26 or later and keep the app's deployment target at iOS 15 or later. If `Package.resolved` still pins `posthog-ios` 3.x, resolve packages again so it moves to 4.0. The plugin pins `posthog-ios` to 4.5.12 or a later 4.5.x version (`.upToNextMinor(from: "4.5.12")`), so if your app target also adds `posthog-ios` as a package, require a 4.5.x version from 4.5.12 there too. A requirement of 4.6 or later can't resolve until the plugin raises its own.
+Apps on React Native's full Swift Package Manager integration, with no CocoaPods, have no Podfile to change. The plugin's `ios/Package.swift` now uses Swift tools 6.2 and requires `posthog-ios` 4.0, so build with Xcode 26 or later and keep the app's deployment target at iOS 15 or later. If `Package.resolved` still pins `posthog-ios` 3.x, resolve packages again so it moves to 4.0. The plugin pins `posthog-ios` to 4.6.0 or a later 4.6.x version (`.upToNextMinor(from: "4.6.0")`), so if your app target also adds `posthog-ios` as a package, require a 4.6.x version from 4.6.0 there too. A requirement of 4.7 or later can't resolve until the plugin raises its own.
 
 **If ignored:** Xcode can't load the plugin's package on older versions, and package resolution fails while another requirement holds `posthog-ios` at 3.x.
 
@@ -274,7 +274,7 @@ If you ship 3.0 and then go back to 2.x, 2.x sends the native crash reports and 
 - [ ] React Native is 0.75 or later, or Expo SDK is 52 or later.
 - [ ] Android apps on React Native 0.75 or 0.76, including Expo SDK 52, build with Kotlin 2.0 or later, and Expo apps keep that setting through `prebuild --clean`.
 - [ ] The iOS deployment target is 15.0 or later in the Podfile and the app target (and, on React Native 0.75 with Xcode 27, every pod target), and macOS is 12.0 or later if you ship it.
-- [ ] Full Swift Package Manager apps resolve `posthog-ios` 4.5.12 or a later 4.5.x version.
+- [ ] Full Swift Package Manager apps resolve `posthog-ios` 4.6.0 or a later 4.6.x version.
 - [ ] `posthog.useSpm` is gone from `ios/Podfile.properties.json`.
 - [ ] Your Podfile doesn't use `generate_multiple_pod_projects`, `deduplicate_targets => false`, or plugin targets with mixed platform or linkage settings.
 - [ ] Build machines can reach `github.com/PostHog/posthog-ios`.
