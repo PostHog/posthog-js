@@ -2024,3 +2024,71 @@ describe('SVG <image> data: URI size cap', () => {
     },
   );
 });
+
+describe('masked data URI images', () => {
+  let imageCount = 0;
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    {
+      name: 'skips recompression when maskAllElementAttributes is on',
+      masking: { maskAllElementAttributes: true },
+      encodes: 0,
+      src: /^\*+$/,
+    },
+    {
+      name: 'skips recompression when maskAttributeFn replaces src',
+      masking: {
+        maskAttributeFn: (name: string, value: string) =>
+          name === 'src' ? '***' : value,
+      },
+      encodes: 0,
+      src: /^\*{3}$/,
+    },
+    {
+      name: 'still recompresses when maskAttributeFn keeps src',
+      masking: {
+        maskAttributeFn: (name: string, value: string) =>
+          name === 'alt' ? '***' : value,
+      },
+      encodes: 1,
+      src: /^data:image\/webp;base64,small$/,
+    },
+  ])('$name', ({ masking, encodes, src }) => {
+    const toDataURL = vi
+      .spyOn(HTMLCanvasElement.prototype, 'toDataURL')
+      .mockReturnValue('data:image/webp;base64,small');
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+
+    const img = document.createElement('img');
+    img.src =
+      'data:image/jpeg;base64,' + String(++imageCount).padStart(200_000, 'M');
+    Object.defineProperty(img, 'complete', { value: true });
+    Object.defineProperty(img, 'naturalWidth', { value: 100 });
+    Object.defineProperty(img, 'naturalHeight', { value: 100 });
+
+    const sn = serializeNodeWithId(img, {
+      doc: document,
+      mirror: new Mirror(),
+      blockClass: 'blockblock',
+      blockSelector: null,
+      maskTextClass: 'maskmask',
+      maskTextSelector: null,
+      skipChild: false,
+      inlineStylesheet: true,
+      maskTextFn: undefined,
+      maskInputFn: undefined,
+      slimDOMOptions: {},
+      dataURLOptions: { type: 'image/webp', quality: 0.4 },
+      ...masking,
+    }) as elementNode;
+
+    expect(toDataURL).toHaveBeenCalledTimes(encodes);
+    expect(sn.attributes.src).toMatch(src);
+  });
+});
