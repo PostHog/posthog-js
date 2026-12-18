@@ -813,6 +813,7 @@ export class SessionRecorder {
                 this.start('session_id_changed')
             }
             if (!this.isStarted) {
+                this._flushHold = { status: 'open' }
                 this._teardown()
                 return
             }
