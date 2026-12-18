@@ -33,6 +33,7 @@ export class PageViewManager {
     _currentPageview?: { timestamp: Date; pageViewId: string | undefined; pathname: string | undefined }
     _instance: PostHog
     private _unsubscribeSessionId?: () => void
+    private _lastSessionId?: string
 
     constructor(instance: PostHog) {
         this._instance = instance
@@ -45,18 +46,25 @@ export class PageViewManager {
     }
 
     private _onSessionIdChange: SessionIdChangedCallback = (sessionId, _windowId, changeReason) => {
+        const previousSessionId = this._lastSessionId
+        this._lastSessionId = sessionId
+
         // Only act on actual session rotations, not initial session creation
         if (!changeReason) {
             return
         }
 
         // Clear state when session changes for any of these reasons:
-        // - noSessionId: after posthog.reset() or forced idle reset
+        // - noSessionId (when a prior session existed): after posthog.reset() or forced idle reset.
+        //   Initial session creation on a fresh load also fires noSessionId: true during the first
+        //   $pageview (after doPageView() has already set _currentPageview) and must not clear it.
         // - activityTimeout: 30 min idle (default, configurable up to 10 hours)
         // - sessionPastMaximumLength: 24 hour max session
         // - crossTabAdoption: this tab adopted a rotation another tab already wrote
+        const isPostResetSession =
+            changeReason.noSessionId && !isUndefined(previousSessionId) && previousSessionId !== sessionId
         if (
-            changeReason.noSessionId ||
+            isPostResetSession ||
             changeReason.activityTimeout ||
             changeReason.sessionPastMaximumLength ||
             changeReason.crossTabAdoption

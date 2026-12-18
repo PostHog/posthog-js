@@ -253,8 +253,14 @@ describe('PageView ID manager', () => {
         })
 
         it('should clear state on noSessionId (after posthog.reset())', () => {
-            // Setup: Create initial pageview
+            // Setup: Establish initial session and pageview (initial noSessionId must not clear it)
             pageViewManager.doPageView(new Date('2024-01-01T10:00:00'), 'pv-1')
+            sessionIdCallback('initial-session-id', 'window-id', {
+                noSessionId: true,
+                activityTimeout: false,
+                sessionPastMaximumLength: false,
+            })
+            expect(pageViewManager._currentPageview).toBeDefined()
 
             // Act: Simulate session change after posthog.reset()
             vi.mocked(instance.scrollManager.resetContext).mockClear()
