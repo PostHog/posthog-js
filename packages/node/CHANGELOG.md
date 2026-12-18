@@ -1,5 +1,12 @@
 # posthog-node
 
+## 6.13.1
+
+### Patch Changes
+
+- [#6262](https://github.com/PostHog/posthog-js/pull/6262) [`cf12456`](https://github.com/PostHog/posthog-js/commit/cf12456ecbf1c64406f775b64c478b74f68e0c98) Thanks [@eli-r-ph](https://github.com/eli-r-ph)! - `instrumentRequest` and `posthogHonoMiddleware`: when a request copies its distinct ID or session ID from an enclosing `withContext` and that context is aborted, a streamed response body stops attributing later events to the copied identity, as the NestJS interceptor already does.
+  (2026-12-18)
+
 ## 6.13.0
 
 ### Minor Changes
