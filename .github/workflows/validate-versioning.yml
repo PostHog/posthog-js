@@ -38,20 +38,15 @@ jobs:
             fi
           fi
 
-          head_ref="$HEAD_SHA"
-          if ! git cat-file -e "${head_ref}^{commit}" 2>/dev/null; then
-            head_ref="HEAD"
-          fi
-
           # Get only added changeset files in this PR (comparing the PR's base and head
           # commits so stacked PRs and concurrent trunk commits don't leak into the diff),
           # excluding files already present identically in base_ref (e.g. after a stacked
           # parent is squash-merged or force-pushed).
-          raw_changesets=$(git -c core.quotePath=false diff --name-only --diff-filter=A "${base_ref}...${head_ref}" -- '.changeset/*.md' ':!.changeset/README.md')
+          raw_changesets=$(git -c core.quotePath=false diff --name-only --diff-filter=A "${base_ref}...${HEAD_SHA}" -- '.changeset/*.md' ':!.changeset/README.md')
           changesets=()
           while IFS= read -r changeset; do
             [ -n "$changeset" ] || continue
-            if ! git --literal-pathspecs diff --quiet "${base_ref}" "${head_ref}" -- "${changeset}"; then
+            if ! git --literal-pathspecs diff --quiet "${base_ref}" "${HEAD_SHA}" -- "${changeset}"; then
               changesets+=("$changeset")
             fi
           done <<< "$raw_changesets"
@@ -78,7 +73,7 @@ jobs:
           
           for changeset in "${changesets[@]}"; do
             echo "Checking $changeset"
-            changeset_content=$(git show "${head_ref}:${changeset}")
+            changeset_content=$(git show "${HEAD_SHA}:${changeset}")
             
             # Check if the file contains 'posthog-js': major
             if grep -q "'posthog-js':[[:space:]]*major" <<< "$changeset_content"; then
