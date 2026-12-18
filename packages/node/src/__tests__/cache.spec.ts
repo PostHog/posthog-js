@@ -1030,7 +1030,7 @@ describe('FlagDefinitionCacheProvider Integration', () => {
       const decision = deferred<boolean>()
       mockCacheProvider.shouldFetchFlagDefinitions.mockReturnValueOnce(decision.promise)
       mockedFetch.mockImplementation(apiImplementation({ localFlags: testFlagDataApiResponse }))
-      createClient({ flushAt: 100 })
+      createClient({ flushAt: 100, disableCompression: true })
       const reload = posthog.reloadFeatureFlags()
       posthog.capture({ distinctId: 'user-1', event: 'queued event' })
       await vi.advanceTimersByTimeAsync(0)
