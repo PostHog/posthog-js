@@ -1,19 +1,15 @@
 import type { IPostHog } from 'posthog-node'
-import { PostHogContextSpanProcessor, enrichCurrentSpan } from 'posthog-node/otel'
+import type { PostHogContextSpanProcessor } from 'posthog-node/otel'
 import type { CreatePostHogConfig } from './server/createPostHog.js'
-import {
-    createOptedOutPostHogProxy,
-    getConfiguredPostHogClient,
-    guardSingletonMutators,
-    resolvePostHogRequest,
-} from './server/getPostHog.js'
+import { resolvePostHogRequest } from './server/getPostHog.js'
+import { createSpanProcessorFactory, runWithResolvedSpanContext } from './server/spanContext.js'
 import { getProjectTokenOption } from './shared/config.js'
 
 export interface PostHogSpanContext {
     /** Add this processor to the application's existing Node.js tracer provider before it handles requests. */
     createContextSpanProcessor(): Promise<PostHogContextSpanProcessor>
     /**
-     * Scope Node.js App Router work. Context ends when the callback settles, including on error.
+     * Scope Node.js App Router work. Context stays active for work the callback starts, including after it settles or throws.
      * Earlier server spans are enriched only through parent links observed by the processor;
      * a sampler-dropped intermediate span breaks that chain. New recording child spans still receive context.
      */
@@ -22,32 +18,19 @@ export interface PostHogSpanContext {
 
 /** Reuse the same configuration as createPostHog; this entry point requires the Node.js runtime and OpenTelemetry. */
 export function createPostHogSpanContext(config: CreatePostHogConfig = {}): PostHogSpanContext {
-    let pendingProcessor: Promise<PostHogContextSpanProcessor> | undefined
+    const projectToken = getProjectTokenOption(config)
+    const createContextSpanProcessor = createSpanProcessorFactory(projectToken, config.options)
 
     return {
-        createContextSpanProcessor() {
-            pendingProcessor ??= getConfiguredPostHogClient(getProjectTokenOption(config), config.options).then(
-                ({ client }) => new PostHogContextSpanProcessor(client)
-            )
-            return pendingProcessor
-        },
+        createContextSpanProcessor,
         async withPostHogContext(work) {
-            const { client, contextData, optedOut } = await resolvePostHogRequest(
-                getProjectTokenOption(config),
+            const resolved = await resolvePostHogRequest(
+                projectToken,
                 config.options,
                 config.getDistinctId,
                 config.consent
             )
-            return client.withContext(
-                contextData ?? {},
-                async () => {
-                    if (contextData) {
-                        enrichCurrentSpan(client)
-                    }
-                    return await work(optedOut ? createOptedOutPostHogProxy(client) : guardSingletonMutators(client))
-                },
-                { fresh: true }
-            )
+            return runWithResolvedSpanContext(resolved, work)
         },
     }
 }

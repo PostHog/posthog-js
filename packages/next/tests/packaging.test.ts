@@ -65,14 +65,33 @@ describe('package.json#exports routing', () => {
         expect(root.default).toBe('./dist/index.client.js')
     })
 
+    it('./otel and ./pages/otel route Node to the OTel bridges and other runtimes to the unsupported stub', () => {
+        for (const [subpath, types, nodeEntry] of [
+            ['./otel', './dist/otel.d.ts', './dist/otel.js'],
+            ['./pages/otel', './dist/pages-otel.d.ts', './dist/pages-otel.js'],
+        ] as const) {
+            const entry = pkg.exports[subpath]
+            expect(entry.types).toBe(types)
+            expect(entry['edge-light']).toBe('./dist/otel.unsupported.js')
+            expect(entry.edge).toBe('./dist/otel.unsupported.js')
+            expect(entry.worker).toBe('./dist/otel.unsupported.js')
+            expect(entry.browser).toBe('./dist/otel.unsupported.js')
+            expect(entry.node).toBe(nodeEntry)
+            expect(entry.default).toBe('./dist/otel.unsupported.js')
+        }
+    })
+
     // Per the Node spec, the resolver walks `exports` in declaration order
     // and picks the first matching condition. If `default` is reordered
     // above `browser`/`edge`/`react-server`, those more specific conditions
     // become unreachable and the per-runtime split silently breaks.
-    it.each([['./pages'], ['.']])('%s lists `default` last so specific conditions win', (subpath) => {
-        const keys = Object.keys(pkg.exports[subpath])
-        expect(keys.indexOf('default')).toBe(keys.length - 1)
-    })
+    it.each([['./pages'], ['./otel'], ['./pages/otel'], ['.']])(
+        '%s lists `default` last so specific conditions win',
+        (subpath) => {
+            const keys = Object.keys(pkg.exports[subpath])
+            expect(keys.indexOf('default')).toBe(keys.length - 1)
+        }
+    )
 
     it('publishes dist/ (which carries the per-runtime barrels)', () => {
         expect(pkg.files).toContain('dist')
@@ -87,6 +106,12 @@ describeIfBuilt('Built dist artifacts (skipped when dist/ missing)', () => {
         'pages.edge.d.ts',
         'pages.js',
         'pages.d.ts',
+        'otel.js',
+        'otel.d.ts',
+        'pages-otel.js',
+        'pages-otel.d.ts',
+        'otel.unsupported.js',
+        'otel.unsupported.d.ts',
         'server.edge.js',
         'server.edge.d.ts',
     ]
@@ -142,7 +167,37 @@ describeIfBuilt('Transitive import closure of each built barrel', () => {
     })
 
     it.each([
-        ['pages.js', { 'server-only': false, 'posthog-node': true, 'posthog-node/edge': false }],
+        [
+            'pages.js',
+            {
+                'server-only': false,
+                'next/headers.js': false,
+                'next/headers': false,
+                'posthog-node': true,
+                'posthog-node/edge': false,
+                'posthog-node/otel': false,
+            },
+        ],
+        [
+            'pages-otel.js',
+            {
+                'server-only': false,
+                'next/headers.js': false,
+                'next/headers': false,
+                'posthog-node': true,
+                'posthog-node/edge': false,
+                'posthog-node/otel': true,
+            },
+        ],
+        [
+            'otel.unsupported.js',
+            {
+                'server-only': false,
+                'next/headers.js': false,
+                'posthog-node': false,
+                'posthog-node/otel': false,
+            },
+        ],
         ['index.js', { 'server-only': true, 'posthog-node': true, 'posthog-node/edge': false }],
         ['pages.edge.js', { 'server-only': false, 'posthog-node': false, 'posthog-node/edge': false }],
         ['server.edge.js', { 'server-only': false, 'posthog-node': true, 'posthog-node/edge': false }],
