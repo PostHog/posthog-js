@@ -6,12 +6,11 @@ import { cookies } from 'next/headers.js'
 import type { PostHogOptions } from 'posthog-node'
 import { getOrCreateNodeClient } from '../server/clientCache.node.js'
 import {
-    NEXTJS_CLIENT_DEFAULTS,
     getProjectTokenOption,
     isUsableClientProjectToken,
+    resolveClientOptions,
     resolveHostOrDefault,
     resolveProjectToken,
-    resolveUiHost,
     type ProjectTokenOptions,
 } from '../shared/config.js'
 import { readPostHogCookie, isOptedOut } from '../shared/cookie.js'
@@ -82,14 +81,7 @@ export async function PostHogProvider({
         return <>{children}</>
     }
 
-    const host = resolveHostOrDefault(clientOptions?.api_host)
-    const uiHost = resolveUiHost(host, clientOptions?.ui_host)
-    const resolvedOptions: Partial<PostHogConfig> = {
-        ...NEXTJS_CLIENT_DEFAULTS,
-        ...clientOptions,
-        ...(host ? { api_host: host } : {}),
-        ...(uiHost ? { ui_host: uiHost } : {}),
-    }
+    const resolvedOptions = resolveClientOptions(clientOptions)
 
     let bootstrap: BootstrapConfig | undefined
 

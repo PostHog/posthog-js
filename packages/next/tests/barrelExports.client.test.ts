@@ -21,7 +21,10 @@ vi.mock('@posthog/react', () => ({
     useActiveFeatureFlags: vi.fn(),
     PostHogFeature: vi.fn(() => null),
 }))
-vi.mock('posthog-js', () => ({ __esModule: true, default: { __loaded: false, init: vi.fn() } }))
+vi.mock('posthog-js', () => {
+    const posthog = { __loaded: false, init: vi.fn(), captureException: vi.fn() }
+    return { __esModule: true, default: posthog, posthog }
+})
 
 import * as pagesClient from '../src/pages.client'
 import * as indexClient from '../src/index.client'
@@ -46,6 +49,7 @@ describe('client barrels (browser exports condition)', () => {
     describe("@posthog/next → 'browser' → index.client", () => {
         it.each([
             ['PostHogPageView', 'function'],
+            ['captureGlobalError', 'function'],
             ['usePostHog', 'function'],
             ['useFeatureFlag', 'function'],
             ['useActiveFeatureFlags', 'function'],
