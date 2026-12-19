@@ -21,10 +21,14 @@ vi.mock('@posthog/react', () => ({
     useActiveFeatureFlags: vi.fn(),
     PostHogFeature: vi.fn(() => null),
 }))
-vi.mock('posthog-js', () => ({ __esModule: true, default: { __loaded: false, init: vi.fn() } }))
+vi.mock('posthog-js', () => {
+    const posthog = { __loaded: false, init: vi.fn() }
+    return { __esModule: true, default: posthog, posthog }
+})
 
 import * as pagesClient from '../src/pages.client'
 import * as indexClient from '../src/index.client'
+import { ClientPostHogProvider as BrowserClientPostHogProvider } from '../src/client/ClientPostHogProvider'
 
 const asRecord = (mod: unknown) => mod as Record<string, unknown>
 
@@ -38,13 +42,17 @@ describe('client barrels (browser exports condition)', () => {
             expect(typeof asRecord(pagesClient)[name]).toBe(expectedType)
         })
 
-        it.each(['getServerSidePostHog', 'getPostHog', 'createPostHog', 'postHogMiddleware'])('omits %s', (name) => {
-            expect(asRecord(pagesClient)[name]).toBeUndefined()
-        })
+        it.each(['getServerSidePostHog', 'getPostHog', 'createPostHog', 'postHogMiddleware', 'PostHogClientBoundary'])(
+            'omits %s',
+            (name) => {
+                expect(asRecord(pagesClient)[name]).toBeUndefined()
+            }
+        )
     })
 
     describe("@posthog/next → 'browser' → index.client", () => {
         it.each([
+            ['ClientPostHogProvider', 'function'],
             ['PostHogPageView', 'function'],
             ['usePostHog', 'function'],
             ['useFeatureFlag', 'function'],
@@ -57,6 +65,7 @@ describe('client barrels (browser exports condition)', () => {
 
         it.each([
             'PostHogProvider',
+            'PostHogClientBoundary',
             'getPostHog',
             'createPostHog',
             'postHogMiddleware',
@@ -65,6 +74,10 @@ describe('client barrels (browser exports condition)', () => {
             'createOnRequestError',
         ])('omits %s', (name) => {
             expect(asRecord(indexClient)[name]).toBeUndefined()
+        })
+
+        it('re-exports the client implementation for ClientPostHogProvider', () => {
+            expect(indexClient.ClientPostHogProvider).toBe(BrowserClientPostHogProvider)
         })
     })
 })
