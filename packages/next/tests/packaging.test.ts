@@ -81,6 +81,10 @@ describe('package.json#exports routing', () => {
 
 describeIfBuilt('Built dist artifacts (skipped when dist/ missing)', () => {
     const expectedArtifacts = [
+        'client/getClientPostHog.js',
+        'client/getClientPostHog.d.ts',
+        'server/getClientPostHog.server.js',
+        'server/getClientPostHog.server.d.ts',
         'pages.client.js',
         'pages.client.d.ts',
         'pages.edge.js',
@@ -93,6 +97,22 @@ describeIfBuilt('Built dist artifacts (skipped when dist/ missing)', () => {
     it.each(expectedArtifacts)('emits dist/%s', async (artifact) => {
         const stat = await fs.stat(path.join(DIST_DIR, artifact))
         expect(stat.isFile()).toBe(true)
+    })
+
+    it("omits 'use client' from dist/client/getClientPostHog.js so react-server pages imports do not become throwing client proxies", async () => {
+        const source = await fs.readFile(path.join(DIST_DIR, 'client/getClientPostHog.js'), 'utf8')
+        expect(source).not.toMatch(/^['"]use client['"]/)
+    })
+
+    it('keeps dist/server/getClientPostHog.server.js free of runtime imports and client directives', async () => {
+        const source = await fs.readFile(path.join(DIST_DIR, 'server/getClientPostHog.server.js'), 'utf8')
+        expect(source).not.toMatch(/^['"]use client['"]/)
+        const codeOnly = source.replace(/\/\*[\s\S]*?\*\//g, '')
+        expect(codeOnly).not.toMatch(/\bimport\b/)
+        const imports = bareImportsReachableFrom(path.join(DIST_DIR, 'server/getClientPostHog.server.js'))
+        expect(imports.has('posthog-js')).toBe(false)
+        expect(imports.has('posthog-node')).toBe(false)
+        expect(imports.has('server-only')).toBe(false)
     })
 })
 
@@ -144,6 +164,10 @@ describeIfBuilt('Transitive import closure of each built barrel', () => {
     it.each([
         ['pages.js', { 'server-only': false, 'posthog-node': true, 'posthog-node/edge': false }],
         ['index.js', { 'server-only': true, 'posthog-node': true, 'posthog-node/edge': false }],
+        [
+            'index.edge.js',
+            { 'server-only': false, 'posthog-js': false, 'posthog-node': true, 'posthog-node/edge': false },
+        ],
         ['pages.edge.js', { 'server-only': false, 'posthog-node': false, 'posthog-node/edge': false }],
         ['server.edge.js', { 'server-only': false, 'posthog-node': true, 'posthog-node/edge': false }],
     ])('server/edge barrel %s keeps the expected bare imports', (file, expected) => {
