@@ -4132,8 +4132,14 @@ Without a secretKey or personalApiKey, instances are cache-only readers: each re
 reads cached definitions without calling shouldFetchFlagDefinitions or publishing data.
 Instances with a credential coordinate fetching and publish fresh definitions.
 
-All methods may throw errors - the poller will catch and log them gracefully,
-ensuring cache provider errors never break flag evaluation.
+All methods may throw errors - the poller will catch them, log them with `console.warn` and
+emit them as `'error'` events, ensuring cache provider errors never break flag evaluation.
+Async results of getFlagDefinitions, shouldFetchFlagDefinitions and onFlagDefinitionsReceived
+must settle within 10 seconds. The poller treats a later result as a thrown error and does not
+cancel the call.
+
+The provider is called one call at a time. Until a call settles, including one the poller
+stopped waiting for, later calls are not made and count as failed calls.
 
 #### Example
 
@@ -4179,10 +4185,11 @@ class RedisFlagCache implements FlagDefinitionCacheProvider<FlagDefinitionCacheI
 
 Retrieve cached flag definitions.
 
-Called when the poller is refreshing in-memory flag definitions. If this returns undefined
-(or throws an error), the poller will fetch fresh data from the PostHog API if no flag
-definitions are in memory and a secretKey or personalApiKey is configured. Otherwise,
-existing in-memory definitions are retained until the next refresh.
+Called when the poller is refreshing in-memory flag definitions. If this returns undefined or
+malformed data, throws an error, or returns an async result that does not settle within 10 seconds, the
+poller will fetch fresh data from the PostHog API if no flag definitions are in memory and a
+secretKey or personalApiKey is configured. Otherwise, existing in-memory definitions are
+retained until the next refresh.
 
 ###### Returns
 
@@ -4203,8 +4210,9 @@ Called after successfully receiving new flag definitions from PostHog.
 Store the definitions in your cache backend here. This is called only
 after a successful API response with valid flag data.
 
-If this method throws, the error is logged but flag definitions are still
-stored in memory, ensuring local evaluation can still be performed.
+If this method throws, or an async result does not settle within 10 seconds, the error is
+logged but flag definitions are still stored in memory, ensuring local evaluation can still
+be performed.
 
 ###### Parameters
 
@@ -4235,6 +4243,9 @@ When multiple workers share a cache, typically only one should fetch while
 others use cached data. Implementations can use Redis locks, database locks,
 or other coordination mechanisms.
 
+If this throws, or an async result does not settle within 10 seconds, the error is logged
+and this instance fetches from PostHog.
+
 ###### Returns
 
 `boolean` \| `Promise`\<`boolean`\>
@@ -4253,9 +4264,13 @@ Called when the PostHog client shuts down.
 
 Release any held locks, close connections, or clean up resources here.
 
-Both sync and async cleanup are supported. Async cleanup has a timeout
-(default 30s, configurable via client shutdown options) to prevent the
-process shutdown from hanging indefinitely.
+Both sync and async cleanup are supported. Shutdown stops a flag definitions request in flight,
+waits for the rest of a flag definition load in progress, then calls this; both share the
+client shutdown timeout (default 30s), to prevent the process shutdown from hanging indefinitely. If an earlier provider call that timed out
+has still not settled by then, client shutdown doesn't wait for it: this is called once that
+call settles, so it never overlaps another call, and gets 10 seconds. If that call never
+settles, this is never called. It is called at most once, and no other method is called
+after it.
 
 ###### Returns
 
