@@ -64,14 +64,15 @@ function malformedCacheDataReason(flagData: unknown): string | undefined {
     return 'cache data is not an object'
   }
   const hasFlagsWithKeys = (flags: unknown): boolean =>
-    Array.isArray(flags) && flags.every((flag) => isPlainObject(flag) && typeof flag.key === 'string')
+    Array.isArray(flags) &&
+    flags.every((flag) => isPlainObject(flag) && typeof flag.key === 'string' && flag.key.trim().length > 0)
   if (!hasFlagsWithKeys(flagData.flags)) {
-    return '`flags` is not an array of flags with a string `key`'
+    return '`flags` is not an array of flags with a non-blank string `key`'
   }
   // A serializer can write an absent list as null, so a value that isn't a list counts as omitted.
   const configV2Flags = flagData[CONFIG_V2_FLAGS_CACHE_FIELD]
   if (Array.isArray(configV2Flags) && !hasFlagsWithKeys(configV2Flags)) {
-    return `\`${CONFIG_V2_FLAGS_CACHE_FIELD}\` is not an array of flags with a string \`key\``
+    return `\`${CONFIG_V2_FLAGS_CACHE_FIELD}\` is not an array of flags with a non-blank string \`key\``
   }
   for (const field of ['group_type_mapping', 'groupTypeMapping', 'cohorts']) {
     if (flagData[field] != null && !isPlainObject(flagData[field])) {
@@ -1389,6 +1390,10 @@ class FeatureFlagsPoller {
     }
 
     if (!this.loadingPromise) {
+      // Once stopped, a read still joins a load in flight but starts none.
+      if (this.pollerStopped) {
+        return
+      }
       this.loadingPromise = this._loadFeatureFlags()
         .catch((err) => this.logMsgIfDebug(() => console.debug(`[FEATURE FLAGS] Failed to load feature flags: ${err}`)))
         .finally(() => {
@@ -1486,6 +1491,10 @@ class FeatureFlagsPoller {
           // Important: if `shouldFetchFlagDefinitions` throws or times out,
           // we default to fetching.
         }
+      }
+
+      if (this.cacheProviderShutDown) {
+        return
       }
 
       if (!shouldFetch) {

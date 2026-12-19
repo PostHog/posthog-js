@@ -1098,10 +1098,87 @@ describe('FlagDefinitionCacheProvider Integration', () => {
       expect(mockCacheProvider.shutdown).toHaveBeenCalledTimes(1)
 
       mockCacheProvider.shouldFetchFlagDefinitions.mockClear()
+      onErrorMock.mockClear()
+      warn.mockClear()
       await posthog.reloadFeatureFlags()
       await posthog.shutdown()
       expect(mockCacheProvider.shouldFetchFlagDefinitions).not.toHaveBeenCalled()
       expect(mockCacheProvider.shutdown).toHaveBeenCalledTimes(1)
+      expect(onErrorMock).not.toHaveBeenCalled()
+      expect(warn).not.toHaveBeenCalled()
+    })
+
+    it('does not read the cache when a fetch decision pending at a deferred shutdown says not to fetch', async () => {
+      const warn = vi.mocked(console.warn)
+      const decision = deferred<boolean>()
+      mockCacheProvider.shouldFetchFlagDefinitions.mockReturnValueOnce(decision.promise)
+      mockCacheProvider.getFlagDefinitions.mockReturnValue(testFlagData)
+      createClient()
+      const reload = posthog.reloadFeatureFlags()
+      await vi.advanceTimersByTimeAsync(0)
+
+      const shutdown = posthog.shutdown(500)
+      await vi.advanceTimersByTimeAsync(1000)
+      await shutdown
+      expect(mockCacheProvider.shutdown).not.toHaveBeenCalled()
+      warn.mockClear()
+      onErrorMock.mockClear()
+
+      decision.resolve(false)
+      await reload
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(mockCacheProvider.getFlagDefinitions).not.toHaveBeenCalled()
+      expect(mockCacheProvider.shutdown).toHaveBeenCalledTimes(1)
+      expect(onErrorMock).not.toHaveBeenCalled()
+      expect(warn).not.toHaveBeenCalled()
+    })
+
+    it('does not report errors for flag reads after shutdown without a credential', async () => {
+      const warn = vi.mocked(console.warn)
+      mockCacheProvider.getFlagDefinitions.mockReturnValue(undefined)
+      createClient({ personalApiKey: undefined })
+      await posthog.reloadFeatureFlags()
+      await posthog.shutdown()
+      warn.mockClear()
+      onErrorMock.mockClear()
+      mockCacheProvider.getFlagDefinitions.mockClear()
+
+      const read = { onlyEvaluateLocally: true, sendFeatureFlagEvents: false }
+      expect(await posthog.getFeatureFlag('test-flag', 'user', read)).toBeUndefined()
+      expect(await posthog.getFeatureFlag('test-flag', 'user', read)).toBeUndefined()
+
+      expect(mockCacheProvider.getFlagDefinitions).not.toHaveBeenCalled()
+      expect(onErrorMock).not.toHaveBeenCalled()
+      expect(warn).not.toHaveBeenCalled()
+    })
+
+    it('stops waiting for a definitions body that stalls after a 200 at shutdown', async () => {
+      mockCacheProvider.shouldFetchFlagDefinitions.mockReturnValue(true)
+      mockedFetch.mockImplementation(async (url) => {
+        if (String(url).includes('/flags/definitions')) {
+          return {
+            status: 200,
+            headers: new Headers(),
+            text: () => new Promise<string>(() => {}),
+            json: () => new Promise<unknown>(() => {}),
+          } as unknown as Response
+        }
+        return apiImplementation({ localFlags: testFlagDataApiResponse })(url)
+      })
+      createClient()
+      const reload = posthog.reloadFeatureFlags()
+      await vi.advanceTimersByTimeAsync(0)
+
+      const shutdown = posthog.shutdown(1000)
+      await vi.advanceTimersByTimeAsync(0)
+      await shutdown
+      await reload
+
+      expect(mockCacheProvider.shutdown).toHaveBeenCalledTimes(1)
+      expect(mockCacheProvider.onFlagDefinitionsReceived).not.toHaveBeenCalled()
+      expect(posthog.isLocalEvaluationReady()).toBe(false)
+      expect(onErrorMock).not.toHaveBeenCalled()
     })
 
     it('reports a deferred provider shutdown that fails or never settles', async () => {
@@ -1272,6 +1349,8 @@ describe('FlagDefinitionCacheProvider Integration', () => {
       ['flags that are not an array', { ...cachedDefinitions, flags: { 'test-flag': {} } }],
       ['a flag that is not an object', { ...cachedDefinitions, flags: ['test-flag'] }],
       ['a flag without a string key', { ...cachedDefinitions, flags: [{ ...cachedDefinitions.flags[0], key: 1 }] }],
+      ['a flag with an empty key', { ...cachedDefinitions, flags: [{ ...cachedDefinitions.flags[0], key: '' }] }],
+      ['a flag with a blank key', { ...cachedDefinitions, flags: [{ ...cachedDefinitions.flags[0], key: ' \t' }] }],
       ['a config version 2 flag without a key', { ...cachedDefinitions, flags_v2: [{ id: 2 }] }],
       ['cohorts that are not an object', { ...cachedDefinitions, cohorts: [] }],
       ['a group type mapping that is not an object', { ...cachedDefinitions, group_type_mapping: 'company' }],
@@ -1317,6 +1396,19 @@ describe('FlagDefinitionCacheProvider Integration', () => {
         await posthog.getFeatureFlag('test-flag', 'user', { onlyEvaluateLocally: true, sendFeatureFlagEvents: false })
       ).toBe(true)
       expect(mockedFetch).not.toHaveBeenCalled()
+    })
+
+    it('treats null cache data as an empty cache', async () => {
+      mockCacheProvider.shouldFetchFlagDefinitions.mockReturnValue(false)
+      mockCacheProvider.getFlagDefinitions.mockReturnValue(null as unknown as undefined)
+      mockedFetch.mockImplementation(apiImplementation({ localFlags: testFlagDataApiResponse }))
+      createClient()
+
+      await posthog.reloadFeatureFlags()
+
+      expect(onErrorMock).not.toHaveBeenCalled()
+      expect(mockedFetch).toHaveBeenCalledWith(...anyLocalEvalCall)
+      expect(posthog.isLocalEvaluationReady()).toBe(true)
     })
 
     it('fetches from the API when malformed cache data is all there is', async () => {
