@@ -3,6 +3,4 @@
 'posthog-js': patch
 ---
 
-Open survey Link question destinations from a native link in a new tab without opener or referrer access.
-
-The link is hidden in default session replay and excluded from generic click autocapture. Survey responses still count clicks, Enter and middle-button activations. Browser context-menu actions and long presses can open the link without sending a survey response.
+Open survey links in isolated tabs and exclude them from default replay and click autocapture while keeping survey responses.
