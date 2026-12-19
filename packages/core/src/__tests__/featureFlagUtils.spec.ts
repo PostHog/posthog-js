@@ -5,6 +5,8 @@ import {
   normalizeFlagsResponse,
   createFlagsResponseFromFlagsAndPayloads,
   flagDetailsToResults,
+  minimizeFlagCalledEventProperties,
+  MINIMAL_FLAG_CALLED_EVENT_CLIENT_PROPERTIES,
 } from '@/featureFlagUtils'
 import { PostHogFlagsResponse, FeatureFlagDetail, FeatureFlagResult } from '@/types'
 
@@ -409,6 +411,26 @@ describe('featureFlagUtils', () => {
         sessionRecording: true,
         quotaLimited: ['feature_flags'],
         requestId: 'test-request-id',
+      })
+    })
+  })
+  describe('minimizeFlagCalledEventProperties', () => {
+    const clientProperties = Object.fromEntries(
+      MINIMAL_FLAG_CALLED_EVENT_CLIENT_PROPERTIES.map((key) => [key, `value-for-${key}`])
+    )
+    const flagCall = { $feature_flag: 'test-flag', $feature_flag_response: true, $feature_flag_has_experiment: false }
+
+    it('keeps the client-only properties on an event without the server marker', () => {
+      expect(minimizeFlagCalledEventProperties({ ...flagCall, ...clientProperties })).toEqual({
+        ...flagCall,
+        ...clientProperties,
+      })
+    })
+
+    it('strips the client-only properties from an event marked as a server event', () => {
+      expect(minimizeFlagCalledEventProperties({ ...flagCall, ...clientProperties, $is_server: true })).toEqual({
+        ...flagCall,
+        $is_server: true,
       })
     })
   })
