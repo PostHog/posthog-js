@@ -69,6 +69,16 @@ pnpm bundle-size:array main
 
 The script bundles both versions with the same esbuild settings and reports minified, gzip, and Brotli changes. It is intended for quick percentage comparisons; the production Rolldown build will have different absolute sizes.
 
+### Core bundle size gate
+
+The `Core bundle size gate` check in the `Bundled Size` workflow builds a pull request and its base, then fails when `dist/module.js`, `dist/main.js`, `dist/array.js` or `dist/array.no-external.js` grows by more than the gzip limit set in [`scripts/check-core-bundle-size.mjs`](./scripts/check-core-bundle-size.mjs). Lazy load new code where you can. When the growth is intended, a maintainer adds the `bundle-size-increase-approved` label: the gate passes for that pull request only, and the next one is measured against the new `main`.
+
+Unlike `pnpm bundle-size:array`, which approximates with esbuild, the gate measures the real Rolldown build. To run the same comparison locally, build `posthog-js` at both refs and compare their `dist` directories:
+
+```bash
+node packages/browser/scripts/check-core-bundle-size.mjs <base>/packages/browser/dist packages/browser/dist
+```
+
 ### Running TestCafe E2E tests with BrowserStack
 
 Testing on IE11 requires a bit more setup. TestCafe tests use the playground application to test the locally built `array.full.js` bundle. They also verify that the events emitted during the testing of playground are loaded into the PostHog app. By default this uses `https://us.i.posthog.com` and the project with ID `11213`. See the TestCafe tests to override these if needed. PostHog internal users can ask `@benjackwhite` or `@hazzadous` for access. You will need to set `POSTHOG_PERSONAL_API_KEY` and `POSTHOG_PROJECT_API_KEY`.
