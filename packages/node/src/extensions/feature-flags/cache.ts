@@ -104,13 +104,13 @@ export interface FlagDefinitionCacheProvider<CacheData extends FlagDefinitionCac
   /**
    * Retrieve cached flag definitions.
    *
-   * Called when the poller is refreshing in-memory flag definitions. If this returns undefined or
+   * Called when the poller is refreshing in-memory flag definitions. If this returns undefined, null or
    * malformed data, throws an error, or returns an async result that does not settle within 10 seconds, the
    * poller will fetch fresh data from the PostHog API if no flag definitions are in memory and a
    * secretKey or personalApiKey is configured. Otherwise, existing in-memory definitions are
    * retained until the next refresh.
    *
-   * @returns cached definitions if available, undefined if cache is empty
+   * @returns cached definitions if available, undefined (or null) if cache is empty
    * @throws if an error occurs while accessing the cache (error will be logged)
    */
   getFlagDefinitions(): Promise<CacheData | undefined> | CacheData | undefined
@@ -157,7 +157,7 @@ export interface FlagDefinitionCacheProvider<CacheData extends FlagDefinitionCac
    *
    * Both sync and async cleanup are supported. Shutdown stops a flag definitions request in flight,
    * waits for the rest of a flag definition load in progress, then calls this; both share the
-   * client shutdown timeout (default 30s), to prevent the process shutdown from hanging indefinitely. If an earlier provider call that timed out
+   * client shutdown timeout (default 30s), to prevent the process shutdown from hanging indefinitely. If a provider call
    * has still not settled by then, client shutdown doesn't wait for it: this is called once that
    * call settles, so it never overlaps another call, and gets 10 seconds. If that call never
    * settles, this is never called. It is called at most once, and no other method is called

@@ -4185,7 +4185,7 @@ class RedisFlagCache implements FlagDefinitionCacheProvider<FlagDefinitionCacheI
 
 Retrieve cached flag definitions.
 
-Called when the poller is refreshing in-memory flag definitions. If this returns undefined or
+Called when the poller is refreshing in-memory flag definitions. If this returns undefined, null or
 malformed data, throws an error, or returns an async result that does not settle within 10 seconds, the
 poller will fetch fresh data from the PostHog API if no flag definitions are in memory and a
 secretKey or personalApiKey is configured. Otherwise, existing in-memory definitions are
@@ -4195,7 +4195,7 @@ retained until the next refresh.
 
 `CacheData` \| `Promise`\<`CacheData` \| `undefined`\> \| `undefined`
 
-cached definitions if available, undefined if cache is empty
+cached definitions if available, undefined (or null) if cache is empty
 
 ###### Throws
 
@@ -4266,7 +4266,7 @@ Release any held locks, close connections, or clean up resources here.
 
 Both sync and async cleanup are supported. Shutdown stops a flag definitions request in flight,
 waits for the rest of a flag definition load in progress, then calls this; both share the
-client shutdown timeout (default 30s), to prevent the process shutdown from hanging indefinitely. If an earlier provider call that timed out
+client shutdown timeout (default 30s), to prevent the process shutdown from hanging indefinitely. If a provider call
 has still not settled by then, client shutdown doesn't wait for it: this is called once that
 call settles, so it never overlaps another call, and gets 10 seconds. If that call never
 settles, this is never called. It is called at most once, and no other method is called
