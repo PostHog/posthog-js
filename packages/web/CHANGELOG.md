@@ -1,5 +1,12 @@
 # posthog-js-lite
 
+## 4.14.7
+
+### Patch Changes
+
+- [#6281](https://github.com/PostHog/posthog-js/pull/6281) [`fc3fca0`](https://github.com/PostHog/posthog-js/commit/fc3fca061d435a0caf6014a9813a855c7d7018cf) Thanks [@vjuux](https://github.com/vjuux)! - Send queued events when the page goes hidden, as on unload, so events are not lost when a mobile browser freezes and then discards a backgrounded page without firing `pagehide`. While the page is hidden, `flush()` resolves once the request is handed to the browser, not when it is delivered.
+  (2026-12-19)
+
 ## 4.14.6
 
 ### Patch Changes
