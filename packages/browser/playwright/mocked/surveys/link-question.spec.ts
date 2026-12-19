@@ -2,7 +2,7 @@ import { getSurveyResponseKey } from '@posthog/browser-common/surveys/surveys-ex
 import type { BrowserContext, Page } from '@playwright/test'
 import { pollUntilEventCaptured } from '../utils/event-capture-utils'
 import { expect, test, type WindowWithPostHog } from '../utils/posthog-playwright-test-base'
-import { start } from '../utils/setup'
+import { start, waitForSessionRecordingToStart } from '../utils/setup'
 
 const startOptions = {
     options: {},
@@ -125,8 +125,7 @@ test.describe('surveys - link question', () => {
         await expect(page.locator('.PostHogSurvey-123 .survey-form')).toHaveCount(0)
 
         const clicks = (await page.capturedEvents()).filter((event) => event.event === '$autocapture')
-        expect(clicks).toHaveLength(1)
-        expect(JSON.stringify(clicks)).not.toContain(destination)
+        expect(clicks).toHaveLength(0)
     })
 
     test('a final link question opens its destination, then shows the thank-you message', async ({ page, context }) => {
@@ -208,6 +207,30 @@ test.describe('surveys - link question', () => {
 
         await expectIsolated(tab, referers)
         await expectOneLinkResponse(page)
+    })
+
+    test('session replay shows the survey question without the link or its destination', async ({ page, context }) => {
+        await serveSurveys(page, [surveyWith([linkQuestion])])
+        await start(
+            {
+                ...startOptions,
+                options: { disable_surveys_automatic_display: true, session_recording: { compress_events: false } },
+                flagsResponseOverrides: { surveys: true, sessionRecording: { endpoint: '/ses/' } },
+            },
+            page,
+            context
+        )
+        await waitForSessionRecordingToStart(page)
+        await page.locator('[data-cy-input]').fill('start recording')
+        await renderInline(page, '123', '#survey')
+        await expect(page.locator('#survey').getByRole('link', { name: linkQuestion.buttonText })).toBeVisible()
+
+        const recording = async () =>
+            JSON.stringify((await page.capturedEvents()).filter((event) => event.event === '$snapshot'))
+        await expect.poll(recording).toContain(linkQuestion.question)
+        const snapshots = await recording()
+        expect(snapshots).not.toContain(destination)
+        expect(snapshots).not.toContain(linkQuestion.buttonText)
     })
 
     test('a link question without a destination keeps its button', async ({ page, context }) => {

@@ -35,10 +35,10 @@ export function BottomSection({
     const { isPreviewMode } = useContext(SurveyContext)
     const showBackButton = !!canGoBack && !!onBack
     const submit = () => (isPreviewMode ? onPreviewSubmit?.() : onSubmit())
-    // Keep the destination URL out of click autocapture, as it was with the button.
+    // Keep the destination URL out of session replay and click autocapture.
     const submitButton = skipSubmitButton ? null : link ? (
         <a
-            className="form-submit ph-sensitive"
+            className="form-submit ph-no-capture"
             href={link}
             target="_blank"
             rel="noopener noreferrer"
