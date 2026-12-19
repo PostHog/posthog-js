@@ -92,6 +92,10 @@ Both paths need an iOS 15 or later deployment target.
 
 - `disableRemoteFeatureFlags` needs 4.49.0 or later.
 
+## App store privacy forms
+
+Releasing on the App Store or Google Play? See [what the stores ask for](https://posthog.com/docs/session-replay/mobile#app-store-and-google-play-requirements), including which data types to declare for PostHog.
+
 ## Upgrade from an older major
 
 | From  | Change                                                                                                                                                                                                                                                                                                     |
