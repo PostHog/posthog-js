@@ -4264,9 +4264,9 @@ Called when the PostHog client shuts down.
 
 Release any held locks, close connections, or clean up resources here.
 
-Both sync and async cleanup are supported. Shutdown first waits for a flag definition load in
-progress, then calls this; both share the client shutdown timeout (default 30s), to prevent
-the process shutdown from hanging indefinitely. If an earlier provider call that timed out
+Both sync and async cleanup are supported. Shutdown stops a flag definitions request in flight,
+waits for the rest of a flag definition load in progress, then calls this; both share the
+client shutdown timeout (default 30s), to prevent the process shutdown from hanging indefinitely. If an earlier provider call that timed out
 has still not settled by then, client shutdown doesn't wait for it: this is called once that
 call settles, so it never overlaps another call, and gets 10 seconds. If that call never
 settles, this is never called. It is called at most once, and no other method is called

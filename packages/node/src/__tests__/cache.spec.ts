@@ -1146,6 +1146,82 @@ describe('FlagDefinitionCacheProvider Integration', () => {
       expect(mockCacheProvider.onFlagDefinitionsReceived).not.toHaveBeenCalled()
     })
 
+    it('gives the provider shutdown its budget when a definitions request outlives the shutdown timeout', async () => {
+      const response = deferred<void>()
+      let providerShutDown = false
+      mockCacheProvider.shouldFetchFlagDefinitions.mockReturnValue(true)
+      mockCacheProvider.shutdown.mockImplementation(
+        () =>
+          new Promise<void>((resolve) =>
+            setTimeout(() => {
+              providerShutDown = true
+              resolve()
+            }, 10)
+          )
+      )
+      mockedFetch.mockImplementation(async (...args) => {
+        await response.promise
+        return apiImplementation({ localFlags: testFlagDataApiResponse })(...args)
+      })
+      createClient()
+      const reload = posthog.reloadFeatureFlags()
+      await vi.advanceTimersByTimeAsync(0)
+
+      const shutdown = posthog.shutdown(1000)
+      await vi.advanceTimersByTimeAsync(1001)
+      await shutdown
+
+      expect(mockCacheProvider.shutdown).toHaveBeenCalledTimes(1)
+      expect(providerShutDown).toBe(true)
+      expect(onErrorMock).not.toHaveBeenCalled()
+
+      response.resolve()
+      await vi.advanceTimersByTimeAsync(20)
+      await reload
+      expect(mockCacheProvider.onFlagDefinitionsReceived).not.toHaveBeenCalled()
+      expect(onErrorMock).not.toHaveBeenCalled()
+    })
+
+    it('does not request definitions once shutdown has started', async () => {
+      mockCacheProvider.shouldFetchFlagDefinitions.mockReturnValueOnce(new Promise<boolean>(() => {}))
+      mockedFetch.mockImplementation(apiImplementation({ localFlags: testFlagDataApiResponse }))
+      createClient()
+      const reload = posthog.reloadFeatureFlags()
+      await vi.advanceTimersByTimeAsync(0)
+
+      const shutdown = posthog.shutdown()
+      await vi.advanceTimersByTimeAsync(PROVIDER_CALL_TIMEOUT_MS)
+      await shutdown
+      await reload
+
+      expect(mockedFetch.mock.calls.filter(([url]) => String(url).includes('/flags/definitions'))).toHaveLength(0)
+    })
+
+    it('reports a deferred provider shutdown once across repeated client shutdowns', async () => {
+      const warn = vi.mocked(console.warn)
+      const stuckDecision = deferred<boolean>()
+      mockCacheProvider.shouldFetchFlagDefinitions.mockReturnValueOnce(stuckDecision.promise)
+      mockedFetch.mockImplementation(apiImplementation({ localFlags: testFlagDataApiResponse }))
+      createClient()
+      const reload = posthog.reloadFeatureFlags()
+      await vi.advanceTimersByTimeAsync(PROVIDER_CALL_TIMEOUT_MS)
+      await reload
+      warn.mockClear()
+      onErrorMock.mockClear()
+
+      await posthog.shutdown(1000)
+      await posthog.shutdown(1000)
+
+      expect(warn.mock.calls.filter(([msg]) => String(msg).includes('Deferred cache provider shutdown'))).toHaveLength(
+        1
+      )
+      expect(onErrorMock).toHaveBeenCalledTimes(1)
+
+      stuckDecision.resolve(false)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(mockCacheProvider.shutdown).toHaveBeenCalledTimes(1)
+    })
+
     it('awaits a thenable returned by shutdown within the shutdown budget', async () => {
       mockCacheProvider.shouldFetchFlagDefinitions.mockReturnValue(false)
       mockCacheProvider.getFlagDefinitions.mockReturnValue(testFlagData)

@@ -287,6 +287,8 @@ class FeatureFlagsPoller {
   private cacheProviderShutdownCalled = false
   private cacheProviderShutDown: boolean = false
   private pollerStopped: boolean = false
+  // Aborted by stopPoller, ending a flag definitions request in flight.
+  private readonly pollerStopController = new AbortController()
   private flagsEtag?: string
   // The fingerprint of the definitions that `flagsEtag` validates, which a cache read compares
   // with what it installs. A string, so a provider that changes cache data in place cannot change it.
@@ -1511,6 +1513,9 @@ class FeatureFlagsPoller {
         // worse: local evaluation is impossible.
       }
 
+      if (this.pollerStopped) {
+        return
+      }
       const res = await this._requestFeatureFlagDefinitions()
 
       // Handle undefined res case, this shouldn't happen, but it doesn't hurt to handle it anyway
@@ -1622,7 +1627,7 @@ class FeatureFlagsPoller {
           this.flagDefinitionsLoadedAt = Date.now()
           this.clearBackoff()
 
-          if (this.cacheProvider && shouldFetch) {
+          if (this.cacheProvider && shouldFetch && !this.pollerStopped) {
             // Only notify the cache if it's actually expecting new data
             // E.g., if we weren't supposed to fetch but we missed the
             // cache, we may not have a lock, so we skip this step
@@ -1689,23 +1694,41 @@ class FeatureFlagsPoller {
 
     const options = this.getPersonalApiKeyRequestOptions('GET', this.flagsEtag)
 
+    const controller = new AbortController()
+    options.signal = controller.signal
     let abortTimeout = null
 
     if (this.timeout && typeof this.timeout === 'number') {
-      const controller = new AbortController()
       abortTimeout = safeSetTimeout(() => {
         controller.abort()
       }, this.timeout)
-      options.signal = controller.signal
     }
 
-    const clearAbortTimeout = () => clearTimeout(abortTimeout)
+    // Stopping the poller aborts the request and stops waiting for it, since a custom fetch may ignore the signal.
+    let rejectStopped!: (reason: Error) => void
+    const stopped = new Promise<never>((_, reject) => (rejectStopped = reject))
+    stopped.catch(() => {})
+    const onPollerStopped = (): void => {
+      controller.abort()
+      rejectStopped(new Error('flag definitions request stopped: the poller has been stopped'))
+    }
+    const pollerStopSignal = this.pollerStopController.signal
+    if (pollerStopSignal.aborted) {
+      onPollerStopped()
+    } else {
+      pollerStopSignal.addEventListener('abort', onPollerStopped)
+    }
+
+    const clearAbortTimeout = () => {
+      clearTimeout(abortTimeout)
+      pollerStopSignal.removeEventListener('abort', onPollerStopped)
+    }
 
     try {
       // Unbind fetch from `this` to avoid potential issues in edge environments, e.g., Cloudflare Workers:
       // https://developers.cloudflare.com/workers/observability/errors/#illegal-invocation-errors
       const fetch = this.fetch
-      const res = await fetch(url, options)
+      const res = await Promise.race([fetch(url, options), stopped])
 
       if (res.status !== 200) {
         clearAbortTimeout()
@@ -1718,14 +1741,14 @@ class FeatureFlagsPoller {
         body: res.body,
         text: async () => {
           try {
-            return await res.text()
+            return await Promise.race([res.text(), stopped])
           } finally {
             clearAbortTimeout()
           }
         },
         json: async () => {
           try {
-            return await res.json()
+            return await Promise.race([res.json(), stopped])
           } finally {
             clearAbortTimeout()
           }
@@ -1738,17 +1761,19 @@ class FeatureFlagsPoller {
   }
 
   /**
-   * Stops polling and shuts the cache provider down, all within `timeoutMs`. It first waits for a
-   * load in progress and a pending provider call; if a provider call is still pending then, provider
-   * shutdown is skipped so it never overlaps another call.
+   * Stops polling and shuts the cache provider down, all within `timeoutMs`. It aborts a flag
+   * definitions request in flight and waits for the rest of a load in progress and a pending
+   * provider call. If a provider call is still pending then, provider shutdown is deferred until that
+   * call settles, so it never overlaps another call.
    */
   async stopPoller(timeoutMs: number = 30000): Promise<void> {
     const deadline = Date.now() + timeoutMs
     this.pollerStopped = true
+    this.pollerStopController.abort()
     clearTimeout(this.poller)
     this.poller = undefined
 
-    if (!this.cacheProvider) {
+    if (!this.cacheProvider || this.cacheProviderShutDown) {
       return
     }
     if (this.loadingPromise) {
@@ -1760,6 +1785,9 @@ class FeatureFlagsPoller {
     }
     const pending = this.pendingCacheProviderCall
     if (pending) {
+      if (this.cacheProviderShutDown) {
+        return
+      }
       // No other provider call may start from here on. The provider still gets its cleanup, once the stuck call
       // settles, so connections or timers it closes in shutdown() don't outlive the client.
       this.cacheProviderShutDown = true
