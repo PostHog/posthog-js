@@ -464,7 +464,7 @@ export const detectDevice = function (user_agent: string): string {
       /(9138B|TB782B|Nexus [97]|pixel c|HUAWEISHT|BTV|noble nook|smart ultra 6)/i.test(user_agent)
     ) {
       if (
-        (/pixel[\daxl ]{1,6}/i.test(user_agent) && !/pixel c/i.test(user_agent)) ||
+        (/pixel[\daxl ]{1,6}/i.test(user_agent) && !/pixel (c|tablet)/i.test(user_agent)) ||
         /(huaweimed-al00|tah-|APA|SM-G92|i980|zte|U304AA)/i.test(user_agent) ||
         (/lmy47v/i.test(user_agent) && !/QTAQZ3/i.test(user_agent))
       ) {
