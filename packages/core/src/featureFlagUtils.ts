@@ -203,7 +203,8 @@ export const flagDetailsToResults = (
  * Everything else — super properties, `$set`/`$set_once`, the `$feature/<key>`
  * enumeration, `$active_feature_flags`, and the context envelope — is dropped.
  *
- * The list is the union across client and server SDKs; entries are inert where an
+ * The list holds the keys every SDK keeps. Client SDKs also keep
+ * {@link MINIMAL_FLAG_CALLED_EVENT_CLIENT_PROPERTIES}. Entries are inert where an
  * SDK never sets them.
  */
 export const MINIMAL_FLAG_CALLED_EVENT_CAMPAIGN_PROPERTIES = [
@@ -252,9 +253,19 @@ export const MINIMAL_FLAG_CALLED_EVENT_PROPERTIES: readonly string[] = [
   '$groups',
   '$process_person_profile',
   '$geoip_disable',
-  // Debug location
-  '$current_url',
-  '$pathname',
+  // Ingestion inputs. Ingestion fills `$ip` from the capture request only when the event has none.
+  // A server SDK that attached the visitor's IP therefore must keep it. Ingestion treats an event
+  // with a truthy `$cookieless_mode` as cookieless. Cookieless ingestion hashes `$ip`,
+  // `$raw_user_agent`, `$host`, `$timezone` and `$cookieless_extra` into the distinct ID. It drops
+  // an event that lacks the user agent, IP or host. These keys stay whether or not the event is
+  // cookieless, because the `cookieless_mode` option or a `before_send` hook can mark an event
+  // cookieless after minimization.
+  '$ip',
+  '$cookieless_mode',
+  '$raw_user_agent',
+  '$host',
+  '$timezone',
+  '$cookieless_extra',
   // Session-level attribution. The server session table derives session-initial UTM
   // and channel type from whichever event lands first in a session, so these keys must
   // survive minimization. The full `$referrer` URL is intentionally excluded.
@@ -276,11 +287,36 @@ export const MINIMAL_FLAG_CALLED_EVENT_PROPERTIES: readonly string[] = [
 ]
 
 /**
+ * Properties a minimal `$feature_flag_called` event keeps unless it carries the server marker
+ * (`$is_server: true`). On a server event they describe the request being handled.
+ */
+export const MINIMAL_FLAG_CALLED_EVENT_CLIENT_PROPERTIES: readonly string[] = [
+  // The server session table takes a session's entry URL from its first event and its end URL
+  // from its last event. On a server, `$current_url` is the backend request URL.
+  '$current_url',
+  // The server session table takes a session's initial browser, OS, device type and viewport
+  // from the first event in the session. It stores a missing value as an empty string. A minimal
+  // event without these keys therefore blanks them.
+  '$browser',
+  '$browser_version',
+  '$os',
+  // Ingestion copies `$os_name` into `$os` for SDKs that report only `$os_name`, such as React Native.
+  '$os_name',
+  '$os_version',
+  '$device_type',
+  '$viewport_width',
+  '$viewport_height',
+]
+
+/**
  * Builds the minimal `$feature_flag_called` property set from fully assembled event
  * properties. Constructs a new object from {@link MINIMAL_FLAG_CALLED_EVENT_PROPERTIES}
  * rather than deleting keys, so anything not explicitly allowlisted is structurally
- * excluded. Transport-level keys an SDK carries inside `properties` (e.g. the browser
- * SDK's `token` and `distinct_id`) can be preserved via `transportKeys`.
+ * excluded. An event without `$is_server: true` also keeps {@link MINIMAL_FLAG_CALLED_EVENT_CLIENT_PROPERTIES}.
+ * The event's own marker decides this, so posthog-node 6 releases that call this without knowing
+ * the list strip it too. Ingestion uses the same check to tell server events apart.
+ * Transport-level keys an SDK carries inside `properties` (e.g. the browser SDK's `token`
+ * and `distinct_id`) can be preserved via `transportKeys`.
  */
 export const minimizeFlagCalledEventProperties = (
   properties: Record<string, any>,
@@ -293,6 +329,9 @@ export const minimizeFlagCalledEventProperties = (
     }
   }
   MINIMAL_FLAG_CALLED_EVENT_PROPERTIES.forEach(copyKey)
+  if (properties.$is_server !== true) {
+    MINIMAL_FLAG_CALLED_EVENT_CLIENT_PROPERTIES.forEach(copyKey)
+  }
   transportKeys.forEach(copyKey)
   return minimal
 }
