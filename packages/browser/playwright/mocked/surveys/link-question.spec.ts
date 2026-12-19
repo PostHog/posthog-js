@@ -123,6 +123,10 @@ test.describe('surveys - link question', () => {
         await expectIsolated(tab, referers)
         await expectOneLinkResponse(page)
         await expect(page.locator('.PostHogSurvey-123 .survey-form')).toHaveCount(0)
+
+        const clicks = (await page.capturedEvents()).filter((event) => event.event === '$autocapture')
+        expect(clicks).toHaveLength(1)
+        expect(JSON.stringify(clicks)).not.toContain(destination)
     })
 
     test('a final link question opens its destination, then shows the thank-you message', async ({ page, context }) => {
@@ -148,6 +152,35 @@ test.describe('surveys - link question', () => {
         const tab = await openDestination(context, () => page.keyboard.press('Enter'))
 
         await expectIsolated(tab, referers)
+        await expectOneLinkResponse(page)
+    })
+
+    test('right-clicking a link does not submit the survey', async ({ page, context }) => {
+        await serveSurveys(page, [surveyWith([linkQuestion], appearanceWithThanks)])
+        await serveDestination(context)
+        await start(startOptions, page, context)
+
+        const link = page.locator('.PostHogSurvey-123').getByRole('link', { name: 'Leave a review' })
+        await link.click({ button: 'right' })
+        await expect(link).toBeVisible()
+        expect((await page.capturedEvents()).filter((event) => event.event === 'survey sent')).toHaveLength(0)
+    })
+
+    test('middle-clicking a link submits once', async ({ page, context, browserName }) => {
+        await serveSurveys(page, [surveyWith([linkQuestion], appearanceWithThanks)])
+        const referers = await serveDestination(context)
+        await start(startOptions, page, context)
+
+        const link = page.locator('.PostHogSurvey-123').getByRole('link', { name: 'Leave a review' })
+        const activate = () => link.click({ button: 'middle' })
+        // Only Playwright's Chromium opens a background tab for a middle click.
+        if (browserName === 'chromium') {
+            await expectIsolated(await openDestination(context, activate), referers)
+        } else {
+            await activate()
+        }
+
+        await expect(page.locator('.PostHogSurvey-123 .thank-you-message')).toBeVisible()
         await expectOneLinkResponse(page)
     })
 
