@@ -261,6 +261,23 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
     return this._events.on(event, cb)
   }
 
+  /**
+   * Returns whether the user is currently opted out of capture.
+   *
+   * This is the callable counterpart to the `optedOut` property: it reads the same persisted consent
+   * state, performs no network I/O and does not change any SDK state.
+   *
+   * @example
+   * ```ts
+   * if (!posthog.isOptOut()) {
+   *   posthog.capture('event')
+   * }
+   * ```
+   */
+  isOptOut(): boolean {
+    return this.optedOut
+  }
+
   async optIn(): Promise<void> {
     await super.optIn()
     this.wrap(() => {
