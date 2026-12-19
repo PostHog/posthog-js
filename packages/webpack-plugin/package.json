@@ -34,6 +34,11 @@
     "peerDependencies": {
         "webpack": "^5"
     },
+    "peerDependenciesMeta": {
+        "webpack": {
+            "optional": true
+        }
+    },
     "devDependencies": {
         "@posthog-tooling/tsconfig-base": "workspace:*",
         "@rslib/core": "catalog:",

@@ -70,6 +70,11 @@
     "next": ">12.1.0",
     "posthog-js": ">=1.438.5"
   },
+  "peerDependenciesMeta": {
+    "posthog-js": {
+      "optional": true
+    }
+  },
   "files": [
     "dist/"
   ]
