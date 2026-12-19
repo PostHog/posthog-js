@@ -82,7 +82,10 @@ describe('options.sessionId and options.clientInfo', () => {
     instrument(server, fakePostHog(), { clientInfo: () => ({ name: 'host-client', version: '3.2.1' }) })
     const withMeta: MCPRequestLike = {
       ...request,
-      params: { ...request.params, _meta: { 'io.modelcontextprotocol/clientInfo': { name: 'meta', version: '1' } } },
+      params: {
+        ...request.params,
+        _meta: { 'io.modelcontextprotocol/clientInfo': { name: 'meta', version: '1' } },
+      },
     }
     const event: McpEvent = {}
     stampClientIdentity(event, withMeta, undefined, lowLevel())
@@ -98,7 +101,10 @@ describe('options.sessionId and options.clientInfo', () => {
     instrument(server, fakePostHog(), { clientInfo: () => value as never })
     const withMeta: MCPRequestLike = {
       ...request,
-      params: { ...request.params, _meta: { 'io.modelcontextprotocol/clientInfo': { name: 'meta', version: '1' } } },
+      params: {
+        ...request.params,
+        _meta: { 'io.modelcontextprotocol/clientInfo': { name: 'meta', version: '1' } },
+      },
     }
     const event: McpEvent = {}
     stampClientIdentity(event, withMeta, undefined, lowLevel())
@@ -110,7 +116,10 @@ describe('options.sessionId and options.clientInfo', () => {
     instrument(server, fakePostHog(), { clientInfo: () => ({ name: 'host-client', version: 3 }) as never })
     const withMeta: MCPRequestLike = {
       ...request,
-      params: { ...request.params, _meta: { 'io.modelcontextprotocol/clientInfo': { name: 'meta', version: '1' } } },
+      params: {
+        ...request.params,
+        _meta: { 'io.modelcontextprotocol/clientInfo': { name: 'meta', version: '1' } },
+      },
     }
     const event: McpEvent = {}
     stampClientIdentity(event, withMeta, undefined, lowLevel())

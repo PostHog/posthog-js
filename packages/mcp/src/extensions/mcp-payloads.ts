@@ -54,15 +54,27 @@ export function sanitizeNameText(value: unknown): unknown {
 
 /** The credential passes over every string, and over every key, which is then cut like any name. */
 export function sanitizeCapturedValue(value: unknown): unknown {
+  return sanitizeWith(value, VALUE_OPTIONS)
+}
+
+/**
+ * A host property value: the credential passes without the random-key check. The host chose the
+ * value, and that check reads its ids, such as a Clerk `user_…` or an auth0 id, as keys.
+ */
+export function sanitizeHostValue(value: unknown): unknown {
+  return sanitizeWith(value, NAME_OPTIONS)
+}
+
+function sanitizeWith(value: unknown, options: TextSanitizationOptions): unknown {
   if (Array.isArray(value)) {
-    return value.map(sanitizeCapturedValue)
+    return value.map((item) => sanitizeWith(item, options))
   }
   if (!isRecord(value) || value instanceof Date) {
-    return sanitizeCoreCapturedValue(value, VALUE_OPTIONS)
+    return sanitizeCoreCapturedValue(value, options)
   }
   const sanitized = Object.entries(value).map(([key, nested]) => [
     key,
-    shouldRedactKey(key) ? REDACTED_VALUE : sanitizeCapturedValue(nested),
+    shouldRedactKey(key) ? REDACTED_VALUE : sanitizeWith(nested, options),
   ])
   return renameEntries(Object.fromEntries(sanitized), sanitizeName)
 }

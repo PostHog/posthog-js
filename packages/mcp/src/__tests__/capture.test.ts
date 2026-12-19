@@ -130,7 +130,9 @@ describe('eventOptions', () => {
     server.tool('failing_tool', 'Throws', async () => {
       throw new Error('boom')
     })
-    server.resource('guide', 'file:///guide.md', async (uri) => ({ contents: [{ uri: uri.href, text: '# Guide' }] }))
+    server.resource('guide', 'file:///guide.md', async (uri) => ({
+      contents: [{ uri: uri.href, text: '# Guide' }],
+    }))
     const eventOptions = vi.fn(async (request: MCPRequestLike) => ({ product_tour_id: request.method }))
     instrument(server, fakePostHog(), { reportMissing: true, collectFeedback: true, eventOptions })
 
