@@ -5,6 +5,7 @@ import { ClientPostHogProvider } from '../client/ClientPostHogProvider.js'
 import { cookies } from 'next/headers.js'
 import type { PostHogOptions } from 'posthog-node'
 import { getOrCreateNodeClient } from '../server/clientCache.node.js'
+import { awaitRequestIO } from '../server/requestIO.js'
 import {
     NEXTJS_CLIENT_DEFAULTS,
     getProjectTokenOption,
@@ -97,6 +98,7 @@ export async function PostHogProvider({
         // Keep Next.js dynamic-rendering control flow outside our error handler.
         // During static generation, cookies() throws a framework signal that must reach Next.js.
         const cookieStore = await cookies()
+        await awaitRequestIO()
 
         try {
             bootstrap = await evaluateFlags(cookieStore, projectToken, resolvedOptions, bootstrapFlags, serverOptions)

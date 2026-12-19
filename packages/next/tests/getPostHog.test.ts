@@ -92,6 +92,13 @@ vi.mock('next/headers.js', () => ({
     headers: vi.fn(),
 }))
 
+const nextCache = vi.hoisted(() => ({ io: undefined as undefined | (() => Promise<void>) }))
+vi.mock('next/cache.js', () => ({
+    get io() {
+        return nextCache.io
+    },
+}))
+
 // Mock clientCache.node to avoid cross-test cache pollution
 vi.mock('../src/server/clientCache.node', () => ({
     getOrCreateNodeClient: (...args: unknown[]) => mockGetOrCreateNodeClient(...args),
@@ -387,6 +394,30 @@ describe('createPostHog().getPostHog', () => {
                 },
                 expect.any(Function)
             )
+        })
+    })
+
+    describe('Next.js io()', () => {
+        afterEach(() => {
+            nextCache.io = undefined
+        })
+
+        it('returns the client only after io() resolves', async () => {
+            let releaseIO!: () => void
+            nextCache.io = vi.fn(() => new Promise<void>((resolve) => (releaseIO = resolve)))
+            let resolved = false
+
+            const pending = createPostHog({ projectToken: 'phc_test123' })
+                .getPostHog()
+                .then((client) => {
+                    resolved = true
+                    return client
+                })
+            await vi.waitFor(() => expect(nextCache.io).toHaveBeenCalledTimes(1))
+            expect(resolved).toBe(false)
+
+            releaseIO()
+            expect(typeof (await pending).capture).toBe('function')
         })
     })
 

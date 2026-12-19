@@ -1,5 +1,5 @@
 import type { PostHogOptions, IPostHog } from 'posthog-node'
-import { getRequestScopedPostHog } from './getPostHog.js'
+import { getRequestScopedPostHog } from './requestScope.js'
 import type { PostHogDistinctIdResolver } from '../shared/identity.js'
 import { getProjectTokenOption, type ProjectTokenOptions } from '../shared/config.js'
 import type { ConsentConfig } from '../shared/cookie.js'
