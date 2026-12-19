@@ -807,8 +807,9 @@ export class Autocapture implements Extension {
                     const selection = getWindow()?.getSelection()
                     const selectedText = selection?.toString()
                     const selectedContent = makeSafeText(selectedText)
-                    // Empty and oversized selections are dropped before walking the DOM for masked nodes
-                    if (!selectedContent || (selection && isSelectionPrivacyBlocked(selection))) {
+                    const ignorelist = config.css_selector_ignorelist ?? DEFAULT_AUTOCAPTURE_IGNORE_LIST
+                    // Empty and oversized selections are dropped before walking the DOM for masked or ignored nodes
+                    if (!selectedContent || (selection && isSelectionPrivacyBlocked(selection, ignorelist))) {
                         return false
                     }
                     props['$selected_content'] = selectedContent

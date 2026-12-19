@@ -86,6 +86,8 @@ export interface AutocaptureConfig {
      * If no ignorelist is set, we default to ignoring .ph-no-autocapture and [data-ph-no-autocapture]
      * Note: providing any custom list fully replaces the defaults — include .ph-no-autocapture
      * and [data-ph-no-autocapture] explicitly if you still want them honoured.
+     * Copy and cut autocapture (capture_copied_text) also drops the event when the selection
+     * touches any element that matches the list, not only the copy target and its parents.
      */
     css_selector_ignorelist?: string[]
 

@@ -1545,6 +1545,101 @@ describe('Autocapture behavior', () => {
                     })
                 })
             })
+
+            describe.each([
+                ['the default .ph-no-autocapture class', 'class="ph-no-autocapture"', undefined],
+                ['the default [data-ph-no-autocapture] attribute', 'data-ph-no-autocapture', undefined],
+                ['a custom css_selector_ignorelist entry', 'data-sensitive', ['[data-sensitive]']],
+            ])('selection touching an element ignored by %s', (_, ignoredAttribute, ignorelist) => {
+                let target: HTMLParagraphElement
+
+                beforeEach(() => {
+                    config.css_selector_ignorelist = ignorelist
+                    document.body.innerHTML = `<p id="public">public text</p><div ${ignoredAttribute}><span id="ignored">secret value</span></div><p id="trailing">more public</p>`
+                    target = document.getElementById('public') as HTMLParagraphElement
+                })
+
+                function copySelection(startId: string, endId: string, makeEvent = makeCopyEvent): void {
+                    const start = document.getElementById(startId)!.firstChild as Text
+                    const end = document.getElementById(endId)!.firstChild as Text
+                    const range = document.createRange()
+                    range.setStart(start, 0)
+                    range.setEnd(end, end.length)
+                    const selection = window.getSelection()!
+                    selection.removeAllRanges()
+                    selection.addRange(range)
+                    autocapture['_captureEvent'](makeEvent({ target }), '$copy_autocapture')
+                }
+
+                it.each([
+                    ['starts outside and ends inside it', 'public', 'ignored'],
+                    ['contains it', 'public', 'trailing'],
+                ])('drops the event when it %s', (_, start, end) => {
+                    copySelection(start, end)
+
+                    expect(client.capturedEvents).toHaveLength(0)
+                })
+
+                it('drops a cut event too', () => {
+                    copySelection('public', 'ignored', makeCutEvent)
+
+                    expect(client.capturedEvents).toHaveLength(0)
+                })
+
+                it('drops the event when it crosses a shadow root holding the ignored element', () => {
+                    const host = document.createElement('div')
+                    host.attachShadow({
+                        mode: 'open',
+                    }).innerHTML = `<div ${ignoredAttribute}><span>shadow secret</span></div>`
+                    document.getElementById('ignored')!.parentElement!.replaceWith(host)
+
+                    copySelection('public', 'trailing')
+
+                    expect(client.capturedEvents).toHaveLength(0)
+                })
+
+                it('captures a selection outside it', () => {
+                    copySelection('public', 'public')
+
+                    expect(client.capturedEvents).toHaveLength(1)
+                    expect(client.capturedEvents[0].properties).toMatchObject({ $selected_content: 'public text' })
+                })
+            })
+
+            it('uses a custom css_selector_ignorelist in place of the defaults, like the copy target check', () => {
+                config.css_selector_ignorelist = ['[data-sensitive]']
+                document.body.innerHTML = `<p id="public">public text</p><div class="ph-no-autocapture"><span id="other">other text</span></div>`
+                const start = document.getElementById('public')!.firstChild as Text
+                const end = document.getElementById('other')!.firstChild as Text
+                const range = document.createRange()
+                range.setStart(start, 0)
+                range.setEnd(end, end.length)
+                window.getSelection()!.removeAllRanges()
+                window.getSelection()!.addRange(range)
+
+                autocapture['_captureEvent'](
+                    makeCopyEvent({ target: document.getElementById('public')! }),
+                    '$copy_autocapture'
+                )
+
+                expect(client.capturedEvents).toHaveLength(1)
+            })
+
+            it('ignores an invalid css_selector_ignorelist entry instead of throwing', () => {
+                config.css_selector_ignorelist = ['[']
+                document.body.innerHTML = `<p id="public">public text</p><p id="trailing">more public</p>`
+                const range = document.createRange()
+                range.selectNodeContents(document.body)
+                window.getSelection()!.removeAllRanges()
+                window.getSelection()!.addRange(range)
+
+                autocapture['_captureEvent'](
+                    makeCopyEvent({ target: document.getElementById('public')! }),
+                    '$copy_autocapture'
+                )
+
+                expect(client.capturedEvents).toHaveLength(1)
+            })
         })
 
         it('should capture augment properties', () => {
