@@ -11,6 +11,8 @@ import {
     getSurveySeen,
     getTabWidgetPopupOverrides,
     hasWaitPeriodPassed,
+    isPageBlockedByModal,
+    isSurveyTargetedInsideDialog,
     sendSurveyEvent,
     setInProgressSurveyState,
     getInProgressSurveyState,
@@ -840,5 +842,177 @@ describe('getTabWidgetPopupOverrides', () => {
             ...getTabWidgetPopupOverrides(SurveyPosition.Left),
         }
         expect(style).toEqual({ left: '30px' })
+    })
+})
+
+describe('isPageBlockedByModal', () => {
+    // jsdom has no layout, so getClientRects() is always empty. Stub it per element with the boxes
+    // the element would have on the page (jsdom's viewport is 1024x768).
+    const ON_SCREEN = { top: 100, left: 100, bottom: 400, right: 500, width: 400, height: 300 }
+    const setClientRects = (element: Element, rects: Partial<DOMRect>[]): void => {
+        vi.spyOn(element, 'getClientRects').mockReturnValue(rects as unknown as DOMRectList)
+    }
+    const setShownOnPage = (element: Element, shown: boolean): void => {
+        setClientRects(element, shown ? [ON_SCREEN] : [])
+    }
+    const addAriaModal = (parent: Element = document.body): HTMLElement => {
+        const dialog = document.createElement('div')
+        dialog.setAttribute('role', 'dialog')
+        dialog.setAttribute('aria-modal', 'true')
+        parent.appendChild(dialog)
+        return dialog
+    }
+
+    beforeEach(() => {
+        document.body.innerHTML = ''
+        document.body.removeAttribute('style')
+    })
+
+    afterEach(() => {
+        vi.restoreAllMocks()
+    })
+
+    it('is false on a page with no modal open', () => {
+        document.body.innerHTML = '<main><button>Upgrade</button></main>'
+        expect(isPageBlockedByModal()).toBe(false)
+    })
+
+    it('is true while a Radix-style modal has turned off pointer events on <body>', () => {
+        document.body.style.pointerEvents = 'none'
+        expect(isPageBlockedByModal()).toBe(true)
+
+        document.body.style.pointerEvents = ''
+        expect(isPageBlockedByModal()).toBe(false)
+    })
+
+    it('is true while an aria-modal dialog is shown', () => {
+        const dialog = document.createElement('div')
+        dialog.setAttribute('role', 'dialog')
+        dialog.setAttribute('aria-modal', 'true')
+        document.body.appendChild(dialog)
+        setShownOnPage(dialog, true)
+
+        expect(isPageBlockedByModal()).toBe(true)
+    })
+
+    it('ignores an aria-modal dialog that is in the DOM but not shown', () => {
+        const notLaidOut = document.createElement('div')
+        notLaidOut.setAttribute('aria-modal', 'true')
+        document.body.appendChild(notLaidOut)
+        setShownOnPage(notLaidOut, false)
+
+        const invisible = document.createElement('div')
+        invisible.setAttribute('aria-modal', 'true')
+        invisible.style.visibility = 'hidden'
+        document.body.appendChild(invisible)
+        setShownOnPage(invisible, true)
+
+        expect(isPageBlockedByModal()).toBe(false)
+    })
+
+    it('ignores a closed aria-modal dialog kept mounted and faded out with opacity: 0', () => {
+        const fadedOut = addAriaModal()
+        fadedOut.style.opacity = '0'
+        setShownOnPage(fadedOut, true)
+        expect(isPageBlockedByModal()).toBe(false)
+
+        // opacity isn't inherited, so a dialog faded out through a wrapper reports its own as 1
+        fadedOut.style.opacity = ''
+        const wrapper = document.createElement('div')
+        wrapper.style.opacity = '0'
+        document.body.appendChild(wrapper)
+        wrapper.appendChild(fadedOut)
+        expect(isPageBlockedByModal()).toBe(false)
+
+        wrapper.style.opacity = '1'
+        expect(isPageBlockedByModal()).toBe(true)
+    })
+
+    it('ignores a closed aria-modal dialog moved off-screen or collapsed to nothing', () => {
+        const offCanvas = addAriaModal()
+        // a drawer parked at translateX(-100%)
+        setClientRects(offCanvas, [{ top: 0, left: -320, bottom: 768, right: 0, width: 320, height: 768 }])
+        expect(isPageBlockedByModal()).toBe(false)
+
+        const collapsed = addAriaModal()
+        setClientRects(collapsed, [{ top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0 }])
+        expect(isPageBlockedByModal()).toBe(false)
+
+        // still open while any part of it is on screen
+        setClientRects(offCanvas, [{ top: 0, left: -100, bottom: 768, right: 220, width: 320, height: 768 }])
+        expect(isPageBlockedByModal()).toBe(true)
+    })
+
+    it('ignores an aria-modal dialog inside an inert or aria-hidden subtree', () => {
+        const inertContainer = document.createElement('div')
+        inertContainer.setAttribute('inert', '')
+        document.body.appendChild(inertContainer)
+        setShownOnPage(addAriaModal(inertContainer), true)
+
+        const hiddenContainer = document.createElement('div')
+        hiddenContainer.setAttribute('aria-hidden', 'true')
+        document.body.appendChild(hiddenContainer)
+        setShownOnPage(addAriaModal(hiddenContainer), true)
+
+        expect(isPageBlockedByModal()).toBe(false)
+    })
+
+    it('is true while a native <dialog> is open as a modal, but not as a plain open dialog', () => {
+        const dialog = document.createElement('dialog')
+        dialog.setAttribute('open', '')
+        document.body.appendChild(dialog)
+        const matches = vi.spyOn(dialog, 'matches')
+
+        matches.mockImplementation((selector: string) => selector === ':modal')
+        expect(isPageBlockedByModal()).toBe(true)
+
+        matches.mockReturnValue(false)
+        expect(isPageBlockedByModal()).toBe(false)
+    })
+
+    it('is false when the browser does not support :modal', () => {
+        const dialog = document.createElement('dialog')
+        dialog.setAttribute('open', '')
+        document.body.appendChild(dialog)
+        vi.spyOn(dialog, 'matches').mockImplementation(() => {
+            throw new SyntaxError("':modal' is not a valid selector")
+        })
+
+        expect(isPageBlockedByModal()).toBe(false)
+    })
+})
+
+describe('isSurveyTargetedInsideDialog', () => {
+    const surveyWithSelector = (selector?: string): Pick<Survey, 'conditions'> =>
+        ({ conditions: selector ? { selector } : undefined }) as unknown as Pick<Survey, 'conditions'>
+
+    beforeEach(() => {
+        document.body.innerHTML = `
+            <main><button id="upgrade">Upgrade</button><p class="note">Plans</p></main>
+            <div role="dialog" id="radix-dialog"><button id="pay">Pay</button><p class="note">Billing</p></div>
+            <div role="alertdialog"><button id="confirm-delete">Delete</button></div>
+            <div aria-modal="true"><input id="card-number" /></div>
+            <dialog open><button id="native-close">Close</button></dialog>
+        `
+    })
+
+    it('is true when the selector condition only matches content inside a dialog', () => {
+        expect(isSurveyTargetedInsideDialog(surveyWithSelector('#pay'))).toBe(true)
+        expect(isSurveyTargetedInsideDialog(surveyWithSelector('#radix-dialog'))).toBe(true)
+        expect(isSurveyTargetedInsideDialog(surveyWithSelector('#confirm-delete'))).toBe(true)
+        expect(isSurveyTargetedInsideDialog(surveyWithSelector('#card-number'))).toBe(true)
+        expect(isSurveyTargetedInsideDialog(surveyWithSelector('#native-close'))).toBe(true)
+    })
+
+    it('is false when the selector condition matches anything outside a dialog', () => {
+        expect(isSurveyTargetedInsideDialog(surveyWithSelector('#upgrade'))).toBe(false)
+        // matches inside the dialog too, but the survey still qualifies once the dialog closes
+        expect(isSurveyTargetedInsideDialog(surveyWithSelector('.note'))).toBe(false)
+    })
+
+    it('is false without a selector condition, when nothing matches, or for an invalid selector', () => {
+        expect(isSurveyTargetedInsideDialog(surveyWithSelector())).toBe(false)
+        expect(isSurveyTargetedInsideDialog(surveyWithSelector('#not-on-the-page'))).toBe(false)
+        expect(isSurveyTargetedInsideDialog(surveyWithSelector('#pay['))).toBe(false)
     })
 })
