@@ -1,5 +1,6 @@
 import * as gzip from '../src/platform/gzip'
 import {
+    attemptCaptureV1,
     buildCaptureV1Event,
     CAPTURE_V1_BATCH_TARGET_BYTES,
     sendCaptureV1Batches,
@@ -30,20 +31,18 @@ const runtime = (fetch: BrowserFetch | undefined): RequestRuntime => [
     { remaining: 52_428 },
 ]
 
-/** Runs a delivery under fake timers with deterministic midpoint jitter (3s, 6s, 12s), advancing through all retries. */
+/** Runs a delivery under fake timers with deterministic midpoint jitter (1s, 2s, 4s), advancing through all retries. */
 const withFakeTimers = async <T>(
     run: () => Promise<T>,
     { random = 0.5, now }: { random?: number; now?: number } = {}
 ): Promise<T> => {
     vi.useFakeTimers()
     if (now !== undefined) vi.setSystemTime(now)
-    const perf = vi.spyOn(performance, 'now').mockImplementation(() => Date.now())
     const rand = vi.spyOn(Math, 'random').mockReturnValue(random)
     try {
         return await run()
     } finally {
         rand.mockRestore()
-        perf.mockRestore()
         vi.useRealTimers()
     }
 }
@@ -670,24 +669,27 @@ describe('Capture Analytics V1', () => {
         })
     })
 
-    it.each([408, 500, 502, 503, 504])('classifies HTTP %s as retryable and exhausts retries', async (status) => {
-        await withFakeTimers(async () => {
-            const fetch = vi.fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>(
-                async () => new Response('{}', { status })
-            )
-            const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
-            await vi.advanceTimersByTimeAsync(25_000)
+    it.each([404, 408, 429, 500, 502, 503, 504])(
+        'classifies HTTP %s as retryable and exhausts retries',
+        async (status) => {
+            await withFakeTimers(async () => {
+                const fetch = vi.fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>(
+                    async () => new Response('{}', { status })
+                )
+                const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
+                await vi.advanceTimersByTimeAsync(10_000)
 
-            await expect(delivery).resolves.toMatchObject({
-                statusCode: status,
-                retry: ['event-uuid'],
-                drops: [],
+                await expect(delivery).resolves.toMatchObject({
+                    statusCode: status,
+                    retry: ['event-uuid'],
+                    drops: [],
+                })
+                expect(fetch).toHaveBeenCalledTimes(4)
             })
-            expect(fetch).toHaveBeenCalledTimes(4)
-        })
-    })
+        }
+    )
 
-    it.each([400, 401, 402, 403, 413, 415, 429])('treats HTTP %s as terminal', async (status) => {
+    it.each([400, 401, 402, 403, 413, 415])('treats HTTP %s as terminal', async (status) => {
         const fetch = vi
             .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
             .mockResolvedValue(new Response('{}', { status }))
@@ -702,7 +704,9 @@ describe('Capture Analytics V1', () => {
     })
 
     it.each([
-        [429, []],
+        [400, []],
+        [404, ['event-uuid']],
+        [429, ['event-uuid']],
         [503, ['event-uuid']],
     ])('preserves HTTP %s classification when reading its body fails', async (status, retry) => {
         await withFakeTimers(async () => {
@@ -715,7 +719,7 @@ describe('Capture Analytics V1', () => {
                 }) as Response
 
             const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
-            await vi.advanceTimersByTimeAsync(25_000)
+            await vi.advanceTimersByTimeAsync(10_000)
             await expect(delivery).resolves.toMatchObject({
                 statusCode: status,
                 retry,
@@ -738,7 +742,7 @@ describe('Capture Analytics V1', () => {
                 .mockResolvedValueOnce(new Response('{"results":{}}', { status: 200 }))
 
             const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
-            await vi.advanceTimersByTimeAsync(2_999)
+            await vi.advanceTimersByTimeAsync(999)
             expect(fetch).toHaveBeenCalledTimes(1)
             await vi.advanceTimersByTimeAsync(1)
             const result = await delivery
@@ -773,7 +777,7 @@ describe('Capture Analytics V1', () => {
                     [message({ uuid: 'accepted' }), message({ uuid: 'retry' }), message({ uuid: 'drop' })],
                     '1.2.3'
                 )
-                await vi.advanceTimersByTimeAsync(2_999)
+                await vi.advanceTimersByTimeAsync(999)
                 expect(requests).toHaveLength(1)
                 await vi.advanceTimersByTimeAsync(1)
                 const result = await delivery
@@ -810,7 +814,7 @@ describe('Capture Analytics V1', () => {
         )
     })
 
-    it.each([408, 500, 502, 503, 504])('retries transient HTTP %s and then succeeds', async (status) => {
+    it.each([404, 408, 429, 500, 502, 503, 504])('retries transient HTTP %s and then succeeds', async (status) => {
         await withFakeTimers(async () => {
             const fetch = vi
                 .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
@@ -818,7 +822,7 @@ describe('Capture Analytics V1', () => {
                 .mockResolvedValueOnce(new Response('{"results":{}}', { status: 200 }))
 
             const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
-            await vi.advanceTimersByTimeAsync(3_000)
+            await vi.advanceTimersByTimeAsync(1_000)
             const result = await delivery
 
             expect(fetch).toHaveBeenCalledTimes(2)
@@ -835,7 +839,7 @@ describe('Capture Analytics V1', () => {
                 .mockResolvedValueOnce(new Response('{"results":{}}', { status: 200 }))
 
             const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
-            await vi.advanceTimersByTimeAsync(3_000)
+            await vi.advanceTimersByTimeAsync(1_000)
             const result = await delivery
 
             expect(fetch).toHaveBeenCalledTimes(2)
@@ -844,10 +848,10 @@ describe('Capture Analytics V1', () => {
     })
 
     it.each([
-        [0, 1_500],
-        [0.5, 3_000],
-        [1, 4_500],
-    ])('applies bounded jitter for random value %s', async (randomValue, expectedDelay) => {
+        [0, 750],
+        [0.5, 1_000],
+        [1, 1_250],
+    ])('applies bounded ±25% jitter for random value %s', async (randomValue, expectedDelay) => {
         await withFakeTimers(
             async () => {
                 const fetch = vi
@@ -887,6 +891,16 @@ describe('Capture Analytics V1', () => {
             Date.parse('2026-01-01T00:00:00.000Z'),
             20_000,
         ],
+        [
+            'delta seconds on HTTP 429',
+            () =>
+                new Response('{}', {
+                    status: 429,
+                    headers: { 'Retry-After': '5' },
+                }),
+            Date.parse('2026-01-01T00:00:00.000Z'),
+            5_000,
+        ],
     ] as const)('honors %s', async (_label, firstResponse, now, expectedDelay) => {
         await withFakeTimers(
             async () => {
@@ -916,7 +930,7 @@ describe('Capture Analytics V1', () => {
                 .mockResolvedValueOnce(new Response('{"results":{}}', { status: 200 }))
 
             const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
-            await vi.advanceTimersByTimeAsync(2_999)
+            await vi.advanceTimersByTimeAsync(999)
             expect(fetch).toHaveBeenCalledTimes(1)
             await vi.advanceTimersByTimeAsync(1)
             await delivery
@@ -955,7 +969,7 @@ describe('Capture Analytics V1', () => {
                 [message({ uuid: 'accepted' }), message({ uuid: 'retry' })],
                 '1.2.3'
             )
-            await vi.advanceTimersByTimeAsync(3_000 + 6_000 + 12_000)
+            await vi.advanceTimersByTimeAsync(1_000 + 2_000 + 4_000)
             const result = await delivery
 
             expect(requests).toHaveLength(4)
@@ -964,7 +978,7 @@ describe('Capture Analytics V1', () => {
                     (JSON.parse(String(body)) as { batch: CaptureV1Message[] }).batch.map(({ uuid }) => uuid)
                 )
             ).toEqual([['accepted', 'retry'], ['retry'], ['retry'], ['retry']])
-            expect(timestamps.slice(1).map((t, i) => t - timestamps[i]!)).toEqual([3_000, 6_000, 12_000])
+            expect(timestamps.slice(1).map((t, i) => t - timestamps[i]!)).toEqual([1_000, 2_000, 4_000])
             expect(result.retry).toEqual(['retry'])
             expect(result.error).toBeInstanceOf(Error)
         })
@@ -999,9 +1013,9 @@ describe('Capture Analytics V1', () => {
             const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3', {
                 canRetry: () => canRetry,
             })
-            await vi.advanceTimersByTimeAsync(1_000)
+            await vi.advanceTimersByTimeAsync(500)
             canRetry = false
-            await vi.advanceTimersByTimeAsync(2_000)
+            await vi.advanceTimersByTimeAsync(500)
             const result = await delivery
 
             expect(fetch).toHaveBeenCalledTimes(1)
@@ -1117,7 +1131,7 @@ describe('Capture Analytics V1', () => {
                 .mockResolvedValueOnce(new Response('{"results":{}}', { status: 200 }))
 
             const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
-            await vi.advanceTimersByTimeAsync(10_000 + 3_000)
+            await vi.advanceTimersByTimeAsync(10_000 + 1_000)
             const result = await delivery
 
             expect(cancel).toHaveBeenCalledTimes(1)
@@ -1127,84 +1141,39 @@ describe('Capture Analytics V1', () => {
         })
     })
 
-    it('clamps an attempt timeout to the remaining 60s elapsed budget', async () => {
+    it('sends one attempt and returns batch state, retry delay, and deferred messages from attemptCaptureV1', async () => {
         await withFakeTimers(async () => {
-            // Two 29s Retry-After backoffs leave 2s of the 60s elapsed budget for attempt 3.
-            const fetch = vi
-                .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
-                .mockResolvedValueOnce(new Response('{}', { status: 503, headers: { 'Retry-After': '29' } }))
-                .mockResolvedValueOnce(new Response('{}', { status: 503, headers: { 'Retry-After': '29' } }))
-                .mockImplementationOnce(async () => new Promise<Response>(() => {}))
+            const requests: RequestInit[] = []
+            const fetch: BrowserFetch = async (_input, init = {}) => {
+                requests.push(init)
+                return requests.length === 1
+                    ? new Response('{}', { status: 503, headers: { 'Retry-After': '4' } })
+                    : new Response('{"results":{}}', { status: 200 })
+            }
+            const firstBatch = Array.from({ length: 100 }, (_, i) => message({ uuid: `batch-${i}` }))
+            const overflow = message({ uuid: 'overflow-0' })
 
-            const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
-            await vi.advanceTimersByTimeAsync(58_000)
-            expect(fetch).toHaveBeenCalledTimes(3)
-            await vi.advanceTimersByTimeAsync(1_999)
-            expect(vi.getTimerCount()).toBeGreaterThan(0)
-            await vi.advanceTimersByTimeAsync(1)
-            const result = await delivery
-
-            expect(result.retry).toEqual(['event-uuid'])
-            expect(result.error).toHaveProperty('message', 'Capture V1 exhausted its elapsed retry budget')
-            expect(vi.getTimerCount()).toBe(0)
-        })
-    })
-
-    it('does not start Fetch when request setup exhausts the 60s elapsed budget', async () => {
-        await withFakeTimers(async () => {
-            const fetch = vi.fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
-            vi.spyOn(gzip, 'nativeGzip').mockImplementation(async () => {
-                vi.setSystemTime(Date.now() + 61_000)
-                return new Blob([new Uint8Array([0])])
+            const first = await attemptCaptureV1(runtime(fetch), [...firstBatch, overflow], '1.2.3')
+            expect(requests).toHaveLength(1)
+            expect(first.retryMessages).toHaveLength(100)
+            expect(first.deferred).toBe(1)
+            expect(first.delayMs).toBe(4_000)
+            expect(first.state).toEqual({
+                requestId: (requests[0]?.headers as Record<string, string>)['PostHog-Request-Id'],
+                createdAt: (JSON.parse(String(requests[0]?.body)) as { created_at: string }).created_at,
             })
 
-            const result = await sendCaptureV1Batches(
-                runtime(fetch),
-                [message({ properties: { value: 'x'.repeat(2_000) } })],
-                '1.2.3',
-                { compressionEnabled: true }
+            const second = await attemptCaptureV1(runtime(fetch), first.retryMessages, '1.2.3', {
+                attempt: 2,
+                state: first.state,
+            })
+            expect(second.retryMessages).toEqual([])
+            expect(second.deferred).toBe(0)
+            expect((requests[1]?.headers as Record<string, string>)['PostHog-Attempt']).toBe('2')
+            expect((requests[1]?.headers as Record<string, string>)['PostHog-Request-Id']).toBe(first.state?.requestId)
+            expect((JSON.parse(String(requests[1]?.body)) as { created_at: string }).created_at).toBe(
+                first.state?.createdAt
             )
-
-            expect(fetch).not.toHaveBeenCalled()
-            expect(result.retry).toEqual(['event-uuid'])
-            expect(result.error).toHaveProperty('message', 'Capture V1 exhausted its elapsed retry budget')
-        })
-    })
-
-    it('does not start a backoff that would consume the remaining 60s elapsed budget', async () => {
-        await withFakeTimers(async () => {
-            const fetch = vi
-                .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
-                .mockResolvedValueOnce(new Response('{}', { status: 503, headers: { 'Retry-After': '30' } }))
-                .mockResolvedValueOnce(new Response('{}', { status: 503, headers: { 'Retry-After': '30' } }))
-
-            const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
-            await vi.advanceTimersByTimeAsync(30_000)
-            const result = await delivery
-
-            expect(fetch).toHaveBeenCalledTimes(2)
-            expect(vi.getTimerCount()).toBe(0)
-            expect(result.retry).toEqual(['event-uuid'])
-            expect(result.error).toHaveProperty('message', 'Capture V1 exhausted its elapsed retry budget')
-        })
-    })
-
-    it('does not start another attempt after backoff wakes past the 60s elapsed budget', async () => {
-        await withFakeTimers(async () => {
-            const fetch = vi
-                .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
-                .mockResolvedValue(new Response('{}', { status: 503 }))
-
-            const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
-            await vi.advanceTimersByTimeAsync(1_000)
-            // Simulate system/tab sleep jumping the clock past the 60s budget before backoff finishes.
-            vi.setSystemTime(Date.now() + 60_000)
-            await vi.advanceTimersByTimeAsync(2_000)
-            const result = await delivery
-
-            expect(fetch).toHaveBeenCalledTimes(1)
-            expect(result.retry).toEqual(['event-uuid'])
-            expect(result.error).toHaveProperty('message', 'Capture V1 exhausted its elapsed retry budget')
         })
     })
 

@@ -303,4 +303,106 @@ describe('immediate capture with default delivery', () => {
         expect(requests[0]?.keepalive).toBe(true)
         await posthog.shutdown()
     })
+
+    it('preserves batch metadata across Lane retries without merging newly captured events', async () => {
+        vi.useFakeTimers()
+        const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
+        try {
+            const requests: Array<{ headers: Record<string, string>; created_at: string; events: string[] }> = []
+            const fetch: BrowserFetch = async (_input, init) => {
+                const body = JSON.parse(String(init?.body)) as {
+                    created_at: string
+                    batch: { event: string; uuid: string }[]
+                }
+                requests.push({
+                    headers: (init?.headers ?? {}) as Record<string, string>,
+                    created_at: body.created_at,
+                    events: body.batch.map((event) => event.event),
+                })
+                if (requests.length === 1) return new Response('{}', { status: 429 })
+                if (requests.length === 2) return new Response('{}', { status: 404 })
+                const results = Object.fromEntries(body.batch.map((event) => [event.uuid, { result: 'ok' }]))
+                return new Response(JSON.stringify({ results }), { status: 200 })
+            }
+            const posthog = await createDefault(recordingOptions(fetch))
+
+            posthog.capture('first')
+            void posthog.flush()
+            await vi.advanceTimersByTimeAsync(0)
+            expect(requests).toHaveLength(1)
+
+            // Capture a second event while 'first' is in retry backoff.
+            posthog.capture('second')
+            await vi.advanceTimersByTimeAsync(1_000)
+            expect(requests).toHaveLength(2)
+
+            await vi.advanceTimersByTimeAsync(2_000)
+            await posthog.flush()
+
+            expect(requests.map((r) => r.events)).toEqual([['first'], ['first'], ['first'], ['second']])
+            expect(requests[1]?.headers['PostHog-Request-Id']).toBe(requests[0]?.headers['PostHog-Request-Id'])
+            expect(requests[2]?.headers['PostHog-Request-Id']).toBe(requests[0]?.headers['PostHog-Request-Id'])
+            expect(requests[3]?.headers['PostHog-Request-Id']).not.toBe(requests[0]?.headers['PostHog-Request-Id'])
+            expect(requests[1]?.created_at).toBe(requests[0]?.created_at)
+            expect(requests[2]?.created_at).toBe(requests[0]?.created_at)
+            expect(requests.map((r) => r.headers['PostHog-Attempt'])).toEqual(['1', '2', '3', '1'])
+
+            const shutdown = posthog.shutdown(0)
+            await vi.runAllTimersAsync()
+            await shutdown
+        } finally {
+            random.mockRestore()
+            vi.useRealTimers()
+        }
+    })
+
+    it('reports errors for mixed drop+retry 200 responses and exhausted per-UUID retries', async () => {
+        vi.useFakeTimers()
+        const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
+        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+        try {
+            let calls = 0
+            const fetch: BrowserFetch = async () => {
+                calls++
+                return new Response(
+                    JSON.stringify({
+                        results:
+                            calls === 1
+                                ? {
+                                      'drop-uuid': { result: 'drop', details: 'invalid' },
+                                      'retry-uuid': { result: 'retry' },
+                                  }
+                                : { 'retry-uuid': { result: 'retry' } },
+                    }),
+                    { status: 200 }
+                )
+            }
+            const posthog = await createDefault({ ...recordingOptions(fetch), debug: true })
+
+            posthog.capture('dropped', null, { uuid: 'drop-uuid' })
+            posthog.capture('retried', null, { uuid: 'retry-uuid' })
+            const flush = posthog.flush()
+            await vi.advanceTimersByTimeAsync(10_000)
+            await flush
+
+            expect(calls).toBe(4)
+            expect(consoleError).toHaveBeenCalledWith(
+                '[PostHog]',
+                'Event delivery failed',
+                expect.objectContaining({ message: 'Capture V1 dropped one or more events' })
+            )
+            expect(consoleError).toHaveBeenCalledWith(
+                '[PostHog]',
+                'Event delivery failed',
+                expect.objectContaining({ message: 'Capture V1 exhausted its retry budget' })
+            )
+            const shutdown = posthog.shutdown(0)
+            await vi.runAllTimersAsync()
+            await shutdown
+        } finally {
+            consoleError.mockRestore()
+            random.mockRestore()
+            vi.useRealTimers()
+        }
+    })
 })

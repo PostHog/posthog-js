@@ -16,6 +16,6 @@ export const retryDelay = (
     retryAfterMs?: number
 ): number => {
     const exponential = Math.min(initialDelayMs * 2 ** (attempt - 1), maxBackoffMs)
-    const jittered = Math.min(maxBackoffMs, Math.ceil(exponential * (0.5 + Math.random())))
+    const jittered = Math.min(maxBackoffMs, Math.ceil(exponential * (0.75 + 0.5 * Math.random())))
     return retryAfterMs === undefined ? jittered : Math.max(jittered, Math.min(retryAfterMs, maxBackoffMs))
 }
