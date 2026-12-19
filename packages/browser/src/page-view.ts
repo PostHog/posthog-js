@@ -33,29 +33,39 @@ export class PageViewManager {
     _currentPageview?: { timestamp: Date; pageViewId: string | undefined; pathname: string | undefined }
     _instance: PostHog
     private _unsubscribeSessionId?: () => void
+    private _lastSessionId?: string
 
     constructor(instance: PostHog) {
         this._instance = instance
         this._setupSessionRotationHandler()
     }
 
-    private _setupSessionRotationHandler(): void {
+    /** @internal */
+    _setupSessionRotationHandler(): void {
+        this._unsubscribeSessionId?.()
         this._unsubscribeSessionId = this._instance.sessionManager?.onSessionId(this._onSessionIdChange)
     }
 
     private _onSessionIdChange: SessionIdChangedCallback = (sessionId, _windowId, changeReason) => {
+        const previousSessionId = this._lastSessionId
+        this._lastSessionId = sessionId
+
         // Only act on actual session rotations, not initial session creation
         if (!changeReason) {
             return
         }
 
         // Clear state when session changes for any of these reasons:
-        // - noSessionId: after posthog.reset() or forced idle reset
+        // - noSessionId (when a prior session existed): after posthog.reset(), forcedIdleReset,
+        //   or a cookie-synced sibling reset. Initial session creation also fires noSessionId: true
+        //   when no prior session existed and must not clear pageview state captured beforehand.
         // - activityTimeout: 30 min idle (default, configurable up to 10 hours)
         // - sessionPastMaximumLength: 24 hour max session
         // - crossTabAdoption: this tab adopted a rotation another tab already wrote
+        const isPostResetSession =
+            changeReason.noSessionId && !isUndefined(previousSessionId) && previousSessionId !== sessionId
         if (
-            changeReason.noSessionId ||
+            isPostResetSession ||
             changeReason.activityTimeout ||
             changeReason.sessionPastMaximumLength ||
             changeReason.crossTabAdoption
@@ -74,8 +84,14 @@ export class PageViewManager {
         this._unsubscribeSessionId = undefined
     }
 
-    doPageView(timestamp: Date, pageViewId?: string): PageViewEventProperties {
+    doPageView(timestamp: Date, pageViewId?: string, sessionId?: string): PageViewEventProperties {
         const response = this._previousPageViewProperties(timestamp, pageViewId)
+
+        // Record the active session ID so same-tab reloads / MPA navigations that resume a
+        // session without firing onSessionId still clear pageview state on a later reset() or forcedIdleReset.
+        if (sessionId) {
+            this._lastSessionId = sessionId
+        }
 
         // On a pageview we reset the contexts
         this._currentPageview = { pathname: window?.location.pathname ?? '', pageViewId, timestamp }

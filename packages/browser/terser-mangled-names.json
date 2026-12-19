@@ -545,6 +545,7 @@
         "_lastSeenMetaIdentifierCookieValue",
         "_lastSeenSnapshotCost",
         "_lastSelectionChanged",
+        "_lastSessionId",
         "_lastSurveyRefreshFailedAt",
         "_lastVisibilityChange",
         "_lazyLoadAndStart",

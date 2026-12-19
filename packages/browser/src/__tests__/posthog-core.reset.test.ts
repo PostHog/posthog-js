@@ -357,4 +357,85 @@ describe('reset()', () => {
             expect(instance.get_distinct_id()).toEqual(COOKIELESS_SENTINEL_VALUE)
         })
     })
+
+    describe('PageViewManager session seeding on same-tab reload', () => {
+        const reloadIntoSameSession = async (persistenceName: string, events2: any[]) => {
+            const events1: any[] = []
+            const ph1 = await createPosthogInstance(uuidv7(), {
+                api_host: 'https://test.com',
+                persistence: 'localStorage',
+                persistence_name: persistenceName,
+                capture_pageview: false,
+                before_send: (e) => {
+                    if (e) events1.push(e)
+                    return null
+                },
+            })
+            ph1.capture('$pageview')
+            const s1 = events1[0].properties.$session_id
+            expect(s1).toBeTruthy()
+
+            // Simulate same-tab reload: beforeunload clears primary_window_exists while keeping window_id
+            window.dispatchEvent(new Event('beforeunload'))
+            ph1.sessionManager?.destroy()
+            ph1.pageViewManager?.destroy()
+
+            const ph2 = await createPosthogInstance(uuidv7(), {
+                api_host: 'https://test.com',
+                persistence: 'localStorage',
+                persistence_name: persistenceName,
+                capture_pageview: false,
+                before_send: (e) => {
+                    if (e) events2.push(e)
+                    return null
+                },
+            })
+            // Resuming s1 + windowId with valuesChanged === false does not fire onSessionId;
+            // _calculateEventProperties must seed PageViewManager._lastSessionId via doPageView(..., sessionId).
+            ph2.capture('$pageview')
+            expect(events2[0].properties.$session_id).toBe(s1)
+            expect(events2[0].properties.$pageview_id).toBeTruthy()
+            return { ph2, s1 }
+        }
+
+        it('clears previous pageview context on reset() immediately after reload ($pageview and custom event)', async () => {
+            const events2: any[] = []
+            const { ph2, s1 } = await reloadIntoSameSession(uuidv7(), events2)
+            try {
+                ph2.reset()
+                ph2.capture('post_reset_custom')
+                expect(events2[1].properties.$session_id).not.toBe(s1)
+                expect(events2[1].properties.$pageview_id).toBeUndefined()
+
+                ph2.capture('$pageview')
+                expect(events2[2].properties.$session_id).not.toBe(s1)
+                expect(events2[2].properties.$prev_pageview_id).toBeUndefined()
+                expect(events2[2].properties.$prev_pageview_pathname).toBeUndefined()
+            } finally {
+                ph2.sessionManager?.destroy()
+                ph2.pageViewManager?.destroy()
+            }
+        })
+
+        it('clears previous pageview context on forcedIdleReset immediately after reload', async () => {
+            vi.useFakeTimers()
+            try {
+                vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'))
+                const events2: any[] = []
+                const { ph2, s1 } = await reloadIntoSameSession(uuidv7(), events2)
+                try {
+                    vi.advanceTimersByTime(2 * 60 * 60 * 1000)
+                    ph2.capture('$pageview')
+                    expect(events2[1].properties.$session_id).not.toBe(s1)
+                    expect(events2[1].properties.$prev_pageview_id).toBeUndefined()
+                    expect(events2[1].properties.$prev_pageview_pathname).toBeUndefined()
+                } finally {
+                    ph2.sessionManager?.destroy()
+                    ph2.pageViewManager?.destroy()
+                }
+            } finally {
+                vi.useRealTimers()
+            }
+        })
+    })
 })
