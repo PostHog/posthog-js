@@ -6289,15 +6289,15 @@ describe('Lazy SessionRecording', () => {
                 })
             )
 
-            // Set up a force idle listener
+            // Set up a next-session listener (shared by forcedIdleReset and multi-instance handover)
             const mockListener = vi.fn()
-            sessionRecording['_lazyLoadedSessionRecording']['_forceIdleSessionIdListener'] = mockListener
-            expect(sessionRecording['_lazyLoadedSessionRecording']['_forceIdleSessionIdListener']).toBeDefined()
+            sessionRecording['_lazyLoadedSessionRecording']['_nextSessionIdListener'] = mockListener
+            expect(sessionRecording['_lazyLoadedSessionRecording']['_nextSessionIdListener']).toBeDefined()
 
             sessionRecording.stopRecording()
 
             expect(mockListener).toHaveBeenCalled()
-            expect(sessionRecording['_lazyLoadedSessionRecording']['_forceIdleSessionIdListener']).toBeUndefined()
+            expect(sessionRecording['_lazyLoadedSessionRecording']['_nextSessionIdListener']).toBeUndefined()
         })
 
         it('clears persist flags session listener on stop', () => {
@@ -8710,8 +8710,6 @@ describe('Lazy SessionRecording', () => {
 
         it('emits session linking events on activity timeout', () => {
             const tryAddCustomEvent = _addCustomEvent
-            // confirm user activity so the rotation callback defers the restart to
-            // _updateWindowAndSessionIds and only the linking events are captured below
             _emit(createIncrementalSnapshot({ data: { source: 1 }, timestamp: Date.now() }))
             tryAddCustomEvent.mockClear()
 
@@ -8763,13 +8761,14 @@ describe('Lazy SessionRecording', () => {
                 lastActivityTimestamp: expect.any(Number),
             })
 
-            expect(tryAddCustomEvent).toHaveBeenCalledTimes(3)
+            const lifecycleTags = tryAddCustomEvent.mock.calls
+                .map(([tag]) => tag)
+                .filter((tag) => ['$session_ending', '$session_id_change', '$session_starting'].includes(tag))
+            expect(lifecycleTags).toEqual(['$session_ending', '$session_id_change', '$session_starting'])
         })
 
         it('emits session linking events on session past maximum length', () => {
             const tryAddCustomEvent = _addCustomEvent
-            // confirm user activity so the rotation callback defers the restart to
-            // _updateWindowAndSessionIds and only the linking events are captured below
             _emit(createIncrementalSnapshot({ data: { source: 1 }, timestamp: Date.now() }))
             tryAddCustomEvent.mockClear()
 
@@ -8811,7 +8810,10 @@ describe('Lazy SessionRecording', () => {
                 lastActivityTimestamp: expect.any(Number),
             })
 
-            expect(tryAddCustomEvent).toHaveBeenCalledTimes(3)
+            const lifecycleTags = tryAddCustomEvent.mock.calls
+                .map(([tag]) => tag)
+                .filter((tag) => ['$session_ending', '$session_id_change', '$session_starting'].includes(tag))
+            expect(lifecycleTags).toEqual(['$session_ending', '$session_id_change', '$session_starting'])
         })
 
         it('includes flushed_size with actual data size in session ending event', () => {
@@ -8866,8 +8868,6 @@ describe('Lazy SessionRecording', () => {
 
         it('does NOT emit linking events when only noSessionId is true (like after reset)', () => {
             const tryAddCustomEvent = _addCustomEvent
-            // confirm user activity so the rotation callback defers the restart to
-            // _updateWindowAndSessionIds and only the linking events are captured below
             _emit(createIncrementalSnapshot({ data: { source: 1 }, timestamp: Date.now() }))
             tryAddCustomEvent.mockClear()
 
@@ -8895,7 +8895,10 @@ describe('Lazy SessionRecording', () => {
                 },
             })
 
-            expect(tryAddCustomEvent).toHaveBeenCalledTimes(1)
+            const lifecycleTags = tryAddCustomEvent.mock.calls
+                .map(([tag]) => tag)
+                .filter((tag) => ['$session_ending', '$session_id_change', '$session_starting'].includes(tag))
+            expect(lifecycleTags).toEqual(['$session_id_change'])
         })
 
         it('always emits $session_id_change event regardless of change reason', () => {
@@ -10849,6 +10852,154 @@ describe('Lazy SessionRecording', () => {
             expect(posthog.get_property(SESSION_RECORDING_REMOTE_CONFIG)).toBeUndefined()
 
             expect(sessionRecording.sdkDebugProperties).toMatchObject(sessionKeys)
+        })
+    })
+
+    describe('session rotation coordinator invariants', () => {
+        beforeEach(() => {
+            addRRwebToWindow()
+        })
+
+        it('clears V2 per-group trigger persistence keys on active session rotation', () => {
+            sessionRecording.onRemoteConfig(
+                makeFlagsResponse({
+                    sessionRecording: {
+                        endpoint: '/s/',
+                        version: 2,
+                        triggerGroups: [
+                            {
+                                id: 'error-group',
+                                name: 'Error Tracking',
+                                sampleRate: 1.0,
+                                conditions: { matchType: 'any', events: [{ name: '$exception' }] },
+                            },
+                        ],
+                    },
+                })
+            )
+            releaseInteractionHold()
+            simpleEventEmitter.emit('eventCaptured', { event: '$exception' })
+            const eventKey = '$posthog_sr_group_event_trigger_error-group'
+            expect(posthog.get_property(eventKey)).toBe(sessionId)
+
+            const rotatedSessionId = 'v2-rotated-session-id'
+            sessionIdGeneratorMock.mockImplementation(() => rotatedSessionId)
+            sessionManager.checkAndGetSessionAndWindowId(false, Date.now() + 31 * 60 * 1000)
+
+            expect(sessionRecording['_lazyLoadedSessionRecording']?.['_sessionId']).toBe(rotatedSessionId)
+            expect(posthog.get_property(eventKey)).toBeUndefined()
+        })
+
+        it('flushes a forced-in V1 sampled tail before clearing conditional persistence on rotation', () => {
+            sessionRecording.onRemoteConfig(
+                makeFlagsResponse({
+                    sessionRecording: {
+                        endpoint: '/s/',
+                        sampleRate: '0.00',
+                    },
+                })
+            )
+            sessionRecording.overrideSampling()
+            sessionRecording.startIfEnabledOrStop()
+            releaseInteractionHold()
+            ;(posthog.capture as Mock).mockClear()
+
+            const oldSessionId = sessionRecording['_lazyLoadedSessionRecording']?.['_sessionId']
+            _emit(createIncrementalSnapshot({ data: { source: 2, tailMarker: 'forced-in-tail' } }))
+
+            const rotatedSessionId = 'post-forced-in-session-id'
+            sessionIdGeneratorMock.mockImplementation(() => rotatedSessionId)
+            sessionManager.checkAndGetSessionAndWindowId(false, Date.now() + 31 * 60 * 1000)
+
+            const oldSessionSnapshots = (posthog.capture as Mock).mock.calls.filter(
+                ([eventName, props]) => eventName === '$snapshot' && props?.$session_id === oldSessionId
+            )
+            expect(oldSessionSnapshots.length).toBeGreaterThan(0)
+            expect(JSON.stringify(oldSessionSnapshots)).toContain('forced-in-tail')
+            // New session re-decides sampling from sampleRate: '0.00' (sampled out, not inheriting the override)
+            expect(posthog.get_property(SESSION_RECORDING_IS_SAMPLED)).toBe('x' + rotatedSessionId)
+            expect(sessionRecording.status).toBe('disabled')
+        })
+
+        it('does not emit sessionIdle onto a stopped recorder when waking after forcedIdleReset', () => {
+            vi.useFakeTimers()
+            try {
+                const t0 = new Date('2026-01-01T00:00:00.000Z').getTime()
+                vi.setSystemTime(t0)
+                sessionRecording.onRemoteConfig(makeFlagsResponse({ sessionRecording: { endpoint: '/s/' } }))
+                _emit(createIncrementalSnapshot({ data: { source: 2 }, timestamp: t0 }))
+                const firstSessionId = sessionRecording['_lazyLoadedSessionRecording']?.['_sessionId']
+
+                const t1 = t0 + 33 * 60 * 1000
+                vi.setSystemTime(t1)
+                sessionManager.resetSessionId()
+                sessionManager['_eventEmitter'].emit('forcedIdleReset', { idleSessionId: firstSessionId })
+                expect(sessionRecording.started).toBe(false)
+
+                _addCustomEvent.mockClear()
+                sessionIdGeneratorMock.mockImplementation(() => 'post-forced-idle-session')
+                windowIdGeneratorMock.mockImplementation(() => 'post-forced-idle-window')
+                sessionManager.checkAndGetSessionAndWindowId(false, t1 + 1000)
+
+                expect(_addCustomEvent).not.toHaveBeenCalledWith('sessionIdle', expect.anything())
+            } finally {
+                vi.useRealTimers()
+            }
+        })
+
+        it('resets _isIdle before restart on a windowId-only change while idle', () => {
+            sessionRecording.onRemoteConfig(makeFlagsResponse({ sessionRecording: { endpoint: '/s/' } }))
+            const lazy = sessionRecording['_lazyLoadedSessionRecording']!
+            lazy['_isIdle'] = true
+            const currentSessionId = lazy['_sessionId']
+            windowIdGeneratorMock.mockImplementation(() => 'new-window-id-only')
+            lazy['_onSessionIdCallback'](currentSessionId, 'new-window-id-only', {
+                activityTimeout: false,
+                noSessionId: false,
+                sessionPastMaximumLength: false,
+            })
+            expect(lazy['_isIdle']).not.toBe(true)
+        })
+
+        it('suppresses post-restart lifecycle markers when rotation restart bails out', () => {
+            sessionRecording.onRemoteConfig(makeFlagsResponse({ sessionRecording: { endpoint: '/s/' } }))
+            releaseInteractionHold()
+            _addCustomEvent.mockClear()
+
+            posthog.config.disable_session_recording = true
+            const rotatedSessionId = 'bailout-session-id'
+            sessionIdGeneratorMock.mockImplementation(() => rotatedSessionId)
+            sessionManager.checkAndGetSessionAndWindowId(false, Date.now() + 31 * 60 * 1000)
+
+            expect(sessionRecording.started).toBe(false)
+            expect(_addCustomEvent).not.toHaveBeenCalledWith('$session_id_change', expect.anything())
+            expect(_addCustomEvent).not.toHaveBeenCalledWith('$session_starting', expect.anything())
+            expect(sessionRecording['_lazyLoadedSessionRecording']?.['_sessionId']).toBe(rotatedSessionId)
+        })
+
+        it('adopts a session rotation occurring during initial rrweb.record() synchronous emits', () => {
+            const rrwebRecord = assignableWindow.__PosthogExtensions__!.rrweb!.record as Mock
+            const originalImpl = rrwebRecord.getMockImplementation()
+            rrwebRecord.mockImplementationOnce((options: any) => {
+                _emit = options.emit
+                options.emit({
+                    type: EventType.Meta,
+                    timestamp: Date.now(),
+                    data: { href: 'https://example.com', width: 1024, height: 768 },
+                })
+                sessionManager.resetSessionId()
+                sessionIdGeneratorMock.mockImplementation(() => 'rotated-during-start')
+                options.emit(createFullSnapshot({ timestamp: Date.now() + 1 }))
+                return vi.fn()
+            })
+            try {
+                sessionRecording.onRemoteConfig(makeFlagsResponse({ sessionRecording: { endpoint: '/s/' } }))
+                expect(sessionRecording['_lazyLoadedSessionRecording']?.sessionId).toBe('rotated-during-start')
+            } finally {
+                if (originalImpl) {
+                    rrwebRecord.mockImplementation(originalImpl)
+                }
+            }
         })
     })
 })
