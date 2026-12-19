@@ -145,6 +145,34 @@ const SLOW_FULL_SNAPSHOT_THRESHOLD_MS = 500
 // reported on captured events and logged, or a held recording looks like a shipping one.
 type FlushHoldReason = 'no_interaction_since_recording_started' | 'no_interaction_since_session_rotated'
 
+type FlushHoldState =
+    | { status: 'open' }
+    | {
+          status: 'held'
+          reason: FlushHoldReason
+          // fresh-start holds ship on a clean unload (passive visits are captured, matching
+          // pre-hold behavior); rotation-born holds don't — that unload ship was the incident
+          shipsOnUnload: boolean
+          // set when a held buffer hit the size cap and stopped collecting to bound memory; a
+          // release ships what was held and takes a fresh full snapshot to resume playable
+          overflowed: boolean
+      }
+    | {
+          // a deferred stop clears the reported hold reason right away, but the drain or a restart
+          // that overtakes it still has to carry the held epoch with its metadata, even after an
+          // override released it while stopping
+          status: 'draining_held'
+          reason: FlushHoldReason
+          shipsOnUnload: boolean
+          overflowed: boolean
+          releasedWhileDraining: boolean
+      }
+    | {
+          // synchronous teardown/drain guard: suppresses flushes without reporting a hold reason
+          // or making the buffer carryable across stop/start
+          status: 'suppressing'
+      }
+
 // the session_recording options that decide what is masked, blocked or redacted while recording
 const MASKING_CONFIG_KEYS = [
     'blockClass',
@@ -440,20 +468,14 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     // events dropped because their JSON is longer than the engine's maximum string length. The
     // page keeps running and the recording loses them silently, so the count has to ship
     private _unstringifiableEventsDropped = 0
-    // true while the current epoch has had no user interaction; a held epoch is
-    // discarded (not shipped) by stop or a subsequent rotation
-    private _holdFlushUntilInteraction = false
-    private _flushHoldReason: FlushHoldReason | undefined
+    // State machine for flush holds: replaces separate boolean/reason/overflow/pending-stop flags
+    // so invalid combinations (e.g. overflowed while open, or stale reason while draining) are
+    // unrepresentable.
+    private _flushHold: FlushHoldState = { status: 'open' }
     private _lastLoggedFlushHold: string | undefined
-    // fresh-start holds ship on a clean unload (passive visits are captured, matching
-    // pre-hold behavior); rotation-born holds don't — that unload ship was the incident
-    private _heldEpochShipsOnUnload = false
     // Sticky for the document lifetime: background tabs that are never foregrounded should
     // not release a fresh-start hold just because they unload.
     private _documentWasEverVisible: boolean
-    // set when a held buffer hit the size cap and stopped collecting to bound memory; a
-    // release ships what was held and takes a fresh full snapshot to resume playable
-    private _heldBufferOverflowed = false
     // A held epoch that stop() would otherwise discard. Apps that stop and restart recording within
     // one session (auth refetches, flag flips) would lose everything before the restart; the next
     // start() adopts it only for the same session and window, so it still ships only on a release.
@@ -461,7 +483,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         | {
               buffer: SnapshotBuffer
               overflowed: boolean
-              reason: FlushHoldReason | undefined
+              reason: FlushHoldReason
               shipsOnUnload: boolean
               context: HeldDataContext
           }
@@ -471,9 +493,6 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     // set by an opt-out or a switch between identified users; cleared only when a new epoch starts,
     // so it also covers a deferred stop that finishes after consent or identity changes again
     private _discardHeldBufferOnStop = false
-    // a deferred stop clears the reported hold reason right away, but the drain or a restart that
-    // overtakes it still has to carry the held epoch with its reason, even after an override released it
-    private _pendingHeldStop: { reason: FlushHoldReason | undefined; shipsOnUnload: boolean } | undefined
     // a release while the recorder is stopped (e.g. an override during startSessionRecording's
     // restart) must survive the next start(), whose fresh-start hold would otherwise swallow it
     private _suppressNextFreshStartHold = false
@@ -1248,12 +1267,20 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // Invalidating also bumps the generation so the prior stop's async cleanup cannot tear
         // down this new recorder, and a later stop() is not mistaken for the old one.
         if (this._isStoppingAfterCompression) {
-            if (!isUndefined(this._pendingHeldStop) && !this._discardHeldBufferOnStop && !this._heldBufferOverflowed) {
-                // an override may have released the hold, but this drain must not flush mid-restart
-                const wasHeld = this._holdFlushUntilInteraction
-                this._holdFlushUntilInteraction = true
+            if (
+                this._flushHold.status === 'draining_held' &&
+                !this._discardHeldBufferOnStop &&
+                !this._flushHold.overflowed
+            ) {
+                // an override may have released the hold, but this drain must not flush mid-restart;
+                // stay in draining_held (with releasedWhileDraining: false) so _captureSnapshotBuffered
+                // still records overflowed=true if the drain hits the cap.
+                const priorReleased = this._flushHold.releasedWhileDraining
+                this._flushHold = { ...this._flushHold, releasedWhileDraining: false }
                 this._drainCompressionQueueSync()
-                this._holdFlushUntilInteraction = wasHeld
+                if (this._flushHold.status === 'draining_held') {
+                    this._flushHold = { ...this._flushHold, releasedWhileDraining: priorReleased }
+                }
             }
             this._clearOrCarryHeldBuffer()
             this._invalidateCompressionQueue()
@@ -1268,10 +1295,10 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // interaction evidence should release.
         if (!this.isStarted) {
             const holdFreshStart = this._isIdle !== false && !this._suppressNextFreshStartHold
-            this._setFlushHold(holdFreshStart ? 'no_interaction_since_recording_started' : undefined)
+            this._setFlushHold(holdFreshStart ? 'no_interaction_since_recording_started' : undefined, {
+                shipsOnUnload: holdFreshStart,
+            })
             this._suppressNextFreshStartHold = false
-            this._heldEpochShipsOnUnload = holdFreshStart
-            this._heldBufferOverflowed = false
             this._discardHeldBufferOnStop = false
         }
 
@@ -1631,7 +1658,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._queuedCompressionEvents = 0
         this._compressionQueue = undefined
         this._isStoppingAfterCompression = false
-        this._pendingHeldStop = undefined
+        if (this._flushHold.status === 'draining_held') {
+            this._flushHold = { status: 'open' }
+        }
     }
 
     private _stopRecordingProducers(preserveStyleRuleSourceHandoff = false) {
@@ -1809,12 +1838,11 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         }
 
         this._isStoppingAfterCompression = true
-        if (this._holdFlushUntilInteraction) {
-            this._pendingHeldStop = { reason: this._flushHoldReason, shipsOnUnload: this._heldEpochShipsOnUnload }
+        if (this._flushHold.status === 'held') {
+            // Transition to draining_held: externally stops reporting $sdk_debug_replay_flush_hold_reason
+            // while still suppressing the final flush and preserving metadata for _clearOrCarryHeldBuffer().
+            this._flushHold = { ...this._flushHold, status: 'draining_held', releasedWhileDraining: false }
         }
-        // The internal hold still suppresses the final flush, but it is no longer an actionable
-        // diagnostic once stop() has returned to the caller.
-        this._flushHoldReason = undefined
         const generation = this._compressionQueueGeneration
         this._clearFlushBufferTimer()
         // Stop rrweb synchronously so it cannot keep producing events while we wait
@@ -1880,7 +1908,6 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     // is torn down, not dropped).
     private _releaseHoldAfterStop() {
         this._setFlushHold(undefined)
-        this._heldEpochShipsOnUnload = false
     }
 
     // Runs after the final flush, so a non-empty buffer under a hold is data that never shipped.
@@ -1891,16 +1918,18 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // held data is discarded as it was before held data could be saved
         const mustDiscard =
             this._discardHeldBufferOnStop || !isFunction(this._instance.sessionRecording?.discardHeldDataOnStop)
-        const pending = this._pendingHeldStop
-        this._pendingHeldStop = undefined
+        const held =
+            this._flushHold.status === 'held' || this._flushHold.status === 'draining_held'
+                ? this._flushHold
+                : undefined
         if (mustDiscard) {
             this._heldBufferCarriedAcrossStop = undefined
-        } else if ((this._holdFlushUntilInteraction || pending) && this._buffer.data.length > 0) {
+        } else if (held && this._buffer.data.length > 0) {
             this._heldBufferCarriedAcrossStop = {
                 buffer: this._buffer,
-                overflowed: this._heldBufferOverflowed,
-                reason: this._flushHoldReason ?? pending?.reason,
-                shipsOnUnload: pending ? pending.shipsOnUnload : this._heldEpochShipsOnUnload,
+                overflowed: held.overflowed,
+                reason: held.reason,
+                shipsOnUnload: held.shipsOnUnload,
                 context: this._heldDataContextAtStop(),
             }
         }
@@ -1926,15 +1955,12 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._heldBufferCarriedAcrossStop = undefined
         this._buffer = carried.buffer
         this._heldDataContextAtStart = carried.context
-        if (!this._holdFlushUntilInteraction) {
+        if (this._flushHold.status !== 'held') {
             return
         }
         // a rotation-born hold must not become a fresh-start hold that ships on unload
-        if (carried.reason) {
-            this._setFlushHold(carried.reason)
-        }
-        this._heldEpochShipsOnUnload = this._heldEpochShipsOnUnload && carried.shipsOnUnload
-        this._heldBufferOverflowed = carried.overflowed
+        const shipsOnUnload = this._flushHold.shipsOnUnload && carried.shipsOnUnload
+        this._setFlushHold(carried.reason, { shipsOnUnload, overflowed: carried.overflowed })
     }
 
     private _heldDataContext(): HeldDataContext {
@@ -2024,13 +2050,11 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         }
 
         // Rotations never carry a held buffer into the next session.
-        this._pendingHeldStop = undefined
         this._heldBufferCarriedAcrossStop = undefined
         this._clearBuffer()
 
         // Preserve _lastLoggedFlushHold across the transient fresh-start hold in start().
         this._setFlushHold(undefined, { preserveLogDedup: true })
-        this._heldEpochShipsOnUnload = false
 
         clearInterval(this._fullSnapshotTimer)
         this._clearFlushBufferTimer()
@@ -2142,18 +2166,41 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         if (cancellation.cancelled || (!this.isStarted && !this._rrwebStartInProgress?.startRequested)) {
             return
         }
-        this._setFlushHold(holdNextEpoch ? 'no_interaction_since_session_rotated' : undefined)
-        this._heldEpochShipsOnUnload = false
+        const overflowed = this._flushHold.status === 'held' && this._flushHold.overflowed
+        this._setFlushHold(holdNextEpoch ? 'no_interaction_since_session_rotated' : undefined, {
+            shipsOnUnload: false,
+            overflowed,
+        })
+    }
+
+    private get _isFlushHeld(): boolean {
+        return (
+            this._flushHold.status === 'held' ||
+            this._flushHold.status === 'suppressing' ||
+            (this._flushHold.status === 'draining_held' && !this._flushHold.releasedWhileDraining)
+        )
+    }
+
+    private get _flushHoldReason(): FlushHoldReason | undefined {
+        return this._flushHold.status === 'held' ? this._flushHold.reason : undefined
+    }
+
+    private get _isHeldBufferOverflowed(): boolean {
+        return (
+            (this._flushHold.status === 'held' || this._flushHold.status === 'draining_held') &&
+            this._flushHold.overflowed
+        )
     }
 
     // Keep the hold and its reported reason synchronized during normal recording transitions.
-    // Terminal paths can temporarily keep only the internal hold to prevent teardown-time flushes.
     // Nothing else announces a held epoch - no flush is scheduled while held, so the log has to
     // happen here rather than on a flush that may never run.
-    private _setFlushHold(reason: FlushHoldReason | undefined, { preserveLogDedup = false } = {}) {
-        this._holdFlushUntilInteraction = !isUndefined(reason)
-        this._flushHoldReason = reason
+    private _setFlushHold(
+        reason: FlushHoldReason | undefined,
+        { preserveLogDedup = false, shipsOnUnload = false, overflowed = false } = {}
+    ) {
         if (isUndefined(reason)) {
+            this._flushHold = { status: 'open' }
             // a stop/discard preserves the dedup key so a rotation restart's transient
             // fresh-start hold is not logged; a release clears it so a later hold re-logs
             if (!preserveLogDedup) {
@@ -2161,6 +2208,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             }
             return
         }
+        this._flushHold = { status: 'held', reason, shipsOnUnload, overflowed }
         // Inside a rotation restart, start() sets a transient fresh-start hold that
         // _rotateEpoch overwrites with the real rotation reason on its next line
         // (with this flag already cleared). Defer the log and dedup bookkeeping to that
@@ -2184,13 +2232,17 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         if (!this.isStarted) {
             this._suppressNextFreshStartHold = true
         }
-        if (!this._holdFlushUntilInteraction) {
+        if (this._flushHold.status === 'suppressing' || !this._isFlushHeld) {
             return
         }
-        this._setFlushHold(undefined)
-        this._heldEpochShipsOnUnload = false
-        if (this._heldBufferOverflowed) {
-            this._heldBufferOverflowed = false
+        const wasOverflowed = this._isHeldBufferOverflowed
+        if (this._flushHold.status === 'draining_held') {
+            this._flushHold = { ...this._flushHold, overflowed: false, releasedWhileDraining: true }
+            this._lastLoggedFlushHold = undefined
+        } else {
+            this._setFlushHold(undefined)
+        }
+        if (wasOverflowed) {
             // the overflowed hold retained its data, so the release ships it; a fresh full
             // snapshot bridges the gap between the cap and this release
             this._tryTakeFullSnapshot()
@@ -2208,9 +2260,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         ) {
             sessionStore._remove(this._pendingBufferStorageKey)
         }
-        // Reuse the internal hold as a synchronous discard guard. rrweb teardown can emit enough
-        // data to hit the size cap, but discard must never flush it.
-        this._holdFlushUntilInteraction = true
+        // Synchronous discard guard: rrweb teardown can emit enough data to hit the size cap,
+        // but discard must never flush it.
+        this._flushHold = { status: 'suppressing' }
         if (discardProducerEvents) {
             // rrweb teardown can synchronously emit deferred stylesheet mutations.
             // Clear first so those emissions cannot flush existing data, then clear them below too.
@@ -2365,7 +2417,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     private _processQueuedCompressionEventSync(queuedEvent: QueuedCompressionEvent) {
         try {
             // an overflowed held buffer drops every event, so don't compress them on the main thread
-            if (this._holdFlushUntilInteraction && this._heldBufferOverflowed) {
+            if (this._isFlushHeld && this._isHeldBufferOverflowed) {
                 return
             }
             let eventToSend: eventWithTime | compressedEventWithTime = queuedEvent.event
@@ -2969,7 +3021,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._clearFlushBufferTimer()
 
         // hold the buffer rather than ship a billable recording for an epoch nobody touched
-        if (this._holdFlushUntilInteraction) {
+        if (this._isFlushHeld) {
             return this._buffer
         }
 
@@ -3146,7 +3198,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             // we never want to flush a healthy same-session buffer while confirmed idle, but
             // 'unknown' still captures so its buffer must respect the size cap or it grows unbounded
             (this._isIdle !== true &&
-                !this._holdFlushUntilInteraction &&
+                !this._isFlushHeld &&
                 this._buffer.size + properties.$snapshot_bytes + additionalBytes > RECORDING_MAX_EVENT_SIZE)
         ) {
             const sessionBeforeFlush = this._sessionId
@@ -3170,11 +3222,13 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // keep what is held, so a release still ships the epoch from its start; the release
         // takes a fresh full snapshot to bridge the gap between cap and interaction
         if (
-            this._holdFlushUntilInteraction &&
-            (this._heldBufferOverflowed ||
+            this._isFlushHeld &&
+            (this._isHeldBufferOverflowed ||
                 this._buffer.size + properties.$snapshot_bytes + additionalBytes > RECORDING_MAX_EVENT_SIZE)
         ) {
-            this._heldBufferOverflowed = true
+            if (this._flushHold.status === 'held' || this._flushHold.status === 'draining_held') {
+                this._flushHold = { ...this._flushHold, overflowed: true }
+            }
             return
         }
 
@@ -3185,7 +3239,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // Schedule the flush unless confirmed idle or held — a held epoch can't ship anyway
         // (scheduling would just churn a no-op timer every cycle) and every release path
         // schedules its own flush.
-        if (this._isIdle !== true && !this._holdFlushUntilInteraction) {
+        if (this._isIdle !== true && !this._isFlushHeld) {
             this._scheduleFlushBuffer()
         }
     }
@@ -3253,10 +3307,10 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // overflowed hold takes its recovery snapshot here, not in _releaseHoldAndFlush:
         // that path early-returns once the hold is cleared, so a cancelled navigation
         // would never heal the gap between cap and the resumed recording.
-        if (this._holdFlushUntilInteraction && this._heldEpochShipsOnUnload && this._documentWasEverVisible) {
+        if (this._flushHold.status === 'held' && this._flushHold.shipsOnUnload && this._documentWasEverVisible) {
+            const wasOverflowed = this._flushHold.overflowed
             this._setFlushHold(undefined)
-            if (this._heldBufferOverflowed) {
-                this._heldBufferOverflowed = false
+            if (wasOverflowed) {
                 this._tryTakeFullSnapshot()
             }
         }
