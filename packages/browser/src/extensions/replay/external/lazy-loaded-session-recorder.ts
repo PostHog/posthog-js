@@ -119,6 +119,22 @@ import {
 import { MASKED, PERSONAL_DATA_URL_PARAMS } from '@posthog/browser-common/utils/event-utils'
 import { JSON_LD_EVENT_TAG, startJsonLdCapture } from './json-ld'
 
+const DEFAULT_BLOCK_CLASS = 'ph-no-capture'
+const SURVEY_LINK_SELECTOR = 'a[data-ph-survey-link]'
+
+function withSurveyLinksBlocked(selector?: string): string {
+    if (!selector) {
+        return SURVEY_LINK_SELECTOR
+    }
+    // One invalid selector would invalidate the whole list, including the survey rule.
+    try {
+        document?.documentElement.matches(selector)
+        return `${SURVEY_LINK_SELECTOR},${selector}`
+    } catch {
+        return SURVEY_LINK_SELECTOR
+    }
+}
+
 const BASE_ENDPOINT = '/s/'
 const DEFAULT_CANVAS_QUALITY = 0.4
 const DEFAULT_CANVAS_FPS = 4
@@ -3427,7 +3443,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         const sessionRecordingOptions: recordOptions = {
             // a limited set of the rrweb config options that we expose to our users.
             // see https://github.com/rrweb-io/rrweb/blob/master/guide.md
-            blockClass: 'ph-no-capture',
+            blockClass: DEFAULT_BLOCK_CLASS,
             blockSelector: undefined,
             ignoreClass: 'ph-ignore-input',
             maskTextClass: 'ph-mask',
@@ -3541,6 +3557,12 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             sessionRecordingOptions.maskTextSelector = this._masking.maskTextSelector ?? undefined
             sessionRecordingOptions.blockSelector = this._masking.blockSelector ?? undefined
             sessionRecordingOptions.maskAllElementAttributes = this._masking.maskAllElementAttributes ?? false
+        }
+
+        // Custom block classes replace ph-no-capture. Keep private survey URLs out of
+        // snapshots and mutations after resolving both local and remote masking rules.
+        if (sessionRecordingOptions.blockClass !== DEFAULT_BLOCK_CLASS) {
+            sessionRecordingOptions.blockSelector = withSurveyLinksBlocked(sessionRecordingOptions.blockSelector)
         }
 
         if (sessionRecordingOptions.maskAllElementAttributes && sessionRecordingOptions.maskAttributeFn) {

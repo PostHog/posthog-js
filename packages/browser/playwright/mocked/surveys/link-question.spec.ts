@@ -209,12 +209,53 @@ test.describe('surveys - link question', () => {
         await expectOneLinkResponse(page)
     })
 
-    test('session replay shows the survey question without the link or its destination', async ({ page, context }) => {
+    for (const [scenario, rules] of [
+        ['default settings', {}],
+        ['a custom class pattern and no selector', { blockClass: /^private$/ }],
+        ['a custom class and an invalid selector', { blockClass: 'private', blockSelector: '[' }],
+    ] as const) {
+        test(`session replay hides the survey link with ${scenario}`, async ({ page, context }) => {
+            await serveSurveys(page, [surveyWith([linkQuestion])])
+            await start(
+                {
+                    ...startOptions,
+                    options: {
+                        disable_surveys_automatic_display: true,
+                        session_recording: { compress_events: false, ...rules },
+                    },
+                    flagsResponseOverrides: { surveys: true, sessionRecording: { endpoint: '/ses/' } },
+                },
+                page,
+                context
+            )
+            await waitForSessionRecordingToStart(page)
+            await page.locator('[data-cy-input]').fill('start recording')
+            await renderInline(page, '123', '#survey')
+            await expect(page.locator('#survey').getByRole('link', { name: linkQuestion.buttonText })).toBeVisible()
+
+            const recording = async () =>
+                JSON.stringify((await page.capturedEvents()).filter((event) => event.event === '$snapshot'))
+            await expect.poll(recording).toContain(linkQuestion.question)
+            const snapshots = await recording()
+            expect(snapshots).not.toContain(destination)
+            expect(snapshots).not.toContain(linkQuestion.buttonText)
+        })
+    }
+
+    test('custom replay rules still hide survey links in snapshots and updates', async ({ page, context }) => {
         await serveSurveys(page, [surveyWith([linkQuestion])])
         await start(
             {
                 ...startOptions,
-                options: { disable_surveys_automatic_display: true, session_recording: { compress_events: false } },
+                options: {
+                    disable_surveys_automatic_display: true,
+                    session_recording: {
+                        compress_events: false,
+                        maskAllElementAttributes: false,
+                        blockClass: 'customer-private',
+                        blockSelector: '[data-private]',
+                    },
+                },
                 flagsResponseOverrides: { surveys: true, sessionRecording: { endpoint: '/ses/' } },
             },
             page,
@@ -223,14 +264,37 @@ test.describe('surveys - link question', () => {
         await waitForSessionRecordingToStart(page)
         await page.locator('[data-cy-input]').fill('start recording')
         await renderInline(page, '123', '#survey')
-        await expect(page.locator('#survey').getByRole('link', { name: linkQuestion.buttonText })).toBeVisible()
-
+        const link = page.locator('#survey').getByRole('link', { name: linkQuestion.buttonText })
+        await expect(link).toHaveAttribute('href', destination)
+        await page.evaluate(() => {
+            const controls = document.createElement('div')
+            controls.innerHTML = `
+                <span class="customer-private">hidden by class</span>
+                <span data-private>hidden by selector</span>
+                <a href="https://ordinary.test/visible">ordinary link</a>
+            `
+            document.body.append(controls)
+            const record = (window as any).__PosthogExtensions__.rrweb.record
+            record.takeFullSnapshot()
+        })
         const recording = async () =>
             JSON.stringify((await page.capturedEvents()).filter((event) => event.event === '$snapshot'))
-        await expect.poll(recording).toContain(linkQuestion.question)
+        await expect.poll(recording).toContain('https://ordinary.test/visible')
+
+        await link.evaluate((anchor) => {
+            anchor.setAttribute('href', 'https://updated.test/private')
+            anchor.textContent = 'Updated private label'
+            anchor.after('Visible update')
+        })
+        await expect.poll(recording).toContain('Visible update')
         const snapshots = await recording()
+        expect(snapshots).toContain(linkQuestion.question)
+        expect(snapshots).not.toContain('hidden by class')
+        expect(snapshots).not.toContain('hidden by selector')
         expect(snapshots).not.toContain(destination)
         expect(snapshots).not.toContain(linkQuestion.buttonText)
+        expect(snapshots).not.toContain('https://updated.test/private')
+        expect(snapshots).not.toContain('Updated private label')
     })
 
     test('a link question without a destination keeps its button', async ({ page, context }) => {

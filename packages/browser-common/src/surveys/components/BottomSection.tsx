@@ -35,10 +35,11 @@ export function BottomSection({
     const { isPreviewMode } = useContext(SurveyContext)
     const showBackButton = !!canGoBack && !!onBack
     const submit = () => (isPreviewMode ? onPreviewSubmit?.() : onSubmit())
-    // Keep the destination URL out of session replay and click autocapture.
+    // Replay checks the marker even when a custom blockClass replaces ph-no-capture.
     const submitButton = skipSubmitButton ? null : link ? (
         <a
             className="form-submit ph-no-capture"
+            data-ph-survey-link=""
             href={link}
             target="_blank"
             rel="noopener noreferrer"
