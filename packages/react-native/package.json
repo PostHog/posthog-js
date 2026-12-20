@@ -44,7 +44,7 @@
     "test": "pnpm test:unit",
     "prepublishOnly": "pnpm lint && pnpm test:unit && pnpm build",
     "prebuild": "node ../../tooling/write-version.mjs",
-    "build": "tsc -b && babel ./dist --out-dir dist --extensions '.js' --source-maps",
+    "build": "tsc -b && BABEL_ENV=production babel ./dist --out-dir dist --extensions '.js' --source-maps",
     "package": "pnpm pack --out $PACKAGE_DEST/%s.tgz"
   },
   "dependencies": {
