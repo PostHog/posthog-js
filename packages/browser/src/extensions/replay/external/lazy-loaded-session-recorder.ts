@@ -419,6 +419,7 @@ function isRecordingPausedEvent(e: eventWithTime) {
 
 export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInterface {
     readonly supportsSelectMasking = true
+    readonly blocksSurveyLinks = true
     private _selectMaskingFn: SessionRecordingOptions['selectMaskingFn']
     private _endpoint: string = BASE_ENDPOINT
     private _mutationThrottler?: MutationThrottler

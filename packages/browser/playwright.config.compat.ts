@@ -60,7 +60,9 @@ export default defineConfig({
                 '**/session-recording-fetch-real-uploads.spec.ts',
                 '**/session-recording-fetch-sync-config.spec.ts',
                 '**/session-recording-held-epoch.spec.ts',
+                '**/link-question.spec.ts',
             ],
+            grep: /^(?!.*link-question\.spec\.ts)|survey link fallback/,
             use: {
                 ...devices['Desktop Chrome'],
                 staticOverrides: {

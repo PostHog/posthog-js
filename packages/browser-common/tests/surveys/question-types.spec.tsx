@@ -641,6 +641,20 @@ describe('LinkQuestion', () => {
         onPreviewSubmit: vi.fn(),
     }
 
+    afterEach(() => {
+        vi.unstubAllGlobals()
+    })
+
+    it('keeps the URL out of the page when an older recorder is still active', () => {
+        vi.stubGlobal('__PosthogExtensions__', {
+            initSessionRecording: { blocksSurveyLinks: true },
+            rrweb: { recorderOwner: {} },
+        })
+        render(<LinkQuestion {...baseProps} question={{ ...announcement, link: 'https://example.com/review' }} />)
+        expect(screen.getByRole('button', { name: 'Got it' })).not.toHaveAttribute('href')
+        expect(screen.queryByRole('link', { name: 'Got it' })).not.toBeInTheDocument()
+    })
+
     it('shows the button and submits when it is clicked', () => {
         const onSubmitMock = vi.fn()
         render(<LinkQuestion {...baseProps} onSubmit={onSubmitMock} question={announcement} />)
@@ -654,6 +668,7 @@ describe('LinkQuestion', () => {
         ['a web destination', 'https://example.com/review'],
         ['an email destination', 'mailto:feedback@example.com'],
     ])('renders %s as a link that opens in an isolated tab and submits once', (_label, destination) => {
+        vi.stubGlobal('__PosthogExtensions__', { initSessionRecording: { blocksSurveyLinks: true } })
         const onSubmitMock = vi.fn()
         render(
             <LinkQuestion
@@ -677,6 +692,7 @@ describe('LinkQuestion', () => {
     })
 
     it('renders no link when the question hides its button', () => {
+        vi.stubGlobal('__PosthogExtensions__', { initSessionRecording: { blocksSurveyLinks: true } })
         render(
             <LinkQuestion
                 {...baseProps}

@@ -34,5 +34,6 @@ assignableWindow.__PosthogExtensions__.rrweb = {
 assignableWindow.__PosthogExtensions__.initSessionRecording = (ph, documentWasEverVisible) =>
     new LazyLoadedSessionRecording(ph, documentWasEverVisible)
 assignableWindow.__PosthogExtensions__.initSessionRecording.supportsSelectMasking = true
+assignableWindow.__PosthogExtensions__.initSessionRecording.blocksSurveyLinks = true
 
 export default rrwebRecord

@@ -12,6 +12,14 @@ const startOptions = {
     url: '/playground/cypress/index.html',
 }
 
+// Hosted surveys load the recorder alongside Surveys, even when recording is off.
+const nativeLinkOptions = {
+    ...startOptions,
+    runBeforePostHogInit: async (page: Page) => {
+        await page.addScriptTag({ path: 'dist/lazy-recorder.js' })
+    },
+}
+
 const destination = 'https://destination.test/review'
 
 const linkQuestion = {
@@ -111,7 +119,7 @@ test.describe('surveys - link question', () => {
     test('a final link question opens its destination isolated, then closes the survey', async ({ page, context }) => {
         await serveSurveys(page, [surveyWith([linkQuestion])])
         const referers = await serveDestination(context)
-        await start(startOptions, page, context)
+        await start(nativeLinkOptions, page, context)
 
         const link = page.locator('.PostHogSurvey-123').getByRole('link', { name: 'Leave a review' })
         await expect(link).toHaveAttribute('href', destination)
@@ -131,7 +139,7 @@ test.describe('surveys - link question', () => {
     test('a final link question opens its destination, then shows the thank-you message', async ({ page, context }) => {
         await serveSurveys(page, [surveyWith([linkQuestion], appearanceWithThanks)])
         const referers = await serveDestination(context)
-        await start(startOptions, page, context)
+        await start(nativeLinkOptions, page, context)
 
         const link = page.locator('.PostHogSurvey-123').getByRole('link', { name: 'Leave a review' })
         const tab = await openDestination(context, () => link.click())
@@ -144,7 +152,7 @@ test.describe('surveys - link question', () => {
     test('pressing Enter on the link opens its destination isolated', async ({ page, context }) => {
         await serveSurveys(page, [surveyWith([linkQuestion])])
         const referers = await serveDestination(context)
-        await start(startOptions, page, context)
+        await start(nativeLinkOptions, page, context)
 
         const link = page.locator('.PostHogSurvey-123').getByRole('link', { name: 'Leave a review' })
         await link.focus()
@@ -157,7 +165,7 @@ test.describe('surveys - link question', () => {
     test('right-clicking a link does not submit the survey', async ({ page, context }) => {
         await serveSurveys(page, [surveyWith([linkQuestion], appearanceWithThanks)])
         await serveDestination(context)
-        await start(startOptions, page, context)
+        await start(nativeLinkOptions, page, context)
 
         const link = page.locator('.PostHogSurvey-123').getByRole('link', { name: 'Leave a review' })
         await link.click({ button: 'right' })
@@ -168,7 +176,7 @@ test.describe('surveys - link question', () => {
     test('middle-clicking a link submits once', async ({ page, context, browserName }) => {
         await serveSurveys(page, [surveyWith([linkQuestion], appearanceWithThanks)])
         const referers = await serveDestination(context)
-        await start(startOptions, page, context)
+        await start(nativeLinkOptions, page, context)
 
         const link = page.locator('.PostHogSurvey-123').getByRole('link', { name: 'Leave a review' })
         const activate = () => link.click({ button: 'middle' })
@@ -186,7 +194,7 @@ test.describe('surveys - link question', () => {
     test('a link question before another question advances the survey by one question', async ({ page, context }) => {
         await serveSurveys(page, [surveyWith([linkQuestion, openTextQuestion])])
         const referers = await serveDestination(context)
-        await start(startOptions, page, context)
+        await start(nativeLinkOptions, page, context)
 
         const link = page.locator('.PostHogSurvey-123').getByRole('link', { name: 'Leave a review' })
         const tab = await openDestination(context, () => link.click())
@@ -199,7 +207,7 @@ test.describe('surveys - link question', () => {
     test('an inline link question opens its destination isolated', async ({ page, context }) => {
         await serveSurveys(page, [surveyWith([linkQuestion])])
         const referers = await serveDestination(context)
-        await start({ ...startOptions, options: { disable_surveys_automatic_display: true } }, page, context)
+        await start({ ...nativeLinkOptions, options: { disable_surveys_automatic_display: true } }, page, context)
         await renderInline(page, '123', '#survey')
 
         const link = page.locator('#survey').getByRole('link', { name: 'Leave a review' })
@@ -208,6 +216,71 @@ test.describe('surveys - link question', () => {
         await expectIsolated(tab, referers)
         await expectOneLinkResponse(page)
     })
+
+    test('right-clicking the survey link fallback does not advance the survey', async ({ page, context }) => {
+        await serveSurveys(page, [surveyWith([linkQuestion, openTextQuestion])])
+        await start(startOptions, page, context)
+        const button = page.locator('.PostHogSurvey-123').getByRole('button', { name: linkQuestion.buttonText })
+        await button.click({ button: 'right' })
+        await expect(button).toBeVisible()
+        await expect(page.locator('.PostHogSurvey-123 .survey-question')).toHaveText(linkQuestion.question)
+    })
+
+    for (const activation of ['click', 'Enter', 'middle'] as const) {
+        test(`survey link fallback keeps the URL out of the page and submits once on ${activation}`, async ({
+            page,
+            context,
+            staticOverrides,
+        }) => {
+            const legacy = !!staticOverrides['lazy-recorder.js']
+            await serveSurveys(page, [surveyWith([linkQuestion], appearanceWithThanks)])
+            const referers = await serveDestination(context)
+            await start(
+                {
+                    ...startOptions,
+                    options: {
+                        disable_surveys_automatic_display: true,
+                        session_recording: { compress_events: false, blockClass: 'private' },
+                    },
+                    flagsResponseOverrides: {
+                        surveys: true,
+                        ...(legacy && { sessionRecording: { endpoint: '/ses/' } }),
+                    },
+                },
+                page,
+                context
+            )
+            if (legacy) {
+                await waitForSessionRecordingToStart(page)
+                await page.locator('[data-cy-input]').fill('start recording')
+            }
+            await renderInline(page, '123', '#survey')
+            const button = page.locator('#survey').getByRole('button', { name: linkQuestion.buttonText })
+            await expect(button).toBeVisible()
+            expect(await page.locator('#survey').innerHTML()).not.toContain(destination)
+            const recording = async () =>
+                JSON.stringify((await page.capturedEvents()).filter((event) => event.event === '$snapshot'))
+            if (legacy) {
+                await expect.poll(recording).toContain(linkQuestion.question)
+                expect(await recording()).not.toContain(destination)
+            }
+            const tab = await openDestination(context, () =>
+                activation === 'Enter'
+                    ? button.press('Enter')
+                    : button.click({ button: activation === 'middle' ? 'middle' : 'left' })
+            )
+            await expectIsolated(tab, referers)
+            await expectOneLinkResponse(page)
+            const clicks = (await page.capturedEvents()).filter(
+                (event) => event.event === '$autocapture' && event.properties.$event_type === 'click'
+            )
+            expect(clicks).toHaveLength(0)
+            if (legacy) {
+                await expect.poll(recording).toContain(appearanceWithThanks.thankYouMessageHeader)
+                expect(await recording()).not.toContain(destination)
+            }
+        })
+    }
 
     for (const [scenario, rules] of [
         ['default settings', {}],
@@ -299,7 +372,7 @@ test.describe('surveys - link question', () => {
 
     test('a link question without a destination keeps its button', async ({ page, context }) => {
         await serveSurveys(page, [surveyWith([{ ...linkQuestion, link: null }])])
-        await start(startOptions, page, context)
+        await start(nativeLinkOptions, page, context)
 
         const button = page.locator('.PostHogSurvey-123').getByRole('button', { name: 'Leave a review' })
         await button.click()
@@ -310,7 +383,7 @@ test.describe('surveys - link question', () => {
 
     test('the link looks like the submit button of other questions', async ({ page, context }) => {
         await serveSurveys(page, [surveyWith([openTextQuestion])])
-        await start(startOptions, page, context)
+        await start(nativeLinkOptions, page, context)
         await page.locator('.PostHogSurvey-123 textarea').fill('Great')
         const button = page.locator('.PostHogSurvey-123').getByRole('button', { name: 'Submit' })
         await expect(button).toBeVisible()
@@ -318,7 +391,7 @@ test.describe('surveys - link question', () => {
 
         await page.unrouteAll({ behavior: 'ignoreErrors' })
         await serveSurveys(page, [surveyWith([linkQuestion])])
-        await start(startOptions, page, context)
+        await start(nativeLinkOptions, page, context)
         const link = page.locator('.PostHogSurvey-123').getByRole('link', { name: 'Leave a review' })
         await expect(link).toBeVisible()
 

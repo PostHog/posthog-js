@@ -2962,7 +2962,7 @@ describe('preview renders', () => {
         expect(surveyDiv.getElementsByClassName('survey-question').length).toBe(1)
     })
 
-    test('renderSurveysPreview opens a link question destination in an isolated tab and advances the preview', () => {
+    test('renderSurveysPreview advances once without exposing the link when Replay support is unknown', () => {
         const onPreviewSubmit = vi.fn()
         const surveyDiv = document.createElement('div')
         renderSurveysPreview({
@@ -2991,12 +2991,9 @@ describe('preview renders', () => {
             onPreviewSubmit,
         })
 
-        const link = surveyDiv.querySelector<HTMLAnchorElement>('a.form-submit')!
-        expect(link).toHaveAttribute('href', 'https://example.com/review')
-        expect(link).toHaveAttribute('target', '_blank')
-        expect(link).toHaveAttribute('rel', 'noopener noreferrer')
-
-        link.click()
+        expect(surveyDiv.querySelector('a.form-submit')).toBeNull()
+        const button = surveyDiv.querySelector<HTMLButtonElement>('button.form-submit')!
+        button.click()
 
         expect(onPreviewSubmit).toHaveBeenCalledTimes(1)
         expect(onPreviewSubmit).toHaveBeenCalledWith('link clicked')
