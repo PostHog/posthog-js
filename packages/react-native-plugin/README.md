@@ -4,6 +4,7 @@ Native iOS and Android features for [`posthog-react-native`](https://github.com/
 
 - Gzip for analytics, AI and log requests on iOS (posthog-react-native 5.0 and later). Without the plugin, these requests are sent uncompressed. Android always sends them uncompressed, because React Native drops their `Content-Encoding` header.
 - Session replay
+- Network recording in session replay on Android, for OkHttp clients: React Native `fetch` and `XMLHttpRequest`, `expo/fetch`, and image loads that use React Native's OkHttp client factory
 - Native crash reporting
 - Push notification capture
 
@@ -65,6 +66,38 @@ iOS App Intents extensions and widget extensions run in their own process, witho
 Please see the main [PostHog docs](https://posthog.com/docs).
 
 SDK usage examples and code snippets live in the official documentation so they stay up to date.
+
+## Android network recording
+
+The plugin records network requests in session replay on Android. It adds one OkHttp interceptor to React Native's networking client. You don't need to set anything up.
+
+It does not record requests made with `HttpURLConnection`, Cronet, or private OkHttp clients inside other native libraries.
+
+Two settings turn it off:
+
+- `sessionReplayConfig.captureNetworkTelemetry: false` in `posthog-react-native`.
+- Network capture in your project's session replay settings. When it is off, nothing is recorded.
+
+`duration` ends when the response body is fully read. A response with no body is recorded when the headers arrive. A body that the app never reads or closes is not recorded.
+
+### Adding the interceptor by hand
+
+`PosthogReactNativePlugin.networkInterceptor()` returns the shared `okhttp3.Interceptor` the plugin installs. Add it yourself in these cases:
+
+- Your app sets its own `NetworkingModule.CustomClientBuilder` after the plugin.
+- Your app sets its own `OkHttpClientProvider` `OkHttpClientFactory` after the plugin.
+- Your app has its own OkHttp clients.
+
+```kotlin
+import com.posthogreactnativeplugin.PosthogReactNativePlugin
+import okhttp3.OkHttpClient
+
+val client = OkHttpClient.Builder()
+    .addInterceptor(PosthogReactNativePlugin.networkInterceptor())
+    .build()
+```
+
+Add it once per client. Every call returns the same instance, and the plugin's automatic hooks skip a client that already has it or a `PostHogOkHttpInterceptor`. If you add `networkInterceptor()` by hand to a client that already has posthog-android's `PostHogOkHttpInterceptor`, replace the `PostHogOkHttpInterceptor` with `networkInterceptor()` so requests aren't recorded twice.
 
 ## Documentation
 

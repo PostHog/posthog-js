@@ -1,0 +1,23 @@
+package com.posthogreactnativeplugin
+
+import com.posthog.PostHogOkHttpInterceptor
+import okhttp3.Interceptor
+import okhttp3.Response
+
+/**
+ * The one interceptor the plugin puts on React Native's OkHttp clients. It hands each request to a
+ * posthog-android interceptor built with network capture on or off, so the JS option applies
+ * without rebuilding the clients.
+ */
+internal class PostHogNetworkForwardingInterceptor(
+  internal val captureOn: Interceptor = PostHogOkHttpInterceptor(true),
+  internal val captureOff: Interceptor = PostHogOkHttpInterceptor(false),
+) : Interceptor {
+  @Volatile
+  internal var captureNetworkTelemetry: Boolean = true
+
+  override fun intercept(chain: Interceptor.Chain): Response {
+    val delegate = if (captureNetworkTelemetry) captureOn else captureOff
+    return delegate.intercept(chain)
+  }
+}

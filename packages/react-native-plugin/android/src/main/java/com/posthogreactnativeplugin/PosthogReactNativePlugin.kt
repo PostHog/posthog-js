@@ -3,6 +3,7 @@ package com.posthogreactnativeplugin
 import com.posthog.PostHogBeforeSend
 import com.posthog.PostHogEvent
 import com.posthog.android.PostHogAndroidConfig
+import okhttp3.Interceptor
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** App-facing native API of the PostHog React Native plugin. */
@@ -53,6 +54,19 @@ object PosthogReactNativePlugin {
   fun addBeforeSend(beforeSend: PostHogBeforeSend) {
     appBeforeSend.add(beforeSend)
   }
+
+  // Built on first use: the startup initializer asks for it before PostHog is set up.
+  internal val networkForwarder by lazy { PostHogNetworkForwardingInterceptor() }
+
+  /**
+   * Returns the shared OkHttp interceptor that records network requests for session replay.
+   *
+   * The plugin installs it on React Native's clients. Add it yourself to your own OkHttp clients,
+   * or after your app sets its own `OkHttpClientFactory` or `NetworkingModule.setCustomClientBuilder`,
+   * which replace the plugin's. Every call returns the same instance, so add it once per client.
+   */
+  @JvmStatic
+  fun networkInterceptor(): Interceptor = networkForwarder
 
   internal fun runAppBeforeSend(event: PostHogEvent): PostHogEvent? {
     var current = event

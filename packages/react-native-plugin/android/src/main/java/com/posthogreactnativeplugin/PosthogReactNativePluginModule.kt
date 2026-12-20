@@ -48,6 +48,7 @@ class PosthogReactNativePluginModule(
     // ReactActivity forwards onNewIntent to its listeners, so unlike a plain Android host the
     // app needs no code of its own for warm-start taps.
     reactApplicationContext.addActivityEventListener(this)
+    installClientBuilderHookOnce()
   }
 
   override fun onActivityResult(
@@ -150,6 +151,7 @@ class PosthogReactNativePluginModule(
               }
               // The JS push identity provider now belongs to another project.
               pushModule = null
+              applyNetworkCaptureOption(sdkReplayConfig)
               return@Runnable
             }
           }
@@ -255,7 +257,7 @@ class PosthogReactNativePluginModule(
    * headers, stay as the earlier setup left them. When the plugin made that setup, replay masking
    * follows JS too, since posthog-android reads it while recording.
    */
-  private fun adoptRunningInstance(
+  internal fun adoptRunningInstance(
     sessionId: UUID,
     distinctId: String,
     anonymousId: String,
@@ -268,6 +270,7 @@ class PosthogReactNativePluginModule(
     nativeErrorTrackingAutocapture: Boolean,
     pushConfig: ReadableMap?,
   ) {
+    applyNetworkCaptureOption(sdkReplayConfig)
     val config = PostHog.getConfig<PostHogConfig>() ?: return
     val pushIdentityProviderEnabled = getBoolean(pushConfig, "pushIdentityProviderEnabled", false)
     pushModule = if (pushIdentityProviderEnabled) this else null
@@ -1245,11 +1248,18 @@ internal fun PostHogAndroidConfig.applySessionReplayConfig(
   sessionReplayConfig.verifyScreenshotMaskAlignment =
     getBoolean(sdkReplayConfig, "verifyScreenshotMaskAlignment", false)
   applyScreenshotConfig(sdkReplayConfig, sessionReplayConfig)
+  applyNetworkCaptureOption(sdkReplayConfig)
 
   val endpoint = getString(decideReplayConfig, "endpoint", "")
   if (endpoint.isNotEmpty()) {
     snapshotEndpoint = endpoint
   }
+}
+
+// The interceptor is the plugin's own, so the JS option applies whoever set the shared instance up.
+internal fun applyNetworkCaptureOption(sdkReplayConfig: ReadableMap?) {
+  PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry =
+    getBoolean(sdkReplayConfig, "captureNetworkTelemetry", true)
 }
 
 internal fun applyScreenshotConfig(
