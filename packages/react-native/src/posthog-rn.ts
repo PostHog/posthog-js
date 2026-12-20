@@ -4885,7 +4885,9 @@ export class PostHog extends PostHogCoreBase {
       : getRemoteConfigNumber(cachedRemoteConfig?.sessionRecording, 'sampleRate')
 
     const captureLog = localCaptureLog && remoteConsoleLogEnabled
-    const captureNetworkTelemetry = localCaptureNetworkTelemetry && remoteNetworkTimingEnabled
+    // On Android the native SDK applies the remote value itself.
+    const networkTimingAllowed = Platform.OS === 'android' || remoteNetworkTimingEnabled
+    const captureNetworkTelemetry = localCaptureNetworkTelemetry && networkTimingAllowed
 
     const localSampleRateValid =
       localSampleRate === undefined ? undefined : isValidSampleRate(localSampleRate) ? localSampleRate : undefined
@@ -4905,7 +4907,7 @@ export class PostHog extends PostHogCoreBase {
     if (localCaptureLog && !remoteConsoleLogEnabled) {
       this._logger.info('captureLog disabled by remote config (consoleLogRecordingEnabled=false).')
     }
-    if (localCaptureNetworkTelemetry && !remoteNetworkTimingEnabled) {
+    if (localCaptureNetworkTelemetry && !networkTimingAllowed) {
       this._logger.info('captureNetworkTelemetry disabled by remote config (capturePerformance.network_timing=false).')
     }
     if (localSampleRate !== undefined && localSampleRateValid === undefined) {

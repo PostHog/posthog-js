@@ -247,7 +247,7 @@ export type PostHogSessionReplayConfig = {
   throttleDelayMs?: number
   /**
    * Enable capturing network telemetry
-   * iOS only
+   * Android and iOS. Android requires `@posthog/react-native-plugin`.
    *
    * @default true
    */
