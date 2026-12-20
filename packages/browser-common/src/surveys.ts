@@ -44,6 +44,7 @@ import {
     SURVEY_SEEN_PREFIX,
     SURVEY_CAPTURING_DISABLED,
 } from './utils/survey-utils'
+import { getSurveyStorage } from './utils/survey-storage'
 
 const SURVEY_NOT_LOADED = 'SDK is not enabled or survey functionality is not yet loaded'
 const SURVEY_DISABLED = 'Disabled. Not loading surveys.'
@@ -187,16 +188,17 @@ export class PostHogSurveys implements Extension {
             // reset() has already cleared), so without this an armed-but-unshown survey would
             // survive a logout/account switch that doesn't reload the page.
             this._surveyEventReceiver?.reset()
-            localStorage.removeItem('lastSeenSurveyDate')
+            const storage = getSurveyStorage(this._config.persistence)
+            storage.removeItem('lastSeenSurveyDate')
             const surveyKeys = []
-            for (let i = 0; i < localStorage.length; i++) {
-                const key = localStorage.key(i)
+            for (let i = 0; i < storage.length; i++) {
+                const key = storage.key(i)
                 if (key?.startsWith(SURVEY_SEEN_PREFIX) || key?.startsWith(SURVEY_IN_PROGRESS_PREFIX)) {
                     surveyKeys.push(key)
                 }
             }
 
-            surveyKeys.forEach((key) => localStorage.removeItem(key))
+            surveyKeys.forEach((key) => storage.removeItem(key))
         } catch {
             // localStorage is not always available (e.g. in cross-origin iframes); resetting survey state is best-effort.
         }
@@ -505,9 +507,10 @@ export class PostHogSurveys implements Extension {
      */
     markSurveyAsSeen(surveyId: string, options?: { iteration?: number | null }): void {
         const survey = { id: surveyId, current_iteration: options?.iteration ?? null }
-        setSurveySeenOnLocalStorage(survey)
+        const { persistence } = this._config
+        setSurveySeenOnLocalStorage(survey, persistence)
         try {
-            localStorage.setItem('lastSeenSurveyDate', new Date().toISOString())
+            getSurveyStorage(persistence).setItem('lastSeenSurveyDate', new Date().toISOString())
         } catch {
             // localStorage is not always available (e.g. in cross-origin iframes); best-effort only.
         }

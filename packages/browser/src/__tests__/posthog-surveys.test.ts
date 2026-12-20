@@ -303,6 +303,7 @@ describe('posthog-surveys', () => {
         describe('markSurveyAsSeen', () => {
             beforeEach(() => {
                 localStorage.clear()
+                mockPostHog.config.persistence = 'localStorage'
             })
 
             it('marks the survey as seen and records the last seen date', () => {

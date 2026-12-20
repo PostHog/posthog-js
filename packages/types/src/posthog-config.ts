@@ -1589,6 +1589,8 @@ export interface PostHogConfig {
      * - `'sessionStorage'` stores everything in `sessionStorage`.
      * - `'memory'` stores everything in page memory, so it lasts for one pageview.
      *
+     * Survey state (seen surveys, last shown date, and in-progress answers) is never stored in cookies. With `'cookie'` and `'memory'` it is kept in page memory, so it doesn't survive a page load, and a survey the person already answered or dismissed can be shown again unless its targeting excludes them. The other modes keep it in `localStorage`.
+     *
      * Call `set_config` to change the mode after `init`, for example when a user accepts cookies.
      *
      * @default 'localStorage+cookie'
@@ -1828,6 +1830,8 @@ export interface PostHogConfig {
 
     /**
      * Survey-specific configuration options.
+     *
+     * If `persistence` is `'cookie'` or `'memory'`, survey state doesn't survive a page load, so an already answered survey can be shown again. See `persistence`.
      *
      * @default undefined
      */

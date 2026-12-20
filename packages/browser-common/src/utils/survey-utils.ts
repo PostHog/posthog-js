@@ -3,6 +3,7 @@ import { getSurveyIterationKey } from '@posthog/core/surveys'
 import type { DisplaySurveyOptions, Survey } from '../types/surveys'
 import { SurveyType, DisplaySurveyType } from '../survey-constants'
 import { createLogger } from './logger'
+import { getSurveyStorage } from './survey-storage'
 
 export { doesSurveyActivateByEvent, getSurveyInteractionProperty, isSurveyIterationBased } from '@posthog/core/surveys'
 
@@ -39,16 +40,16 @@ export const getSurveyAbandonedKey = (survey: Pick<Survey, 'id' | 'current_itera
     return getSurveyStorageKey(SURVEY_ABANDONED_PREFIX, survey)
 }
 
-export const setSurveySeenOnLocalStorage = (survey: Pick<Survey, 'id' | 'current_iteration'>) => {
+export const setSurveySeenOnLocalStorage = (survey: Pick<Survey, 'id' | 'current_iteration'>, persistence?: string) => {
     try {
         const surveySeenKey = getSurveySeenKey(survey)
-        const isSurveySeen = localStorage.getItem(surveySeenKey)
+        const isSurveySeen = getSurveyStorage(persistence).getItem(surveySeenKey)
         // if survey is already seen, no need to set it again
         if (isSurveySeen) {
             return
         }
 
-        localStorage.setItem(surveySeenKey, 'true')
+        getSurveyStorage(persistence).setItem(surveySeenKey, 'true')
     } catch (error) {
         SURVEY_LOGGER.error('Failed to persist survey seen state', error)
     }

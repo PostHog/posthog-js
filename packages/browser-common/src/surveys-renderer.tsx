@@ -34,6 +34,7 @@ import {
     SURVEY_LOGGER as logger,
     SURVEY_CAPTURING_DISABLED,
 } from './utils/survey-utils'
+import { getSurveyStorage } from './utils/survey-storage'
 import { isArray, isNull, isNumber, isUndefined } from '@posthog/core'
 import { recordSurveyAnswer, shouldHideLinkQuestionButton, surveyHasResponses } from '@posthog/core/surveys'
 import type { Properties } from '@posthog/types'
@@ -233,7 +234,7 @@ export class SurveyManager {
             return
         }
         for (const survey of surveys) {
-            if (isSurveyInProgress(survey)) {
+            if (isSurveyInProgress(survey, this._host.config.persistence)) {
                 sendSurveyAbandonedEvent(survey, this._host)
             }
         }
@@ -589,8 +590,8 @@ export class SurveyManager {
      */
     private _sortSurveysByAppearanceDelay(surveys: Survey[]): Survey[] {
         return surveys.sort((a, b) => {
-            const isSurveyInProgressA = isSurveyInProgress(a)
-            const isSurveyInProgressB = isSurveyInProgress(b)
+            const isSurveyInProgressA = isSurveyInProgress(a, this._host.config.persistence)
+            const isSurveyInProgressB = isSurveyInProgress(b, this._host.config.persistence)
             if (isSurveyInProgressA && !isSurveyInProgressB) {
                 return -1 // a comes before b (in progress surveys first)
             }
@@ -776,18 +777,22 @@ export class SurveyManager {
             )
             const isSurveyCompleted = startQuestionIndex >= survey.questions.length
 
-            setInProgressSurveyState(survey, {
-                surveySubmissionId: submissionId,
-                responses: responses,
-                lastQuestionIndex: startQuestionIndex,
-                questionOrder: getQuestionOrder(survey.questions),
-                // Mark auto-advanced questions visited so a manual submit doesn't prune their answers.
-                visitedIndices: skippedIndices,
-                surveyLanguage,
-                hasSentAnswer: !!survey.enable_partial_responses && surveyHasResponses(skippedResponses),
-            })
+            setInProgressSurveyState(
+                survey,
+                {
+                    surveySubmissionId: submissionId,
+                    responses: responses,
+                    lastQuestionIndex: startQuestionIndex,
+                    questionOrder: getQuestionOrder(survey.questions),
+                    // Mark auto-advanced questions visited so a manual submit doesn't prune their answers.
+                    visitedIndices: skippedIndices,
+                    surveyLanguage,
+                    hasSentAnswer: !!survey.enable_partial_responses && surveyHasResponses(skippedResponses),
+                },
+                this._host.config.persistence
+            )
 
-            logger.info('[Survey Prefill] Stored prefilled responses in localStorage')
+            logger.info('[Survey Prefill] Stored prefilled responses')
 
             return { responses, submissionId, startQuestionIndex, isSurveyCompleted, skippedResponses }
         } catch (error) {
@@ -918,13 +923,13 @@ export class SurveyManager {
             return eligibility
         }
 
-        if (!hasWaitPeriodPassed(survey.conditions?.seenSurveyWaitPeriodInDays)) {
+        if (!hasWaitPeriodPassed(survey.conditions?.seenSurveyWaitPeriodInDays, this._host.config.persistence)) {
             eligibility.eligible = false
             eligibility.reason = `Survey wait period has not passed`
             return eligibility
         }
 
-        if (getSurveySeen(survey)) {
+        if (getSurveySeen(survey, this._host.config.persistence)) {
             eligibility.eligible = false
             eligibility.reason = `Survey has already been seen and it can't be activated again`
             return eligibility
@@ -1492,7 +1497,7 @@ export function usePopupVisibility(
             }
             setIsPopupVisible(true)
             try {
-                localStorage.setItem('lastSeenSurveyDate', new Date().toISOString())
+                getSurveyStorage(posthog?.config.persistence).setItem('lastSeenSurveyDate', new Date().toISOString())
             } catch {
                 // localStorage is not always available (e.g. in cross-origin iframes).
             }
@@ -1627,7 +1632,7 @@ export function SurveyPopup({
         isSurveySent || previewPageIndex === survey.questions.length || isSurveyCompleted === true
 
     const [introScreenDismissed, setIntroScreenDismissed] = useState(false)
-    const hasInProgressState = useMemo(() => !!getInProgressSurveyState(survey), [survey])
+    const hasInProgressState = useMemo(() => !!getInProgressSurveyState(survey, posthog?.config.persistence), [survey])
     /**
      * The intro screen is a leading page, the mirror of the trailing confirmation message. It is
      * skipped whenever the survey already has answers in progress (resumed session or URL
@@ -1643,7 +1648,7 @@ export function SurveyPopup({
         : !!survey.appearance?.displayIntroScreen && hasIntroContent && !introScreenDismissed && !hasInProgressState
 
     const surveyContextValue = useMemo(() => {
-        const getInProgressSurvey = getInProgressSurveyState(survey)
+        const getInProgressSurvey = getInProgressSurveyState(survey, posthog?.config.persistence)
         const surveySubmissionId = getInProgressSurvey?.surveySubmissionId || uuidv7() || ''
         return {
             isPreviewMode,
@@ -1735,7 +1740,7 @@ export function Questions({
     // the whole record is stale, so we discard it and start fresh rather than clamping the index
     // while keeping the equally-stale responses and visited indices around.
     const initialInProgressState = useMemo(() => {
-        const state = getInProgressSurveyState(survey)
+        const state = getInProgressSurveyState(survey, posthog?.config.persistence)
         if (!state) {
             return null
         }
@@ -1747,7 +1752,7 @@ export function Questions({
         const isIndexInRange =
             hasIndex && state.lastQuestionIndex >= 0 && state.lastQuestionIndex < survey.questions.length
         if (hasIndex && !isIndexInRange) {
-            clearInProgressSurveyState(survey)
+            clearInProgressSurveyState(survey, posthog?.config.persistence)
             return null
         }
         return state
@@ -1797,7 +1802,7 @@ export function Questions({
         () => initialInProgressState?.hasSentAnswer ?? surveyHasResponses(initialInProgressState?.responses)
     )
     const [questionSnapshots, setQuestionSnapshots] = useState<Record<string, string>>(() => {
-        const inProgressSurveyData = getInProgressSurveyState(survey)
+        const inProgressSurveyData = getInProgressSurveyState(survey, posthog?.config.persistence)
         return inProgressSurveyData?.questionSnapshots ?? {}
     })
     // A shuffled survey's display order (and any random shuffle) must stay fixed across a
@@ -1899,16 +1904,20 @@ export function Questions({
         if (!isSurveyCompleted) {
             setVisitedIndices(newVisitedIndices)
             setCurrentQuestionIndex(nextStep)
-            setInProgressSurveyState(survey, {
-                surveySubmissionId: surveySubmissionId,
-                responses: newResponses,
-                lastQuestionIndex: nextStep,
-                questionOrder: getQuestionOrder(surveyQuestions),
-                visitedIndices: newVisitedIndices,
-                surveyLanguage,
-                questionSnapshots: newSnapshots,
-                hasSentAnswer: newHasSentAnswer,
-            })
+            setInProgressSurveyState(
+                survey,
+                {
+                    surveySubmissionId: surveySubmissionId,
+                    responses: newResponses,
+                    lastQuestionIndex: nextStep,
+                    questionOrder: getQuestionOrder(surveyQuestions),
+                    visitedIndices: newVisitedIndices,
+                    surveyLanguage,
+                    questionSnapshots: newSnapshots,
+                    hasSentAnswer: newHasSentAnswer,
+                },
+                posthog?.config.persistence
+            )
         }
 
         if (shouldSendEvent) {
@@ -1940,16 +1949,20 @@ export function Questions({
         const newVisitedIndices = visitedIndices.slice(0, -1)
         setVisitedIndices(newVisitedIndices)
         setCurrentQuestionIndex(previousIndex)
-        setInProgressSurveyState(survey, {
-            surveySubmissionId,
-            responses: questionsResponses,
-            lastQuestionIndex: previousIndex,
-            questionOrder: getQuestionOrder(surveyQuestions),
-            visitedIndices: newVisitedIndices,
-            surveyLanguage,
-            questionSnapshots,
-            hasSentAnswer,
-        })
+        setInProgressSurveyState(
+            survey,
+            {
+                surveySubmissionId,
+                responses: questionsResponses,
+                lastQuestionIndex: previousIndex,
+                questionOrder: getQuestionOrder(surveyQuestions),
+                visitedIndices: newVisitedIndices,
+                surveyLanguage,
+                questionSnapshots,
+                hasSentAnswer,
+            },
+            posthog?.config.persistence
+        )
     }
 
     const canGoBack =
