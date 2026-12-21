@@ -3,7 +3,8 @@ import type { Stream } from '@anthropic-ai/sdk/streaming'
 import type { Message, RawMessageStreamEvent, MessageParam } from '@anthropic-ai/sdk/resources/messages'
 import type { PostHog } from 'posthog-node'
 import { wrapAnthropic } from '../src/anthropic/wrap'
-import type { WrappedMessages } from '../src/anthropic'
+import { WrappedMessages } from '../src/anthropic'
+import type { MonitoringParams } from '../src/utils'
 
 declare const posthog: PostHog
 
@@ -39,6 +40,20 @@ wrapped.messages.create({ model, max_tokens, messages, posthogUnknown: 'u' })
 const betaUntouched: Equal<typeof wrapped.beta, Anthropic['beta']> = true
 
 const deprecatedClassKeepsSdkMembers: Equal<WrappedMessages['countTokens'], Anthropic['messages']['countTokens']> = true
+
+// A subclass can override a covered method and call the instrumented one through `super`, as with the old classes.
+export class LoggedMessages extends WrappedMessages {
+  override create(body: Anthropic.MessageCreateParamsNonStreaming & MonitoringParams): APIPromise<Message>
+  override create(
+    body: Anthropic.MessageCreateParamsStreaming & MonitoringParams
+  ): APIPromise<Stream<RawMessageStreamEvent>>
+  override create(
+    body: Anthropic.MessageCreateParams & MonitoringParams
+  ): APIPromise<Stream<RawMessageStreamEvent> | Message>
+  override create(body: Anthropic.MessageCreateParams & MonitoringParams) {
+    return super.create(body)
+  }
+}
 
 void asSdk
 void deprecatedClassKeepsSdkMembers

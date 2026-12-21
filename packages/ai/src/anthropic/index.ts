@@ -1,9 +1,16 @@
 import AnthropicOriginal, { ClientOptions } from '@anthropic-ai/sdk'
+import type { APIPromise } from '@anthropic-ai/sdk'
+import type { Stream } from '@anthropic-ai/sdk/streaming'
 import { PostHog } from 'posthog-node'
 import { warnDeprecatedOnce } from '../deprecation'
 import { markInstrumented } from '../instrument'
-import type { InstrumentedMessages, WrappedAnthropic } from './types'
+import type { MonitoringParams } from '../utils'
+import type { InstrumentedMessages, RequestOptions, WrappedAnthropic } from './types'
 import { wrapAnthropic } from './wrap'
+
+type Message = AnthropicOriginal.Messages.Message
+type MessageCreateParams = AnthropicOriginal.Messages.MessageCreateParams
+type RawMessageStreamEvent = AnthropicOriginal.Messages.RawMessageStreamEvent
 
 interface MonitoringAnthropicConfig extends ClientOptions {
   apiKey: string
@@ -33,11 +40,30 @@ export class PostHogAnthropic extends AnthropicOriginal {
 
 /** @deprecated Use wrapAnthropic(client, { posthog }).messages. */
 export class WrappedMessages extends AnthropicOriginal.Messages {
-  declare create: InstrumentedMessages['create']
+  readonly #instrumented: InstrumentedMessages
 
   constructor(parentClient: AnthropicOriginal, phClient: PostHog) {
     super(parentClient)
-    this.create = wrapAnthropic(parentClient, { posthog: phClient }).messages.create
+    this.#instrumented = wrapAnthropic(parentClient, { posthog: phClient }).messages
+  }
+
+  override create(
+    body: AnthropicOriginal.Messages.MessageCreateParamsNonStreaming & MonitoringParams,
+    options?: RequestOptions
+  ): APIPromise<Message>
+  override create(
+    body: AnthropicOriginal.Messages.MessageCreateParamsStreaming & MonitoringParams,
+    options?: RequestOptions
+  ): APIPromise<Stream<RawMessageStreamEvent>>
+  override create(
+    body: MessageCreateParams & MonitoringParams,
+    options?: RequestOptions
+  ): APIPromise<Stream<RawMessageStreamEvent> | Message>
+  override create(
+    body: MessageCreateParams & MonitoringParams,
+    options?: RequestOptions
+  ): APIPromise<Stream<RawMessageStreamEvent> | Message> {
+    return this.#instrumented.create(body, options)
   }
 }
 

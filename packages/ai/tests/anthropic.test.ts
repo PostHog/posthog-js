@@ -1880,4 +1880,20 @@ describe('WrappedMessages - deprecated class', () => {
 
     expect(posthog.capture).toHaveBeenCalledTimes(1)
   })
+
+  it('lets a subclass override create and reach the instrumented one through super', async () => {
+    class Marked extends WrappedMessages {
+      async create(body: any, options?: any): Promise<any> {
+        return { marker: true, result: await super.create(body, options) }
+      }
+    }
+    stubMessagesCreate()
+    const posthog = new (PostHog as any)()
+
+    const result = await new Marked(new AnthropicOriginal({ apiKey: 'test-api-key' }), posthog).create(anthropicParams)
+
+    expect(result.marker).toBe(true)
+    expect(result.result.id).toBe('msg_x')
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+  })
 })

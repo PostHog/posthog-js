@@ -1,6 +1,6 @@
 import { GoogleGenAI, type GenerateContentResponse } from '@google/genai'
 import type { PostHog } from 'posthog-node'
-import { PostHogGoogleGenAI, wrapGoogleGenAI } from '../src/gemini'
+import { PostHogGoogleGenAI, WrappedModels, wrapGoogleGenAI } from '../src/gemini'
 
 declare const posthog: PostHog
 
@@ -28,6 +28,13 @@ async function legacyStream() {
   const legacy = new PostHogGoogleGenAI({ apiKey: 'x', posthog })
   for await (const _ of legacy.models.generateContentStream({ model, contents, posthogDistinctId: 'u' })) {
     // The deprecated class keeps returning the generator itself.
+  }
+}
+
+// A subclass can override a covered method and call the instrumented one through `super`, as with the old class.
+export class LoggedModels extends WrappedModels {
+  override generateContent(params: Parameters<WrappedModels['generateContent']>[0]) {
+    return super.generateContent(params)
   }
 }
 

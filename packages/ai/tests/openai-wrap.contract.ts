@@ -5,7 +5,8 @@ import type { ChatCompletion, ChatCompletionChunk } from 'openai/resources/chat/
 import type { PostHog } from 'posthog-node'
 import type { Base64EmbeddingResponse } from '../src/openai/utils'
 import { wrapOpenAI } from '../src/openai/wrap'
-import type { WrappedCompletions } from '../src/openai'
+import { WrappedCompletions } from '../src/openai'
+import type { MonitoringParams } from '../src/utils'
 
 declare const posthog: PostHog
 declare const transcriptionParams: OpenAI.Audio.TranscriptionCreateParamsNonStreaming<'json'>
@@ -49,6 +50,22 @@ const filesUntouched: Equal<typeof wrapped.files, OpenAI['files']> = true
 
 const deprecatedClassKeepsSdkMembers: Equal<WrappedCompletions['runTools'], OpenAI['chat']['completions']['runTools']> =
   true
+
+// A subclass can override a covered method and call the instrumented one through `super`, as with the old classes.
+export class LoggedCompletions extends WrappedCompletions {
+  override create(
+    body: OpenAI.Chat.ChatCompletionCreateParamsNonStreaming & MonitoringParams
+  ): APIPromise<ChatCompletion>
+  override create(
+    body: OpenAI.Chat.ChatCompletionCreateParamsStreaming & MonitoringParams
+  ): APIPromise<Stream<ChatCompletionChunk>>
+  override create(
+    body: OpenAI.Chat.ChatCompletionCreateParams & MonitoringParams
+  ): APIPromise<ChatCompletion | Stream<ChatCompletionChunk>>
+  override create(body: OpenAI.Chat.ChatCompletionCreateParams & MonitoringParams) {
+    return super.create(body)
+  }
+}
 
 void asSdk
 void deprecatedClassKeepsSdkMembers

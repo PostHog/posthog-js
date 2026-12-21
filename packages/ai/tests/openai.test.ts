@@ -3192,4 +3192,18 @@ describe('OpenAI Wrapped* deprecated resource classes', () => {
       expect(posthog.capture).toHaveBeenCalledTimes(1)
     }
   )
+  it('lets a subclass override create and reach the instrumented one through super', async () => {
+    class Marked extends WrappedCompletions {
+      async create(body: any, options?: any): Promise<any> {
+        return { marker: true, result: await super.create(body, options) }
+      }
+    }
+    const posthog = new (PostHog as any)()
+
+    const result = await new Marked(new openaiModule({ apiKey: 'test-api-key' }), posthog).create(chatParams)
+
+    expect(result.marker).toBe(true)
+    expect(result.result.id).toBe('chatcmpl-x')
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+  })
 })

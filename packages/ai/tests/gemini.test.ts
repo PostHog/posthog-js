@@ -2175,4 +2175,24 @@ describe('WrappedModels - deprecated class', () => {
 
     expect(posthog.capture).toHaveBeenCalledTimes(1)
   })
+
+  test('lets a subclass override generateContent and reach the instrumented one through super', async () => {
+    class Marked extends WrappedModels {
+      async generateContent(params: any): Promise<any> {
+        return { marker: true, result: await super.generateContent(params) }
+      }
+    }
+    const posthog = new (PostHog as any)()
+    const client = new GoogleGenAI({ apiKey: 'test-api-key' })
+    vi.mocked(client.models.generateContent).mockResolvedValue(response as any)
+
+    const result = await new Marked(client, posthog).generateContent({
+      model: 'gemini-2.0-flash-001',
+      contents: 'Hello',
+    })
+
+    expect(result.marker).toBe(true)
+    expect(result.result.text).toBe('Hi')
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+  })
 })

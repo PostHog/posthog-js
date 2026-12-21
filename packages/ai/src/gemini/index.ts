@@ -1,8 +1,15 @@
 import { GoogleGenAI } from '@google/genai'
-import type { GoogleGenAIOptions } from '@google/genai'
+import type {
+  EmbedContentParameters,
+  EmbedContentResponse,
+  GenerateContentParameters,
+  GenerateContentResponse,
+  GoogleGenAIOptions,
+} from '@google/genai'
 import type { PostHog } from 'posthog-node'
 import { warnDeprecatedOnce } from '../deprecation'
 import { markInstrumented } from '../instrument'
+import type { MonitoringParams } from '../utils'
 import type { InstrumentedInteractions, LegacyInstrumentedModels } from './types'
 import { instrumentGoogleGenAI } from './wrap'
 
@@ -46,19 +53,28 @@ async function requireInteractionsSdk(): Promise<never> {
 
 /** @deprecated Use wrapGoogleGenAI(client, { posthog }).models. */
 export class WrappedModels {
-  declare generateContent: LegacyInstrumentedModels['generateContent']
-  declare generateContentStream: LegacyInstrumentedModels['generateContentStream']
-  declare embedContent: LegacyInstrumentedModels['embedContent']
+  readonly #instrumented: LegacyInstrumentedModels
 
   constructor(client: GoogleGenAI, phClient: PostHog) {
-    const instrumented = instrumentGoogleGenAI<GoogleGenAI, Pick<LegacyInstrumentedGoogleGenAI, 'models'>>(
+    this.#instrumented = instrumentGoogleGenAI<GoogleGenAI, Pick<LegacyInstrumentedGoogleGenAI, 'models'>>(
       client,
       { posthog: phClient },
       { streamShape: 'generator' }
     ).models
-    this.generateContent = instrumented.generateContent
-    this.generateContentStream = instrumented.generateContentStream
-    this.embedContent = instrumented.embedContent
+  }
+
+  generateContent(params: GenerateContentParameters & MonitoringParams): Promise<GenerateContentResponse> {
+    return this.#instrumented.generateContent(params)
+  }
+
+  generateContentStream(
+    params: GenerateContentParameters & MonitoringParams
+  ): AsyncGenerator<GenerateContentResponse, void, unknown> {
+    return this.#instrumented.generateContentStream(params)
+  }
+
+  embedContent(params: EmbedContentParameters & MonitoringParams): Promise<EmbedContentResponse> {
+    return this.#instrumented.embedContent(params)
   }
 }
 
