@@ -1,5 +1,5 @@
 // Local runner for the @posthog/mcp integration harness: builds the package,
-// then runs the same four lanes CI runs and prints a summary.
+// then runs the same six lanes CI runs and prints a summary.
 //
 //   pnpm test:mcp-harness            (from the repo root)
 //

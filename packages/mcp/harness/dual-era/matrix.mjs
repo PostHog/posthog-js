@@ -1,8 +1,8 @@
 // Boots every configuration, runs the assertions, renders the matrix.
 //
-//   node matrix.mjs                 all 12 rows
+//   node matrix.mjs                 all 14 rows
 //   node matrix.mjs --major v1     the 4 SDK-v1 rows
-//   node matrix.mjs --major v2     the 8 SDK-v2 rows
+//   node matrix.mjs --major v2     the 10 SDK-v2 rows
 //
 // This is the CI gate, not just a report: it exits non-zero when a row produces
 // no verdict (server never booted, client died mid-run) or when the set of red
@@ -11,9 +11,9 @@
 // in). Servers bind ephemeral ports (PORT=0) and announce the chosen port on
 // stdout, so rows cannot collide or reach a dying neighbour.
 import { spawn } from 'node:child_process'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { fetchWithin, stopChild, waitForListening, waitUntilServing } from './shared/lifecycle.mjs'
 
 const DIR = fileURLToPath(new URL('.', import.meta.url))
 
@@ -86,52 +86,33 @@ const V2_ROWS = [
 ]
 const ROWS = MAJOR === 'v1' ? V1_ROWS : MAJOR === 'v2' ? V2_ROWS : [...V1_ROWS, null, ...V2_ROWS]
 
+// Every row reaps its own servers; this only catches a crash of the matrix itself.
 const children = new Set()
+process.on('exit', () => {
+  for (const child of children) child.kill('SIGKILL')
+})
 
 /**
  * Boot a server on an ephemeral port and resolve with { child, port } once it
  * announces `MCP_HARNESS_LISTENING port=<n>` on stdout, or { child, port: null }
  * if it never does.
  */
-function boot(file, env) {
-  return new Promise((resolve) => {
-    const child = spawn('node', [`${DIR}servers/${file}`], {
-      env: { ...process.env, ...env, PORT: '0' },
-      stdio: ['ignore', 'pipe', 'inherit'],
-    })
-    children.add(child)
-    let out = ''
-    let settled = false
-    const settle = (port) => {
-      if (settled) return
-      settled = true
-      resolve({ child, port })
-    }
-    child.stdout.on('data', (d) => {
-      out += d
-      const m = out.match(/MCP_HARNESS_LISTENING port=(\d+)/)
-      if (m) settle(Number(m[1]))
-    })
-    child.on('exit', () => settle(null))
-    setTimeout(() => settle(null), 15000)
+async function boot(file, env) {
+  const child = spawn('node', [`${DIR}servers/${file}`], {
+    env: { ...process.env, ...env, PORT: '0' },
+    stdio: ['ignore', 'pipe', 'inherit'],
   })
-}
-async function stop(child) {
-  child.kill('SIGKILL')
-  children.delete(child)
-  await sleep(100)
-}
-async function waitUp(port) {
-  for (let i = 0; i < 80; i++) {
-    try {
-      await fetch(`http://localhost:${port}/__events`)
-      return true
-    } catch {
-      await sleep(150)
-    }
+  children.add(child)
+  child.once('exit', () => children.delete(child))
+  try {
+    const { port } = await waitForListening(child, { timeoutMs: 15_000 })
+    return { child, port }
+  } catch (error) {
+    process.stderr.write(`  ${file}: ${error.message}\n`)
+    return { child, port: null }
   }
-  return false
 }
+const waitUp = (port) => waitUntilServing(`http://localhost:${port}`, { timeoutMs: 12_000 })
 
 const COLUMN_NAMES = COLUMNS.map(([n]) => n)
 const lastLine = (s) => s.trim().split('\n').filter(Boolean).pop() ?? ''
@@ -202,58 +183,70 @@ function runClient(port, sdk, lane, conv, headerExpect) {
 async function checkAlive(file, env, lane) {
   if (file === 'v1.mjs') return null // v1's setRequestHandler has no 3-argument form
   const { child, port } = await boot(file, { ...env, CUSTOM_3ARG: '1' })
-  if (!port || !(await waitUp(port))) {
-    await stop(child)
-    return false
-  }
-  const modern = lane === '2026'
-  let ok = false
   try {
-    let sessionId
-    if (env.STATEFUL === '1') {
-      const init = await fetch(`http://localhost:${port}/mcp`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 0,
-          method: 'initialize',
-          params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'p', version: '1' } },
-        }),
-      })
-      sessionId = init.headers.get('mcp-session-id')
-      await init.text()
-    }
-    const res = await fetch(`http://localhost:${port}/mcp`, {
+    if (!port || !(await waitUp(port))) return false
+    return await answersToolsList(port, env, lane)
+  } catch {
+    return false
+  } finally {
+    await stopChild(child)
+  }
+}
+
+async function answersToolsList(port, env, lane) {
+  const modern = lane === '2026'
+  let sessionId
+  if (env.STATEFUL === '1') {
+    const init = await fetchWithin(`http://localhost:${port}/mcp`, {
       method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        'mcp-protocol-version': modern ? '2026-07-28' : '2025-11-25',
-        ...(modern ? { 'mcp-method': 'tools/list' } : {}),
-        ...(sessionId ? { 'mcp-session-id': sessionId } : {}),
-      },
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
       body: JSON.stringify({
         jsonrpc: '2.0',
-        id: 1,
-        method: 'tools/list',
-        params: modern
-          ? {
-              _meta: {
-                'io.modelcontextprotocol/protocolVersion': '2026-07-28',
-                'io.modelcontextprotocol/clientInfo': { name: 'p', version: '1' },
-                'io.modelcontextprotocol/clientCapabilities': {},
-              },
-            }
-          : {},
+        id: 0,
+        method: 'initialize',
+        params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'p', version: '1' } },
       }),
     })
-    ok = res.status === 200
-  } catch {
-    ok = false
+    sessionId = init.headers.get('mcp-session-id')
+    await init.text()
   }
-  await stop(child)
-  return ok
+  const res = await fetchWithin(`http://localhost:${port}/mcp`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      'mcp-protocol-version': modern ? '2026-07-28' : '2025-11-25',
+      ...(modern ? { 'mcp-method': 'tools/list' } : {}),
+      ...(sessionId ? { 'mcp-session-id': sessionId } : {}),
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/list',
+      params: modern
+        ? {
+            _meta: {
+              'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+              'io.modelcontextprotocol/clientInfo': { name: 'p', version: '1' },
+              'io.modelcontextprotocol/clientCapabilities': {},
+            },
+          }
+        : {},
+    }),
+  })
+  await res.body?.cancel()
+  return res.status === 200
+}
+
+/** Boot the row's server, run the client against it, and reap the server whatever happens. */
+async function runRow(file, env, sdk, lane, conv, headerExpect) {
+  const { child, port } = await boot(file, { ...env, CONVERSATION_ID: conv === 'on' ? '1' : '0' })
+  try {
+    if (!port || !(await waitUp(port))) return { error: 'server did not start' }
+    return await runClient(port, sdk, lane, conv, headerExpect)
+  } finally {
+    await stopChild(child)
+  }
 }
 
 // ── run ─────────────────────────────────────────────────────────────────────
@@ -265,14 +258,7 @@ for (const row of ROWS) {
   }
   const [label, file, env, lane, conv, headerExpect = 'none'] = row
   const sdk = file === 'v1.mjs' ? 'v1' : 'v2'
-  const { child, port } = await boot(file, { ...env, CONVERSATION_ID: conv === 'on' ? '1' : '0' })
-  if (!port || !(await waitUp(port))) {
-    await stop(child)
-    rendered.push([label, null, 'server did not start'])
-    continue
-  }
-  const { results, error, detail } = await runClient(port, sdk, lane, conv, headerExpect)
-  await stop(child)
+  const { results, error, detail } = await runRow(file, env, sdk, lane, conv, headerExpect)
   if (error) {
     rendered.push([label, null, error])
     process.stderr.write(`  ran ${label} — ${error}\n`)
@@ -327,8 +313,6 @@ for (const row of rendered) {
 }
 console.log(rule)
 console.log(`  ✓ pass    ✗ fail    · not applicable        ${versionBanner()}`)
-
-for (const c of children) c.kill('SIGKILL')
 
 // ── expected-failures reconciliation ────────────────────────────────────────
 const norm = (s) => s.replace(/\s+/g, ' ').trim()

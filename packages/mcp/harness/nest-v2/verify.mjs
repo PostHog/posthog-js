@@ -16,8 +16,15 @@
 // the LEGACY era and would report green having tested none of 2026-07-28.
 import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import {
+  fetchWithin,
+  stopChild,
+  touch,
+  waitForEvents,
+  waitForListening,
+  waitUntilServing,
+} from '../dual-era/shared/lifecycle.mjs'
 
 const DIR = fileURLToPath(new URL('.', import.meta.url))
 const TS_NODE = fileURLToPath(new URL('../../node_modules/.bin/ts-node', import.meta.url))
@@ -30,28 +37,50 @@ const RED = '\x1b[31m'
 const DIM = '\x1b[2m'
 const RESET = '\x1b[0m'
 
+// Every check an era reports. The reconciliation requires each one, so a check
+// that stops reporting fails the lane instead of vanishing from the count.
+const ERAS = ['legacy', 'modern']
+const CHECKS = [
+  'host server answers tools/list',
+  'host server answers tools/call',
+  'tool result is correct',
+  'instrument() logged no warning',
+  '$mcp_tools_list captured',
+  '$mcp_tool_call captured for echo',
+  '$mcp_tool_call captured for fail_always',
+  'error call recorded as an error',
+  'error message is clean',
+  'context parameter advertised on tools/list',
+  'conversation_id advertised on tools/list',
+  'identify() resolved a user',
+  'no standalone $identify event',
+  'extra is not normalised to the v1 shape',
+  'getRequestHeaders() resolves headers on v2',
+  'client name recorded',
+  'protocol version recorded',
+  '$mcp_intent captured from the context argument',
+  'context argument stripped before the tool ran',
+]
+const checksFor = (era) => (era === 'modern' ? [...CHECKS, 'no Mcp-Session-Id on a 2026-era response'] : CHECKS)
+
 const results = []
 let currentEra = ''
 function check(name, ok, detail = '') {
+  if (!checksFor(currentEra).includes(name)) throw new Error(`check "${name}" is not declared in CHECKS`)
   results.push({ era: currentEra, name, ok })
   console.log(`  ${ok ? GREEN + '✓' : RED + '✗'}${RESET} ${name}${detail ? `  ${DIM}${detail}${RESET}` : ''}`)
 }
 
-async function waitUp() {
-  // ts-node compiles the Nest graph on boot; be generous.
-  for (let i = 0; i < 480; i++) {
-    try {
-      await fetch(`${BASE}/__events`)
-      return true
-    } catch {
-      await sleep(250)
-    }
-  }
-  return false
-}
+// ts-node compiles the Nest graph on boot; be generous.
+const waitUp = () => waitUntilServing(BASE, { timeoutMs: 120_000 })
 
-const readState = async () => (await fetch(`${BASE}/__events`)).json()
-const resetState = () => fetch(`${BASE}/__reset`)
+// A capture that has not landed yet must not read as a missing one.
+const toolCallsCaptured = ({ events }) => {
+  const called = events.filter((e) => e.event === '$mcp_tool_call').map((e) => e.properties?.$mcp_tool_name)
+  return called.includes('echo') && called.includes('fail_always') && events.some((e) => e.event === '$mcp_tools_list')
+}
+const intentCaptured = ({ events }) => events.some((e) => e.event === '$mcp_tool_call' && e.properties?.$mcp_intent)
+const resetState = () => touch(`${BASE}/__reset`)
 
 /** A 2025-era (legacy) request: an initialize handshake, no _meta envelope. */
 function legacyHeaders() {
@@ -101,7 +130,7 @@ async function rpc(era, method, params = {}, name) {
       : { jsonrpc: '2.0', id: ++id, method, params }
   const headers = era === 'modern' ? modernHeaders(method, name) : legacyHeaders()
   if (sessionId) headers['mcp-session-id'] = sessionId
-  const res = await fetch(`${BASE}/mcp`, { method: 'POST', headers, body: JSON.stringify(body) })
+  const res = await fetchWithin(`${BASE}/mcp`, { method: 'POST', headers, body: JSON.stringify(body) })
   // 2026-07-28 removed sessions from the protocol, so a modern response has no
   // header to capture — the `if` is what keeps that an absence, not a bug.
   const minted = res.headers.get('mcp-session-id')
@@ -139,8 +168,7 @@ async function runEra(era) {
   const call = await rpc(era, 'tools/call', { name: 'echo', arguments: { text: 'hi' } }, 'echo')
   await rpc(era, 'tools/call', { name: 'fail_always', arguments: {} }, 'fail_always')
 
-  await sleep(150)
-  const { events, warnings, extraShapes = [] } = await readState()
+  const { events, warnings, extraShapes = [] } = await waitForEvents(BASE, toolCallsCaptured)
   const toolCalls = events.filter((e) => e.event === '$mcp_tool_call')
   const listings = events.filter((e) => e.event === '$mcp_tools_list')
   const echoCall = toolCalls.find((e) => e.properties?.$mcp_tool_name === 'echo')
@@ -201,8 +229,7 @@ async function runEra(era) {
     { name: 'echo', arguments: { text: 'hi', context: 'checking adoption numbers' } },
     'echo'
   )
-  await sleep(150)
-  const after = await readState()
+  const after = await waitForEvents(BASE, intentCaptured)
   const withIntent = after.events.filter((e) => e.event === '$mcp_tool_call').find((e) => e.properties?.$mcp_intent)
   check(
     '$mcp_intent captured from the context argument',
@@ -226,7 +253,7 @@ async function runEra(era) {
 // different LEVEL. (Meaningless for the ephemeral default.)
 if (EXPLICIT_PORT) {
   try {
-    await fetch(`http://localhost:${EXPLICIT_PORT}/__events`)
+    await touch(`http://localhost:${EXPLICIT_PORT}/__events`)
     console.error(`port ${EXPLICIT_PORT} is already serving. Kill it first before verifying.`)
     process.exit(1)
   } catch {
@@ -264,50 +291,58 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
 }
 
 // The server announces its (possibly ephemeral) port on stdout.
-const port = await new Promise((resolve) => {
-  let out = ''
-  child.stdout.on('data', (d) => {
-    process.stdout.write(d)
-    out += d
-    const m = out.match(/MCP_HARNESS_LISTENING port=(\d+)/)
-    if (m) resolve(Number(m[1]))
-  })
-  child.on('exit', () => resolve(null))
-  setTimeout(() => resolve(null), 120000)
-})
-if (!port) {
-  console.error('server never announced a port')
-  killServer()
+let port
+try {
+  ;({ port } = await waitForListening(child, { timeoutMs: 120_000, echo: true }))
+} catch (error) {
+  console.error(`server never announced a port: ${error.message}`)
+  await stopChild(child, { group: true })
   process.exit(1)
 }
 const BASE = `http://localhost:${port}`
 
-if (!(await waitUp())) {
+let serving = false
+try {
+  serving = await waitUp()
+  if (serving) {
+    await runEra('legacy')
+    await runEra('modern')
+  }
+} finally {
+  await stopChild(child, { group: true })
+}
+if (!serving) {
   console.error('server never came up')
-  killServer()
   process.exit(1)
 }
 
-await runEra('legacy')
-await runEra('modern')
-
-killServer()
-
 // ── expected-failures reconciliation ────────────────────────────────────────
 const key = (f) => `${f.era} · ${f.name}`
-const expected = new Set(
-  JSON.parse(readFileSync(new URL('./expected-failures.json', import.meta.url), 'utf8')).map(key)
-)
+const declared = ERAS.flatMap((era) => checksFor(era).map((name) => key({ era, name })))
+const reported = new Set(results.map(key))
+const pinned = JSON.parse(readFileSync(new URL('./expected-failures.json', import.meta.url), 'utf8')).map(key)
+const expected = new Set(pinned)
 const failing = new Set(results.filter((r) => !r.ok).map(key))
+// A check that never reported proves nothing either way: it is its own failure,
+// never a regression and never "now passing".
+const missing = declared.filter((k) => !reported.has(k))
+const unknown = pinned.filter((k) => !declared.includes(k))
 const regressed = [...failing].filter((k) => !expected.has(k))
-const nowPassing = [...expected].filter((k) => !failing.has(k))
+const nowPassing = [...expected].filter((k) => reported.has(k) && !failing.has(k))
 
 const passed = results.filter((r) => r.ok).length
-console.log(`\n${passed}/${results.length} passed (${expected.size} expected failure(s))`)
+console.log(`\n${passed}/${declared.length} passed (${expected.size} expected failure(s))`)
+if (missing.length > 0) {
+  console.error(`${RED}no verdict for:${RESET} ${missing.join(' · ')}`)
+}
+if (unknown.length > 0) {
+  console.error(`${RED}expected-failures.json names a check that does not exist:${RESET} ${unknown.join(' · ')}`)
+}
 if (regressed.length > 0) {
   console.error(`${RED}regressed:${RESET} ${regressed.join(' · ')}`)
 }
 if (nowPassing.length > 0) {
   console.error(`${GREEN}now passing — remove from expected-failures.json:${RESET} ${nowPassing.join(' · ')}`)
 }
-process.exit(regressed.length === 0 && nowPassing.length === 0 ? 0 : 1)
+const clean = [missing, unknown, regressed, nowPassing].every((list) => list.length === 0)
+process.exit(clean ? 0 : 1)

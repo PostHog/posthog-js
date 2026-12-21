@@ -13,8 +13,15 @@
 // Raw JSON-RPC over fetch, never the SDK Client — a stock v2 Client negotiates
 // the LEGACY era and would report green having tested none of 2026-07-28.
 import { spawn } from 'node:child_process'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import {
+  fetchWithin,
+  stopChild,
+  touch,
+  waitForEvents,
+  waitForListening,
+  waitUntilServing,
+} from '../dual-era/shared/lifecycle.mjs'
 
 const DIR = fileURLToPath(new URL('.', import.meta.url))
 const TS_NODE = fileURLToPath(new URL('../../node_modules/.bin/ts-node', import.meta.url))
@@ -33,21 +40,16 @@ function check(name, ok, detail = '') {
   console.log(`  ${ok ? GREEN + '✓' : RED + '✗'}${RESET} ${name}${detail ? `  ${DIM}${detail}${RESET}` : ''}`)
 }
 
-async function waitUp() {
-  // ts-node compiles the Nest graph on boot; be generous.
-  for (let i = 0; i < 480; i++) {
-    try {
-      await fetch(`${BASE}/__events`)
-      return true
-    } catch {
-      await sleep(250)
-    }
-  }
-  return false
-}
+// ts-node compiles the Nest graph on boot; be generous.
+const waitUp = () => waitUntilServing(BASE, { timeoutMs: 120_000 })
 
-const readState = async () => (await fetch(`${BASE}/__events`)).json()
-const resetState = () => fetch(`${BASE}/__reset`)
+// A capture that has not landed yet must not read as a missing one.
+const toolCallsCaptured = ({ events }) => {
+  const called = events.filter((e) => e.event === '$mcp_tool_call').map((e) => e.properties?.$mcp_tool_name)
+  return called.includes('echo') && called.includes('fail_always') && events.some((e) => e.event === '$mcp_tools_list')
+}
+const intentCaptured = ({ events }) => events.some((e) => e.event === '$mcp_tool_call' && e.properties?.$mcp_intent)
+const resetState = () => touch(`${BASE}/__reset`)
 
 /** A 2025-era (legacy) request: an initialize handshake, no _meta envelope. */
 function legacyHeaders() {
@@ -69,7 +71,7 @@ async function rpc(method, params = {}) {
   const body = { jsonrpc: '2.0', id: ++id, method, params }
   const headers = legacyHeaders()
   if (sessionId) headers['mcp-session-id'] = sessionId
-  const res = await fetch(`${BASE}/mcp`, { method: 'POST', headers, body: JSON.stringify(body) })
+  const res = await fetchWithin(`${BASE}/mcp`, { method: 'POST', headers, body: JSON.stringify(body) })
   const minted = res.headers.get('mcp-session-id')
   if (minted) sessionId = minted
   const text = await res.text()
@@ -102,8 +104,7 @@ async function runLegacy() {
   const call = await rpc('tools/call', { name: 'echo', arguments: { text: 'hi' } })
   await rpc('tools/call', { name: 'fail_always', arguments: {} })
 
-  await sleep(150)
-  const { events, warnings } = await readState()
+  const { events, warnings } = await waitForEvents(BASE, toolCallsCaptured)
   const toolCalls = events.filter((e) => e.event === '$mcp_tool_call')
   const listings = events.filter((e) => e.event === '$mcp_tools_list')
   const echoCall = toolCalls.find((e) => e.properties?.$mcp_tool_name === 'echo')
@@ -148,8 +149,7 @@ async function runLegacy() {
     name: 'echo',
     arguments: { text: 'hi', context: 'checking adoption numbers' },
   })
-  await sleep(150)
-  const after = await readState()
+  const after = await waitForEvents(BASE, intentCaptured)
   const withIntent = after.events.filter((e) => e.event === '$mcp_tool_call').find((e) => e.properties?.$mcp_intent)
   check(
     '$mcp_intent captured from the context argument',
@@ -168,7 +168,7 @@ async function runLegacy() {
 // different LEVEL. (Meaningless for the ephemeral default.)
 if (EXPLICIT_PORT) {
   try {
-    await fetch(`http://localhost:${EXPLICIT_PORT}/__events`)
+    await touch(`http://localhost:${EXPLICIT_PORT}/__events`)
     console.error(`port ${EXPLICIT_PORT} is already serving. Kill it first before verifying.`)
     process.exit(1)
   } catch {
@@ -206,33 +206,28 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
 }
 
 // The server announces its (possibly ephemeral) port on stdout.
-const port = await new Promise((resolve) => {
-  let out = ''
-  child.stdout.on('data', (d) => {
-    process.stdout.write(d)
-    out += d
-    const m = out.match(/MCP_HARNESS_LISTENING port=(\d+)/)
-    if (m) resolve(Number(m[1]))
-  })
-  child.on('exit', () => resolve(null))
-  setTimeout(() => resolve(null), 120000)
-})
-if (!port) {
-  console.error('server never announced a port')
-  killServer()
+let port
+try {
+  ;({ port } = await waitForListening(child, { timeoutMs: 120_000, echo: true }))
+} catch (error) {
+  console.error(`server never announced a port: ${error.message}`)
+  await stopChild(child, { group: true })
   process.exit(1)
 }
 const BASE = `http://localhost:${port}`
 
-if (!(await waitUp())) {
+let serving = false
+try {
+  serving = await waitUp()
+  if (serving) await runLegacy()
+} finally {
+  await stopChild(child, { group: true })
+}
+if (!serving) {
   console.error('server never came up')
-  killServer()
   process.exit(1)
 }
 
-await runLegacy()
-
 const passed = results.filter((r) => r.ok).length
 console.log(`\n${passed}/${results.length} passed`)
-killServer()
 process.exit(passed === results.length ? 0 : 1)
