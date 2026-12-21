@@ -1,5 +1,5 @@
 // Re-export shared bot detection logic from @posthog/core
-import { isBlockedUA as isBlockedUACore } from '@posthog/core'
+import { isArray, isBlockedUA as isBlockedUACore, isUndefined } from '@posthog/core'
 export { DEFAULT_BLOCKED_UA_STRS, isBlockedUA } from '@posthog/core'
 
 // There's more in the type, but this is all we use. It's currently experimental, see
@@ -21,30 +21,122 @@ declare global {
     }
 }
 
+interface BotCheckCache {
+    ua: string | undefined
+    brands: (string | undefined)[]
+    webdriver: boolean
+    customBlockedUserAgents: string[]
+    result: boolean
+}
+
+let cachedBotCheck: BotCheckCache | undefined
+
+function stringArraysEqual(cached: readonly string[], current: readonly string[] | undefined): boolean {
+    const currentLength = isArray(current) ? current.length : 0
+    if (cached.length !== currentLength) {
+        return false
+    }
+    for (let i = 0; i < currentLength; i++) {
+        if (cached[i] !== current![i]) {
+            return false
+        }
+    }
+    return true
+}
+
+function brandsEqual(
+    cachedBrands: readonly (string | undefined)[],
+    currentBrands: NavigatorUAData['brands'] | undefined
+): boolean {
+    const currentLength = isArray(currentBrands) ? currentBrands.length : 0
+    if (cachedBrands.length !== currentLength) {
+        return false
+    }
+    for (let i = 0; i < currentLength; i++) {
+        if (cachedBrands[i] !== currentBrands![i]?.brand) {
+            return false
+        }
+    }
+    return true
+}
+
 export const isLikelyBot = function (navigator: Navigator | undefined, customBlockedUserAgents: string[]): boolean {
     if (!navigator) {
         return false
     }
     const ua = navigator.userAgent
-    if (ua) {
-        if (isBlockedUACore(ua, customBlockedUserAgents)) {
-            return true
-        }
-    }
+    const webdriver = !!navigator.webdriver
+
+    let rawBrands: NavigatorUAData['brands'] | undefined
+    let candidateBrands: unknown
+    let canCache = isUndefined(customBlockedUserAgents) || isArray(customBlockedUserAgents)
     try {
         // oxlint-disable-next-line compat/compat
-        const uaData = navigator?.userAgentData as NavigatorUAData
+        const uaData = navigator?.userAgentData as NavigatorUAData | undefined
+        candidateBrands = uaData?.brands
+        if (isArray(candidateBrands)) {
+            rawBrands = candidateBrands
+        } else if (candidateBrands) {
+            canCache = false
+        }
         if (
-            uaData?.brands &&
-            uaData.brands.some((brandObj) => isBlockedUACore(brandObj?.brand, customBlockedUserAgents))
+            canCache &&
+            cachedBotCheck &&
+            cachedBotCheck.ua === ua &&
+            cachedBotCheck.webdriver === webdriver &&
+            stringArraysEqual(cachedBotCheck.customBlockedUserAgents, customBlockedUserAgents) &&
+            brandsEqual(cachedBotCheck.brands, rawBrands)
         ) {
-            return true
+            return cachedBotCheck.result
         }
     } catch {
         // ignore the error, we were using experimental browser features
+        canCache = false
     }
 
-    return !!navigator.webdriver
+    let result = false
+    if (ua && isBlockedUACore(ua, customBlockedUserAgents)) {
+        result = true
+    } else {
+        try {
+            if (
+                candidateBrands &&
+                (candidateBrands as NonNullable<NavigatorUAData['brands']>).some((brandObj) =>
+                    isBlockedUACore(brandObj?.brand, customBlockedUserAgents)
+                )
+            ) {
+                result = true
+            }
+        } catch {
+            // ignore the error, we were using experimental browser features
+            canCache = false
+        }
+        if (!result) {
+            result = webdriver
+        }
+    }
+
+    if (canCache) {
+        const brandSnapshot: (string | undefined)[] = []
+        try {
+            if (rawBrands) {
+                for (let i = 0; i < rawBrands.length; i++) {
+                    brandSnapshot.push(rawBrands[i]?.brand)
+                }
+            }
+            cachedBotCheck = {
+                ua,
+                brands: brandSnapshot,
+                webdriver,
+                customBlockedUserAgents: isArray(customBlockedUserAgents) ? customBlockedUserAgents.slice() : [],
+                result,
+            }
+        } catch {
+            // ignore the error, we were using experimental browser features
+        }
+    }
+
+    return result
 
     // There's some more enhancements we could make in this area, e.g. it's possible to check if Chrome dev tools are
     // open, which will detect some bots that are trying to mask themselves and might get past the checks above.
