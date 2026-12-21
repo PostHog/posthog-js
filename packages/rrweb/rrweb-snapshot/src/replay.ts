@@ -2,6 +2,7 @@ import rebuild, {
   buildNodeWithSN,
   adaptCssForReplay,
   adaptStyleTextNodes,
+  recordStyleTextMutation,
   createCache,
 } from './rebuild';
 export * from './types';
@@ -12,5 +13,6 @@ export {
   buildNodeWithSN,
   adaptCssForReplay,
   adaptStyleTextNodes,
+  recordStyleTextMutation,
   createCache,
 };

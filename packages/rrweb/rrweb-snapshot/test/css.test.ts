@@ -3,9 +3,11 @@
  */
 import { describe, it, beforeEach, expect } from 'vitest';
 import {
-  cutsBetweenRules,
+  cssScanStart,
+  isBetweenRules,
   mediaSelectorPlugin,
   pseudoClassPlugin,
+  scanCss,
 } from '../src/css';
 import postcss, { type AcceptedPlugin } from 'postcss';
 import { JSDOM } from 'jsdom';
@@ -113,16 +115,14 @@ li[attr="has,comma"] a.\\:hover {background: red;}`,
     });
   });
 
-  describe('cutsBetweenRules', () => {
-    // `|` marks a cut
+  describe('scanCss', () => {
+    // `|` marks a cut: the text is scanned one part after the other
     function cut(marked: string): boolean[] {
-      const parts = marked.split('|');
-      const cuts: number[] = [];
-      let length = 0;
-      for (const part of parts.slice(0, -1)) {
-        cuts.push((length += part.length));
-      }
-      return cutsBetweenRules(parts.join(''), cuts);
+      let state = cssScanStart;
+      return marked
+        .split('|')
+        .slice(0, -1)
+        .map((part) => isBetweenRules((state = scanCss(part, state))));
     }
 
     it.each([
@@ -130,7 +130,9 @@ li[attr="has,comma"] a.\\:hover {background: red;}`,
       ['in the space between two rules', 'a{} | b{}', true],
       ['after a nested block closes', '@media x{a{}}|b{}', true],
       ['after an at-rule without a block', '@import "x";|a{}', true],
-      ['after a comment between rules', 'a{}/* x */|b{}', true],
+      ['after a comment between rules', 'a{} /* x */ |b{}', true],
+      ['after a comment that holds a comment opener', 'a{}/* /* */|b{}', true],
+      ['after a string that holds an escaped quote', 'a[b="\\""]{}|c{}', true],
       ['after a selector with braces in a string', 'a[b="{"]{}|c{}', true],
       ['after a stray closing brace', '}|a{}', true],
       ['at the end of a whole stylesheet', 'a{}|', true],
@@ -142,6 +144,8 @@ li[attr="has,comma"] a.\\:hover {background: red;}`,
       ['inside a comment', 'a{}/* x | y */b{}', false],
       ['inside a comment opener', 'a{}/|* x */b{}', false],
       ['inside a comment closer', 'a{}/* x *|/b{}', false],
+      ['after a slash that opens no comment', 'a{}/|b{}', false],
+      ['inside a comment that looks closed', 'a{}/*/|b{}', false],
       ['inside a string that holds a closing brace', 'a{b:"}|"}', false],
       ['inside an escape', '.a\\|{b{}', false],
       ['at the end of an open block', 'a{|', false],
@@ -153,6 +157,11 @@ li[attr="has,comma"] a.\\:hover {background: red;}`,
 
     it('answers for every cut', () => {
       expect(cut('a{}|b{|}|c{}||')).toEqual([true, false, true, true, true]);
+    });
+
+    it('reads a mark that is cut in two', () => {
+      expect(cut('a{}/|* x *|/|b{}|')).toEqual([false, false, true, true]);
+      expect(cut('a{b:"\\|"}"}|')).toEqual([false, true]);
     });
   });
 });

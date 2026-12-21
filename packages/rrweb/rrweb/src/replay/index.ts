@@ -2,6 +2,7 @@ import {
   rebuild,
   buildNodeWithSN,
   adaptStyleTextNodes,
+  recordStyleTextMutation,
   type BuildCache,
   createCache,
   Mirror,
@@ -2092,9 +2093,12 @@ export class Replayer {
       target: Node | RRNode,
       parent: Node | RRNode | null,
     ) => {
-      if (target.nodeName === '#text' && parent?.nodeName === 'STYLE') {
-        stylesWithChangedText.add(parent);
-      }
+      // an SVG `<style>` keeps its lower case name in the DOM
+      const isStyleText =
+        target.nodeName === '#text' &&
+        parent?.nodeName.toUpperCase() === 'STYLE';
+      if (isStyleText) stylesWithChangedText.add(parent!);
+      return isStyleText;
     };
 
     // filter into a local copy — never mutate the event data itself, as the
@@ -2499,7 +2503,9 @@ export class Replayer {
         return this.warnNodeNotFound(d, mutation.id);
       }
       target.textContent = mutation.value;
-      noteStyleText(target, target.parentNode);
+      if (noteStyleText(target, target.parentNode)) {
+        recordStyleTextMutation(mutation.id, mutation.value || '', this.cache);
+      }
 
       /**
        * https://github.com/rrweb-io/rrweb/pull/865
@@ -2511,7 +2517,11 @@ export class Replayer {
       }
     });
     stylesWithChangedText.forEach((style) =>
-      adaptStyleTextNodes(style, this.cache),
+      adaptStyleTextNodes<ChildNode>(
+        style as Node,
+        mirror as Mirror, // the DOM and its mirror, or those of rrdom
+        this.cache,
+      ),
     );
     d.attributes.forEach((mutation) => {
       const target = mirror.getNode(mutation.id);

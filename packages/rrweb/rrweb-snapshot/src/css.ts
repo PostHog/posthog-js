@@ -1,4 +1,5 @@
 import type { AcceptedPlugin, Rule } from 'postcss';
+import type { CssScanState } from './types';
 
 const MEDIA_SELECTOR = /(max|min)-device-(width|height)/;
 const MEDIA_SELECTOR_GLOBAL = new RegExp(MEDIA_SELECTOR.source, 'g');
@@ -43,39 +44,41 @@ const pseudoClassPlugin: AcceptedPlugin = {
 
 export { mediaSelectorPlugin, pseudoClassPlugin };
 
-/**
- * Says, for each offset in `cuts`, whether `css` can be cut there into two
- * stylesheets: the offset is outside every block, comment and string, and
- * falls between two rules, not inside a selector or an at-rule's prelude.
- * `cuts` must be in ascending order.
- */
-export function cutsBetweenRules(css: string, cuts: number[]): boolean[] {
-  const result: boolean[] = [];
-  let depth = 0;
-  // outside every block: a rule has started that no `{…}` or `;` has ended
-  let inPrelude = false;
-  let next = 0;
-  let i = 0;
-  while (next < cuts.length && i < css.length) {
-    const betweenRules = depth === 0 && !inPrelude;
-    const start = i;
+export const cssScanStart: CssScanState = {
+  depth: 0,
+  inPrelude: false,
+  inside: '',
+  pending: '',
+};
+
+/** Reads `css` on from `from` and returns the state at its end. */
+export function scanCss(css: string, from: CssScanState): CssScanState {
+  let { depth, inPrelude, inside, pending } = from;
+  for (let i = 0; i < css.length; i++) {
     const char = css[i];
-    if (char === '/' && css[i + 1] === '*') {
-      const end = css.indexOf('*/', i + 2);
-      i = end === -1 ? Infinity : end + 2;
-    } else if (char === '"' || char === "'") {
-      i++;
-      while (i < css.length && css[i] !== char) {
-        i += css[i] === '\\' ? 2 : 1;
-      }
-      i++;
-      if (depth === 0) inPrelude = true;
+    const before = pending;
+    pending = '';
+    if (inside === '/*') {
+      if (before === '*' && char === '/') inside = '';
+      else if (char === '*') pending = '*';
+    } else if (before === '\\') {
+      // an escaped character, which stands for nothing but itself
     } else if (char === '\\') {
-      i += 2;
-      if (depth === 0) inPrelude = true;
+      pending = '\\';
+      if (!inside && depth === 0) inPrelude = true;
+    } else if (inside) {
+      if (char === inside) inside = '';
+    } else if (before === '/' && char === '*') {
+      inside = '/*';
     } else {
-      i++;
-      if (char === '{') {
+      // a `/` that opened no comment is part of a rule
+      if (before === '/' && depth === 0) inPrelude = true;
+      if (char === '/') {
+        pending = '/';
+      } else if (char === '"' || char === "'") {
+        inside = char;
+        if (depth === 0) inPrelude = true;
+      } else if (char === '{') {
         depth++;
       } else if (char === '}') {
         // a stray `}` outside every block closes nothing
@@ -87,15 +90,17 @@ export function cutsBetweenRules(css: string, cuts: number[]): boolean[] {
         inPrelude = true;
       }
     }
-    // A cut inside the token just read splits a comment, a string or an
-    // escape. One that never ends reaches past the end of the text.
-    for (; next < cuts.length && cuts[next] < i; next++) {
-      result.push(betweenRules && cuts[next] === start);
-    }
   }
-  // what is left are cuts at the very end of the text
-  for (; next < cuts.length; next++) {
-    result.push(depth === 0 && !inPrelude);
-  }
-  return result;
+  return { depth, inPrelude, inside, pending };
+}
+
+/**
+ * Whether the text read so far is a stylesheet on its own: it ends outside
+ * every block, comment and string, and between two rules, not inside a
+ * selector or an at-rule's prelude.
+ */
+export function isBetweenRules(state: CssScanState): boolean {
+  return (
+    state.depth === 0 && !state.inPrelude && !state.inside && !state.pending
+  );
 }

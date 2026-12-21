@@ -1,7 +1,9 @@
 import {
-  cutsBetweenRules,
+  cssScanStart,
+  isBetweenRules,
   mediaSelectorPlugin,
   pseudoClassPlugin,
+  scanCss,
 } from './css';
 import safeParser from 'postcss-safe-parser';
 import {
@@ -10,7 +12,13 @@ import {
   type elementNode,
   type legacyAttributes,
 } from '@posthog/rrweb-types';
-import { type tagMap, type BuildCache, type textNode } from './types';
+import {
+  type tagMap,
+  type BuildCache,
+  type CssScanState,
+  type StyleTextRecord,
+  type textNode,
+} from './types';
 import {
   isElement,
   Mirror,
@@ -93,36 +101,60 @@ export function adaptCssForReplay(cssText: string, cache: BuildCache): string {
 }
 
 type StyleText = { nodeType: number; textContent: string | null };
-
-/**
- * The style text nodes this module wrote: the recorded text each one stands
- * for, and the text it was given. A node whose text no longer matches was
- * changed by a text mutation, which writes the recorded text as it is.
- */
-const styleTexts = new WeakMap<
-  StyleText,
-  { raw: string; written: string; joined: boolean }
->();
-
-/**
- * Whether a text node's recorded text is a stylesheet on its own. A `<style>`
- * can hold thousands of text nodes with a rule each, and gets a new one with
- * every mutation, so the answer is kept for as long as the text stays.
- */
-const wholeStylesheets = new WeakMap<
-  StyleText,
-  { raw: string; whole: boolean }
->();
-
-function isWholeStylesheet(piece: { node: StyleText; raw: string }): boolean {
-  const known = wholeStylesheets.get(piece.node);
-  if (known?.raw === piece.raw) return known.whole;
-  const whole = cutsBetweenRules(piece.raw, [piece.raw.length])[0];
-  wholeStylesheets.set(piece.node, { raw: piece.raw, whole });
-  return whole;
-}
+type StylePiece = { node: StyleText; raw: string; record?: StyleTextRecord };
 
 const TEXT_NODE = 3;
+
+/**
+ * How many times a text node's text is parsed joined to its neighbours'. A
+ * run that changes with every mutation is parsed again each time, so without
+ * a limit a recording could make the player parse, and keep, its whole
+ * stylesheet once per mutation. Past the limit the run is replayed as recorded.
+ */
+const MAX_JOINS = 8;
+
+function styleTextRecords(cache: BuildCache): Map<number, StyleTextRecord> {
+  return (cache.styleTexts ??= new Map<number, StyleTextRecord>());
+}
+
+/**
+ * Notes that a text mutation gave a `<style>` text node this text. The
+ * replayer writes such text as recorded, without adapting it.
+ */
+export function recordStyleTextMutation(
+  id: number,
+  text: string,
+  cache: BuildCache,
+): void {
+  const records = styleTextRecords(cache);
+  records.set(id, {
+    raw: text,
+    adapted: false,
+    joined: false,
+    joins: records.get(id)?.joins ?? 0,
+  });
+}
+
+function sameScanState(a: CssScanState, b: CssScanState): boolean {
+  return (
+    a.depth === b.depth &&
+    a.inPrelude === b.inPrelude &&
+    a.inside === b.inside &&
+    a.pending === b.pending
+  );
+}
+
+/**
+ * Scans a piece on from `from`. A `<style>` can hold thousands of text nodes
+ * and get one more with every mutation, so each record keeps its last answer.
+ */
+function scanPiece(piece: StylePiece, from: CssScanState): CssScanState {
+  const known = piece.record?.scan;
+  if (known && sameScanState(known.from, from)) return known.to;
+  const to = scanCss(piece.raw, from);
+  if (piece.record) piece.record.scan = { from, to };
+  return to;
+}
 
 /**
  * A `<style>` can hold its CSS in several text nodes, which the browser reads
@@ -137,57 +169,71 @@ const TEXT_NODE = 3;
  * emptied, which keeps every recorded node in place for later mutations.
  *
  * Call this once the text nodes of a `<style>` are built, added, removed or
- * changed. `style` can be an element of the DOM or of rrdom.
+ * changed. `style` can be an element of the DOM or of rrdom, with its mirror.
  */
-export function adaptStyleTextNodes(
-  style: { childNodes: ArrayLike<StyleText> },
+export function adaptStyleTextNodes<TNode extends StyleText>(
+  style: { childNodes: ArrayLike<TNode> },
+  mirror: { getId(node: TNode): number },
   cache: BuildCache,
 ): void {
+  const records = styleTextRecords(cache);
   const pieces = Array.from(style.childNodes)
     .filter((node) => node.nodeType === TEXT_NODE)
     .map((node) => {
-      const current = node.textContent || '';
-      const state = styleTexts.get(node);
-      return state?.written === current
-        ? { node, current, raw: state.raw, state }
-        : { node, current, raw: current, state: undefined };
+      const id = mirror.getId(node);
+      const record = records.get(id);
+      // a node with no record holds the text it was recorded with
+      return { node, id, record, raw: record?.raw ?? (node.textContent || '') };
     });
-  if (!pieces.some((piece) => piece.state)) return;
+  if (!pieces.some(({ record }) => record?.adapted || record?.joined)) return;
 
-  let endsRun = pieces.map(() => true);
-  if (pieces.length > 1 && !pieces.every(isWholeStylesheet)) {
-    const cuts: number[] = [];
-    let length = 0;
-    for (const piece of pieces.slice(0, -1)) {
-      cuts.push((length += piece.raw.length));
-    }
-    endsRun = [
-      ...cutsBetweenRules(pieces.map((piece) => piece.raw).join(''), cuts),
-      true,
-    ];
-  }
-
+  let state = cssScanStart;
   let start = 0;
-  endsRun.forEach((ends, index) => {
-    if (!ends) return;
-    const run = pieces.slice(start, index + 1);
+  pieces.forEach((piece, index) => {
+    state = scanPiece(piece, state);
+    if (index < pieces.length - 1 && !isBetweenRules(state)) return;
+    const first = start;
     start = index + 1;
-    const joined = run.length > 1;
-    // Leave alone a piece adapted on its own, and text that was never adapted.
-    if (!run.some((piece) => piece.state && (joined || piece.state.joined))) {
-      return;
+    state = cssScanStart;
+    // The usual case: a stylesheet of its own, which holds its own text.
+    if (first === index && !piece.record?.joined) return;
+
+    const run = pieces.slice(first, index + 1);
+    const joined = run.length > 1 && run.some((p) => p.record?.adapted);
+    // Leave alone every text that is the node's own.
+    if (!joined && !run.some((p) => p.record?.joined)) return;
+
+    let texts: string[];
+    if (!joined) {
+      texts = run.map(({ raw, record }) =>
+        record?.adapted ? adaptCssForReplay(raw, cache) : raw,
+      );
+    } else {
+      for (const p of run) {
+        p.record ??= { raw: p.raw, adapted: false, joined: false, joins: 0 };
+        records.set(p.id, p.record);
+      }
+      if (run.some((p) => p.record!.joins >= MAX_JOINS)) {
+        // Unadapted, the pieces still read as the stylesheet that was recorded.
+        texts = run.map((p) => p.raw);
+      } else {
+        const css = run.map((p) => p.raw).join('');
+        if (!cache.stylesWithHoverClass.has(css)) {
+          for (const p of run) p.record!.joins++;
+        }
+        texts = run.map(() => '');
+        texts[0] = adaptCssForReplay(css, cache);
+      }
     }
-    const css = adaptCssForReplay(
-      run.map((piece) => piece.raw).join(''),
-      cache,
-    );
     // Last node first: a connected `<style>` is parsed again on each write,
     // and this way it never holds the joined text next to a stale piece.
     for (let position = run.length - 1; position >= 0; position--) {
-      const piece = run[position];
-      const written = position === 0 ? css : '';
-      if (piece.current !== written) piece.node.textContent = written;
-      styleTexts.set(piece.node, { raw: piece.raw, written, joined });
+      const { node, record } = run[position];
+      if (!record) continue;
+      if ((node.textContent || '') !== texts[position]) {
+        node.textContent = texts[position];
+      }
+      record.joined = joined;
     }
   });
 }
@@ -222,7 +268,7 @@ const warnedCustomElementNames = new Set<string>();
 const warnedShadowHostTags = new Set<string>();
 
 function safeDocNode(
-  n: textNode,
+  n: textNode & { id: number },
   options: {
     doc: Document;
     hackCss: boolean;
@@ -252,15 +298,15 @@ function safeDocNode(
     }
   }
 
-  const node = options.doc.createTextNode(stringContent);
   if (adapted) {
-    styleTexts.set(node, {
+    styleTextRecords(options.cache).set(n.id, {
       raw: n.textContent,
-      written: stringContent,
+      adapted: true,
       joined: false,
+      joins: 0,
     });
   }
-  return node;
+  return options.doc.createTextNode(stringContent);
 }
 
 function buildNode(
@@ -603,7 +649,8 @@ export function buildNodeWithSN(
     skipChild = false,
     hackCss = true,
     afterAppend,
-    cache,
+    // callers written in JavaScript can leave the cache out
+    cache = createCache(),
   } = options;
   /**
    * Add a check to see if the node is already in the mirror. If it is, we can skip the whole process.
@@ -755,7 +802,7 @@ export function buildNodeWithSN(
       n.tagName === 'style' &&
       n.childNodes.length > 1
     ) {
-      adaptStyleTextNodes(node, cache);
+      adaptStyleTextNodes<ChildNode>(node, mirror, cache);
     }
   }
 
