@@ -39,6 +39,7 @@ function createContext(overrides: Record<string, any> = {}): any {
     userId: 'user_123',
     agentName: 'assistant',
     invocationContext: {},
+    eventActions: {},
     ...overrides,
   }
 }
@@ -696,6 +697,190 @@ describe('PostHogADKPlugin', () => {
     ])
     expect(props.$ai_input_tokens).toBe(12)
     expect(props.$ai_output_tokens).toBe(8)
+  })
+
+  describe('streamed calls', () => {
+    const text = { text: 'Here you go' }
+    const functionCall = { functionCall: { name: 'get_weather', args: { city: 'SF' } } }
+    const image = { inlineData: { mimeType: 'image/png', data: 'iVBORw0KGgo=' } }
+    const code = { executableCode: { language: 'PYTHON', code: 'print(1)' } }
+
+    const textBlock = { type: 'text', text: 'Here you go' }
+    const functionBlock = { type: 'function', function: { name: 'get_weather', arguments: { city: 'SF' } } }
+    const imageBlock = {
+      type: 'image',
+      inline_data: { mime_type: 'image/png', data: '[base64 image/png redacted]' },
+    }
+
+    const model = (...parts: object[]) => ({ role: 'model', parts })
+    const partial = (...parts: object[]) =>
+      createResponse({ partial: true, content: model(...parts), finishReason: undefined })
+    const flushed = (...parts: object[]) =>
+      createResponse({ partial: false, content: model(...parts), finishReason: undefined })
+    const finished = (...parts: object[]) => createResponse({ partial: false, content: model(...parts) })
+    const closed = (finishReason = 'STOP', ...parts: object[]) =>
+      createResponse({
+        partial: false,
+        content: parts.length > 0 ? model(...parts) : undefined,
+        finishReason,
+        errorCode: finishReason === 'STOP' ? undefined : finishReason,
+      })
+    const emptyFinish = (finishReason: string) => ({ errorCode: finishReason, finishReason })
+
+    async function stream(responses: object[], ctx = createContext()): Promise<void> {
+      await plugin.beforeModelCallback({ callbackContext: ctx, llmRequest: createRequest() })
+      for (const llmResponse of responses) {
+        await plugin.afterModelCallback({ callbackContext: ctx, llmResponse: llmResponse as any })
+      }
+    }
+
+    it.each([
+      ['a function call with the finish reason', [finished(functionCall), closed()], [functionBlock]],
+      [
+        'text, then a function call with the finish reason',
+        [partial(text), flushed(text), finished(functionCall), closed()],
+        [textBlock, functionBlock],
+      ],
+      ['an image with the finish reason', [finished(image), closed()], [imageBlock]],
+      [
+        'text, then an image with the finish reason, with the text repeated at close',
+        [partial({ text: 'Here ' }), partial({ text: 'you go' }), finished(image), closed('STOP', text)],
+        [textBlock, imageBlock],
+      ],
+      [
+        'text, then executable code with the finish reason',
+        [partial(text), flushed(text), finished(code), closed()],
+        [textBlock],
+      ],
+      [
+        'a function call held until close',
+        [partial(text), flushed(text), closed('STOP', functionCall)],
+        [textBlock, functionBlock],
+      ],
+      [
+        'an image, then text aggregated at close',
+        [flushed(image), partial(text), closed('STOP', text)],
+        [imageBlock, textBlock],
+      ],
+      [
+        'plain text aggregated at close',
+        [partial({ text: 'Here ' }), partial({ text: 'you go' }), closed('STOP', text)],
+        [textBlock],
+      ],
+      [
+        'text cut off by a content free finish',
+        [partial(text), emptyFinish('MAX_TOKENS'), closed('MAX_TOKENS', text)],
+        [textBlock],
+      ],
+      ['text cut off with the finish reason', [partial(text), closed('MAX_TOKENS', text)], [textBlock]],
+      [
+        'thinking cut off by a content free finish',
+        [partial({ text: 'Hmm', thought: true }), emptyFinish('MAX_TOKENS')],
+        [{ type: 'reasoning', text: 'Hmm' }],
+      ],
+      [
+        'a completed interaction that repeats its parts twice',
+        [
+          { ...partial(text), turnComplete: false },
+          { ...flushed(functionCall), turnComplete: false },
+          { ...finished(text, functionCall), turnComplete: true },
+          { ...finished(text, functionCall), turnComplete: true },
+        ],
+        [textBlock, functionBlock],
+      ],
+    ])('captures one complete generation for %s', async (_name, responses, content) => {
+      await stream(responses)
+
+      expect(client.capture).toHaveBeenCalledTimes(1)
+      const props = capturedEvent(client).properties
+      expect(props.$ai_output_choices).toEqual([{ role: 'assistant', content }])
+      expect(props.$ai_input).toHaveLength(2)
+      expect(props.$ai_latency).toEqual(expect.any(Number))
+      expect(props).not.toHaveProperty('$ai_is_error')
+    })
+
+    it('counts the tokens of a finished stream once', async () => {
+      await stream([finished(functionCall), closed()])
+
+      const inputTokens = client.capture.mock.calls.map(([event]: any) => event.properties.$ai_input_tokens)
+      expect(inputTokens).toEqual([12])
+    })
+
+    it.each([
+      ['a safety block without content', [emptyFinish('SAFETY'), closed('SAFETY')], 'SAFETY'],
+      ['a request failure', [{ errorCode: '500', errorMessage: 'Internal error' }], 'Internal error'],
+      [
+        'a request failure after text',
+        [partial(text), { errorCode: '500', errorMessage: 'Internal error' }],
+        'Internal error',
+      ],
+    ])('captures one error for %s', async (_name, responses, message) => {
+      await stream(responses)
+
+      expect(client.capture).toHaveBeenCalledTimes(1)
+      const props = capturedEvent(client).properties
+      expect(props.$ai_is_error).toBe(true)
+      expect(props.$ai_error).toContain(message)
+      expect(props.$ai_output_choices).toEqual([])
+    })
+
+    it('keeps interleaved parallel branches apart', async () => {
+      const branches = ['first', 'second'].map((name) => ({
+        ctx: createContext({ invocationContext: { branch: name }, eventActions: {} }),
+        part: { text: name },
+      }))
+      for (const { ctx } of branches) {
+        await plugin.beforeModelCallback({ callbackContext: ctx, llmRequest: createRequest() })
+      }
+      const steps = [(part: object) => partial(part), () => finished(image), (part: object) => closed('STOP', part)]
+      for (const step of steps) {
+        for (const { ctx, part } of branches) {
+          await plugin.afterModelCallback({ callbackContext: ctx, llmResponse: step(part) })
+        }
+      }
+
+      expect(client.capture.mock.calls.map(([event]: any) => event.properties.$ai_output_choices[0].content)).toEqual([
+        [{ type: 'text', text: 'first' }, imageBlock],
+        [{ type: 'text', text: 'second' }, imageBlock],
+      ])
+    })
+
+    it('captures the next model call after a finished one', async () => {
+      const ctx = createContext()
+      await stream([finished(functionCall), closed()], ctx)
+      await stream([closed('STOP', text)], ctx)
+
+      expect(client.capture).toHaveBeenCalledTimes(2)
+      expect(capturedEvent(client, 1).properties.$ai_output_choices).toEqual([
+        { role: 'assistant', content: [textBlock] },
+      ])
+    })
+
+    it('captures a response that has no pending call', async () => {
+      await plugin.afterModelCallback({ callbackContext: createContext(), llmResponse: closed('STOP', text) })
+
+      expect(client.capture).toHaveBeenCalledTimes(1)
+    })
+
+    it('captures live responses that carry no finish reason', async () => {
+      const live = (value: string) => ({ content: model({ text: value }) })
+      await stream([live('one'), live('two')])
+
+      expect(client.capture).toHaveBeenCalledTimes(2)
+    })
+
+    it('captures a response recovered after a model error', async () => {
+      const ctx = createContext()
+      await stream([finished(functionCall)], ctx)
+      await plugin.onModelErrorCallback({
+        callbackContext: ctx,
+        llmRequest: createRequest(),
+        error: new Error('reset'),
+      })
+      await plugin.afterModelCallback({ callbackContext: ctx, llmResponse: createResponse() })
+
+      expect(client.capture).toHaveBeenCalledTimes(3)
+    })
   })
 
   it('pairs out-of-order parallel responses with their own request', async () => {

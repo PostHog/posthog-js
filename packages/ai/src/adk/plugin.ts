@@ -1,6 +1,6 @@
 import { BasePlugin } from '@google/adk'
 import type { BaseAgent, BaseTool, Context, InvocationContext, LlmRequest, LlmResponse } from '@google/adk'
-import type { Content } from '@google/genai'
+import type { Content, Part } from '@google/genai'
 import type { JsonType } from '@posthog/core'
 import type { EventMessage, PostHog } from 'posthog-node'
 import { v4 as uuidv4 } from 'uuid'
@@ -67,7 +67,8 @@ interface PendingModelCall {
   model?: string
   modelParameters: Record<string, unknown>
   tools?: unknown[] | null
-  streamedOutput: FormattedMessage[]
+  streamedParts: Part[]
+  partialText: Part[]
 }
 
 interface PendingTrace {
@@ -138,6 +139,7 @@ export class PostHogADKPlugin extends BasePlugin {
 
   /** FIFO of in-flight model calls for each invocation branch and agent. */
   private readonly _pending: Map<string, PendingModelCall[]> = new Map()
+  private readonly _finishedCalls: WeakSet<Context['eventActions']> = new WeakSet()
   private readonly _traces: Map<string, PendingTrace> = new Map()
   private readonly _pendingAgents: Map<string, PendingAgentCall[]> = new Map()
   private readonly _pendingTools: Map<string, PendingToolCall[]> = new Map()
@@ -263,6 +265,7 @@ export class PostHogADKPlugin extends BasePlugin {
     llmRequest: LlmRequest
   }): Promise<LlmResponse | undefined> {
     try {
+      this._finishedCalls.delete(callbackContext.eventActions)
       this._evictStalePending()
       this._rememberContext(callbackContext)
       const pending: PendingModelCall = {
@@ -272,7 +275,8 @@ export class PostHogADKPlugin extends BasePlugin {
         model: llmRequest.model,
         modelParameters: extractModelParameters(llmRequest.config),
         tools: extractTools(llmRequest),
-        streamedOutput: [],
+        streamedParts: [],
+        partialText: [],
       }
       const key = this._pendingKey(callbackContext)
       const queue = this._pending.get(key)
@@ -295,40 +299,50 @@ export class PostHogADKPlugin extends BasePlugin {
     llmResponse: LlmResponse
   }): Promise<LlmResponse | undefined> {
     try {
+      // ADK can send one more response for a stream that already reported its finish.
+      if (this._finishedCalls.has(callbackContext.eventActions)) {
+        return undefined
+      }
+
       const key = this._pendingKey(callbackContext)
       const pending = this._peekPending(key)
-      // Streaming delivers partial responses before the terminal one; the
-      // terminal response carries the full content and usage, so only emit then.
       if (llmResponse.partial) {
         this._markFirstToken(pending, llmResponse)
+        if (pending) {
+          appendPartialText(pending.partialText, llmResponse)
+        }
         return undefined
       }
 
       if (this._isNonTerminalStreamResponse(llmResponse)) {
         this._markFirstToken(pending, llmResponse)
         if (pending) {
-          pending.streamedOutput.push(...this._formatOutput(llmResponse))
+          const parts = llmResponse.content?.parts ?? []
+          pending.streamedParts.push(...parts)
+          if (parts.some((part) => part.text)) {
+            pending.partialText = []
+          }
         }
         return undefined
       }
 
       const completedPending = this._takePending(key)
-      const error = llmResponse.errorCode
-        ? new Error(llmResponse.errorMessage ?? String(llmResponse.errorCode))
-        : undefined
-      const output = error ? [] : this._formatOutput(llmResponse)
+      const parts = mergeStreamedParts(completedPending, llmResponse)
+      const isFailure =
+        !!llmResponse.errorCode && (llmResponse.errorCode !== llmResponse.finishReason || parts.length === 0)
+      const error = isFailure ? new Error(llmResponse.errorMessage ?? String(llmResponse.errorCode)) : undefined
 
       await this._capture(callbackContext, {
         pending: completedPending,
-        output:
-          !error && output.length === 0 && completedPending?.streamedOutput.length
-            ? completedPending.streamedOutput
-            : output,
+        output: error ? [] : this._formatOutput(parts),
         model: llmResponse.modelVersion ?? completedPending?.model,
         usage: llmResponse.usageMetadata,
         stopReason: llmResponse.finishReason ? String(llmResponse.finishReason) : undefined,
         error,
       })
+      if (llmResponse.finishReason || llmResponse.errorCode) {
+        this._finishedCalls.add(callbackContext.eventActions)
+      }
     } catch (error) {
       this._handleError(error)
     }
@@ -345,6 +359,7 @@ export class PostHogADKPlugin extends BasePlugin {
     error: Error
   }): Promise<LlmResponse | undefined> {
     try {
+      this._finishedCalls.delete(callbackContext.eventActions)
       const pending = this._takePending(this._pendingKey(callbackContext))
       await this._capture(callbackContext, {
         pending: pending ?? {
@@ -354,7 +369,8 @@ export class PostHogADKPlugin extends BasePlugin {
           model: llmRequest.model,
           modelParameters: extractModelParameters(llmRequest.config),
           tools: extractTools(llmRequest),
-          streamedOutput: [],
+          streamedParts: [],
+          partialText: [],
         },
         output: [],
         model: llmRequest.model,
@@ -692,13 +708,10 @@ export class PostHogADKPlugin extends BasePlugin {
     return messages
   }
 
-  private _formatOutput(llmResponse: LlmResponse): FormattedMessage[] {
+  private _formatOutput(parts: Part[]): FormattedMessage[] {
     // Reuse the Gemini response formatter (text/functionCall/inlineData +
     // base64 redaction) by adapting the ADK response into a candidates shape.
-    return formatResponseGemini(
-      { candidates: llmResponse.content ? [{ content: llmResponse.content }] : [] },
-      this._client
-    )
+    return formatResponseGemini({ candidates: [{ content: { parts } }] }, this._client)
   }
 
   private _handleError(error: unknown): void {
@@ -708,6 +721,30 @@ export class PostHogADKPlugin extends BasePlugin {
       // The plugin must never throw into the ADK model flow.
     }
   }
+}
+
+function appendPartialText(partialText: Part[], llmResponse: LlmResponse): void {
+  for (const { text, thought } of llmResponse.content?.parts ?? []) {
+    if (!text) {
+      continue
+    }
+    const last = partialText[partialText.length - 1]
+    if (last && !!last.thought === !!thought) {
+      last.text += text
+    } else {
+      partialText.push({ text, thought })
+    }
+  }
+}
+
+function mergeStreamedParts(pending: PendingModelCall | undefined, llmResponse: LlmResponse): Part[] {
+  const parts = llmResponse.content?.parts ?? []
+  // A completed turn repeats every part already streamed, so merging would duplicate them.
+  if (!pending || (llmResponse.turnComplete && parts.length > 0)) {
+    return parts
+  }
+  const partialText = parts.some((part) => part.text) ? [] : pending.partialText
+  return [...pending.streamedParts, ...partialText, ...parts]
 }
 
 /** Map a genai content role to PostHog's convention (`model` -> `assistant`). */
