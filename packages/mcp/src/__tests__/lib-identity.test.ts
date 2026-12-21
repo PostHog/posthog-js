@@ -127,16 +127,17 @@ describe('lib identity', () => {
           .catch(() => undefined)
       }
 
-      await vi.waitFor(() => {
-        for (const name of ['$mcp_tool_call', '$exception']) {
-          expect(beforeSend).toHaveBeenCalledWith(
-            expect.objectContaining({
-              event: name,
-              properties: expect.objectContaining({ $mcp_server_build: 'example-build', environment: 'test' }),
-            })
-          )
-        }
-      })
+      // Unlike flush(), shutdown() waits for the captures still in posthog-node's pipeline, where beforeSend runs.
+      await posthog.shutdown()
+
+      for (const name of ['$mcp_tool_call', '$exception']) {
+        expect(beforeSend).toHaveBeenCalledWith(
+          expect.objectContaining({
+            event: name,
+            properties: expect.objectContaining({ $mcp_server_build: 'example-build', environment: 'test' }),
+          })
+        )
+      }
     } finally {
       await cleanup()
       await posthog.shutdown()
@@ -191,14 +192,14 @@ describe('lib identity', () => {
         )
         .catch(() => undefined)
 
-      await vi.waitFor(() => {
-        expect(beforeSend).toHaveBeenCalledWith(
-          expect.objectContaining({
-            event: '$mcp_tool_call',
-            properties: expect.objectContaining({ $mcp_server_build: 'instrumented-build' }),
-          })
-        )
-      })
+      await posthog.shutdown()
+
+      expect(beforeSend).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: '$mcp_tool_call',
+          properties: expect.objectContaining({ $mcp_server_build: 'instrumented-build' }),
+        })
+      )
     } finally {
       await cleanup()
       await posthog.shutdown()

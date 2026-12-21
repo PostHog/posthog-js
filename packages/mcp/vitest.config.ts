@@ -8,6 +8,7 @@ export default defineConfig({
   test: {
     globals: true,
     clearMocks: true,
+    restoreMocks: true,
     silent: true,
     // Hang guards, not speed limits: CI runs every package's unit tests at once with coverage on, so a cold first test can be slow.
     testTimeout: 30_000,

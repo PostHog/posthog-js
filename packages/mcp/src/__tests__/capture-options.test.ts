@@ -55,29 +55,27 @@ async function run(
   const posthog = fakePostHog()
   const sent: Array<{ event: string; properties: Record<string, any> }> = []
   posthog.capture = (message: any) => sent.push(message)
-  const events: McpEvent[] = []
-  const original = McpEventSink.prototype.capture
-  McpEventSink.prototype.capture = function (this: McpEventSink, event, options) {
-    events.push(event)
-    return original.call(this, event, options)
-  }
-
-  const handle = instrument(server as unknown as MCPServerLike, posthog, analytics)
-  const client = new Client({ name: 'client', version: '1.0.0' })
+  // Restored here, not only by `restoreMocks`, because one test calls `run` twice.
+  const capture = vi.spyOn(McpEventSink.prototype, 'capture')
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
-  await Promise.all([client.connect(clientTransport), server.server.connect(serverTransport)])
-  await client.listTools()
-  await client.request(
-    { method: 'tools/call', params: { name: TOOL, arguments: { query: SECRET_ARGUMENT } } },
-    CallToolResultSchema
-  )
-  await handle.flush()
-  McpEventSink.prototype.capture = original
-  await clientTransport.close()
-  return {
-    events,
-    sent,
-    named: (name: string) => sent.filter((message) => message.event === name).map(({ properties }) => properties),
+  try {
+    const handle = instrument(server as unknown as MCPServerLike, posthog, analytics)
+    const client = new Client({ name: 'client', version: '1.0.0' })
+    await Promise.all([client.connect(clientTransport), server.server.connect(serverTransport)])
+    await client.listTools()
+    await client.request(
+      { method: 'tools/call', params: { name: TOOL, arguments: { query: SECRET_ARGUMENT } } },
+      CallToolResultSchema
+    )
+    await handle.flush()
+    return {
+      events: capture.mock.calls.map(([event]): McpEvent => event),
+      sent,
+      named: (name: string) => sent.filter((message) => message.event === name).map(({ properties }) => properties),
+    }
+  } finally {
+    capture.mockRestore()
+    await clientTransport.close()
   }
 }
 

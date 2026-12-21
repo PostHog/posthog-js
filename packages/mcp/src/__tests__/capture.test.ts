@@ -68,21 +68,24 @@ describe('capture', () => {
     await eventCapture.stop()
   })
 
-  it('stamps a timestamp on the captured event', async () => {
+  it('stamps the time of the capture on the captured event', async () => {
     const server = makeMockLowLevelServer()
     const analytics = instrument(server, fakePostHog())
 
     const eventCapture = new EventCapture()
     await eventCapture.start()
-    const before = Date.now()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-03-04T05:06:07.890Z'))
 
-    await analytics.capture({ event: 'tick' })
+      await analytics.capture({ event: 'tick' })
 
-    const [event] = eventCapture.getEvents()
-    expect(event.timestamp).toBeInstanceOf(Date)
-    expect((event.timestamp as Date).getTime()).toBeGreaterThanOrEqual(before)
-
-    await eventCapture.stop()
+      const [event] = eventCapture.getEvents()
+      expect(event.timestamp).toEqual(new Date('2026-03-04T05:06:07.890Z'))
+    } finally {
+      vi.useRealTimers()
+      await eventCapture.stop()
+    }
   })
 })
 
