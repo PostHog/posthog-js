@@ -1,7 +1,6 @@
 import type { SurveyAppearance } from '../../types/surveys'
 
 import { useContext } from 'preact/hooks'
-import { window } from '../../utils/globals'
 import { SurveyContext } from '../surveys-extension-utils'
 import { PostHogLogo } from './PostHogLogo'
 
@@ -9,11 +8,9 @@ import { PostHogLogo } from './PostHogLogo'
 const LINK_AS_BUTTON_STYLE = { display: 'inline-block', textAlign: 'center', textDecoration: 'none' }
 
 function SurveyLink({ link, text, submit }: { link: string; text: string; submit: () => void }) {
-    // Only the sandboxed hosted template disables Replay for the entire document.
-    // On customer pages a recorder can load or change after the survey renders.
-    const hosted = window?.origin === 'null' && window.document.body?.classList.contains('PostHogHostedSurvey')
+    const { isHosted } = useContext(SurveyContext)
     const activate = () => {
-        if (!hosted) {
+        if (!isHosted) {
             // Never attach the destination to a page that Replay could capture.
             const anchor = document.createElement('a')
             anchor.href = link
@@ -32,7 +29,7 @@ function SurveyLink({ link, text, submit }: { link: string; text: string; submit
             }
         },
     }
-    return hosted ? (
+    return isHosted ? (
         <a {...props} href={link} target="_blank" rel="noopener noreferrer" style={LINK_AS_BUTTON_STYLE}>
             {text}
         </a>

@@ -12,8 +12,7 @@ const startOptions = {
     url: '/playground/cypress/index.html',
 }
 
-// Match the body class and opaque origin of the hosted survey template.
-async function startHosted(page: Page, context: BrowserContext) {
+async function sandboxPage(page: Page) {
     await page.route(startOptions.url, async (route) => {
         const response = await route.fetch()
         await route.fulfill({
@@ -26,6 +25,10 @@ async function startHosted(page: Page, context: BrowserContext) {
             body: (await response.text()).replace('<body>', '<body class="PostHogHostedSurvey">'),
         })
     })
+}
+
+async function startHosted(page: Page, context: BrowserContext) {
+    await sandboxPage(page)
     await start(
         {
             ...startOptions,
@@ -38,7 +41,21 @@ async function startHosted(page: Page, context: BrowserContext) {
         page,
         context
     )
-    await renderInline(page, '123', '#survey')
+    await page.evaluate(
+        () =>
+            new Promise<void>((resolve) => {
+                const posthog = (window as WindowWithPostHog).posthog!
+                posthog.onSurveysLoaded((surveys) => {
+                    posthog.surveys!['_surveyManager']!.renderSurvey(
+                        surveys[0],
+                        document.getElementById('survey')!,
+                        {},
+                        'hosted'
+                    )
+                    resolve()
+                })
+            })
+    )
 }
 
 const destination = 'https://destination.test/review'
@@ -243,11 +260,14 @@ test.describe('surveys - link question', () => {
         }) => {
             await serveSurveys(page, [surveyWith([linkQuestion], appearanceWithThanks)])
             const referers = await serveDestination(context)
+            // A customer site can have the same sandbox and body class as a hosted page.
+            await sandboxPage(page)
             await start(
                 {
                     ...startOptions,
                     options: {
                         disable_surveys_automatic_display: true,
+                        persistence: 'memory',
                         disable_session_recording: timing === 'after',
                         session_recording: { compress_events: false, blockClass: 'private' },
                     },

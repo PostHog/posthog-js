@@ -629,7 +629,9 @@ export class SurveyManager {
         )
     }
 
-    public renderSurvey = (survey: Survey, selector: Element, properties?: Properties): void => {
+    // Only the hosted template passes the fourth argument. Survey data and URL-derived
+    // event properties must never opt a customer page into rendering a destination URL.
+    public renderSurvey = (survey: Survey, selector: Element, properties?: Properties, surface?: 'hosted'): void => {
         if (!this._host.client?.canCapture) {
             return
         }
@@ -645,6 +647,7 @@ export class SurveyManager {
                 survey={translatedSurvey}
                 removeSurveyFromFocus={this._removeSurveyFromFocus}
                 isPopup={false}
+                isHosted={surface === 'hosted'}
                 properties={properties}
                 isSurveyCompleted={isSurveyCompleted}
                 surveyLanguage={surveyLanguage}
@@ -1548,6 +1551,7 @@ interface SurveyPopupProps {
     previewPageIndex?: number | undefined
     removeSurveyFromFocus?: ((survey: SurveyWithTypeAndAppearance) => void) | undefined
     isPopup?: boolean | undefined
+    isHosted?: boolean | undefined
     onPreviewSubmit?: ((res: string | string[] | number | null) => void) | undefined
     onPreviewBack?: (() => void) | undefined
     onPopupSurveyDismissed?: (() => void) | undefined
@@ -1590,6 +1594,7 @@ export function SurveyPopup({
     previewPageIndex,
     removeSurveyFromFocus = () => {},
     isPopup = true,
+    isHosted = false,
     onPreviewSubmit = () => {},
     onPreviewBack = () => {},
     onPopupSurveyDismissed = () => {},
@@ -1657,6 +1662,7 @@ export function SurveyPopup({
                 onPopupSurveyDismissed()
             },
             isPopup: isPopup || false,
+            isHosted,
             surveySubmissionId,
             onPreviewSubmit,
             onPreviewBack,
@@ -1668,6 +1674,7 @@ export function SurveyPopup({
         isPreviewMode,
         previewPageIndex,
         isPopup,
+        isHosted,
         posthog,
         survey,
         onPopupSurveyDismissed,

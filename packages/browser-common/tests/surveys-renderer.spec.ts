@@ -1377,6 +1377,32 @@ describe('SurveyManager', () => {
             surveyManager = createSurveyManager(host)
         })
 
+        it.each(['https://example.com/review', 'mailto:feedback@example.com'])(
+            'only renders a native link for %s when the hosted template opts in',
+            (link) => {
+                const container = document.createElement('div')
+                const survey: Survey = {
+                    ...mockSurvey,
+                    type: SurveyType.ExternalSurvey,
+                    questions: [
+                        { type: SurveyQuestionType.Link, question: 'Leave a review?', link, buttonText: 'Review' },
+                    ],
+                }
+                surveyManager.renderSurvey(survey, container, { surface: 'hosted', isHosted: true })
+                expect(within(container).getByRole('button', { name: 'Review' })).not.toHaveAttribute('href')
+                expect(container.innerHTML).not.toContain(link)
+
+                surveyManager.renderSurvey(survey, container, {}, 'hosted')
+                const anchor = within(container).getByRole('link', { name: 'Review' })
+                expect(anchor).toHaveAttribute('href', link)
+                expect(anchor).toHaveAttribute('target', '_blank')
+                expect(anchor).toHaveAttribute('rel', 'noopener noreferrer')
+
+                surveyManager.renderSurvey(survey, container)
+                expect(container.innerHTML).not.toContain(link)
+            }
+        )
+
         it('can render survey', () => {
             const surveyDiv = document.createElement('div')
             surveyDiv.id = 'survey-div'
