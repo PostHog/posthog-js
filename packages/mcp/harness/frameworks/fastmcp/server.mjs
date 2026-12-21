@@ -38,7 +38,9 @@ server.addTool({
   },
 })
 
-// FastMCP binds the port it is given and does not report one it picked, so ask the OS for a free one.
+// FastMCP 4 binds port 0 but never reports the port it got, so ask the OS for a
+// free one. Another process can take it before FastMCP binds, so retry on
+// EADDRINUSE with a fresh port. An explicit PORT is never retried.
 const freePort = () =>
   new Promise((resolve) => {
     const probe = createServer().listen(0, () => {
@@ -47,11 +49,33 @@ const freePort = () =>
     })
   })
 
-const port = Number(process.env.PORT) || (await freePort())
-await server.start({
-  transportType: 'httpStream',
-  httpStream: { port, stateless: MODE !== 'stateful', enableJsonResponse: MODE === 'json' },
-})
+const startOn = (port) =>
+  server.start({
+    transportType: 'httpStream',
+    httpStream: { port, stateless: MODE !== 'stateful', enableJsonResponse: MODE === 'json' },
+  })
+
+async function startOnFreePort(attempts) {
+  for (let attempt = 1; ; attempt++) {
+    const port = await freePort()
+    try {
+      await startOn(port)
+      return port
+    } catch (error) {
+      if (error?.code !== 'EADDRINUSE' || attempt === attempts) throw error
+      console.error(`port ${port} was taken before FastMCP bound it; retrying (${attempt}/${attempts})`)
+    }
+  }
+}
+
+async function start() {
+  const explicitPort = Number(process.env.PORT)
+  if (!explicitPort) return startOnFreePort(5)
+  await startOn(explicitPort)
+  return explicitPort
+}
+
+const port = await start()
 createHttpServer((req, res) => handleInspectionRoute(req, res, recorder) || res.writeHead(404).end()).listen(
   0,
   function () {

@@ -12,8 +12,8 @@
 // era and would report green having tested only that one.
 import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { fetchWithin, stopChild, touch, waitForEvents, waitForListening } from '../dual-era/shared/lifecycle.mjs'
 
 const FRAMEWORKS = {
   'mcp-handler': {
@@ -28,6 +28,8 @@ const FRAMEWORKS = {
   // FastMCP 4 runs on SDK v1, which serves only the 2025 protocol.
   fastmcp: {
     server: 'fastmcp/server.mjs',
+    // FastMCP owns its HTTP server, so the recorder answers on a second port.
+    inspect: true,
     eras: ['legacy'],
     rows: [
       { label: 'stateful', env: { MODE: 'stateful' } },
@@ -51,10 +53,31 @@ if (!framework) {
   process.exit(1)
 }
 
+// Every check a row reports, per era. The reconciliation requires each one, so a
+// check that stops reporting fails the lane instead of vanishing from the count.
+const CHECKS = [
+  'server answers tools/list',
+  'tool result reaches the client',
+  'instrument() logged no warning',
+  '$mcp_tools_list captured',
+  '$mcp_tool_call captured',
+  'thrown error recorded as an error',
+  'error message is clean',
+  'context parameter advertised',
+  '$mcp_intent captured',
+  'context stripped before the tool ran',
+  'identify() resolved the user',
+  'client name recorded',
+  'protocol version recorded',
+  'one session across the conversation',
+]
+const checksFor = (era) => (era === 'modern' ? [...CHECKS, 'no Mcp-Session-Id on a 2026-era response'] : CHECKS)
+
 const results = []
 
 function checker(row, era) {
   return (name, ok, detail = '') => {
+    if (!checksFor(era).includes(name)) throw new Error(`check "${name}" is not declared in CHECKS`)
     results.push({ row, era, name, ok })
     console.log(`  ${ok ? GREEN + '✓' : RED + '✗'}${RESET} ${name}${detail ? `  ${DIM}${detail}${RESET}` : ''}`)
   }
@@ -88,7 +111,7 @@ function createClient(base, era) {
       headers['mcp-protocol-version'] = negotiated
     }
     if (sessionId) headers['mcp-session-id'] = sessionId
-    const res = await fetch(`${base}/mcp`, { method: 'POST', headers, body: JSON.stringify(body) })
+    const res = await fetchWithin(`${base}/mcp`, { method: 'POST', headers, body: JSON.stringify(body) })
     sessionId = res.headers.get('mcp-session-id') ?? sessionId
     const text = await res.text()
     const dataLine = text.split('\n').find((l) => l.startsWith('data:'))
@@ -118,7 +141,7 @@ function conversationIdOf(result) {
 async function runEra({ base, inspect }, row, era) {
   console.log(`\n${row.label} · ${era === 'modern' ? '2026-07-28' : '2025-11-25'}`)
   const check = checker(row.label, era)
-  await fetch(`${inspect}/__reset`)
+  await touch(`${inspect}/__reset`)
   const rpc = createClient(base, era)
 
   if (era === 'legacy') {
@@ -132,9 +155,13 @@ async function runEra({ base, inspect }, row, era) {
     name: 'fail_always',
     arguments: conversationId ? { conversation_id: conversationId } : {},
   })
-  await sleep(150)
 
-  const { events, warnings } = await (await fetch(`${inspect}/__events`)).json()
+  const { events, warnings } = await waitForEvents(inspect, ({ events }) => {
+    const called = events.filter((e) => e.event === '$mcp_tool_call').map((e) => e.properties?.$mcp_tool_name)
+    return (
+      called.includes('echo') && called.includes('fail_always') && events.some((e) => e.event === '$mcp_tools_list')
+    )
+  })
   const toolCalls = events.filter((e) => e.event === '$mcp_tool_call')
   const echoCall = toolCalls.find((e) => e.properties?.$mcp_tool_name === 'echo')
   const failCall = toolCalls.find((e) => e.properties?.$mcp_tool_name === 'fail_always')
@@ -164,56 +191,70 @@ async function runEra({ base, inspect }, row, era) {
   }
 }
 
+const live = new Set()
+process.on('exit', () => {
+  for (const child of live) child.kill('SIGKILL')
+})
+
 function boot(env) {
   const child = spawn(process.execPath, [framework.server], {
     cwd: fileURLToPath(new URL('.', import.meta.url)),
     env: { ...process.env, PORT: '0', ...env },
     stdio: ['ignore', 'pipe', 'inherit'],
   })
-  process.on('exit', () => child.kill('SIGKILL'))
-  const urls = new Promise((resolve) => {
-    let out = ''
-    child.stdout.on('data', (d) => {
-      out += d
-      // A framework that owns its HTTP server serves the recorder on a second port.
-      const m = out.match(/MCP_HARNESS_LISTENING port=(\d+)(?: inspect=(\d+))?/)
-      if (m) {
-        const base = `http://localhost:${m[1]}`
-        resolve({ base, inspect: m[2] ? `http://localhost:${m[2]}` : base })
-      }
-    })
-    child.on('exit', () => resolve(null))
-    setTimeout(() => resolve(null), 60000)
-  })
-  return { child, urls }
+  live.add(child)
+  child.once('exit', () => live.delete(child))
+  return child
 }
 
+// Rows that ended in an error. Each fails the lane even when all its declared
+// checks had already reported, such as when an undeclared check threw last.
+const crashedRows = []
 for (const row of framework.rows) {
-  const { child, urls } = boot(row.env)
-  const resolved = await urls
-  if (!resolved) {
-    console.error(`${RED}no verdict:${RESET} ${row.label} never announced a port`)
-    process.exit(1)
+  const child = boot(row.env)
+  try {
+    const { port, inspectPort } = await waitForListening(child, {
+      timeoutMs: 60_000,
+      requireInspect: !!framework.inspect,
+    })
+    const base = `http://localhost:${port}`
+    const inspect = inspectPort ? `http://localhost:${inspectPort}` : base
+    for (const era of framework.eras) {
+      await runEra({ base, inspect }, row, era)
+    }
+  } catch (error) {
+    crashedRows.push(row.label)
+    console.error(`${RED}no verdict:${RESET} ${row.label} — ${error.message}`)
+  } finally {
+    await stopChild(child)
   }
-  for (const era of framework.eras) {
-    await runEra(resolved, row, era)
-  }
-  child.kill('SIGKILL')
 }
 
 const key = (f) => `${f.row} · ${f.era} · ${f.name}`
-const expected = new Set(
-  JSON.parse(readFileSync(new URL('./expected-failures.json', import.meta.url), 'utf8'))
-    .filter((f) => f.framework === frameworkName)
-    .map(key)
+const declared = framework.rows.flatMap((row) =>
+  framework.eras.flatMap((era) => checksFor(era).map((name) => key({ row: row.label, era, name })))
 )
+const reported = new Set(results.map(key))
+const pinned = JSON.parse(readFileSync(new URL('./expected-failures.json', import.meta.url), 'utf8'))
+  .filter((f) => f.framework === frameworkName)
+  .map(key)
+const expected = new Set(pinned)
 const failing = new Set(results.filter((r) => !r.ok).map(key))
+// A check that never reported proves nothing either way: it is its own failure,
+// never a regression and never "now passing".
+const missing = declared.filter((k) => !reported.has(k))
+const unknown = pinned.filter((k) => !declared.includes(k))
 const regressed = [...failing].filter((k) => !expected.has(k))
-const nowPassing = [...expected].filter((k) => !failing.has(k))
+const nowPassing = [...expected].filter((k) => reported.has(k) && !failing.has(k))
 
-console.log(`\n${results.filter((r) => r.ok).length}/${results.length} passed (${expected.size} expected failure(s))`)
+console.log(`\n${results.filter((r) => r.ok).length}/${declared.length} passed (${expected.size} expected failure(s))`)
+if (missing.length > 0) console.error(`${RED}no verdict for:${RESET} ${missing.join(' · ')}`)
+if (unknown.length > 0) {
+  console.error(`${RED}expected-failures.json names a check that does not exist:${RESET} ${unknown.join(' · ')}`)
+}
 if (regressed.length > 0) console.error(`${RED}regressed:${RESET} ${regressed.join(' · ')}`)
 if (nowPassing.length > 0) {
   console.error(`${GREEN}now passing — remove from expected-failures.json:${RESET} ${nowPassing.join(' · ')}`)
 }
-process.exit(regressed.length === 0 && nowPassing.length === 0 ? 0 : 1)
+const clean = [crashedRows, missing, unknown, regressed, nowPassing].every((list) => list.length === 0)
+process.exit(clean ? 0 : 1)

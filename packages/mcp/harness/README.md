@@ -47,8 +47,8 @@ Fixtures import `@posthog/mcp` through Node self-reference, which resolves to
 | each SDK lane          | `dual-era/probe-pagination.mjs --major v1\|v2`          | a **two-page** tool catalogue: `nextCursor`, `ttlMs`, `cacheScope` and result `_meta` survive the listing wrapper                                                                                                                                                                                     |
 | each SDK lane          | `dual-era/probe-mcp-apps.mjs --major v1\|v2`            | a real MCP App tool and `ui://` resource: app metadata, HTML/CSP, structured results and result `_meta` survive instrumentation; client model metadata wins over self-report                                                                                                                          |
 | each SDK lane          | `dual-era/probe-client-capabilities.mjs --major v1\|v2` | `$mcp_client_capabilities` from a request's `_meta` (v2: its envelope) on calls, listings, a failed call and `initialize`; none on `$exception`, on a concurrent request that declares none, or from `initialize` `params.capabilities`; v1 over HTTP rejects a `2026-07-28` request with no property |
-| `mcp-nest (SDK v1)`    | `nest-v1/verify.mjs`                                    | NestJS + `@rekog/mcp-nest` 1.9 + SDK v1, stateless — 16 assertions × `LEVEL=high\|low`                                                                                                                                                                                                                |
-| `mcp-nest (SDK v2)`    | `nest-v2/verify.mjs`                                    | NestJS + `@rekog/mcp-nest` 2.0 + SDK v2, stateless, both eras — 37 assertions × `LEVEL=high\|low`                                                                                                                                                                                                     |
+| `mcp-nest (SDK v1)`    | `nest-v1/verify.mjs`                                    | NestJS + `@rekog/mcp-nest` 1.9 + SDK v1, stateless — 17 assertions × `LEVEL=high\|low`                                                                                                                                                                                                                |
+| `mcp-nest (SDK v2)`    | `nest-v2/verify.mjs`                                    | NestJS + `@rekog/mcp-nest` 2.0 + SDK v2, stateless, both eras — 39 assertions × `LEVEL=high\|low`                                                                                                                                                                                                     |
 | `mcp-handler`          | `frameworks/verify.mjs mcp-handler`                     | Vercel's `mcp-handler` (SDK v2, a server per request) behind `withMcpAuth`, both eras × `instrument()` first/last, plus a control row without `withMcpSessionHeader`                                                                                                                                  |
 | `FastMCP`              | `frameworks/verify.mjs fastmcp`                         | FastMCP 4 (SDK v1, a server per session) through `instrumentFastMCP`: stateful, stateless SSE and stateless JSON on the 2025 protocol                                                                                                                                                                 |
 
@@ -73,22 +73,31 @@ Known-broken cells are pinned in `dual-era/expected-failures.json`,
   non-zero, so improvements are ratcheted in deliberately;
 - a row that reports nothing — server never booted, client died mid-run — prints
   `no verdict: …` with the crash dump and exits non-zero. Silence is never a pass: an absent
-  assertion renders as `·` (not applicable), so a crashed client would otherwise read green.
+  assertion renders as `·` (not applicable), so a crashed client would otherwise read green;
+- in `nest-v2/verify.mjs` and `frameworks/verify.mjs`, a check that never reports, because a
+  row died before it or the verifier stopped calling it, prints `no verdict for: …` and exits
+  non-zero, and so does an entry that names a check the verifier does not declare. `nest-v1`
+  declares no list: it only requires that every check it ran passed.
 
-A floor ("≥35 of 37") would let a regression hide behind a coincidental improvement. Every cell
+A floor ("≥37 of 39") would let a regression hide behind a coincidental improvement. Every cell
 that moves needs a reason, and the diff of the snapshot file is where the reason lives.
 
 Currently pinned: the four `v2 … 2025` `client` cells (`clientInfo` cannot reach a per-request
 instance on the v2 SDK's legacy leg — documented limitation), and nest-v2's `error message is clean` on both eras (NestJS's `RpcExceptionsHandler` flattens every
-thrown error to `"Internal server error"` — adapter behaviour, not ours).
+thrown error to `"Internal server error"` — adapter behaviour, not ours), and in the framework
+lane FastMCP's rewritten error message on every row plus the documented control rows
+(`without withMcpSessionHeader`, FastMCP stateless SSE).
 
 Standing regression assertions on every PR: the four `v1` matrix rows stay all-green, and
-`nest v1` stays **16/16** on both levels.
+`nest v1` stays **17/17** on both levels.
 
 ## Running one cell
 
 Servers bind ephemeral ports by default (`PORT=0`) and announce the chosen port on stdout as
-`MCP_HARNESS_LISTENING port=<n>`. Set `PORT` explicitly to pin one:
+`MCP_HARNESS_LISTENING port=<n>`, plus ` inspect=<m>` when the recorder has its own port (FastMCP).
+The verifiers read that line whole through `dual-era/shared/lifecycle.mjs`, which also polls
+`/__events` until the captures land, bounds every request, and reaps each server. Set `PORT`
+explicitly to pin one:
 
 ```bash
 cd packages/mcp/harness/dual-era
