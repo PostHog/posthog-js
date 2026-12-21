@@ -1,5 +1,12 @@
 # @posthog/rollup-plugin
 
+## 2.0.1
+
+### Patch Changes
+
+- [#6290](https://github.com/PostHog/posthog-js/pull/6290) [`82f9a48`](https://github.com/PostHog/posthog-js/commit/82f9a48f7c4b6540647933617d4b91596a1aba5a) Thanks [@kkschauhan](https://github.com/kkschauhan)! - Remove Vite worker source maps when `deleteAfterUpload` is enabled.
+  (2026-12-21)
+
 ## 2.0.0
 
 ### Major Changes
