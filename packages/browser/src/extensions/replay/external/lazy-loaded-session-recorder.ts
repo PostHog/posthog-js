@@ -1498,6 +1498,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
         const wasHandlingSessionIdChange = this._isHandlingSessionIdChange
         this._isHandlingSessionIdChange = true
+        const stopGeneration = this._stopGeneration
         try {
             const wasLikelyReset = changeReason.noSessionId
             const shouldLinkSessions =
@@ -1541,12 +1542,15 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                         windowId: oldWindowId,
                     })
                     this._flushBuffer()
-                    if (!this.isStarted) {
-                        this._sessionId = sessionId
-                        this._windowId = windowId || ''
-                        return
-                    }
                 }
+            }
+
+            // a before_send on the $session_ending or sessionIdle flush can stop or discard the
+            // recorder; the restart below must not bring it back
+            if (stopGeneration !== this._stopGeneration) {
+                this._sessionId = sessionId
+                this._windowId = windowId || ''
+                return
             }
 
             // Reset first full snapshot timestamp for the new session
@@ -1848,6 +1852,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
     stop(preserveStyleRuleSourceHandoff = false) {
         this._stopGeneration += 1
+        // the rotation restart keeps the next-session listener: when that restart is refused, the
+        // next session checks again
         if (!preserveStyleRuleSourceHandoff) {
             this._stopWaitingForNextSession()
         }

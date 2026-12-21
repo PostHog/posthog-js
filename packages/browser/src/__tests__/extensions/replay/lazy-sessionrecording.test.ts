@@ -4976,6 +4976,27 @@ describe('Lazy SessionRecording', () => {
             expect(assignableWindow.__PosthogExtensions__.rrweb.resetSnapshotCostState).toHaveBeenCalled()
         })
 
+        it.each(['stop', 'discard'] as const)(
+            'does not restart on rotation when the $session_ending flush calls %s',
+            (stopMethod) => {
+                sessionRecording.onRemoteConfig(makeFlagsResponse({ sessionRecording: { endpoint: '/s/' } }))
+                const recorder = sessionRecording['_lazyLoadedSessionRecording']
+                expect(recorder.isStarted).toBe(true)
+                const addCustomEvent = recorder['_tryAddCustomEvent'].bind(recorder)
+                vi.spyOn(recorder as any, '_tryAddCustomEvent').mockImplementation((tag: any, payload: any) => {
+                    if (tag === '$session_ending') {
+                        recorder[stopMethod]()
+                    }
+                    return addCustomEvent(tag, payload)
+                })
+
+                recorder['_onSessionIdCallback']('new-session-id', 'new-window-id', { activityTimeout: true })
+
+                expect(recorder.isStarted).toBe(false)
+                expect(recorder['_sessionId']).toBe('new-session-id')
+            }
+        )
+
         it.each(['attribute', 'oversized'] as const)(
             'reports cumulative %s mutation drops only on snapshots and resets on rotation',
             (kind) => {
