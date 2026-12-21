@@ -28,6 +28,7 @@ import {
 import type { TokenUsage } from '../types'
 import { captureAiGeneration } from '../captureAiGeneration'
 import { redactBase64DataUrl, sanitizeVercel } from '../sanitization'
+import { formatToolResult } from '../toolResult'
 import { isObject, isString } from '../typeGuards'
 import { isFullAiCaptureEnabled, type FullAiCaptureGate } from '../captureAiEvent'
 
@@ -46,6 +47,7 @@ type LanguageModelCallOptions = LanguageModelV2CallOptions | LanguageModelV3Call
 type LanguageModelPrompt = LanguageModelV2Prompt | LanguageModelV3Prompt
 type LanguageModelContent = LanguageModelV2Content | LanguageModelV3Content
 type LanguageModelStreamPart = LanguageModelV2StreamPart | LanguageModelV3StreamPart
+type ToolResultPart = Extract<LanguageModelStreamPart, { type: 'tool-result' }>
 
 // Type guards
 function isV3Model(model: LanguageModel): model is LanguageModelV3 {
@@ -91,6 +93,7 @@ type OutputContentItem =
   | { type: 'text'; text: string }
   | { type: 'reasoning'; text: string }
   | { type: 'tool-call'; id: string; function: { name: string; arguments: string } }
+  | { type: 'tool-result'; toolCallId: string; toolName: string; output: unknown; isError?: boolean }
   | { type: 'file'; name: string; mediaType: string; data: string }
   | { type: 'source'; sourceType: string; id: string; url: string; title: string }
 
@@ -312,12 +315,47 @@ const mapSource = (source: Extract<LanguageModelStreamPart, { type: 'source' }>)
   title: source.title || '',
 })
 
+const serializedBytes = (value: unknown): number => utf8ByteLength(JSON.stringify(value) ?? '')
+
+const boundToolResult = (result: unknown, client: FullAiCaptureGate | undefined, budget: FileBudget): unknown => {
+  if (isFullAiCaptureEnabled(client)) {
+    const full = formatToolResult(result, client)
+    if (fitsBudget(serializedBytes(full), budget)) {
+      return full
+    }
+  }
+  const redacted = formatToolResult(result, undefined, MAX_OUTPUT_SIZE)
+  const bounded = serializedBytes(redacted) > MAX_OUTPUT_SIZE ? truncate(redacted) : redacted
+  return fitsBudget(serializedBytes(bounded), budget) ? bounded : '[Truncated]'
+}
+
+const mapToolResult = (
+  part: ToolResultPart,
+  client: FullAiCaptureGate | undefined,
+  budget: FileBudget
+): OutputContentItem => ({
+  type: 'tool-result',
+  toolCallId: part.toolCallId,
+  toolName: part.toolName,
+  output: boundToolResult(part.result, client, budget),
+  isError: part.isError,
+})
+
 const mapVercelOutput = (
   result: LanguageModelContent[],
   client: FullAiCaptureGate | undefined,
   budget: FileBudget
 ): PostHogInput[] => {
-  const content: OutputContentItem[] = result.map((item) => {
+  const recorded = result.filter((item, index) =>
+    item.type === 'tool-result'
+      ? !result.slice(index + 1).some((later) => later.type === 'tool-result' && later.toolCallId === item.toolCallId)
+      : item.type !== 'reasoning' || item.text
+  )
+  if (result.length > 0 && recorded.length === 0) {
+    return []
+  }
+
+  const content: OutputContentItem[] = recorded.map((item) => {
     if (item.type === 'text') {
       return { type: 'text', text: truncate(item.text, client) }
     }
@@ -341,6 +379,9 @@ const mapVercelOutput = (
     }
     if (item.type === 'source') {
       return mapSource(item)
+    }
+    if (item.type === 'tool-result') {
+      return mapToolResult(item, client, budget)
     }
     // Fallback for unknown types - try to extract text if possible
     return { type: 'text', text: truncate(JSON.stringify(item), client) }
@@ -725,6 +766,7 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
         const fileBudget = newFileBudget()
         const generatedFiles: OutputContentItem[] = []
         const generatedSources: OutputContentItem[] = []
+        const toolResults = new Map<string, ToolResultPart>()
         // Map to track in-progress tool calls
         const toolCallsInProgress = new Map<
           string,
@@ -806,6 +848,10 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
               }
             }
 
+            if (chunk.type === 'tool-result' && !privacyMode) {
+              toolResults.set(chunk.toolCallId, chunk)
+            }
+
             if (chunk.type === 'source') {
               generatedSources.push(mapSource(chunk))
             }
@@ -870,6 +916,10 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
                     },
                   })
                 }
+              }
+
+              for (const toolResult of toolResults.values()) {
+                content.push(mapToolResult(toolResult, phClient, fileBudget))
               }
 
               content.push(...generatedFiles, ...generatedSources)

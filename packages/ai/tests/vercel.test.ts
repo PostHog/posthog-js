@@ -2182,6 +2182,177 @@ describe('Vercel AI SDK - Dual Version Support', () => {
     )
   })
 
+  describe.each(['v2', 'v3'] as const)('Provider executed tool results on %s models', (version) => {
+    const toolCall = {
+      type: 'tool-call',
+      toolCallId: 'call-1',
+      toolName: 'web_search',
+      input: '{}',
+      providerExecuted: true,
+    }
+    const toolResult = (result: unknown, extra: object = {}) => ({
+      type: 'tool-result',
+      toolCallId: 'call-1',
+      toolName: 'web_search',
+      result,
+      ...extra,
+    })
+    const recordedResult = (output: unknown, extra: object = {}) => ({
+      type: 'tool-result',
+      toolCallId: 'call-1',
+      toolName: 'web_search',
+      output,
+      ...extra,
+    })
+    const recordedCall = { type: 'tool-call', id: 'call-1', function: { name: 'web_search', arguments: '{}' } }
+    const usage = version === 'v3' ? v3TokenUsage(1, 1) : { inputTokens: 1, outputTokens: 1, totalTokens: 2 }
+    const finishReason = version === 'v3' ? { unified: 'stop', raw: undefined } : 'stop'
+
+    const toStreamParts = (part: any): unknown[] =>
+      part.type === 'text' || part.type === 'reasoning'
+        ? [
+            { type: `${part.type}-start`, id: 'part-1' },
+            ...(part.text ? [{ type: `${part.type}-delta`, id: 'part-1', delta: part.text }] : []),
+            { type: `${part.type}-end`, id: 'part-1' },
+          ]
+        : [part]
+
+    const captureOutput = async (
+      method: 'generate' | 'stream',
+      content: object[],
+      { client = {}, options = {} }: { client?: object; options?: object } = {}
+    ): Promise<any> => {
+      const baseModel = createMockStreamingModel(version, [
+        ...content.flatMap(toStreamParts),
+        { type: 'finish', usage, finishReason },
+      ] as any)
+      baseModel.doGenerate = vi.fn().mockResolvedValue({ content, usage, finishReason, warnings: [] })
+      Object.assign(mockPostHogClient, client)
+      const model = withTracing(baseModel as LanguageModelV3, mockPostHogClient, {
+        posthogDistinctId: 'test-user',
+        ...options,
+      })
+
+      if (method === 'generate') {
+        await model.doGenerate({ prompt: [] })
+      } else {
+        const { stream } = await model.doStream({ prompt: [] })
+        const reader = stream.getReader()
+        while (!(await reader.read()).done) {
+          // drain
+        }
+        await flushPromises()
+      }
+      return (mockPostHogClient.capture as vi.Mock).mock.calls[0][0].properties.$ai_output_choices
+    }
+
+    describe.each(['generate', 'stream'] as const)('%s', (method) => {
+      const base64 = Buffer.alloc(3000, 7).toString('base64')
+      const pages = [{ url: 'https://example.com', title: 'Example' }]
+
+      it.each([
+        {
+          name: 'a successful result',
+          content: [toolCall, toolResult(pages)],
+          expected: [recordedCall, recordedResult(pages)],
+        },
+        {
+          name: 'an error result',
+          content: [toolCall, toolResult({ errorCode: 'max_uses_exceeded' }, { isError: true })],
+          expected: [recordedCall, recordedResult({ errorCode: 'max_uses_exceeded' }, { isError: true })],
+        },
+        {
+          name: 'a result whose call came in an earlier step',
+          content: [toolResult('done')],
+          expected: [recordedResult('done')],
+        },
+        {
+          name: 'only the final result after preliminary ones',
+          content: [
+            toolCall,
+            toolResult({ result: 'partial' }, { preliminary: true }),
+            toolResult({ result: 'final' }),
+            toolResult('other', { toolCallId: 'call-2' }),
+          ],
+          expected: [
+            recordedCall,
+            recordedResult({ result: 'final' }),
+            recordedResult('other', { toolCallId: 'call-2' }),
+          ],
+        },
+        {
+          name: 'base64 media as a placeholder',
+          content: [toolCall, toolResult({ result: base64 })],
+          expected: [recordedCall, recordedResult({ result: '[base64 redacted]' })],
+        },
+        {
+          name: 'text without redacted reasoning',
+          content: [
+            { type: 'reasoning', text: '' },
+            { type: 'text', text: 'Hi' },
+          ],
+          expected: 'Hi',
+        },
+        { name: 'text on its own', content: [{ type: 'text', text: 'Hi' }], expected: 'Hi' },
+      ])('records $name', async ({ content, expected }) => {
+        expect(await captureOutput(method, content)).toEqual([{ role: 'assistant', content: expected }])
+      })
+
+      it('records nothing when the only part is redacted reasoning', async () => {
+        const redacted = {
+          type: 'reasoning',
+          text: '',
+          providerMetadata: { anthropic: { redactedData: 'encrypted' } },
+        }
+
+        expect(await captureOutput(method, [redacted])).toEqual([])
+      })
+
+      it('caps a result with many long strings', async () => {
+        const result = Array.from({ length: 10 }, () => ({ page: 'word '.repeat(20_000) }))
+
+        const [message] = await captureOutput(method, [toolCall, toolResult(result)])
+
+        expect(message.content[1].output).toMatch(/^\[\{"page":"word .*\.\.\. \[truncated\]$/)
+        expect(message.content[1].output.length).toBeLessThan(200_100)
+      })
+
+      it('keeps results within the event size budget', async () => {
+        const results = Array.from({ length: 60 }, (_, index) =>
+          toolResult('word '.repeat(40_000), { toolCallId: `call-${index}` })
+        )
+
+        const [message] = await captureOutput(method, results)
+
+        expect(JSON.stringify(message).length).toBeLessThan(8 * 1024 * 1024)
+        expect(message.content).toHaveLength(60)
+        expect(message.content[59].output).toBe('[Truncated]')
+      })
+
+      it('keeps media under full capture until the event size budget is spent', async () => {
+        const large = 'A'.repeat(5 * 1024 * 1024)
+        const content = [
+          toolResult({ result: large }, { preliminary: true }),
+          toolResult({ result: large }),
+          toolResult({ result: large }, { toolCallId: 'call-2' }),
+        ]
+
+        const [message] = await captureOutput(method, content, { client: { enableFullAiCapture: true } })
+
+        expect(message.content[0].output.result === large).toBe(true)
+        expect(message.content[1].output).toEqual({ result: '[base64 redacted]' })
+      })
+
+      it('records nothing in privacy mode', async () => {
+        const output = await captureOutput(method, [toolCall, toolResult(pages)], {
+          options: { posthogPrivacyMode: true },
+        })
+
+        expect(output).toBeNull()
+      })
+    })
+  })
+
   describe('Prototype getter preservation', () => {
     it('should preserve getter properties from the prototype chain', async () => {
       class ModelWithGetters {
