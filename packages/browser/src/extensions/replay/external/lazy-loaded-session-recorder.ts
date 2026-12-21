@@ -1852,11 +1852,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
     stop() {
         this._stopGeneration += 1
-        // the rotation restart keeps the next-session listener: when that restart is refused, the
-        // next session checks again
-        if (!preserveStyleRuleSourceHandoff) {
-            this._stopWaitingForNextSession()
-        }
+        this._stopWaitingForNextSession()
         this._checkOptOut()
         // Stop rrweb first: its teardown synchronously flushes any deferred
         // stylesheet mutations through the emit path, and they must reach the
@@ -2013,6 +2009,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     // (which start() re-appends at the end of _sessionIdChangedHandlers) are torn down here.
     private _endEpochForRotation() {
         this._stopGeneration += 1
+        // keeps the next-session listener: when the rotation restart is refused, the next session
+        // checks again
         this._checkOptOut()
         // Stop rrweb first so any deferred stylesheet mutations flush synchronously into the
         // old session's buffer / compression queue before we drain and flush below.
