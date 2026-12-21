@@ -20,6 +20,7 @@ export const MCPAnalyticsEventType = {
   mcpPromptsList: 'mcp:prompts/list',
   mcpResourcesList: 'mcp:resources/list',
   mcpResourcesRead: 'mcp:resources/read',
+  mcpTaskCreated: 'mcp:task_created',
   mcpToolsCall: 'mcp:tools/call',
   mcpToolsList: 'mcp:tools/list',
   mcpUnknownTool: 'mcp:unknown_tool',

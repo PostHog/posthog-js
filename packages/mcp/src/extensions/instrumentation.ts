@@ -50,6 +50,7 @@ import {
   readInputResponses,
   startToolRuns,
 } from './input-required'
+import { isTaskResult } from './tasks'
 import { resolveToolCallIntent, setEventIntent, setExplicitContextIntent } from './intent'
 import { getServerTrackingData, handleIdentify, setServerTrackingData, withIdentity } from './internal'
 import type { LoggerFn } from './logger'
@@ -338,6 +339,16 @@ async function captureArrivedToolCall(params: TraceToolCallParams): Promise<unkn
     } else {
       publishInputRequiredEvent(server, data, preparedEvent, result, startTime, hostProperties)
     }
+    return result
+  }
+
+  if (isTaskResult(result)) {
+    // A task handle has no content to carry a minted handle, so that handle groups nothing.
+    if (conversation.minted) {
+      dropUndeliveredHandle(preparedEvent)
+    }
+    settleCustomEvents(server, pendingCustomEvents, preparedEvent, data.logger)
+    publishTaskCreatedEvent(server, data, preparedEvent, startTime, hostProperties)
     return result
   }
 
@@ -869,6 +880,55 @@ function publishInputRequiredEvent(
     )
   } catch (publishError) {
     data.logger(`Warning: PostHog MCP analytics failed to publish input required event - ${publishError}`)
+  }
+}
+
+/**
+ * The tool returned a task handle rather than a final outcome. Record task creation
+ * without `taskId` (which is server state) so hosts can measure task volume and
+ * abandonment without miscounting task creation as a completed tool call.
+ */
+function publishTaskCreatedEvent(
+  server: MCPServerLike,
+  data: MCPAnalyticsData,
+  preparedEvent: PreparedToolEvent | null,
+  startTime: Date,
+  properties: McpEvent['properties']
+): void {
+  if (!preparedEvent) {
+    return
+  }
+  const { event, requestAttribution } = preparedEvent
+  try {
+    captureEvent(
+      server,
+      {
+        eventType: MCPAnalyticsEventType.mcpTaskCreated,
+        timestamp: event.timestamp,
+        resourceName: event.resourceName,
+        sessionId: event.sessionId,
+        sessionSource: event.sessionSource,
+        conversationId: event.conversationId,
+        clientName: event.clientName,
+        clientVersion: event.clientVersion,
+        protocolVersion: event.protocolVersion,
+        clientUserAgent: event.clientUserAgent,
+        vendorClient: event.vendorClient,
+        clientCapabilities: event.clientCapabilities,
+        userIntent: event.userIntent,
+        userIntentSource: event.userIntentSource,
+        llmModel: event.llmModel,
+        llmModelSource: event.llmModelSource,
+        duration: Date.now() - startTime.getTime(),
+        parameters: event.parameters,
+        properties,
+        eventOptions: event.eventOptions,
+      },
+      data.logger,
+      requestAttribution
+    )
+  } catch (publishError) {
+    data.logger(`Warning: PostHog MCP analytics failed to publish task created event - ${publishError}`)
   }
 }
 

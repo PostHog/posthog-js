@@ -393,6 +393,7 @@ export type {
   PrepareToolListOptions,
   RequestHeaderBag,
   ShouldRecordInputKeyFn,
+  TaskCreatedCaptureData,
   ToolCallCaptureData,
   ToolInputOptions,
   ToolsListCaptureData,

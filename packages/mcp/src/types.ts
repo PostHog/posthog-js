@@ -533,6 +533,8 @@ export interface Event {
   inputResponses?: JsonRecord
   ipAddress?: string
   isError?: boolean
+  /** Whether this tool call ran as an async MCP task → `$mcp_is_task`. */
+  isTask?: boolean
   listedToolNames?: string[]
   parameters?: unknown
   properties?: JsonRecord | null
@@ -853,6 +855,8 @@ export interface ToolCallCaptureData extends McpCaptureCommon {
   durationMs?: number
   /** Whether the call failed → `$mcp_is_error`. */
   isError?: boolean
+  /** Whether this call ran as an async MCP task → `$mcp_is_task`. */
+  isTask?: boolean
   /**
    * The thrown value (Error, string, object, or CallToolResult). When `isError`
    * is true and `enableExceptionAutocapture` is on, this is turned into the
@@ -1036,6 +1040,12 @@ export interface PreparedToolResult<TResult = unknown> {
    * `requestState`, and `undefined` for every other result.
    */
   inputRequests?: JsonRecord
+  /**
+   * True when the result is a task handle (`resultType: 'task'` or a 2025-11-25
+   * `CreateTaskResult`). Capture it with {@link PostHogMCP.captureTaskCreated}
+   * rather than {@link PostHogMCP.captureToolCall}.
+   */
+  isTask?: boolean
 }
 
 /** Payload for {@link PostHogMCP.captureMissingCapability}. Emits `$mcp_missing_capability`. */
@@ -1082,6 +1092,24 @@ export interface InputRequiredCaptureData extends McpCaptureCommon {
   parameters?: unknown
   /** How long this round took, in milliseconds → `$mcp_duration_ms`. */
   durationMs?: number
+}
+
+/** Payload for {@link PostHogMCP.captureTaskCreated}. Emits `$mcp_task_created`. */
+export interface TaskCreatedCaptureData extends McpCaptureCommon {
+  /** The tool that returned a task handle → `$mcp_tool_name`. */
+  toolName: string
+  /** The call's name and arguments → `$mcp_parameters` (sanitized + truncated). */
+  parameters?: unknown
+  /** How long creating the task took, in milliseconds → `$mcp_duration_ms`. */
+  durationMs?: number
+  /** The agent's stated intent for this call → `$mcp_intent`. */
+  intent?: string
+  /** Where {@link TaskCreatedCaptureData.intent} came from → `$mcp_intent_source`. */
+  intentSource?: MCPAnalyticsIntentSource
+  /** The calling model id -> `$mcp_llm_model`. */
+  llmModel?: string
+  /** How the model id was obtained -> `$mcp_llm_model_source`. */
+  llmModelSource?: MCPAnalyticsModelSource
 }
 
 /** Payload for {@link PostHogMCP.captureFeedback}. Emits `$mcp_feedback`. */
