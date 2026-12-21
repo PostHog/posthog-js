@@ -3312,11 +3312,21 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // overflowed hold takes its recovery snapshot here, not in _releaseHoldAndFlush:
         // that path early-returns once the hold is cleared, so a cancelled navigation
         // would never heal the gap between cap and the resumed recording.
-        if (this._flushHold.status === 'held' && this._flushHold.shipsOnUnload && this._documentWasEverVisible) {
-            const wasOverflowed = this._flushHold.overflowed
-            this._setFlushHold(undefined)
-            if (wasOverflowed) {
-                this._tryTakeFullSnapshot()
+        const hold = this._flushHold
+        if (
+            (hold.status === 'held' || hold.status === 'draining_held') &&
+            hold.shipsOnUnload &&
+            this._documentWasEverVisible
+        ) {
+            if (hold.status === 'draining_held') {
+                // a deferred stop is still draining the held epoch: release it the way an override
+                // does, keeping its metadata for the drain
+                this._flushHold = { ...hold, overflowed: false, releasedWhileDraining: true }
+            } else {
+                this._setFlushHold(undefined)
+                if (hold.overflowed) {
+                    this._tryTakeFullSnapshot()
+                }
             }
         }
 

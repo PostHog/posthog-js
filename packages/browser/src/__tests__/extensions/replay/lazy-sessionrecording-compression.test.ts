@@ -338,6 +338,31 @@ describe('LazyLoadedSessionRecording compression paths', () => {
         )
     })
 
+    it.each([
+        ['ships a fresh-start hold', true, [{ content: 'held during deferred stop' }]],
+        ['keeps a rotation-born hold', false, []],
+    ])('a clean unload during a deferred stop %s', async (_, shipsOnUnload, expected) => {
+        const gzipCompress = vi.fn(() => new Promise<Blob>(() => {}))
+        const { emit, posthog, lazyLoadedSessionRecording } = await setupLazyLoadedSessionRecording({
+            gzipSupported: true,
+            gzipCompress,
+        })
+        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_recording_started', { shipsOnUnload })
+
+        emit(createFullSnapshot({ content: 'held during deferred stop' }))
+        lazyLoadedSessionRecording.stop()
+        expect(lazyLoadedSessionRecording['_isStoppingAfterCompression']).toBe(true)
+
+        lazyLoadedSessionRecording['_onBeforeUnload']()
+
+        const shipped = posthog.capture.mock.calls
+            .filter(([event]: any[]) => event === '$snapshot')
+            .flatMap(([, properties]: any[]) => properties.$snapshot_data)
+            .filter((event: any) => event.type === 2)
+            .map((event: any) => JSON.parse(gunzipSync(new Uint8Array(Buffer.from(event.data, 'binary'))).toString()))
+        expect(shipped).toEqual(expected)
+    })
+
     it('keeps held events still awaiting compression when a restart overtakes the deferred stop', async () => {
         const gzipCompress = vi.fn(() => new Promise<Blob>(() => {}))
         const { emit, posthog, lazyLoadedSessionRecording } = await setupLazyLoadedSessionRecording({
