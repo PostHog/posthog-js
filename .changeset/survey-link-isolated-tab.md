@@ -3,4 +3,4 @@
 'posthog-js': patch
 ---
 
-Open survey links in isolated tabs and exclude them from replay and click autocapture while keeping survey responses.
+Open Link questions in isolated tabs and keep their destinations out of session replay on customer sites.

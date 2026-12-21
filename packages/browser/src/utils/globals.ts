@@ -370,7 +370,6 @@ interface PostHogExtensions {
     }
     initSessionRecording?: ((ph: PostHog, documentWasEverVisible?: boolean) => LazyLoadedSessionRecordingInterface) & {
         supportsSelectMasking?: boolean
-        blocksSurveyLinks?: boolean
     }
     webExperiments?: {
         createHtmlSanitizer?: HtmlSanitizerFactory

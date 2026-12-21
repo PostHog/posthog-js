@@ -62,7 +62,7 @@ export default defineConfig({
                 '**/session-recording-held-epoch.spec.ts',
                 '**/link-question.spec.ts',
             ],
-            grep: /^(?!.*link-question\.spec\.ts)|survey link fallback/,
+            grep: /^(?!.*link-question\.spec\.ts)|survey link stays out of Replay/,
             use: {
                 ...devices['Desktop Chrome'],
                 staticOverrides: {

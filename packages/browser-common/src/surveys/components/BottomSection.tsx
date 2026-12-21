@@ -5,26 +5,16 @@ import { window } from '../../utils/globals'
 import { SurveyContext } from '../surveys-extension-utils'
 import { PostHogLogo } from './PostHogLogo'
 
-// Inline, because hosted and inline surveys render without the survey stylesheet.
+// The hosted template does not load the SDK survey stylesheet.
 const LINK_AS_BUTTON_STYLE = { display: 'inline-block', textAlign: 'center', textDecoration: 'none' }
 
-type Recorder = { blocksSurveyLinks?: boolean }
-type ReplayWindow = {
-    __PosthogExtensions__?: { initSessionRecording?: Recorder; rrweb?: { recorderOwner?: Recorder } }
-}
-
-// Surveys and Replay load independently. An active recorder may predate
-// the factory a later bundle installed on the same page.
-function replayBlocksSurveyLinks(): boolean {
-    const extensions = (window as ReplayWindow | undefined)?.__PosthogExtensions__
-    return (extensions?.rrweb?.recorderOwner ?? extensions?.initSessionRecording)?.blocksSurveyLinks === true
-}
-
 function SurveyLink({ link, text, submit }: { link: string; text: string; submit: () => void }) {
-    const native = replayBlocksSurveyLinks()
+    // Only the sandboxed hosted template disables Replay for the entire document.
+    // On customer pages a recorder can load or change after the survey renders.
+    const hosted = window?.origin === 'null' && window.document.body?.classList.contains('PostHogHostedSurvey')
     const activate = () => {
-        if (!native) {
-            // A cached or late recorder could capture an href anywhere in the page.
+        if (!hosted) {
+            // Never attach the destination to a page that Replay could capture.
             const anchor = document.createElement('a')
             anchor.href = link
             anchor.target = '_blank'
@@ -42,15 +32,8 @@ function SurveyLink({ link, text, submit }: { link: string; text: string; submit
             }
         },
     }
-    return native ? (
-        <a
-            {...props}
-            data-ph-survey-link=""
-            href={link}
-            target="_blank"
-            rel="noopener noreferrer"
-            style={LINK_AS_BUTTON_STYLE}
-        >
+    return hosted ? (
+        <a {...props} href={link} target="_blank" rel="noopener noreferrer" style={LINK_AS_BUTTON_STYLE}>
             {text}
         </a>
     ) : (

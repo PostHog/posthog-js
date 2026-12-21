@@ -642,14 +642,17 @@ describe('LinkQuestion', () => {
     }
 
     afterEach(() => {
+        document.body.classList.remove('PostHogHostedSurvey')
         vi.unstubAllGlobals()
     })
 
-    it('keeps the URL out of the page when an older recorder is still active', () => {
-        vi.stubGlobal('__PosthogExtensions__', {
-            initSessionRecording: { blocksSurveyLinks: true },
-            rrweb: { recorderOwner: {} },
-        })
+    it.each([
+        ['an ordinary site', false, false],
+        ['a site with hosted styling', true, false],
+        ['a sandboxed customer page', false, true],
+    ] as const)('keeps the URL out of the page on %s', (_label, styled, sandboxed) => {
+        document.body.classList.toggle('PostHogHostedSurvey', styled)
+        vi.stubGlobal('origin', sandboxed ? 'null' : 'https://example.com')
         render(<LinkQuestion {...baseProps} question={{ ...announcement, link: 'https://example.com/review' }} />)
         expect(screen.getByRole('button', { name: 'Got it' })).not.toHaveAttribute('href')
         expect(screen.queryByRole('link', { name: 'Got it' })).not.toBeInTheDocument()
@@ -668,7 +671,8 @@ describe('LinkQuestion', () => {
         ['a web destination', 'https://example.com/review'],
         ['an email destination', 'mailto:feedback@example.com'],
     ])('renders %s as a link that opens in an isolated tab and submits once', (_label, destination) => {
-        vi.stubGlobal('__PosthogExtensions__', { initSessionRecording: { blocksSurveyLinks: true } })
+        document.body.classList.add('PostHogHostedSurvey')
+        vi.stubGlobal('origin', 'null')
         const onSubmitMock = vi.fn()
         render(
             <LinkQuestion
@@ -692,7 +696,8 @@ describe('LinkQuestion', () => {
     })
 
     it('renders no link when the question hides its button', () => {
-        vi.stubGlobal('__PosthogExtensions__', { initSessionRecording: { blocksSurveyLinks: true } })
+        document.body.classList.add('PostHogHostedSurvey')
+        vi.stubGlobal('origin', 'null')
         render(
             <LinkQuestion
                 {...baseProps}

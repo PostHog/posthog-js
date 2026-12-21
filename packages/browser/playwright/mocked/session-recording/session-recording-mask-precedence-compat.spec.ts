@@ -23,12 +23,11 @@ test('honors modern network masking after a legacy persisted cold start with del
         options: {
             persistence: 'localStorage' as const,
             strict_script_versioning: false as const,
-            session_recording: { compress_events: false, blockClass: 'private' },
+            session_recording: { compress_events: false },
         },
         flagsResponseOverrides: {
             sessionRecording: {
                 endpoint: '/ses/',
-                masking: { blockSelector: '[data-private]' },
                 networkPayloadCapture: { recordBody: true, recordHeaders: true },
             },
             capturePerformance: true,
@@ -113,17 +112,6 @@ test('honors modern network masking after a legacy persisted cold start with del
                 return { recordBody: config?.networkPayloadCapture?.recordBody, timestamp: config?.cache_timestamp }
             }, key)
         ).toEqual({ recordBody: true, timestamp: undefined })
-        // The new recorder must protect survey links alongside the stored project rule,
-        // even when the core predates the survey link marker.
-        await page.evaluate(() => {
-            const controls = document.createElement('div')
-            controls.innerHTML = `
-                <a data-ph-survey-link href="https://survey.test/private">Survey destination</a>
-                <span data-private>Project secret</span>
-                <span>Public control</span>
-            `
-            document.body.append(controls)
-        })
         releaseConfig()
         await waitForSessionRecordingToStart(page)
         await page.locator('[data-cy-input]').fill('activity')
@@ -149,11 +137,7 @@ test('honors modern network masking after a legacy persisted cold start with del
             })
             .toContain('network positive control')
         const snapshots = (await page.capturedEvents()).filter((event) => event.event === '$snapshot')
-        const recording = JSON.stringify(snapshots)
-        expect(recording).not.toContain(droppedURL)
-        expect(recording).toContain('Public control')
-        expect(recording).not.toContain('Project secret')
-        expect(recording).not.toContain('https://survey.test/private')
+        expect(JSON.stringify(snapshots)).not.toContain(droppedURL)
         const calls = await page.evaluate(() => (window as MaskingWindow).maskingCalls)
         expect(calls.modern).toContain(droppedURL)
         expect(calls.modern).toContain(allowedURL)

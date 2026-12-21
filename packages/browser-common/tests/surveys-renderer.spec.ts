@@ -2962,7 +2962,7 @@ describe('preview renders', () => {
         expect(surveyDiv.getElementsByClassName('survey-question').length).toBe(1)
     })
 
-    test('renderSurveysPreview advances once without exposing the link when Replay support is unknown', () => {
+    test('renderSurveysPreview advances once without exposing the destination on the page', () => {
         const onPreviewSubmit = vi.fn()
         const surveyDiv = document.createElement('div')
         renderSurveysPreview({
