@@ -1,5 +1,5 @@
 import { serializeV1Event } from '@posthog/core/capture-v1'
-import { CaptureAiLane } from '../src/capture-ai-lane'
+import { CaptureAiLane, type CaptureAiEventFiles } from '../src/capture-ai-lane'
 
 describe('CaptureAiLane', () => {
   beforeAll(() => {
@@ -131,5 +131,102 @@ describe('CaptureAiLane', () => {
     expect(drops.filter((drop: any) => drop.uuid === stored.uuid)).toEqual([
       { uuid: stored.uuid, details: 'queue full' },
     ])
+  })
+
+  describe('a stored event stripped to fit a lower limit', () => {
+    const stored = serializeV1Event({
+      event: '$ai_generation',
+      distinct_id: 'user',
+      uuid: '019a0000-0000-7000-8000-000000000003',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      properties: { $ai_input: 'x'.repeat(5000) },
+    })
+    const storedFile = `019a0000-0000-7000-8000-00000000000b_${stored.bytes}_${stored.propertiesBytes}_${stored.uuid}.event`
+
+    // Keeps every batch for a later attempt, so the stripped event stays queued.
+    const keepingSender =
+      (sent: string[] = []) =>
+      () =>
+        ({
+          send: async (batch: { uuid: string }[], options: any) => {
+            sent.push(...batch.map((event) => event.uuid))
+            options.onDeferred({ reason: 'HTTP 503', tooLarge: false, request: {} })
+            return batch
+          },
+        }) as any
+
+    const newLane = (storage: CaptureAiEventFiles['storage'], projectToken: string, sent?: string[]): CaptureAiLane =>
+      new CaptureAiLane(
+        { storage, suffix: '.event', projectToken },
+        { flushAt: 100, maxBatchSize: 100, flushIntervalMs: 0, maxQueueSize: 100, maxEventBytes: () => 1000 },
+        keepingSender(sent),
+        { info: vi.fn(), warn: vi.fn(), error: vi.fn(), critical: vi.fn() } as any,
+        () => {}
+      )
+
+    it('is flushed only once its old file is deleted', async () => {
+      const files: Record<string, string> = { [storedFile]: stored.json }
+      let releaseRemoves!: () => void
+      const removes = new Promise<void>((resolve) => (releaseRemoves = resolve))
+      const lane = newLane(
+        {
+          getItem: async (key) => files[key] ?? null,
+          setItem: async (key, value) => {
+            await new Promise((resolve) => setTimeout(resolve, 5))
+            files[key] = value
+          },
+          removeItem: async (key) => {
+            await removes
+            delete files[key]
+          },
+          keys: async () => Object.keys(files),
+        },
+        'stripped-flush-token'
+      )
+
+      let flushed = false
+      const flushing = lane.flush().then(() => {
+        flushed = true
+      })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(flushed).toBe(false)
+
+      releaseRemoves()
+      await flushing
+      lane.stop()
+      expect(Object.keys(files)).toHaveLength(1)
+      expect(Object.keys(files)).not.toContain(storedFile)
+    })
+
+    it('is restored by a later lane after the lane stops while its stripped copy fails to write', async () => {
+      const files: Record<string, string> = { [storedFile]: stored.json }
+      let failWrite!: () => void
+      const writeFails = new Promise<void>((resolve) => (failWrite = resolve))
+      const storage: CaptureAiEventFiles['storage'] = {
+        getItem: async (key) => files[key] ?? null,
+        setItem: async () => {
+          await writeFails
+          throw new Error('cannot write file')
+        },
+        removeItem: async (key) => {
+          delete files[key]
+        },
+        keys: async () => Object.keys(files),
+      }
+      const stopped = newLane(storage, 'stopped-rewrite-token')
+      const flushing = stopped.flush()
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      stopped.stop()
+      failWrite()
+      await flushing
+      await stopped.waitForPersist()
+
+      const sent: string[] = []
+      const next = newLane(storage, 'stopped-rewrite-token', sent)
+      await next.flush()
+      next.stop()
+
+      expect(sent).toEqual([stored.uuid])
+    })
   })
 })

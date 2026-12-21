@@ -2059,6 +2059,47 @@ describe('React Native captureAi', () => {
         expect(hasContent(storedEventOf(uuid)!.event)).toBe(true)
       })
 
+      // Stripping this much content adds back as many bytes as it removes, so the stripped copy's file has the same name.
+      const captureStrippedToSameSize = (client: PostHog): string =>
+        client.captureAi('$ai_generation', { $ai_input: 'a'.repeat(70), pad: 'b'.repeat(1000) })!
+
+      it('keeps its file when the stripped copy has the same size, so its file the same name', async () => {
+        const client = await newClient()
+        const uuid = captureStrippedToSameSize(client)
+        await vi.waitFor(() => expect(storedEventOf(uuid)).toBeDefined())
+        const original = storedEventOf(uuid)!.file
+        answerAi({ status: 413 }, { status: 503 })
+        await client.flush()
+
+        expect(aiFileWrites()).toEqual([original, original])
+        expect(storedFiles()).toEqual([original])
+        expect(hasContent(storedEventOf(uuid)!.event)).toBe(false)
+      })
+
+      it('keeps its file when writing a stripped copy of the same size fails', async () => {
+        const client = await newClient()
+        const uuid = captureStrippedToSameSize(client)
+        await vi.waitFor(() => expect(storedEventOf(uuid)).toBeDefined())
+        const original = storedEventOf(uuid)!.file
+        let refused = false
+        respond = (request) => {
+          if (request.path !== AI_PATH) {
+            return { status: 200, body: { results: {} } }
+          }
+          if (refused) {
+            return { status: 503 }
+          }
+          refused = true
+          expoFiles.failingWrites = true
+          return { status: 413 }
+        }
+        await client.flush()
+        expoFiles.failingWrites = false
+
+        expect(storedFiles()).toEqual([original])
+        expect(hasContent(storedEventOf(uuid)!.event)).toBe(true)
+      })
+
       it('is reported dropped when the resend is refused too, after exactly two sends', async () => {
         const client = await newClient()
         const uuid = captureOfSize(client, 11_000_000)

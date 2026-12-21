@@ -470,7 +470,7 @@ export class CaptureAiLane {
   /**
    * Replaces a queued event with its stripped copy. Its file is written again under a name that keeps its place in the
    * queue, and the old file is deleted only once that write lands, so a crash or a failed write leaves a copy of the
-   * event rather than none.
+   * event rather than none. The write and the delete are one file operation, so `waitForPersist()` waits for both.
    */
   private _replaceStored(item: QueuedAiEvent, stripped: SerializedV1Event): void {
     const file = this._fileNames.get(item)
@@ -478,17 +478,40 @@ export class CaptureAiLane {
     if (!this._files || !this._loaded || file === undefined) {
       return
     }
+    const json = item.json!
+    const releaseJson = (stored: boolean): void => {
+      if (stored && item.json === json) {
+        item.json = undefined
+      }
+    }
     const renamed = fileName(item, FILE_NAME.exec(file)![1])
+    if (renamed === file) {
+      // A copy of the same size has the same name, so it overwrites the event's only file, which _setQueue deletes once
+      // the event leaves the queue.
+      void this._queueFileOp(async () => {
+        if (this._fileNames.get(item) === file) {
+          releaseJson(await this._setFile(file, json))
+        }
+      })
+      return
+    }
     this._fileNames.set(item, renamed)
     this._heldFiles()?.add(renamed)
-    void this._storeFile(item, renamed).then((stored) => {
+    this._unwritten.set(renamed, json)
+    void this._queueFileOp(async () => {
+      const stored = await this._writeUnwritten(renamed)
+      releaseJson(stored)
       // A failed write leaves the event in its old file, unless it has left the queue meanwhile.
       if (stored || this._fileNames.get(item) !== renamed) {
-        this._removeFile(file)
+        await this._deleteFile(file)
         return
       }
       this._fileNames.set(item, file)
-      this._removeFile(renamed)
+      await this._deleteFile(renamed)
+      // stop() released the files this lane held then, which named the event by its new file.
+      if (this._stopped) {
+        this._heldFiles()?.delete(file)
+      }
     })
   }
 
@@ -671,22 +694,33 @@ export class CaptureAiLane {
 
   /** Resolves true once `json` is in the file, or false when the write failed or the file was deleted first. */
   private _writeFile(file: string, json: string): Promise<boolean> {
-    const { storage, suffix } = this._files!
     this._unwritten.set(file, json)
-    return this._queueFileOp(async () => {
-      const content = this._unwritten.get(file)
-      if (content === undefined) {
-        return false
-      }
-      this._unwritten.delete(file)
-      try {
-        await storage.setItem(file + suffix, content)
-        return true
-      } catch (e) {
-        this._logger.error('Storing an AI event failed:', e)
-        return false
-      }
-    })
+    return this._queueFileOp(() => this._writeUnwritten(file))
+  }
+
+  /**
+   * Within a file operation: writes the JSON waiting for `file`. False when the write failed or the file was deleted
+   * before it began.
+   */
+  private async _writeUnwritten(file: string): Promise<boolean> {
+    const content = this._unwritten.get(file)
+    if (content === undefined) {
+      return false
+    }
+    this._unwritten.delete(file)
+    return this._setFile(file, content)
+  }
+
+  /** Within a file operation: writes `content` to `file`, resolving whether the write landed. */
+  private async _setFile(file: string, content: string): Promise<boolean> {
+    const { storage, suffix } = this._files!
+    try {
+      await storage.setItem(file + suffix, content)
+      return true
+    } catch (e) {
+      this._logger.error('Storing an AI event failed:', e)
+      return false
+    }
   }
 
   /** Deletes the file once the writes queued before it land; a file whose write hasn't started is never written. */
@@ -695,17 +729,20 @@ export class CaptureAiLane {
       this._heldFiles()?.delete(file)
       return
     }
+    void this._queueFileOp(() => this._deleteFile(file))
+  }
+
+  /** Within a file operation: deletes `file`, then stops holding it. */
+  private async _deleteFile(file: string): Promise<void> {
     const { storage, suffix } = this._files!
-    void this._queueFileOp(async () => {
-      try {
-        await storage.removeItem(file + suffix)
-      } catch (e) {
-        this._logger.error('Deleting a stored AI event failed:', e)
-      } finally {
-        // Held until the delete lands, so a lane loading meanwhile doesn't restore it.
-        this._heldFiles()?.delete(file)
-      }
-    })
+    try {
+      await storage.removeItem(file + suffix)
+    } catch (e) {
+      this._logger.error('Deleting a stored AI event failed:', e)
+    } finally {
+      // Held until the delete lands, so a lane loading meanwhile doesn't restore it.
+      this._heldFiles()?.delete(file)
+    }
   }
 
   private _heldFiles(): Set<string> | undefined {
