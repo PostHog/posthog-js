@@ -758,6 +758,11 @@ describe('PostHogADKPlugin', () => {
         [textBlock, functionBlock],
       ],
       [
+        'a function call that ADK parsed from the streamed text',
+        [partial({ text: '{"name":"get_weather"}' }), closed('STOP', functionCall)],
+        [functionBlock],
+      ],
+      [
         'an image, then text aggregated at close',
         [flushed(image), partial(text), closed('STOP', text)],
         [imageBlock, textBlock],
@@ -854,6 +859,19 @@ describe('PostHogADKPlugin', () => {
       expect(capturedEvent(client, 1).properties.$ai_output_choices).toEqual([
         { role: 'assistant', content: [textBlock] },
       ])
+    })
+
+    it('keeps a stream that never finished out of the next model call', async () => {
+      const contents = [{ role: 'user', parts: [{ text: 'Second question' }] }]
+      const next = createContext()
+      await stream([partial({ text: 'Unfinished' }), flushed({ text: 'Unfinished' }, functionCall)])
+      await plugin.beforeModelCallback({ callbackContext: next, llmRequest: createRequest({ contents }) })
+      await plugin.afterModelCallback({ callbackContext: next, llmResponse: closed('STOP', text) })
+
+      expect(client.capture).toHaveBeenCalledTimes(1)
+      const props = capturedEvent(client).properties
+      expect(props.$ai_output_choices).toEqual([{ role: 'assistant', content: [textBlock] }])
+      expect(JSON.stringify(props.$ai_input)).toContain('Second question')
     })
 
     it('captures a response that has no pending call', async () => {

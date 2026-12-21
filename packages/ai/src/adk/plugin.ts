@@ -61,6 +61,7 @@ export interface PostHogADKPluginOptions {
 
 interface PendingModelCall {
   startTime: number
+  eventActions: Context['eventActions']
   firstTokenTime?: number
   spanId: string
   input: FormattedMessage[]
@@ -270,6 +271,7 @@ export class PostHogADKPlugin extends BasePlugin {
       this._rememberContext(callbackContext)
       const pending: PendingModelCall = {
         startTime: Date.now(),
+        eventActions: callbackContext.eventActions,
         spanId: uuidv4(),
         input: this._formatInput(llmRequest),
         model: llmRequest.model,
@@ -304,8 +306,7 @@ export class PostHogADKPlugin extends BasePlugin {
         return undefined
       }
 
-      const key = this._pendingKey(callbackContext)
-      const pending = this._peekPending(key)
+      const pending = this._peekPending(callbackContext)
       if (llmResponse.partial) {
         this._markFirstToken(pending, llmResponse)
         if (pending) {
@@ -326,7 +327,7 @@ export class PostHogADKPlugin extends BasePlugin {
         return undefined
       }
 
-      const completedPending = this._takePending(key)
+      const completedPending = this._takePending(callbackContext)
       const parts = mergeStreamedParts(completedPending, llmResponse)
       const isFailure =
         !!llmResponse.errorCode && (llmResponse.errorCode !== llmResponse.finishReason || parts.length === 0)
@@ -360,10 +361,11 @@ export class PostHogADKPlugin extends BasePlugin {
   }): Promise<LlmResponse | undefined> {
     try {
       this._finishedCalls.delete(callbackContext.eventActions)
-      const pending = this._takePending(this._pendingKey(callbackContext))
+      const pending = this._takePending(callbackContext)
       await this._capture(callbackContext, {
         pending: pending ?? {
           startTime: Date.now(),
+          eventActions: callbackContext.eventActions,
           spanId: uuidv4(),
           input: this._formatInput(llmRequest),
           model: llmRequest.model,
@@ -588,16 +590,19 @@ export class PostHogADKPlugin extends BasePlugin {
     return [this._pendingKey(context), context.functionCallId ?? '', toolName].join('\0')
   }
 
-  private _peekPending(key: string): PendingModelCall | undefined {
-    return this._pending.get(key)?.[0]
+  private _peekPending(context: Context): PendingModelCall | undefined {
+    const queue = this._pending.get(this._pendingKey(context))
+    return queue?.find((pending) => pending.eventActions === context.eventActions) ?? queue?.[0]
   }
 
-  private _takePending(key: string): PendingModelCall | undefined {
+  private _takePending(context: Context): PendingModelCall | undefined {
+    const key = this._pendingKey(context)
     const queue = this._pending.get(key)
-    if (!queue || queue.length === 0) {
+    const pending = this._peekPending(context)
+    if (!queue || !pending) {
       return undefined
     }
-    const pending = queue.shift()
+    queue.splice(queue.indexOf(pending), 1)
     if (queue.length === 0) {
       this._pending.delete(key)
     }
@@ -743,8 +748,9 @@ function mergeStreamedParts(pending: PendingModelCall | undefined, llmResponse: 
   if (!pending || (llmResponse.turnComplete && parts.length > 0)) {
     return parts
   }
-  const partialText = parts.some((part) => part.text) ? [] : pending.partialText
-  return [...pending.streamedParts, ...partialText, ...parts]
+  // Gemma replaces its streamed text with the one function call parsed from it.
+  const repeatsText = parts.some((part) => part.text) || (parts.length === 1 && !!parts[0].functionCall)
+  return [...pending.streamedParts, ...(repeatsText ? [] : pending.partialText), ...parts]
 }
 
 /** Map a genai content role to PostHog's convention (`model` -> `assistant`). */
