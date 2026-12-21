@@ -28,20 +28,25 @@ test('final JavaScript links to maps with positions inside the emitted code', ()
   }
 })
 
-test('ErrorBoundary maps captureException back to the original TSX with embedded source', () => {
-  const code = readFileSync(path.join(dist, 'PostHogErrorBoundary.js'), 'utf8')
-  const payload = JSON.parse(readFileSync(path.join(dist, 'PostHogErrorBoundary.js.map'), 'utf8'))
-  const source = readFileSync(path.join(packageRoot, 'src/PostHogErrorBoundary.tsx'), 'utf8')
-  const marker = 'captureException'
-  const generatedLine = code.split('\n').findIndex((line) => line.includes(marker))
-  assert.ok(generatedLine >= 0)
-  const generatedColumn = code.split('\n')[generatedLine].indexOf(marker)
-  const originalLine = source.split('\n').findIndex((line) => line.includes(marker))
-  const originalColumn = source.split('\n')[originalLine].indexOf(marker)
-  const entry = new SourceMap(payload).findEntry(generatedLine, generatedColumn)
+for (const dir of [dist, path.join(dist, 'modern')]) {
+  test(path.relative(packageRoot, dir) + ' maps captureException back to the original TSX with embedded source', () => {
+    const code = readFileSync(path.join(dir, 'PostHogErrorBoundary.js'), 'utf8')
+    const payload = JSON.parse(readFileSync(path.join(dir, 'PostHogErrorBoundary.js.map'), 'utf8'))
+    const source = readFileSync(path.join(packageRoot, 'src/PostHogErrorBoundary.tsx'), 'utf8')
+    const marker = 'captureException'
+    const generatedLine = code.split('\n').findIndex((line) => line.includes(marker))
+    assert.ok(generatedLine >= 0)
+    const generatedColumn = code.split('\n')[generatedLine].indexOf(marker)
+    const originalLine = source.split('\n').findIndex((line) => line.includes(marker))
+    const originalColumn = source.split('\n')[originalLine].indexOf(marker)
+    const entry = new SourceMap(payload).findEntry(generatedLine, generatedColumn)
 
-  assert.equal(entry.originalSource, '../src/PostHogErrorBoundary.tsx')
-  assert.equal(entry.originalLine, originalLine)
-  assert.equal(entry.originalColumn, originalColumn)
-  assert.equal(payload.sourcesContent[payload.sources.indexOf(entry.originalSource)], source)
-})
+    assert.equal(
+      entry.originalSource,
+      path.relative(dir, path.join(packageRoot, 'src/PostHogErrorBoundary.tsx')).split(path.sep).join('/')
+    )
+    assert.equal(entry.originalLine, originalLine)
+    assert.equal(entry.originalColumn, originalColumn)
+    assert.equal(payload.sourcesContent[payload.sources.indexOf(entry.originalSource)], source)
+  })
+}
