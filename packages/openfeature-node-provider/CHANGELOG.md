@@ -1,5 +1,12 @@
 # @posthog/openfeature-node-provider
 
+## 0.3.1
+
+### Patch Changes
+
+- [#6300](https://github.com/PostHog/posthog-js/pull/6300) [`42681b5`](https://github.com/PostHog/posthog-js/commit/42681b543a3accd828970219884a7028537bf4a2) Thanks [@marandaneto](https://github.com/marandaneto)! - Stop printing the error when `initialize()` can't preload flags, since an error from a flag definition cache provider can carry its credentials. The warning now points to the client's `error` event for the details.
+  (2026-12-21)
+
 ## 0.3.0
 
 ### Minor Changes

@@ -1,5 +1,14 @@
 # @posthog/nextjs-config
 
+## 2.0.1
+
+### Patch Changes
+
+- [#6220](https://github.com/PostHog/posthog-js/pull/6220) [`01065b1`](https://github.com/PostHog/posthog-js/commit/01065b11a90f12024f2022a9e3ac6a91146fcb69) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Mark `posthog-js` in `@posthog/nextjs-config` and `webpack` in `@posthog/webpack-plugin` as optional peer dependencies so `@posthog/next` apps install and type-check without peer warnings.
+  (2026-12-21)
+- Updated dependencies [[`01065b1`](https://github.com/PostHog/posthog-js/commit/01065b11a90f12024f2022a9e3ac6a91146fcb69)]:
+  - @posthog/webpack-plugin@2.0.1
+
 ## 2.0.0
 
 ### Major Changes
