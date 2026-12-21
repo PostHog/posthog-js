@@ -1134,6 +1134,90 @@ describe('FlagDefinitionCacheProvider Integration', () => {
       expect(warn).not.toHaveBeenCalled()
     })
 
+    it.each(['rejects', 'times out'])(
+      'does not report a fetch decision pending at a deferred shutdown that %s',
+      async (outcome) => {
+        const warn = vi.mocked(console.warn)
+        let rejectDecision!: (err: Error) => void
+        mockCacheProvider.shouldFetchFlagDefinitions.mockReturnValueOnce(
+          new Promise<boolean>((_, reject) => (rejectDecision = reject))
+        )
+        createClient()
+        const reload = posthog.reloadFeatureFlags()
+        await vi.advanceTimersByTimeAsync(0)
+
+        const shutdown = posthog.shutdown(500)
+        await vi.advanceTimersByTimeAsync(1000)
+        await shutdown
+        warn.mockClear()
+        onErrorMock.mockClear()
+
+        if (outcome === 'rejects') {
+          rejectDecision(new Error('redis down'))
+        } else {
+          await vi.advanceTimersByTimeAsync(PROVIDER_CALL_TIMEOUT_MS)
+        }
+        await reload
+        await vi.advanceTimersByTimeAsync(0)
+
+        expect(onErrorMock).not.toHaveBeenCalled()
+        expect(warn).not.toHaveBeenCalled()
+      }
+    )
+
+    it('does not report a cache read pending at a deferred shutdown that rejects', async () => {
+      const warn = vi.mocked(console.warn)
+      let rejectRead!: (err: Error) => void
+      mockCacheProvider.getFlagDefinitions.mockReturnValueOnce(
+        new Promise<FlagDefinitionCacheData | undefined>((_, reject) => (rejectRead = reject))
+      )
+      createClient({ personalApiKey: undefined })
+      const reload = posthog.reloadFeatureFlags()
+      await vi.advanceTimersByTimeAsync(0)
+
+      const shutdown = posthog.shutdown(500)
+      await vi.advanceTimersByTimeAsync(1000)
+      await shutdown
+      warn.mockClear()
+      onErrorMock.mockClear()
+
+      rejectRead(new Error('redis down'))
+      await reload
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(mockCacheProvider.shutdown).toHaveBeenCalledTimes(1)
+      expect(onErrorMock).not.toHaveBeenCalled()
+      expect(warn).not.toHaveBeenCalled()
+    })
+
+    it('does not report a cache store pending at a deferred shutdown that rejects', async () => {
+      const warn = vi.mocked(console.warn)
+      let rejectStore!: (err: Error) => void
+      mockCacheProvider.shouldFetchFlagDefinitions.mockReturnValue(true)
+      mockCacheProvider.onFlagDefinitionsReceived.mockReturnValueOnce(
+        new Promise<void>((_, reject) => (rejectStore = reject))
+      )
+      mockedFetch.mockImplementation(apiImplementation({ localFlags: testFlagDataApiResponse }))
+      createClient()
+      const reload = posthog.reloadFeatureFlags()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(mockCacheProvider.onFlagDefinitionsReceived).toHaveBeenCalledTimes(1)
+
+      const shutdown = posthog.shutdown(500)
+      await vi.advanceTimersByTimeAsync(1000)
+      await shutdown
+      warn.mockClear()
+      onErrorMock.mockClear()
+
+      rejectStore(new Error('redis down'))
+      await reload
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(mockCacheProvider.shutdown).toHaveBeenCalledTimes(1)
+      expect(onErrorMock).not.toHaveBeenCalled()
+      expect(warn).not.toHaveBeenCalled()
+    })
+
     it('does not report errors for flag reads after shutdown without a credential', async () => {
       const warn = vi.mocked(console.warn)
       mockCacheProvider.getFlagDefinitions.mockReturnValue(undefined)

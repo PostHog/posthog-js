@@ -1362,7 +1362,9 @@ class FeatureFlagsPoller {
       }
       return false
     } catch (err) {
-      this.reportCacheProviderError('Failed to load from cache', err)
+      if (!this.cacheProviderShutDown) {
+        this.reportCacheProviderError('Failed to load from cache', err)
+      }
       return false
     }
   }
@@ -1487,7 +1489,9 @@ class FeatureFlagsPoller {
             provider.shouldFetchFlagDefinitions()
           )
         } catch (err) {
-          this.reportCacheProviderError('Error in shouldFetchFlagDefinitions', err)
+          if (!this.cacheProviderShutDown) {
+            this.reportCacheProviderError('Error in shouldFetchFlagDefinitions', err)
+          }
           // Important: if `shouldFetchFlagDefinitions` throws or times out,
           // we default to fetching.
         }
@@ -1645,7 +1649,9 @@ class FeatureFlagsPoller {
                 provider.onFlagDefinitionsReceived(flagData)
               )
             } catch (err) {
-              this.reportCacheProviderError('Failed to store in cache', err)
+              if (!this.cacheProviderShutDown) {
+                this.reportCacheProviderError('Failed to store in cache', err)
+              }
               // Continue anyway, the data at least made it to memory
             }
           }
