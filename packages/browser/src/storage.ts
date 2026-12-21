@@ -39,6 +39,8 @@ interface RawCookieCacheFrame {
 let cookieWriteEpoch = 0
 let activeRawCookieCache: RawCookieCacheFrame | undefined
 
+export const getCookieWriteEpoch = (): number => cookieWriteEpoch
+
 export const withRawCookieCache = <T>(fn: () => T): T => {
     const previous = activeRawCookieCache
     activeRawCookieCache = { hasValue: false, value: undefined, epoch: cookieWriteEpoch }
@@ -129,6 +131,7 @@ export interface StorageWriteContext {
     value: unknown
     serialized: string | undefined
     writtenValue: string | undefined
+    serializedCookie?: string
     observedCookieName?: string
     observedCookieValue?: string | undefined
     observedCookieMetadataValue?: string | undefined
@@ -701,6 +704,9 @@ export const createLocalPlusCookieStore = (
                     // in the cookie and still triggers writes, so expiry refresh relies on `$sesid`
                     // remaining in `COOKIE_PERSISTED_PROPERTIES` rather than local-only saves.
                     if (cookieVerifiedUnchanged) {
+                        if (activeStorageWrite && activeStorageWrite.value === value) {
+                            activeStorageWrite.serializedCookie = serializedCookie
+                        }
                         return stored
                     }
 
@@ -747,6 +753,9 @@ export const createLocalPlusCookieStore = (
                         () => cookieStore._set(name, cookiePersistedProperties, days, cross_subdomain, is_secure, debug)
                     )
                     if (cookieWritten) {
+                        if (activeStorageWrite && activeStorageWrite.value === value) {
+                            activeStorageWrite.serializedCookie = serializedCookie
+                        }
                         lastWrittenCookie = {
                             name,
                             serialized: serializedCookie,
@@ -758,6 +767,8 @@ export const createLocalPlusCookieStore = (
                     } else {
                         lastWrittenCookie = undefined
                     }
+                } else if (activeStorageWrite && activeStorageWrite.value === value) {
+                    activeStorageWrite.serializedCookie = ''
                 }
             } catch (err) {
                 lastWrittenCookie = undefined
@@ -828,6 +839,9 @@ export function setSessionStorageItem(name: string, value: unknown, maxChars?: n
             return false
         }
         window.sessionStorage.setItem(name, serialized)
+        if (activeStorageWrite && activeStorageWrite.value === value) {
+            activeStorageWrite.writtenValue = serialized
+        }
         return true
     } catch (err) {
         sessionStore._error(err)

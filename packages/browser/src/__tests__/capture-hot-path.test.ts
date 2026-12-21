@@ -2,8 +2,8 @@ import { uuidv7 } from '@posthog/browser-common/utils/uuidv7'
 import * as eventUtils from '@posthog/browser-common/utils/event-utils'
 import { defaultPostHog } from './helpers/posthog-instance'
 import { INITIAL_PERSON_INFO, PERSISTENCE_FACEBOOK_BROWSER_ID, PERSISTENCE_FACEBOOK_CLICK_ID } from '../constants'
-import { PostHogPersistence } from '../posthog-persistence'
-import { cookieStore, resetLocalStorageSupported, withRawCookieCache } from '../storage'
+import { META_COOKIE_SYNC_TTL_MS, PostHogPersistence } from '../posthog-persistence'
+import { cookieStore, resetLocalStorageSupported, sessionStore, withRawCookieCache } from '../storage'
 import type { CaptureResult, PostHogConfig } from '../types'
 
 // capture() runs inside click handlers, so its work adds directly to Interaction to Next Paint.
@@ -1034,5 +1034,105 @@ describe('capture() hot path', () => {
                 }
             }
         )
+
+        it('caches Meta-identifier cookie polls during debounced capture bursts and invalidates on TTL expiry, clock rollback, or SDK cookie writes', () => {
+            vi.useFakeTimers()
+            try {
+                vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'))
+                const { posthog, lastEvent, storageKey } = setupMetaCapture({
+                    persistence: 'localStorage+cookie',
+                    persistence_save_debounce_ms: 250,
+                    capture_pageview: false,
+                    save_campaign_params: false,
+                })
+                // Warm up first-visit persistence writes before asserting steady-state burst behavior.
+                posthog.capture('warm_up')
+                posthog.persistence!.flush()
+
+                const cookieReads = vi.spyOn(document, 'cookie', 'get')
+                for (let i = 0; i < 10; i++) {
+                    posthog.capture(`burst_${i}`)
+                }
+                expect(cookieReads).toHaveBeenCalledTimes(1)
+
+                // A sibling subdomain write is picked up once META_COOKIE_SYNC_TTL_MS elapses.
+                const sibling = { value: 'fb.1.1700000000002.subdomain', delivered: false }
+                siblingSubdomainWritesCookie(storageKey, (cookie) => (cookie[PERSISTENCE_FACEBOOK_CLICK_ID] = sibling))
+                cookieReads.mockClear()
+                vi.advanceTimersByTime(META_COOKIE_SYNC_TTL_MS)
+                posthog.capture('after_ttl')
+
+                expect(cookieReads.mock.calls.length).toBeGreaterThanOrEqual(1)
+                expect(lastEvent().$set?.$fbc).toBe(sibling.value)
+
+                // A backward clock jump invalidates the cache immediately.
+                cookieReads.mockClear()
+                posthog.capture('before_clock_back')
+                const readsBeforeClockBack = cookieReads.mock.calls.length
+                vi.setSystemTime(Date.now() - 10)
+                posthog.capture('after_clock_back')
+                expect(cookieReads.mock.calls.length).toBeGreaterThan(readsBeforeClockBack)
+
+                // A same-tab SDK cookie write bumps cookieWriteEpoch and invalidates immediately.
+                cookieReads.mockClear()
+                cookieStore._set('unrelated_sdk_cookie', '1')
+                posthog.capture('after_epoch_bump')
+                expect(cookieReads.mock.calls.length).toBeGreaterThanOrEqual(1)
+                cookieStore._remove('unrelated_sdk_cookie', false)
+            } finally {
+                vi.runOnlyPendingTimers()
+                vi.useRealTimers()
+            }
+        })
+
+        it('skips sessionStorage reads in consumeCookieIdentityChange during capture bursts when cookieWinsOnConflict is disabled', () => {
+            const { posthog } = setupMetaCapture({
+                persistence: 'localStorage+cookie',
+                persistence_save_debounce_ms: 0,
+                capture_pageview: false,
+            })
+            posthog.capture('warm_up')
+
+            const ssGetSpy = vi.spyOn(sessionStore, '_get')
+            for (let i = 0; i < 10; i++) {
+                posthog.capture(`event_${i}`)
+            }
+
+            expect(ssGetSpy).not.toHaveBeenCalled()
+        })
+
+        it('reuses serialized cookie payloads on write and avoids sessionStorage read-backs on sessionStore writes', () => {
+            const name = uuidv7()
+            const mainPersistence = new PostHogPersistence({
+                name,
+                persistence: 'localStorage+cookie',
+                cookie_persisted_properties: ['custom_cookie_prop'],
+            } as unknown as PostHogConfig)
+            mainPersistence.register({ distinct_id: 'user-a', custom_cookie_prop: 'v1', local_only_prop: 'local' })
+
+            const stringifySpy = vi.spyOn(JSON, 'stringify')
+            mainPersistence.register({ custom_cookie_prop: 'v2' })
+            const cookieSubsetStringifies = stringifySpy.mock.calls.filter(
+                ([arg]) =>
+                    Boolean(arg) &&
+                    typeof arg === 'object' &&
+                    'custom_cookie_prop' in arg &&
+                    !('local_only_prop' in arg)
+            )
+            // One stringify in localPlusCookieStore._set; _rememberMetaIdentifierCookieValue reuses it.
+            expect(cookieSubsetStringifies).toHaveLength(1)
+            stringifySpy.mockRestore()
+            mainPersistence.clear()
+
+            const sessionPersistence = new PostHogPersistence(
+                { name: uuidv7(), persistence: 'sessionStorage' } as PostHogConfig,
+                false,
+                false
+            )
+            const ssGetSpy = vi.spyOn(sessionStore, '_get')
+            sessionPersistence.register({ session_only_prop: 'hello' })
+            expect(ssGetSpy).not.toHaveBeenCalled()
+            sessionPersistence.clear()
+        })
     })
 })
