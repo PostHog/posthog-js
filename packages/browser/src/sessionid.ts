@@ -44,17 +44,6 @@ export const ACTIVITY_TIMESTAMP_PERSIST_GRANULARITY_MS = 5_000
 // bounded so they do not synchronously scan document.cookie for every event.
 export const SESSION_COOKIE_SYNC_INTERVAL_MS = 1_000
 
-const isPastMaxSessionLength = (timestamp: number, startTimestamp: unknown): boolean =>
-    isPositiveNumber(startTimestamp) && Math.abs(timestamp - startTimestamp) > SESSION_LENGTH_LIMIT_MILLISECONDS
-
-const isPendingBootstrapExpired = (
-    pending: { sessionStartTimestamp: number } | undefined,
-    timestamp: number
-): boolean =>
-    !!pending &&
-    (pending.sessionStartTimestamp > timestamp + BOOTSTRAP_SESSION_CLOCK_SKEW_TOLERANCE_MILLISECONDS ||
-        timestamp - pending.sessionStartTimestamp > SESSION_LENGTH_LIMIT_MILLISECONDS)
-
 export function isReloadPageSwap(event: Event): boolean {
     return (event as Event & { activation?: { navigationType: string } }).activation?.navigationType === 'reload'
 }
@@ -450,56 +439,14 @@ export class SessionIdManager {
         }
         const timestamp = _timestamp || new Date().getTime()
 
-        const cookieSyncDue =
-            !persistenceAlreadySynced &&
-            (isNull(this._lastCookieSyncTimestamp) ||
-                timestamp < this._lastCookieSyncTimestamp ||
-                timestamp - this._lastCookieSyncTimestamp >= SESSION_COOKIE_SYNC_INTERVAL_MS)
-
+        const managedSessionIdBeforeCookieSync = this._sessionId
         if (persistenceAlreadySynced) {
             this._lastCookieSyncTimestamp = timestamp
-        }
-
-        // Fast path: active in-memory session matches persistence, no cookie sync or bootstrap pending,
-        // and timestamp is within both idle and 24h limits. Avoids redundant storage reads and
-        // timer/listener work on every rrweb event.
-        if (!cookieSyncDue && !this._pendingBootstrapSession && this._sessionId && this._windowId) {
-            const stored = this._persistence.props[SESSION_ID]
-            if (
-                isArray(stored) &&
-                stored.length >= 3 &&
-                stored[1] === this._sessionId &&
-                stored[2] === this._sessionStartTimestamp &&
-                isPositiveNumber(this._sessionStartTimestamp) &&
-                !isPastMaxSessionLength(timestamp, this._sessionStartTimestamp)
-            ) {
-                const lastActivityTimestamp = this._freshestActivityTimestamp(stored[0])
-                if (
-                    isPositiveNumber(lastActivityTimestamp) &&
-                    (readOnly || !this._sessionHasBeenIdleTooLong(timestamp, lastActivityTimestamp))
-                ) {
-                    if (readOnly) {
-                        this._sessionActivityTimestamp = lastActivityTimestamp
-                        if (isPositiveNumber(stored[0]) && stored[0] >= lastActivityTimestamp) {
-                            this._lastPersistedActivityTimestamp = stored[0]
-                        }
-                    } else {
-                        this._setSessionId(this._sessionId, timestamp, this._sessionStartTimestamp)
-                        this._ensureIdleTimer()
-                    }
-                    return {
-                        sessionId: this._sessionId,
-                        windowId: this._windowId,
-                        sessionStartTimestamp: this._sessionStartTimestamp,
-                        changeReason: undefined,
-                        lastActivityTimestamp,
-                    }
-                }
-            }
-        }
-
-        const managedSessionIdBeforeCookieSync = this._sessionId
-        if (cookieSyncDue) {
+        } else if (
+            isNull(this._lastCookieSyncTimestamp) ||
+            timestamp < this._lastCookieSyncTimestamp ||
+            timestamp - this._lastCookieSyncTimestamp >= SESSION_COOKIE_SYNC_INTERVAL_MS
+        ) {
             this._persistence.syncCookieProperties?.()
             this._lastCookieSyncTimestamp = timestamp
         }
@@ -510,10 +457,15 @@ export class SessionIdManager {
         let windowId = this._getWindowId()
 
         const pendingBootstrapSession = this._pendingBootstrapSession
-        const pendingBootstrapSessionPastMaximumLength = isPendingBootstrapExpired(pendingBootstrapSession, timestamp)
+        const pendingBootstrapSessionPastMaximumLength =
+            !!pendingBootstrapSession &&
+            (pendingBootstrapSession.sessionStartTimestamp >
+                timestamp + BOOTSTRAP_SESSION_CLOCK_SKEW_TOLERANCE_MILLISECONDS ||
+                timestamp - pendingBootstrapSession.sessionStartTimestamp > SESSION_LENGTH_LIMIT_MILLISECONDS)
         const sessionPastMaximumLength = pendingBootstrapSession
             ? pendingBootstrapSessionPastMaximumLength
-            : isPastMaxSessionLength(timestamp, startTimestamp)
+            : isPositiveNumber(startTimestamp) &&
+              Math.abs(timestamp - startTimestamp) > SESSION_LENGTH_LIMIT_MILLISECONDS
 
         let valuesChanged = false
         let crossTabAdoption = cookieSessionAdoption
@@ -625,10 +577,10 @@ export class SessionIdManager {
             }
             const now = new Date().getTime()
             const idleDeadlineMs = Math.round(this.sessionTimeoutMs * 1.1)
-            const isIdlePastTimeout = this._isSessionIdleAfterCrossTabRefresh(now)
+            this._refreshSessionIdFromStorage()
             const freshest = this._freshestActivityTimestamp()
             const elapsed = freshest > 0 ? Math.max(0, now - freshest) : 0
-            if (isIdlePastTimeout && elapsed >= idleDeadlineMs) {
+            if (elapsed >= idleDeadlineMs) {
                 const idleSessionId = this._sessionId
                 this.resetSessionId()
                 this._eventEmitter.emit('forcedIdleReset', { idleSessionId })

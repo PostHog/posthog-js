@@ -1610,38 +1610,8 @@ describe('Session ID manager', () => {
         })
     })
 
-    describe('active-session fast path', () => {
-        it('hits fast path for interactive call within cookie sync interval, updates activity, and re-arms cleared timer', () => {
-            persistence.syncCookieProperties = vi.fn()
-            const sessionIdManager = sessionIdMgr(persistence)
-            const first = sessionIdManager.checkAndGetSessionAndWindowId(false, timestamp)
-            const getWindowIdSpy = vi.spyOn(sessionIdManager as any, '_getWindowId')
-
-            // Clear idle timer to verify interactive fast path re-arms it
-            clearTimeout(sessionIdManager['_enforceIdleTimeout'])
-            sessionIdManager['_enforceIdleTimeout'] = undefined
-            ;(persistence.syncCookieProperties as VitestMock).mockClear()
-            getWindowIdSpy.mockClear()
-
-            const t2 = timestamp + 500
-            const second = sessionIdManager.checkAndGetSessionAndWindowId(false, t2)
-
-            expect(second).toEqual({
-                sessionId: first.sessionId,
-                windowId: first.windowId,
-                sessionStartTimestamp: first.sessionStartTimestamp,
-                changeReason: undefined,
-                lastActivityTimestamp: timestamp,
-            })
-            expect(persistence.syncCookieProperties).not.toHaveBeenCalled()
-            expect(getWindowIdSpy).not.toHaveBeenCalled()
-            expect(sessionIdManager['_sessionActivityTimestamp']).toBe(t2)
-            expect(sessionIdManager['_enforceIdleTimeout']).toBeDefined()
-
-            sessionIdManager.destroy()
-        })
-
-        it('hits fast path for readOnly call without updating activity or re-arming cleared timer', () => {
+    describe('repeat checks on an active session', () => {
+        it('a readOnly check does not update activity or re-arm a cleared idle timer', () => {
             const sessionIdManager = sessionIdMgr(persistence)
             const first = sessionIdManager.checkAndGetSessionAndWindowId(false, timestamp)
 
@@ -1663,7 +1633,7 @@ describe('Session ID manager', () => {
             sessionIdManager.destroy()
         })
 
-        it('bails out when persistenceAlreadySynced is true and stored[1] was updated by a sibling tab', () => {
+        it('adopts a sibling tab session id when persistence is already synced', () => {
             const sessionIdManager = sessionIdMgr(persistence)
             sessionIdManager.checkAndGetSessionAndWindowId(false, timestamp)
 
@@ -1687,45 +1657,26 @@ describe('Session ID manager', () => {
             sessionIdManager.destroy()
         })
 
-        it('bails out when stored[2] mismatches or tuple is a 2-element legacy tuple', () => {
+        it('handles a mismatched start timestamp or a 2-element legacy tuple', () => {
             const sessionIdManager = sessionIdMgr(persistence)
             const first = sessionIdManager.checkAndGetSessionAndWindowId(false, timestamp)
-            const getWindowIdSpy = vi.spyOn(sessionIdManager as any, '_getWindowId')
 
             // Mismatched stored[2] (startTimestamp)
             const earlierStart = timestamp - 5_000
             persistence.props[SESSION_ID] = [timestamp, first.sessionId, earlierStart]
-            getWindowIdSpy.mockClear()
             const afterMismatch = sessionIdManager.checkAndGetSessionAndWindowId(false, timestamp + 500, true)
-            expect(getWindowIdSpy).toHaveBeenCalledTimes(1)
             expect(afterMismatch.sessionStartTimestamp).toBe(earlierStart)
 
             // 2-element legacy tuple (missing startTimestamp)
             persistence.props[SESSION_ID] = [timestamp + 500, first.sessionId]
-            getWindowIdSpy.mockClear()
             const afterLegacy = sessionIdManager.checkAndGetSessionAndWindowId(false, timestamp + 1_000, true)
-            expect(getWindowIdSpy).toHaveBeenCalledTimes(1)
             expect(afterLegacy.sessionStartTimestamp).toBeGreaterThan(0)
             expect(persistence.props[SESSION_ID]).toHaveLength(3)
 
             sessionIdManager.destroy()
         })
 
-        it('does not re-flush an already-persisted sibling activity timestamp on destroy after a readOnly fast-path hit', () => {
-            const sessionIdManager = sessionIdMgr(persistence)
-            const first = sessionIdManager.checkAndGetSessionAndWindowId(false, timestamp)
-
-            const siblingT1 = timestamp + 10_000
-            persistence.props[SESSION_ID] = [siblingT1, first.sessionId, first.sessionStartTimestamp]
-            ;(persistence.register as VitestMock).mockClear()
-
-            sessionIdManager.checkAndGetSessionAndWindowId(true, siblingT1 + 500, true)
-            sessionIdManager.destroy()
-
-            expect(persistence.register).not.toHaveBeenCalled()
-        })
-
-        it('bails out when session exceeds the 24h maximum length', () => {
+        it('rotates when the session exceeds the 24h maximum length', () => {
             const sessionIdManager = sessionIdMgr(persistence)
             const first = sessionIdManager.checkAndGetSessionAndWindowId(false, timestamp)
 

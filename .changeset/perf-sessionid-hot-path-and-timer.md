@@ -2,4 +2,6 @@
 'posthog-js': patch
 ---
 
-perf: self-reschedule the session idle timer and add a hot-path fast path for active session checks
+perf: arm one self-rescheduling session idle timer instead of resetting it on every event
+
+fix: clear session-registered properties when the idle timer ends the session
