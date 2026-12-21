@@ -846,7 +846,7 @@ export class SurveyManager {
 
     private _internalFlagCheckSatisfied(survey: Survey): { satisfied: boolean; reason?: string | undefined } {
         // Repeatable and in-progress surveys intentionally bypass the internal targeting flag.
-        if (canActivateRepeatedly(survey)) {
+        if (canActivateRepeatedly(survey, this._host.config.persistence)) {
             return { satisfied: true }
         }
 

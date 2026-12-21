@@ -266,7 +266,7 @@ describe('canActivateRepeatedly', () => {
             conditions: undefined,
             current_iteration: null,
         } as Pick<Survey, 'id' | 'schedule' | 'conditions' | 'current_iteration'>
-        expect(canActivateRepeatedly(survey, localStorage)).toBe(true)
+        expect(canActivateRepeatedly(survey)).toBe(true)
     })
 
     it('should return false when survey has no events', () => {
@@ -283,7 +283,7 @@ describe('canActivateRepeatedly', () => {
                 actions: { values: [] },
             },
         } as Pick<Survey, 'id' | 'schedule' | 'conditions' | 'current_iteration'>
-        expect(canActivateRepeatedly(survey, localStorage)).toBe(false)
+        expect(canActivateRepeatedly(survey)).toBe(false)
     })
 
     it('should return true when survey has events and repeatedActivation is true', () => {
@@ -300,7 +300,7 @@ describe('canActivateRepeatedly', () => {
                 actions: { values: [] },
             },
         } as Pick<Survey, 'id' | 'schedule' | 'conditions' | 'current_iteration'>
-        expect(canActivateRepeatedly(survey, localStorage)).toBe(true)
+        expect(canActivateRepeatedly(survey)).toBe(true)
     })
 
     it('should return false when survey has events but repeatedActivation is false', () => {
@@ -317,7 +317,7 @@ describe('canActivateRepeatedly', () => {
                 actions: { values: [] },
             },
         } as Pick<Survey, 'id' | 'schedule' | 'conditions' | 'current_iteration'>
-        expect(canActivateRepeatedly(survey, localStorage)).toBe(false)
+        expect(canActivateRepeatedly(survey)).toBe(false)
     })
 })
 

@@ -1,11 +1,12 @@
 // Survey state is kept out of `posthog.persistence`, whose props are sent with every event.
 export type SurveyStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>
 
-// Held on `globalThis` because the core SDK and the lazy-loaded surveys bundle each have their own copy of this module.
+// Held on the global object because the core SDK and the lazy-loaded surveys bundle each have their own copy of this
+// module. The fallback covers IE11, which runs the ES5 bundle and has no `globalThis`.
 type MemoryHost = typeof globalThis & { phSurveyMemory?: Record<string, string> }
+const memoryHost = (typeof globalThis !== 'undefined' ? globalThis : window) as MemoryHost
 
-const getMemory = (): Record<string, string> =>
-    (globalThis as MemoryHost).phSurveyMemory || ((globalThis as MemoryHost).phSurveyMemory = {})
+const getMemory = (): Record<string, string> => memoryHost.phSurveyMemory || (memoryHost.phSurveyMemory = {})
 
 const memoryStorage: SurveyStorage = {
     getItem: (key) => getMemory()[key] ?? null,

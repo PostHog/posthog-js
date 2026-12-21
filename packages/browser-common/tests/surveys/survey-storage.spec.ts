@@ -29,12 +29,12 @@ describe('survey storage follows persistence', () => {
         setInProgressSurveyState(survey, state, persistence)
 
         expect(localStorage.length).toBe(0)
-        expect(getSurveySeen(survey, persistence)).toBe(true)
         expect(hasWaitPeriodPassed(1, persistence)).toBe(false)
         expect(getInProgressSurveyState(survey, persistence)).toEqual(state)
 
         clearInProgressSurveyState(survey, persistence)
         expect(getInProgressSurveyState(survey, persistence)).toBeNull()
+        expect(getSurveySeen(survey, persistence)).toBe(true)
 
         surveys.reset()
         expect(getSurveySeen(survey, persistence)).toBe(false)
@@ -53,6 +53,26 @@ describe('survey storage follows persistence', () => {
 
             surveys.reset()
             expect(localStorage.length).toBe(0)
+        }
+    )
+
+    it.each(['localStorage', 'memory', 'cookie'])(
+        'keeps a partially answered survey eligible with %s persistence',
+        (persistence) => {
+            setInProgressSurveyState(survey, state, persistence)
+            createSurveys(persistence).markSurveyAsSeen(survey.id)
+
+            expect(getSurveySeen(survey, persistence)).toBe(false)
+        }
+    )
+
+    it.each(['memory', 'cookie'])(
+        'ignores progress left in localStorage by an earlier version with %s persistence',
+        (persistence) => {
+            localStorage.setItem('inProgressSurvey_survey', JSON.stringify(state))
+            createSurveys(persistence).markSurveyAsSeen(survey.id)
+
+            expect(getSurveySeen(survey, persistence)).toBe(true)
         }
     )
 })

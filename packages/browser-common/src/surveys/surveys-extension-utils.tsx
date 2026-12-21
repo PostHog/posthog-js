@@ -665,9 +665,10 @@ export const getDisplayOrderQuestions = (
 }
 
 export const canActivateRepeatedly = (
-    survey: Pick<Survey, 'schedule' | 'conditions' | 'id' | 'current_iteration'>
+    survey: Pick<Survey, 'schedule' | 'conditions' | 'id' | 'current_iteration'>,
+    persistence?: string
 ): boolean => {
-    return canSurveyActivateRepeatedly(survey) || isSurveyInProgress(survey)
+    return canSurveyActivateRepeatedly(survey) || isSurveyInProgress(survey, persistence)
 }
 
 /**
@@ -685,7 +686,7 @@ export const getSurveySeen = (survey: Survey, persistence?: string): boolean => 
     if (surveySeen) {
         // if a survey has already been seen,
         // we will override it with the event repeated activation value.
-        return !canActivateRepeatedly(survey)
+        return !canActivateRepeatedly(survey, persistence)
     }
 
     return false
