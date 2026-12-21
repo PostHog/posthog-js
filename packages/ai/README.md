@@ -9,6 +9,58 @@ SDK usage examples and code snippets live in the official documentation so they 
 - [AI observability installation docs](https://posthog.com/docs/ai-observability/installation)
 - [AI observability docs](https://posthog.com/docs/ai-observability)
 
+## Wrap your own client
+
+Pass a client you already created to a wrapper function with your PostHog client. It returns your own client, instrumented, and the covered methods accept `posthog*` fields on each request.
+
+```ts
+import OpenAI from 'openai'
+import { wrapOpenAI } from '@posthog/ai/openai'
+
+const openai = wrapOpenAI(new OpenAI({ apiKey }), { posthog })
+await openai.responses.create({ model: 'gpt-5-mini', input: 'Hello', posthogDistinctId: 'user_123' })
+```
+
+`wrapOpenAI` also accepts an `AzureOpenAI` client.
+
+`withOptions()` returns a client that is also instrumented.
+
+```ts
+import Anthropic from '@anthropic-ai/sdk'
+import { wrapAnthropic } from '@posthog/ai/anthropic'
+
+const anthropic = wrapAnthropic(new Anthropic({ apiKey }), { posthog })
+await anthropic.messages.create({ model, max_tokens: 1024, messages, posthogDistinctId: 'user_123' })
+```
+
+```ts
+import { GoogleGenAI } from '@google/genai'
+import { wrapGoogleGenAI } from '@posthog/ai/gemini'
+
+const genai = wrapGoogleGenAI(new GoogleGenAI({ apiKey }), { posthog })
+await genai.models.generateContent({ model, contents, posthogDistinctId: 'user_123' })
+```
+
+Each wrapper captures these methods:
+
+- `wrapOpenAI` with an `OpenAI` client: `chat.completions.create` and the helpers that call it, such as `parse`, `stream` and `runTools`; `responses.create`, `retrieve`, `cancel`, `parse` and `stream`; `embeddings.create`; `audio.transcriptions.create`.
+- `wrapOpenAI` with an `AzureOpenAI` client: the same methods, except `audio.transcriptions.create`.
+- `wrapAnthropic`: `messages.create` and `messages.stream`.
+- `wrapGoogleGenAI`: `models.generateContent`, `models.generateContentStream`, `models.embedContent` and `interactions.create`.
+
+Every other method, including Gemini `chats`, goes straight to the SDK and is not captured.
+
+The fields are `posthogDistinctId`, `posthogTraceId`, `posthogProperties`, `posthogPrivacyMode`, `posthogGroups`, `posthogModelOverride`, `posthogProviderOverride`, `posthogCostOverride`, `posthogCaptureImmediate` and `posthogOptions`.
+
+### Deprecated client classes
+
+`PostHogOpenAI`, `PostHogAzureOpenAI`, `PostHogAnthropic` and `PostHogGoogleGenAI`, and the `new OpenAI({ ..., posthog })` form, are deprecated. They now call the wrappers above and log a warning once per process.
+
+- `instanceof PostHogGoogleGenAI` is no longer true for the constructed client. `instanceof PostHogOpenAI`, `PostHogAzureOpenAI`, `PostHogAnthropic`, `OpenAI` and `Anthropic` still are.
+- `WrappedChat`, `WrappedCompletions`, `WrappedResponses`, `WrappedEmbeddings`, `WrappedAudio`, `WrappedTranscriptions`, `WrappedMessages`, `WrappedModels` and `WrappedInteractions` are now deprecated type aliases, not classes.
+- The deprecated Gemini class still returns the stream generator directly from `models.generateContentStream`. `wrapGoogleGenAI` returns the SDK's `Promise` of it, so `await` the call.
+- Non-streaming Anthropic `messages.create` with `posthog*` fields is now typed as `APIPromise<Message>`, not a union.
+
 ## Privacy mode
 
 Create the client with `new PostHog(key, { privacyMode: true })` to turn on privacy mode for every integration.
@@ -43,9 +95,10 @@ const handler = new LangChainCallbackHandler({ client: posthog, options: { proce
 
 ## Gemini Interactions
 
-`PostHogGoogleGenAI.interactions.create` traces foreground model calls with `@google/genai` 2.18 or later in the 2.x series.
+`wrapGoogleGenAI(...).interactions.create` traces foreground model calls with `@google/genai` 2.18 or later in the 2.x series. The deprecated `PostHogGoogleGenAI` class traces them the same way.
 Existing `models` calls remain compatible with the supported 1.x SDK range.
-Agent and background interactions are rejected because their completion requires separate lifecycle tracking.
+Agent and background interactions go to the SDK unchanged and are not captured, because their completion needs separate lifecycle tracking.
+Responses in the format of SDKs older than 2.18 are returned unchanged, without an event.
 
 Regular and streamed calls capture text, tool-call IDs, media metadata, and reported token usage.
 Interrupted streams retain the usage observed before cancellation or failure; these counts may be incomplete.

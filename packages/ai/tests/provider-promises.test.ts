@@ -1,7 +1,11 @@
 import type { PostHog } from 'posthog-node'
+import Anthropic from '@anthropic-ai/sdk'
 import PostHogAnthropic from '../src/anthropic'
+import { wrapAnthropic } from '../src/anthropic/wrap'
 import PostHogOpenAI from '../src/openai'
 import { PostHogAzureOpenAI } from '../src/openai/azure'
+import { wrapOpenAI } from '../src/openai/wrap'
+import OpenAI, { AzureOpenAI, type ClientOptions } from 'openai'
 import { flushPromises } from './test-utils'
 
 const chatCompletion = {
@@ -97,6 +101,12 @@ const eventStreamResponse = (events: unknown[]): Response =>
     headers: { 'content-type': 'text/event-stream' },
   })
 
+const namedEventStreamResponse = (events: { type: string }[]): Response =>
+  new Response(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''), {
+    status: 200,
+    headers: { 'content-type': 'text/event-stream' },
+  })
+
 const locationSchema = {
   type: 'object',
   properties: { city: { type: 'string' } },
@@ -120,11 +130,37 @@ const responsesFormat = {
 
 const requestURL = (request: RequestInfo | URL): string => (request instanceof Request ? request.url : String(request))
 
-describe('provider promise compatibility with real SDK resources', () => {
+const ENTRIES = ['class', 'wrap'] as const
+type Entry = (typeof ENTRIES)[number]
+type Fetch = ClientOptions['fetch']
+
+const openAIClient = (entry: Entry, posthog: PostHog, fetch: Fetch) =>
+  entry === 'class'
+    ? new PostHogOpenAI({ apiKey: 'test', posthog, fetch })
+    : wrapOpenAI(new OpenAI({ apiKey: 'test', fetch }), { posthog })
+
+const anthropicClient = (entry: Entry, posthog: PostHog, fetch: Fetch) =>
+  entry === 'class'
+    ? new PostHogAnthropic({ apiKey: 'test', posthog, fetch })
+    : wrapAnthropic(new Anthropic({ apiKey: 'test', fetch }), { posthog })
+
+const azureClient = (entry: Entry, posthog: PostHog, fetch: Fetch) => {
+  const config = {
+    apiKey: 'test',
+    apiVersion: '2025-01-01-preview',
+    baseURL: 'https://example.openai.azure.com/openai',
+    fetch,
+  }
+  return entry === 'class'
+    ? new PostHogAzureOpenAI({ ...config, posthog })
+    : wrapOpenAI(new AzureOpenAI(config), { posthog })
+}
+
+describe.each(ENTRIES)('OpenAI provider promise compatibility with real SDK resources (%s entry)', (entry) => {
   test('OpenAI chat.completions.parse composes through the wrapped create promise', async () => {
     const fetch = vi.fn(async () => jsonResponse(chatCompletion))
     const posthog = posthogClient()
-    const client = new PostHogOpenAI({ apiKey: 'test', posthog, fetch })
+    const client = openAIClient(entry, posthog, fetch)
 
     const promise = client.chat.completions.parse({
       model: 'gpt-4o-mini',
@@ -164,7 +200,7 @@ describe('provider promise compatibility with real SDK resources', () => {
       ])
     })
     const posthog = posthogClient()
-    const client = new PostHogOpenAI({ apiKey: 'test', posthog, fetch })
+    const client = openAIClient(entry, posthog, fetch)
 
     const stream = client.responses.stream({
       model: 'gpt-4o-mini',
@@ -202,13 +238,7 @@ describe('provider promise compatibility with real SDK resources', () => {
       jsonResponse(requestURL(request).includes('/responses') ? responsesResult : chatCompletion)
     )
     const posthog = posthogClient()
-    const client = new PostHogAzureOpenAI({
-      apiKey: 'test',
-      apiVersion: '2025-01-01-preview',
-      baseURL: 'https://example.openai.azure.com/openai',
-      posthog,
-      fetch,
-    })
+    const client = azureClient(entry, posthog, fetch)
 
     const chatPromise = client.chat.completions.parse({
       model: 'gpt-4o-mini',
@@ -246,13 +276,7 @@ describe('provider promise compatibility with real SDK resources', () => {
     const fetch = vi.fn(async (request: RequestInfo | URL) =>
       jsonResponse(requestURL(request).includes('/responses') ? responsesResult : chatCompletion)
     )
-    const client = new PostHogAzureOpenAI({
-      apiKey: 'test',
-      apiVersion: '2025-01-01-preview',
-      baseURL: 'https://example.openai.azure.com/openai',
-      posthog: posthogClient(),
-      fetch,
-    })
+    const client = azureClient(entry, posthogClient(), fetch)
 
     const chatPromise = client.chat.completions.create({
       model: 'gpt-4o-mini',
@@ -267,12 +291,35 @@ describe('provider promise compatibility with real SDK resources', () => {
     expect((await responsePromise.withResponse()).data.id).toBe(responsesResult.id)
     expect(await statusPromise).toBe(200)
   })
+})
 
+describe('wrapOpenAI with the real SDK', () => {
+  test('withOptions returns an instrumented working client that reports its own base URL', async () => {
+    const fetch = vi.fn(async () => jsonResponse(chatCompletion))
+    const posthog = posthogClient()
+
+    const derived = wrapOpenAI(new OpenAI({ apiKey: 'test', fetch, baseURL: 'https://a.example' }), {
+      posthog,
+    }).withOptions({ baseURL: 'https://b.example/v1' })
+    const completion = await derived.chat.completions.create({
+      model: 'gpt-4o-mini',
+      messages: [{ role: 'user', content: 'Hello' }],
+    })
+
+    expect(completion.id).toBe(chatCompletion.id)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(String(fetch.mock.calls[0][0])).toContain('https://b.example/v1')
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(posthog.capture).mock.calls[0][0].properties?.$ai_base_url).toBe('https://b.example/v1')
+  })
+})
+
+describe.each(ENTRIES)('Anthropic provider promise compatibility with real SDK resources (%s entry)', (entry) => {
   test('Anthropic create promises retain raw-response helpers and transformed data', async () => {
     const fetch = vi.fn(async () =>
       jsonResponse(anthropicMessage, 'request-id', { 'anthropic-workspace-id': 'wrkspc_provider_promise' })
     )
-    const client = new PostHogAnthropic({ apiKey: 'test', posthog: posthogClient(), fetch })
+    const client = anthropicClient(entry, posthogClient(), fetch)
 
     const promise = client.messages.create({
       model: 'claude-sonnet-4-20250514',
@@ -299,5 +346,43 @@ describe('provider promise compatibility with real SDK resources', () => {
     expect(transformed._workspace_id).toBe('wrkspc_provider_promise')
     expect(Object.keys(transformed)).not.toContain('_workspace_id')
     expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  test('Anthropic messages.stream routes through the wrapped create method', async () => {
+    let providerBody: Record<string, unknown> | undefined
+    const fetch = vi.fn(async (request: RequestInfo | URL, init?: RequestInit) => {
+      const body = request instanceof Request ? await request.clone().text() : String(init?.body)
+      providerBody = JSON.parse(body)
+      return namedEventStreamResponse([
+        {
+          type: 'message_start',
+          message: { ...anthropicMessage, content: [], usage: { input_tokens: 4, output_tokens: 0 } },
+        },
+        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hello' } },
+        { type: 'content_block_stop', index: 0 },
+        { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } },
+        { type: 'message_stop' },
+      ])
+    })
+    const posthog = posthogClient()
+    const client = anthropicClient(entry, posthog, fetch)
+
+    const stream = client.messages.stream({
+      model: 'claude-sonnet-4-20250514',
+      messages: [{ role: 'user', content: 'Hello' }],
+      max_tokens: 32,
+    })
+
+    expect((await stream.finalMessage()).id).toBe(anthropicMessage.id)
+    await flushPromises()
+
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(providerBody).toMatchObject({ model: 'claude-sonnet-4-20250514', stream: true })
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+    expect((posthog.capture as vi.Mock).mock.calls[0][0]).toMatchObject({
+      event: '$ai_generation',
+      properties: { $ai_model: 'claude-sonnet-4-20250514', $ai_output_tokens: 1 },
+    })
   })
 })

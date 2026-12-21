@@ -50,7 +50,7 @@ async function callAdapter(
   let response: any
   if (provider === 'gemini') {
     const client = new PostHogGemini({ apiKey: 'synthetic-key', posthog })
-    spy = vi.spyOn((client as any).client.models, 'generateContent')
+    spy = vi.spyOn((client as any).models, 'generateContent')
     request = {
       model: 'synthetic-model',
       contents: [{ role: 'user', parts: [{ functionResponse: { id: callId, name: 'lookup', response: content } }] }],

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
+import { GoogleGenAI as GoogleGenAIEsm } from '@google/genai'
 
 const require = createRequire(import.meta.url)
-const modern = process.argv[2] === '2.18.0'
+const modern = process.argv[2] !== '1.52.0'
 const requests = []
 const interaction = {
   id: 'consumer_interaction',
@@ -61,55 +62,73 @@ const server = createServer(async (request, response) => {
 })
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const baseUrl = `http://127.0.0.1:${server.address().port}`
+async function scenario(client, events) {
+  assert.equal(
+    (
+      await client.models.generateContent({
+        model: 'gemini-synthetic',
+        contents: 'Hello',
+        posthogDistinctId: 'consumer',
+      })
+    ).text,
+    'Hello'
+  )
+  const chunks = []
+  for await (const chunk of await client.models.generateContentStream({ model: 'gemini-synthetic', contents: 'Hello' }))
+    chunks.push(chunk.text)
+  assert.deepEqual(chunks, ['Hello'])
+  assert.deepEqual(
+    (await client.models.embedContent({ model: 'gemini-synthetic', contents: 'Hello' })).embeddings[0].values,
+    [0.25, 0.5]
+  )
+  if (modern) {
+    const result = await client.interactions.create({ model: 'gemini-synthetic', input: 'Hello' })
+    assert.equal(result.id, interaction.id)
+    assert.equal(result.usage.total_input_tokens, interaction.usage.total_input_tokens)
+    assert.equal(result.usage.total_output_tokens, interaction.usage.total_output_tokens)
+    const stream = await client.interactions.create({ model: 'gemini-synthetic', input: 'Hello', stream: true })
+    assert.equal(typeof stream.getReader, 'function')
+    const received = []
+    for await (const event of stream) received.push(event.event_type)
+    assert.deepEqual(received, ['interaction.created', 'interaction.completed'])
+    assert.equal(events.length, 5)
+    assert.equal(events.at(-1).properties.$ai_input_tokens, 7)
+    assert.equal(events.at(-1).properties.$ai_output_tokens, 2)
+  } else {
+    const result = await client.interactions.create({ model: 'gemini-synthetic', input: 'Hello' })
+    assert.equal(result.id, 'old_schema')
+    assert.equal(events.length, 3)
+  }
+}
+
+const options = {
+  apiKey: 'local-test-key',
+  vertexai: false,
+  httpOptions: { baseUrl, apiVersion: 'v1beta', timeout: 2000, retryOptions: { attempts: 1 } },
+}
+const summaries = []
 try {
-  for (const module of [await import('@posthog/ai/gemini'), require('@posthog/ai/gemini')]) {
-    const events = []
-    const posthog = { capture: (event) => events.push(event), privacy_mode: false }
-    const client = new module.default({
-      apiKey: 'local-test-key',
-      vertexai: false,
-      httpOptions: { baseUrl, apiVersion: 'v1beta', timeout: 2000, retryOptions: { attempts: 1 } },
-      posthog,
-    })
-    assert.equal(
-      (
-        await client.models.generateContent({
-          model: 'gemini-synthetic',
-          contents: 'Hello',
-          posthogDistinctId: 'consumer',
-        })
-      ).text,
-      'Hello'
-    )
-    const chunks = []
-    for await (const chunk of client.models.generateContentStream({ model: 'gemini-synthetic', contents: 'Hello' }))
-      chunks.push(chunk.text)
-    assert.deepEqual(chunks, ['Hello'])
-    assert.deepEqual(
-      (await client.models.embedContent({ model: 'gemini-synthetic', contents: 'Hello' })).embeddings[0].values,
-      [0.25, 0.5]
-    )
-    if (modern) {
-      const result = await client.interactions.create({ model: 'gemini-synthetic', input: 'Hello' })
-      assert.equal(result.id, interaction.id)
-      assert.deepEqual(result.usage, interaction.usage)
-      const stream = await client.interactions.create({ model: 'gemini-synthetic', input: 'Hello', stream: true })
-      assert.equal(typeof stream.getReader, 'function')
-      const received = []
-      for await (const event of stream) received.push(event.event_type)
-      assert.deepEqual(received, ['interaction.created', 'interaction.completed'])
-      assert.equal(events.length, 5)
-      assert.equal(events.at(-1).properties.$ai_input_tokens, 7)
-      assert.equal(events.at(-1).properties.$ai_output_tokens, 2)
-    } else {
-      await assert.rejects(
-        client.interactions.create({ model: 'gemini-synthetic', input: 'Hello' }),
-        /2\.18\.0 or newer/
+  for (const [module, SdkGoogleGenAI] of [
+    [await import('@posthog/ai/gemini'), GoogleGenAIEsm],
+    [require('@posthog/ai/gemini'), require('@google/genai').GoogleGenAI],
+  ]) {
+    for (const entry of ['class', 'wrapGoogleGenAI']) {
+      const events = []
+      const posthog = { capture: (event) => events.push(event), privacy_mode: false }
+      const client =
+        entry === 'class'
+          ? new module.default({ ...options, posthog })
+          : module.wrapGoogleGenAI(new SdkGoogleGenAI(options), { posthog })
+      await scenario(client, events)
+      summaries.push(
+        events.map((event) => [event.event, event.properties.$ai_input_tokens, event.properties.$ai_output_tokens])
       )
-      assert.equal(events.length, 4)
     }
   }
-  process.stdout.write(`SDK ${process.argv[2]} ESM/CJS installed consumer passed (${requests.length} local requests)\n`)
+  for (const summary of summaries) assert.deepEqual(summary, summaries[0])
+  process.stdout.write(
+    `SDK ${process.argv[2]} ESM/CJS class and wrapGoogleGenAI installed consumer passed (${requests.length} local requests)\n`
+  )
 } finally {
   server.closeAllConnections()
   await new Promise((resolve) => server.close(resolve))

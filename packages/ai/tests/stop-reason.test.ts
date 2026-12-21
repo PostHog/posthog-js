@@ -27,17 +27,22 @@ vi.mock('posthog-node', () => ({
 }))
 
 vi.mock('openai', () => {
-  class MockCompletions {
+  class MockResource {
+    _client: unknown
+    constructor(client?: unknown) {
+      this._client = client
+    }
+  }
+  class MockCompletions extends MockResource {
     create(..._args: any[]): any {
       return undefined
     }
   }
-  class MockChat {
-    constructor() {}
+  class MockChat extends MockResource {
+    completions: any
     static Completions = MockCompletions
   }
-  class MockResponses {
-    constructor() {}
+  class MockResponses extends MockResource {
     create() {
       return Promise.resolve({})
     }
@@ -45,32 +50,33 @@ vi.mock('openai', () => {
       return Promise.resolve({})
     }
   }
-  class MockEmbeddings {
-    constructor() {}
+  class MockEmbeddings extends MockResource {
     create() {
       return Promise.resolve({})
     }
   }
-  class MockTranscriptions {
-    constructor() {}
+  class MockTranscriptions extends MockResource {
     create() {
       return Promise.resolve({})
     }
   }
-  class MockAudio {
-    constructor() {}
+  class MockAudio extends MockResource {
+    transcriptions: any
     static Transcriptions = MockTranscriptions
   }
   class MockOpenAI {
+    baseURL = 'https://api.openai.com/v1'
     chat: any
     embeddings: any
     responses: any
     audio: any
     constructor() {
-      this.chat = { completions: { create: vi.fn() } }
-      this.embeddings = { create: vi.fn() }
-      this.responses = { create: vi.fn() }
-      this.audio = { transcriptions: { create: vi.fn() } }
+      this.chat = new MockChat(this)
+      this.chat.completions = new MockCompletions(this)
+      this.responses = new MockResponses(this)
+      this.embeddings = new MockEmbeddings(this)
+      this.audio = new MockAudio(this)
+      this.audio.transcriptions = new MockTranscriptions(this)
     }
     static Chat = MockChat
     static Responses = MockResponses
@@ -509,7 +515,7 @@ describe('$ai_stop_reason extraction', () => {
         },
       }
 
-      ;(client as any).client.models.generateContent = vi.fn().mockResolvedValue(mockResponse)
+      ;(client as any).models.generateContent = vi.fn().mockResolvedValue(mockResponse)
 
       await client.models.generateContent({
         model: 'gemini-2.0-flash-001',
@@ -537,7 +543,7 @@ describe('$ai_stop_reason extraction', () => {
         },
       }
 
-      ;(client as any).client.models.generateContent = vi.fn().mockResolvedValue(mockResponse)
+      ;(client as any).models.generateContent = vi.fn().mockResolvedValue(mockResponse)
 
       await client.models.generateContent({
         model: 'gemini-2.0-flash-001',
@@ -568,7 +574,7 @@ describe('$ai_stop_reason extraction', () => {
         },
       ]
 
-      ;(client as any).client.models.generateContentStream = vi.fn().mockImplementation(() => {
+      ;(client as any).models.generateContentStream = vi.fn().mockImplementation(() => {
         return (async function* () {
           for (const chunk of streamChunks) {
             yield chunk

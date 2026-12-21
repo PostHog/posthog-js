@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
+import OpenAIEsm from 'openai'
 
 const require = createRequire(import.meta.url)
 const requests = []
@@ -84,59 +85,76 @@ async function waitForEvents(events, count) {
   assert.equal(events.length, count)
 }
 
+async function scenario(client) {
+  const result = await client.chat.completions.create({
+    model: 'gpt-synthetic',
+    messages: [{ role: 'user', content: 'Hello' }],
+    posthogDistinctId: 'consumer',
+  })
+  assert.equal(result.choices[0].message.content, 'Hello')
+
+  const stream = await client.chat.completions.create({
+    model: 'gpt-synthetic',
+    messages: [{ role: 'user', content: 'Hello' }],
+    stream: true,
+    stream_options: { include_usage: true },
+  })
+  let streamed = ''
+  for await (const part of stream) streamed += part.choices[0]?.delta.content ?? ''
+  assert.equal(streamed, 'Hello')
+
+  assert.equal((await client.responses.create({ model: 'gpt-synthetic', input: 'Hello' })).output_text, 'Hello')
+
+  assert.deepEqual(
+    (await client.embeddings.create({ model: 'embedding-synthetic', input: 'Hello' })).data[0].embedding,
+    vector
+  )
+  assert.equal(
+    (await client.embeddings.create({ model: 'embedding-synthetic', input: 'Hello', encoding_format: 'base64' }))
+      .data[0].embedding,
+    base64Vector
+  )
+}
+
+const options = { apiKey: 'local-test-key', baseURL, maxRetries: 0, timeout: 2000 }
+const summaries = []
 try {
-  for (const module of [await import('@posthog/ai/openai'), require('@posthog/ai/openai')]) {
-    const events = []
-    const posthog = {
-      capture: (event) => events.push(event),
-      captureImmediate: async (event) => events.push(event),
-      privacy_mode: false,
+  for (const [module, SdkOpenAI] of [
+    [await import('@posthog/ai/openai'), OpenAIEsm],
+    [require('@posthog/ai/openai'), require('openai')],
+  ]) {
+    for (const entry of ['class', 'wrapOpenAI']) {
+      const events = []
+      const posthog = {
+        capture: (event) => events.push(event),
+        captureImmediate: async (event) => events.push(event),
+        privacy_mode: false,
+      }
+      const client =
+        entry === 'class'
+          ? new module.OpenAI({ ...options, posthog })
+          : module.wrapOpenAI(new SdkOpenAI(options), { posthog })
+      await scenario(client)
+
+      await waitForEvents(events, 5)
+      assert.deepEqual(
+        events.map((event) => event.event),
+        ['$ai_generation', '$ai_generation', '$ai_generation', '$ai_embedding', '$ai_embedding']
+      )
+      for (const event of events.slice(0, 3)) {
+        assert.equal(event.properties.$ai_input_tokens, 7)
+        assert.equal(event.properties.$ai_output_tokens, 2)
+      }
+      assert.equal(events[0].distinctId, 'consumer')
+      assert.equal(events[3].properties.$ai_input_tokens, 3)
+      summaries.push(
+        events.map((event) => [event.event, event.properties.$ai_input_tokens, event.properties.$ai_output_tokens])
+      )
     }
-    const client = new module.OpenAI({ apiKey: 'local-test-key', baseURL, maxRetries: 0, timeout: 2000, posthog })
-
-    const result = await client.chat.completions.create({
-      model: 'gpt-synthetic',
-      messages: [{ role: 'user', content: 'Hello' }],
-      posthogDistinctId: 'consumer',
-    })
-    assert.equal(result.choices[0].message.content, 'Hello')
-
-    const stream = await client.chat.completions.create({
-      model: 'gpt-synthetic',
-      messages: [{ role: 'user', content: 'Hello' }],
-      stream: true,
-      stream_options: { include_usage: true },
-    })
-    let streamed = ''
-    for await (const part of stream) streamed += part.choices[0]?.delta.content ?? ''
-    assert.equal(streamed, 'Hello')
-
-    assert.equal((await client.responses.create({ model: 'gpt-synthetic', input: 'Hello' })).output_text, 'Hello')
-
-    assert.deepEqual(
-      (await client.embeddings.create({ model: 'embedding-synthetic', input: 'Hello' })).data[0].embedding,
-      vector
-    )
-    assert.equal(
-      (await client.embeddings.create({ model: 'embedding-synthetic', input: 'Hello', encoding_format: 'base64' }))
-        .data[0].embedding,
-      base64Vector
-    )
-
-    await waitForEvents(events, 5)
-    assert.deepEqual(
-      events.map((event) => event.event),
-      ['$ai_generation', '$ai_generation', '$ai_generation', '$ai_embedding', '$ai_embedding']
-    )
-    for (const event of events.slice(0, 3)) {
-      assert.equal(event.properties.$ai_input_tokens, 7)
-      assert.equal(event.properties.$ai_output_tokens, 2)
-    }
-    assert.equal(events[0].distinctId, 'consumer')
-    assert.equal(events[3].properties.$ai_input_tokens, 3)
   }
+  for (const summary of summaries) assert.deepEqual(summary, summaries[0])
   process.stdout.write(
-    `openai ${process.argv[2]} ESM/CJS installed consumer passed (${requests.length} local requests)\n`
+    `openai ${process.argv[2]} ESM/CJS class and wrapOpenAI installed consumer passed (${requests.length} local requests)\n`
   )
 } finally {
   server.closeAllConnections()
