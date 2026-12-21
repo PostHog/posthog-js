@@ -207,6 +207,9 @@ function boot(env) {
   return child
 }
 
+// Rows that ended in an error. Each fails the lane even when all its declared
+// checks had already reported, such as when an undeclared check threw last.
+const crashedRows = []
 for (const row of framework.rows) {
   const child = boot(row.env)
   try {
@@ -220,6 +223,7 @@ for (const row of framework.rows) {
       await runEra({ base, inspect }, row, era)
     }
   } catch (error) {
+    crashedRows.push(row.label)
     console.error(`${RED}no verdict:${RESET} ${row.label} — ${error.message}`)
   } finally {
     await stopChild(child)
@@ -252,5 +256,5 @@ if (regressed.length > 0) console.error(`${RED}regressed:${RESET} ${regressed.jo
 if (nowPassing.length > 0) {
   console.error(`${GREEN}now passing — remove from expected-failures.json:${RESET} ${nowPassing.join(' · ')}`)
 }
-const clean = [missing, unknown, regressed, nowPassing].every((list) => list.length === 0)
+const clean = [crashedRows, missing, unknown, regressed, nowPassing].every((list) => list.length === 0)
 process.exit(clean ? 0 : 1)

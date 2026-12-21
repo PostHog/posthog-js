@@ -74,9 +74,10 @@ Known-broken cells are pinned in `dual-era/expected-failures.json`,
 - a row that reports nothing — server never booted, client died mid-run — prints
   `no verdict: …` with the crash dump and exits non-zero. Silence is never a pass: an absent
   assertion renders as `·` (not applicable), so a crashed client would otherwise read green;
-- in the Nest and framework verifiers, a check that never reports, because a row died before it
-  or the verifier stopped calling it, prints `no verdict for: …` and exits non-zero, and so does
-  an entry that names a check the verifier does not declare.
+- in `nest-v2/verify.mjs` and `frameworks/verify.mjs`, a check that never reports, because a
+  row died before it or the verifier stopped calling it, prints `no verdict for: …` and exits
+  non-zero, and so does an entry that names a check the verifier does not declare. `nest-v1`
+  declares no list: it only requires that every check it ran passed.
 
 A floor ("≥37 of 39") would let a regression hide behind a coincidental improvement. Every cell
 that moves needs a reason, and the diff of the snapshot file is where the reason lives.
