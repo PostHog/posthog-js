@@ -20,6 +20,7 @@ import snapshot, {
 import rebuild, {
   buildNodeWithSN,
   adaptCssForReplay,
+  adaptStyleTextNodes,
   createCache,
 } from './rebuild';
 export * from './types';
@@ -37,6 +38,7 @@ export {
   rebuild,
   buildNodeWithSN,
   adaptCssForReplay,
+  adaptStyleTextNodes,
   createCache,
   transformAttribute,
   ignoreAttribute,

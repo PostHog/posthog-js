@@ -1,4 +1,8 @@
-import { mediaSelectorPlugin, pseudoClassPlugin } from './css';
+import {
+  cutsBetweenRules,
+  mediaSelectorPlugin,
+  pseudoClassPlugin,
+} from './css';
 import safeParser from 'postcss-safe-parser';
 import {
   type serializedNodeWithId,
@@ -88,6 +92,106 @@ export function adaptCssForReplay(cssText: string, cache: BuildCache): string {
   return result;
 }
 
+type StyleText = { nodeType: number; textContent: string | null };
+
+/**
+ * The style text nodes this module wrote: the recorded text each one stands
+ * for, and the text it was given. A node whose text no longer matches was
+ * changed by a text mutation, which writes the recorded text as it is.
+ */
+const styleTexts = new WeakMap<
+  StyleText,
+  { raw: string; written: string; joined: boolean }
+>();
+
+/**
+ * Whether a text node's recorded text is a stylesheet on its own. A `<style>`
+ * can hold thousands of text nodes with a rule each, and gets a new one with
+ * every mutation, so the answer is kept for as long as the text stays.
+ */
+const wholeStylesheets = new WeakMap<
+  StyleText,
+  { raw: string; whole: boolean }
+>();
+
+function isWholeStylesheet(piece: { node: StyleText; raw: string }): boolean {
+  const known = wholeStylesheets.get(piece.node);
+  if (known?.raw === piece.raw) return known.whole;
+  const whole = cutsBetweenRules(piece.raw, [piece.raw.length])[0];
+  wholeStylesheets.set(piece.node, { raw: piece.raw, whole });
+  return whole;
+}
+
+const TEXT_NODE = 3;
+
+/**
+ * A `<style>` can hold its CSS in several text nodes, which the browser reads
+ * as one stylesheet. The text can be cut anywhere: WebKit's HTML parser starts
+ * a new text node every 65,536 characters, so a cut often falls inside an
+ * `@media` block. Parsed alone, the first piece has its open blocks closed and
+ * the next one loses its closing braces, so its rules apply outside their
+ * `@media` and `@layer`.
+ *
+ * Pieces that are not stylesheets on their own are therefore adapted joined.
+ * The first node of such a run gets the whole result and the others are
+ * emptied, which keeps every recorded node in place for later mutations.
+ *
+ * Call this once the text nodes of a `<style>` are built, added, removed or
+ * changed. `style` can be an element of the DOM or of rrdom.
+ */
+export function adaptStyleTextNodes(
+  style: { childNodes: ArrayLike<StyleText> },
+  cache: BuildCache,
+): void {
+  const pieces = Array.from(style.childNodes)
+    .filter((node) => node.nodeType === TEXT_NODE)
+    .map((node) => {
+      const current = node.textContent || '';
+      const state = styleTexts.get(node);
+      return state?.written === current
+        ? { node, current, raw: state.raw, state }
+        : { node, current, raw: current, state: undefined };
+    });
+  if (!pieces.some((piece) => piece.state)) return;
+
+  let endsRun = pieces.map(() => true);
+  if (pieces.length > 1 && !pieces.every(isWholeStylesheet)) {
+    const cuts: number[] = [];
+    let length = 0;
+    for (const piece of pieces.slice(0, -1)) {
+      cuts.push((length += piece.raw.length));
+    }
+    endsRun = [
+      ...cutsBetweenRules(pieces.map((piece) => piece.raw).join(''), cuts),
+      true,
+    ];
+  }
+
+  let start = 0;
+  endsRun.forEach((ends, index) => {
+    if (!ends) return;
+    const run = pieces.slice(start, index + 1);
+    start = index + 1;
+    const joined = run.length > 1;
+    // Leave alone a piece adapted on its own, and text that was never adapted.
+    if (!run.some((piece) => piece.state && (joined || piece.state.joined))) {
+      return;
+    }
+    const css = adaptCssForReplay(
+      run.map((piece) => piece.raw).join(''),
+      cache,
+    );
+    // Last node first: a connected `<style>` is parsed again on each write,
+    // and this way it never holds the joined text next to a stale piece.
+    for (let position = run.length - 1; position >= 0; position--) {
+      const piece = run[position];
+      const written = position === 0 ? css : '';
+      if (piece.current !== written) piece.node.textContent = written;
+      styleTexts.set(piece.node, { raw: piece.raw, written, joined });
+    }
+  });
+}
+
 export function createCache(): BuildCache {
   const stylesWithHoverClass: Map<string, string> = new Map();
   return {
@@ -136,7 +240,8 @@ function safeDocNode(
   }
 
   let stringContent = n.textContent;
-  if (n.isStyle && options.hackCss) {
+  const adapted = n.isStyle && options.hackCss;
+  if (adapted) {
     try {
       stringContent = adaptCssForReplay(n.textContent, options.cache);
     } catch {
@@ -147,7 +252,15 @@ function safeDocNode(
     }
   }
 
-  return options.doc.createTextNode(stringContent);
+  const node = options.doc.createTextNode(stringContent);
+  if (adapted) {
+    styleTexts.set(node, {
+      raw: n.textContent,
+      written: stringContent,
+      joined: false,
+    });
+  }
+  return node;
 }
 
 function buildNode(
@@ -635,6 +748,14 @@ export function buildNodeWithSN(
       if (afterAppend) {
         afterAppend(childNode, childN.id);
       }
+    }
+    if (
+      hackCss &&
+      n.type === NodeType.Element &&
+      n.tagName === 'style' &&
+      n.childNodes.length > 1
+    ) {
+      adaptStyleTextNodes(node, cache);
     }
   }
 

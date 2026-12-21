@@ -2,7 +2,11 @@
  * @vitest-environment jsdom
  */
 import { describe, it, beforeEach, expect } from 'vitest';
-import { mediaSelectorPlugin, pseudoClassPlugin } from '../src/css';
+import {
+  cutsBetweenRules,
+  mediaSelectorPlugin,
+  pseudoClassPlugin,
+} from '../src/css';
 import postcss, { type AcceptedPlugin } from 'postcss';
 import { JSDOM } from 'jsdom';
 import { splitCssText, stringifyStylesheet } from './../src/utils';
@@ -106,6 +110,49 @@ li[attr="weirder\\"("] a.\\:hover {background-color: red;}`);
         `li[attr="has,comma"] a:hover,
 li[attr="has,comma"] a.\\:hover {background: red;}`,
       );
+    });
+  });
+
+  describe('cutsBetweenRules', () => {
+    // `|` marks a cut
+    function cut(marked: string): boolean[] {
+      const parts = marked.split('|');
+      const cuts: number[] = [];
+      let length = 0;
+      for (const part of parts.slice(0, -1)) {
+        cuts.push((length += part.length));
+      }
+      return cutsBetweenRules(parts.join(''), cuts);
+    }
+
+    it.each([
+      ['between two rules', 'a{}|b{}', true],
+      ['in the space between two rules', 'a{} | b{}', true],
+      ['after a nested block closes', '@media x{a{}}|b{}', true],
+      ['after an at-rule without a block', '@import "x";|a{}', true],
+      ['after a comment between rules', 'a{}/* x */|b{}', true],
+      ['after a selector with braces in a string', 'a[b="{"]{}|c{}', true],
+      ['after a stray closing brace', '}|a{}', true],
+      ['at the end of a whole stylesheet', 'a{}|', true],
+      ['inside a declaration block', 'a{b:c;|d:e}', false],
+      ['inside a media block', '@media x{a{}|b{}}', false],
+      ['inside a selector', '.fo|o{}', false],
+      ['after a selector', '.foo |{}', false],
+      ['inside an at-rule prelude', '@import "x"|;', false],
+      ['inside a comment', 'a{}/* x | y */b{}', false],
+      ['inside a comment opener', 'a{}/|* x */b{}', false],
+      ['inside a comment closer', 'a{}/* x *|/b{}', false],
+      ['inside a string that holds a closing brace', 'a{b:"}|"}', false],
+      ['inside an escape', '.a\\|{b{}', false],
+      ['at the end of an open block', 'a{|', false],
+      ['at the end of an open comment', 'a{}/* x|', false],
+      ['at the end of an open string', 'a{}"x|', false],
+    ])('%s: %s', (_name, marked, expected) => {
+      expect(cut(marked)).toEqual([expected]);
+    });
+
+    it('answers for every cut', () => {
+      expect(cut('a{}|b{|}|c{}||')).toEqual([true, false, true, true, true]);
     });
   });
 });

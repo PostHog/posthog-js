@@ -1,6 +1,7 @@
 import {
   rebuild,
   buildNodeWithSN,
+  adaptStyleTextNodes,
   type BuildCache,
   createCache,
   Mirror,
@@ -2084,6 +2085,17 @@ export class Replayer {
       const select = parent.nodeName === 'OPTGROUP' ? parent.parentNode : parent;
       if (select?.nodeName === 'SELECT') selectsToRestore.add(select as Node);
     };
+    // A `<style>` whose text nodes this mutation adds, removes or changes has
+    // its text adapted again at the end, see adaptStyleTextNodes.
+    const stylesWithChangedText = new Set<Node | RRNode>();
+    const noteStyleText = (
+      target: Node | RRNode,
+      parent: Node | RRNode | null,
+    ) => {
+      if (target.nodeName === '#text' && parent?.nodeName === 'STYLE') {
+        stylesWithChangedText.add(parent);
+      }
+    };
 
     // filter into a local copy — never mutate the event data itself, as the
     // caller's events array must stay intact for later seeks (a rebuild from
@@ -2127,6 +2139,7 @@ export class Replayer {
       }
       parent.removeChild(target as Node & RRNode);
       queueSelectRestore(parent);
+      noteStyleText(target, parent);
       /**
        * https://github.com/rrweb-io/rrweb/pull/887
        * Remove any virtual style rules for stylesheets if a child text node is removed.
@@ -2366,6 +2379,7 @@ export class Replayer {
        */
       afterAppend(target, mutation.node.id);
       queueSelectRestore(parent);
+      noteStyleText(target, parent);
 
       /**
        * https://github.com/rrweb-io/rrweb/pull/887
@@ -2485,6 +2499,7 @@ export class Replayer {
         return this.warnNodeNotFound(d, mutation.id);
       }
       target.textContent = mutation.value;
+      noteStyleText(target, target.parentNode);
 
       /**
        * https://github.com/rrweb-io/rrweb/pull/865
@@ -2495,6 +2510,9 @@ export class Replayer {
         if (parent?.rules?.length > 0) parent.rules = [];
       }
     });
+    stylesWithChangedText.forEach((style) =>
+      adaptStyleTextNodes(style, this.cache),
+    );
     d.attributes.forEach((mutation) => {
       const target = mirror.getNode(mutation.id);
       if (!target) {
