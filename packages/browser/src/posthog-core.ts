@@ -38,7 +38,6 @@ import {
     USER_ACTIVITY_EVENT_TAG,
 } from './constants'
 import { DEFAULT_CONTENT_IGNORELIST_WITH_STEPPERS } from '@posthog/browser-common/utils/autocapture-utils'
-import { getCookieValue } from '@posthog/browser-common/utils/cookie-utils'
 import { isDeadClicksEnabledForAutocapture } from './extensions/dead-clicks-autocapture'
 import { setupSegmentIntegration } from './extensions/segment-integration'
 import { WebMCP } from './extensions/webmcp'
@@ -60,7 +59,14 @@ import { RetryQueue } from './retry-queue'
 import { ScrollManager } from './scroll-manager'
 import { SessionPropsManager } from './session-props'
 import { SessionIdManager } from './sessionid'
-import { COOKIE_IDENTITY_BOUND_LOCAL_PROPERTIES, localStore, sessionStore } from './storage'
+import {
+    COOKIE_IDENTITY_BOUND_LOCAL_PROPERTIES,
+    localStore,
+    parseCookieValue,
+    readRawDocumentCookie,
+    sessionStore,
+    withRawCookieCache,
+} from './storage'
 import {
     CaptureLogOptions,
     CaptureOptions,
@@ -344,7 +350,7 @@ const updateMetaIdentifier = (
     }
 
     const urlClick = channel.isClick && isString(fbclid) && FBCLID_PATTERN.test(fbclid) ? fbclid : undefined
-    const cookieValue = canReadCookie ? getCookieValue(channel.cookieName) : undefined
+    const cookieValue = canReadCookie ? parseCookieValue(readRawDocumentCookie(), channel.cookieName) : undefined
     const validCookie = isString(cookieValue) && channel.pattern.test(cookieValue) ? cookieValue : undefined
     if (validCookie && (!channel.isClick || fbcCookieWins(validCookie, urlClick, stored))) {
         return storeMetaIdentifier(persistence, channel, validCookie, stored)
@@ -1999,131 +2005,148 @@ export class PostHog implements PostHogInterface {
             )
         }
 
-        // Reconcile sibling-subdomain cookie identity changes before updating
-        // sessionPersistence so adopting an anonymous reset does not wipe the
-        // campaign, referrer, or search properties recorded for this event.
-        this.persistence.syncCookieProperties()
-        const adoptedIdentityChange = this._processCookieIdentityChange()
-        if (
-            capturedProperties &&
-            adoptedIdentityChange &&
-            this.persistence.get_property(USER_STATE) === USER_STATE_ANONYMOUS
-        ) {
+        const persistence = this.persistence
+        const sessionPersistence = this.sessionPersistence
+        const prepared = withRawCookieCache(() => {
+            // Reconcile sibling-subdomain cookie identity changes before updating
+            // sessionPersistence so adopting an anonymous reset does not wipe the
+            // campaign, referrer, or search properties recorded for this event.
+            persistence.syncCookieProperties()
+            const adoptedIdentityChange = this._processCookieIdentityChange()
+            if (
+                capturedProperties &&
+                adoptedIdentityChange &&
+                persistence.get_property(USER_STATE) === USER_STATE_ANONYMOUS
+            ) {
+                return undefined
+            }
+
+            // update persistence
+            sessionPersistence.update_search_keyword()
+
+            // The initial campaign/referrer props need to be stored in the regular persistence, as they are there to mimic
+            // the person-initial props. The non-initial versions are stored in the sessionPersistence, as they are sent
+            // with every event and used by the session table to create session-initial props.
+            let campaignParams: Properties | undefined
+            if (this.config.save_campaign_params) {
+                campaignParams = sessionPersistence.update_campaign_params()
+            }
+            if (this.config.save_referrer) {
+                sessionPersistence.update_referrer_info()
+            }
+
+            if (this.config.save_campaign_params || this.config.save_referrer) {
+                persistence.set_initial_person_info()
+            }
+
+            const systemTime = new Date()
+            const timestamp = options?.timestamp || systemTime
+
+            // codeql[js/insecure-randomness] Event UUIDs are identifiers for deduplication, not secrets.
+            const uuid = getEventUuid(options?.uuid, uuidv7)
+            if (
+                capturedProperties &&
+                capturedProperties['$process_person_profile'] === true &&
+                this._hasPersonProcessing()
+            ) {
+                this._requirePersonProcessing('_calculate_event_properties')
+            }
+            const data: CaptureResult = {
+                uuid,
+                event: event_name,
+                properties:
+                    capturedProperties ??
+                    this._calculateEventProperties(event_name, properties || {}, timestamp, uuid, false, true),
+            }
+
+            // A config version 2 flag event never carries some properties, and the flags extension names
+            // them for the event it is capturing. They are dropped here, after the super properties are
+            // merged, so a registered property cannot add them.
+            const flagEventCapture = this.featureFlags?.flagEventCapture?.(properties)
+            if (flagEventCapture) {
+                each(flagEventCapture.omit, (name) => {
+                    delete data.properties[name]
+                })
+                // The extension drops an exposure whose distinct ID, groups, session or person processing is not
+                // the one its call was captured with.
+                if (flagEventCapture.resolved?.(data.properties) === false) {
+                    return undefined
+                }
+            }
+
+            // Route pageviews to $bot_pageview when bot detected and preview flag enabled
+            if (event_name === EVENT_PAGEVIEW && this.config.__preview_capture_bot_pageviews && isBot) {
+                data.event = '$bot_pageview'
+                // While it's obvious that a $bot_pageview is (likely) from a bot, we explicitly set $browser_type
+                // to make it easy to filter and test bot pageviews in the product
+                data.properties.$browser_type = 'bot'
+            }
+
+            if (clientRateLimitContext) {
+                data.properties['$lib_rate_limit_remaining_tokens'] = clientRateLimitContext.remainingTokens
+            }
+
+            // When the server gates this project into minimal $feature_flag_called events and the
+            // evaluated flag is not linked to an experiment, the fully merged properties are rebuilt
+            // from the strict allowlist below (after the last SDK-added property) so super properties
+            // and the context envelope are structurally excluded. Any missing signal falls back to
+            // the full event.
+            const shouldSendMinimalFlagCalledEvent =
+                event_name === '$feature_flag_called' &&
+                data.properties['$feature_flag_has_experiment'] === false &&
+                this.get_property(PERSISTENCE_MINIMAL_FLAG_CALLED_EVENTS) === true
+
+            const setProperties = options?.$set
+            if (setProperties && !shouldSendMinimalFlagCalledEvent) {
+                data.$set = options?.$set
+            }
+
+            const propertySet = isObject(properties?.$set) ? properties.$set : undefined
+            const propertyUnset = isArray(properties?.$unset) ? properties.$unset : []
+            const optionUnset = options?.$unset || []
+            // Read under the switches of the URL click ID: save_campaign_params off or cookieless mode skips the read.
+            const canReadMetaCookie = !!(this.config.save_campaign_params && !this._inCookielessMode())
+            persistence.refreshMetaIdentifiersBeforeCapture()
+            const metaIdentifiers = META_IDENTIFIER_CHANNELS.map((channel) => {
+                const property = channel.property
+                const hasOptionValue = !!options?.$set && property in options.$set
+                const hasProvided = hasOptionValue || (!!propertySet && property in propertySet)
+                const update = updateMetaIdentifier(
+                    persistence,
+                    channel,
+                    hasOptionValue ? options?.$set?.[property] : propertySet?.[property],
+                    hasProvided,
+                    propertyUnset.indexOf(property) !== -1 || optionUnset.indexOf(property) !== -1,
+                    canReadMetaCookie,
+                    campaignParams?.fbclid
+                )
+                if (
+                    update &&
+                    data.properties.$process_person_profile === true &&
+                    update.pending &&
+                    !hasProvided &&
+                    !shouldSendMinimalFlagCalledEvent
+                ) {
+                    // An explicit person property supplied by the caller wins over the SDK-derived value.
+                    data.$set = { [property]: update.value, ...data.$set }
+                }
+                return { channel, update }
+            })
+
+            return {
+                data,
+                systemTime,
+                timestamp,
+                flagEventCapture,
+                shouldSendMinimalFlagCalledEvent,
+                metaIdentifiers,
+            }
+        })
+        if (!prepared) {
             return
         }
-
-        // update persistence
-        this.sessionPersistence.update_search_keyword()
-
-        // The initial campaign/referrer props need to be stored in the regular persistence, as they are there to mimic
-        // the person-initial props. The non-initial versions are stored in the sessionPersistence, as they are sent
-        // with every event and used by the session table to create session-initial props.
-        let campaignParams: Properties | undefined
-        if (this.config.save_campaign_params) {
-            campaignParams = this.sessionPersistence.update_campaign_params()
-        }
-        if (this.config.save_referrer) {
-            this.sessionPersistence.update_referrer_info()
-        }
-
-        if (this.config.save_campaign_params || this.config.save_referrer) {
-            this.persistence.set_initial_person_info()
-        }
-
-        const systemTime = new Date()
-        const timestamp = options?.timestamp || systemTime
-
-        // codeql[js/insecure-randomness] Event UUIDs are identifiers for deduplication, not secrets.
-        const uuid = getEventUuid(options?.uuid, uuidv7)
-        if (
-            capturedProperties &&
-            capturedProperties['$process_person_profile'] === true &&
-            this._hasPersonProcessing()
-        ) {
-            this._requirePersonProcessing('_calculate_event_properties')
-        }
-        let data: CaptureResult = {
-            uuid,
-            event: event_name,
-            properties:
-                capturedProperties ??
-                this._calculateEventProperties(event_name, properties || {}, timestamp, uuid, false, true),
-        }
-
-        // A config version 2 flag event never carries some properties, and the flags extension names
-        // them for the event it is capturing. They are dropped here, after the super properties are
-        // merged, so a registered property cannot add them.
-        const flagEventCapture = this.featureFlags?.flagEventCapture?.(properties)
-        if (flagEventCapture) {
-            each(flagEventCapture.omit, (name) => {
-                delete data.properties[name]
-            })
-            // The extension drops an exposure whose distinct ID, groups, session or person processing is not
-            // the one its call was captured with.
-            if (flagEventCapture.resolved?.(data.properties) === false) {
-                return
-            }
-        }
-
-        // Route pageviews to $bot_pageview when bot detected and preview flag enabled
-        if (event_name === EVENT_PAGEVIEW && this.config.__preview_capture_bot_pageviews && isBot) {
-            data.event = '$bot_pageview'
-            // While it's obvious that a $bot_pageview is (likely) from a bot, we explicitly set $browser_type
-            // to make it easy to filter and test bot pageviews in the product
-            data.properties.$browser_type = 'bot'
-        }
-
-        if (clientRateLimitContext) {
-            data.properties['$lib_rate_limit_remaining_tokens'] = clientRateLimitContext.remainingTokens
-        }
-
-        // When the server gates this project into minimal $feature_flag_called events and the
-        // evaluated flag is not linked to an experiment, the fully merged properties are rebuilt
-        // from the strict allowlist below (after the last SDK-added property) so super properties
-        // and the context envelope are structurally excluded. Any missing signal falls back to
-        // the full event.
-        const shouldSendMinimalFlagCalledEvent =
-            event_name === '$feature_flag_called' &&
-            data.properties['$feature_flag_has_experiment'] === false &&
-            this.get_property(PERSISTENCE_MINIMAL_FLAG_CALLED_EVENTS) === true
-
-        const setProperties = options?.$set
-        if (setProperties && !shouldSendMinimalFlagCalledEvent) {
-            data.$set = options?.$set
-        }
-
-        const propertySet = isObject(properties?.$set) ? properties.$set : undefined
-        const propertyUnset = isArray(properties?.$unset) ? properties.$unset : []
-        const optionUnset = options?.$unset || []
-        // Read under the switches of the URL click ID: save_campaign_params off or cookieless mode skips the read.
-        const canReadMetaCookie = !!(this.config.save_campaign_params && !this._inCookielessMode())
-        const persistence = this.persistence
-        persistence.refreshMetaIdentifiersBeforeCapture()
-        const metaIdentifiers = META_IDENTIFIER_CHANNELS.map((channel) => {
-            const property = channel.property
-            const hasOptionValue = !!options?.$set && property in options.$set
-            const hasProvided = hasOptionValue || (!!propertySet && property in propertySet)
-            const update = updateMetaIdentifier(
-                persistence,
-                channel,
-                hasOptionValue ? options?.$set?.[property] : propertySet?.[property],
-                hasProvided,
-                propertyUnset.indexOf(property) !== -1 || optionUnset.indexOf(property) !== -1,
-                canReadMetaCookie,
-                campaignParams?.fbclid
-            )
-            if (
-                update &&
-                data.properties.$process_person_profile === true &&
-                update.pending &&
-                !hasProvided &&
-                !shouldSendMinimalFlagCalledEvent
-            ) {
-                // An explicit person property supplied by the caller wins over the SDK-derived value.
-                data.$set = { [property]: update.value, ...data.$set }
-            }
-            return { channel, update }
-        })
+        let { data } = prepared
+        const { systemTime, timestamp, flagEventCapture, shouldSendMinimalFlagCalledEvent, metaIdentifiers } = prepared
         const unsetProperties = options?.$unset
         if (unsetProperties) {
             data.$unset = unsetProperties

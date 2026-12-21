@@ -3,6 +3,7 @@ import * as eventUtils from '@posthog/browser-common/utils/event-utils'
 import { defaultPostHog } from './helpers/posthog-instance'
 import { INITIAL_PERSON_INFO, PERSISTENCE_FACEBOOK_BROWSER_ID, PERSISTENCE_FACEBOOK_CLICK_ID } from '../constants'
 import { PostHogPersistence } from '../posthog-persistence'
+import { cookieStore, resetLocalStorageSupported } from '../storage'
 import type { CaptureResult, PostHogConfig } from '../types'
 
 // capture() runs inside click handlers, so its work adds directly to Interaction to Next Paint.
@@ -634,4 +635,224 @@ describe('capture() hot path', () => {
             expect(getPersonInfoSpy).not.toHaveBeenCalled()
         }
     )
+
+    describe('first-visit debounced captures', () => {
+        it.each<PostHogConfig['persistence']>(['localStorage', 'localStorage+cookie'])(
+            'does not re-parse or write {} during the initial debounce window when storage is empty (persistence: %s)',
+            (persistence) => {
+                vi.useFakeTimers()
+                try {
+                    const token = uuidv7()
+                    const storageKey = `ph_${token}_posthog`
+                    const posthog = defaultPostHog().init(
+                        token,
+                        {
+                            persistence,
+                            persistence_save_debounce_ms: 250,
+                            capture_pageview: false,
+                        },
+                        token
+                    )!
+                    expect(localStorage.getItem(storageKey)).toBeNull()
+
+                    const parseSpy = vi.spyOn(posthog.persistence!['_storage'], '_parse')
+                    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem')
+
+                    for (let i = 0; i < 5; i++) {
+                        posthog.capture('$autocapture')
+                    }
+
+                    expect(parseSpy).not.toHaveBeenCalled()
+                    expect(setItemSpy.mock.calls.filter(([key]) => key === storageKey)).toHaveLength(0)
+                    expect(localStorage.getItem(storageKey)).toBeNull()
+                } finally {
+                    vi.runOnlyPendingTimers()
+                    vi.useRealTimers()
+                }
+            }
+        )
+
+        it.each<PostHogConfig['persistence']>(['localStorage', 'localStorage+cookie'])(
+            'still adopts a sibling $fbc written while storage was initially empty during debounce (persistence: %s)',
+            (persistence) => {
+                vi.useFakeTimers()
+                try {
+                    const { posthog, lastEvent, storageKey } = setupMetaCapture({
+                        persistence,
+                        persistence_save_debounce_ms: 250,
+                        capture_pageview: false,
+                    })
+                    expect(localStorage.getItem(storageKey)).toBeNull()
+
+                    const sibling = { value: 'fb.1.1700000000001.sibling', delivered: false }
+                    localStorage.setItem(storageKey, JSON.stringify({ [PERSISTENCE_FACEBOOK_CLICK_ID]: sibling }))
+
+                    posthog.capture('conversion')
+
+                    expect(lastEvent().$set?.$fbc).toBe(sibling.value)
+                } finally {
+                    vi.runOnlyPendingTimers()
+                    vi.useRealTimers()
+                }
+            }
+        )
+    })
+
+    describe('per-capture cookie I/O', () => {
+        afterEach(() => {
+            document.cookie = '_fbc=; max-age=0; path=/'
+            document.cookie = '_fbp=; max-age=0; path=/'
+            document.cookie = 'other_fbc=; max-age=0; path=/'
+        })
+
+        it.each<[PostHogConfig['persistence'], boolean]>([
+            ['localStorage+cookie', false],
+            ['localStorage+cookie', true],
+            ['localStorage', false],
+            ['cookie', false],
+        ])(
+            'reads document.cookie once per debounced capture across persistence sync, _fbc, and _fbp (persistence: %s, cookieWinsOnConflict: %s)',
+            (persistence, cookieWinsOnConflict) => {
+                vi.useFakeTimers()
+                try {
+                    const { posthog } = setupWithManyFlags({
+                        persistence,
+                        cookieWinsOnConflict,
+                        persistence_save_debounce_ms: 250,
+                    })
+                    posthog.persistence!.flush()
+
+                    const cookieReads = vi.spyOn(document, 'cookie', 'get')
+                    posthog.capture('$autocapture')
+
+                    expect(cookieReads).toHaveBeenCalledTimes(1)
+                } finally {
+                    vi.runOnlyPendingTimers()
+                    vi.useRealTimers()
+                }
+            }
+        )
+
+        it('reads both _fbc and _fbp from a single document.cookie read without matching prefix-colliding cookies', () => {
+            vi.useFakeTimers()
+            try {
+                const { posthog, lastEvent } = setupMetaCapture({
+                    persistence: 'localStorage+cookie',
+                    persistence_save_debounce_ms: 250,
+                    capture_pageview: false,
+                })
+                // Warm up URL-memoized campaign-param cookie reads before asserting steady-state capture reads.
+                posthog.capture('warm up')
+                posthog.persistence!.flush()
+                document.cookie = 'other_fbc=fb.1.1699999000000.wrong; path=/'
+                document.cookie = '_fbc=fb.1.1699999000000.right; path=/'
+                document.cookie = '_fbp=fb.1.1699999000000.1234567890; path=/'
+
+                const cookieReads = vi.spyOn(document, 'cookie', 'get')
+                posthog.capture('purchase')
+
+                expect(cookieReads).toHaveBeenCalledTimes(1)
+                expect(lastEvent().$set?.$fbc).toBe('fb.1.1699999000000.right')
+                expect(lastEvent().$set?.$fbp).toBe('fb.1.1699999000000.1234567890')
+            } finally {
+                vi.runOnlyPendingTimers()
+                vi.useRealTimers()
+            }
+        })
+
+        it.each([false, true])(
+            'does not write document.cookie on steady-state capture when only rate-limit state changes (cookieWinsOnConflict: %s)',
+            (cookieWinsOnConflict) => {
+                const { posthog } = setupWithManyFlags({
+                    persistence: 'localStorage+cookie',
+                    cookieWinsOnConflict,
+                })
+                const cookieWrites = vi.spyOn(document, 'cookie', 'set')
+
+                posthog.capture('$autocapture')
+                posthog.capture('$autocapture')
+
+                expect(cookieWrites).not.toHaveBeenCalled()
+            }
+        )
+
+        it('keeps raw cookie cache coherent across cookie writes when localStorage+cookie falls back to cookieStore', () => {
+            resetLocalStorageSupported()
+            const token = uuidv7()
+            const storageKey = `ph_${token}_posthog`
+            vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+                throw new Error('localStorage unavailable')
+            })
+            try {
+                const posthog = defaultPostHog().init(
+                    token,
+                    {
+                        persistence: 'localStorage+cookie',
+                        cookieWinsOnConflict: true,
+                        persistence_save_debounce_ms: 0,
+                        capture_pageview: false,
+                    },
+                    token
+                )!
+                expect(posthog.persistence!['_storage']).toBe(cookieStore)
+
+                const cookieParseSpy = vi.spyOn(cookieStore, '_parse')
+                const mainCookieParses = () => cookieParseSpy.mock.calls.filter(([key]) => key === storageKey)
+
+                posthog.capture('first_event')
+                expect(mainCookieParses()).toHaveLength(0)
+                expect(posthog.persistence!['_metaIdentifierStorageSnapshot']).toBe(cookieStore._get(storageKey))
+
+                posthog.capture('second_event')
+                expect(mainCookieParses()).toHaveLength(0)
+                expect(posthog.persistence!['_metaIdentifierStorageSnapshot']).toBe(cookieStore._get(storageKey))
+            } finally {
+                cookieStore._remove(storageKey, false)
+                cookieStore._remove(storageKey, true)
+                vi.restoreAllMocks()
+                resetLocalStorageSupported()
+            }
+        })
+
+        it('refreshes the raw cookie cache on a race-recheck so a concurrent sibling update is adopted instead of clobbered', () => {
+            const { posthog, lastEvent, storageKey } = setupMetaCapture({
+                persistence: 'localStorage+cookie',
+                cookieWinsOnConflict: true,
+                persistence_save_debounce_ms: 0,
+                capture_pageview: false,
+            })
+            posthog.persistence!.register({ distinct_id: 'user-1', $user_state: 'identified' })
+            posthog.persistence!.set_event_timer('checkout', Date.now())
+
+            const c2 = JSON.stringify({ distinct_id: 'user-2', $user_state: 'identified' })
+            const c3 = JSON.stringify({ distinct_id: 'user-3', $user_state: 'identified' })
+            const persistence = posthog.persistence!
+            const realSync = persistence.syncCookieProperties.bind(persistence)
+            const realJsonParse = JSON.parse
+
+            vi.spyOn(persistence, 'syncCookieProperties').mockImplementationOnce(() => {
+                // Sibling subdomain writes C2 just before the initial sync read inside capture().
+                document.cookie = `${storageKey}=${encodeURIComponent(c2)}; path=/`
+                let injectedC3 = false
+                const parseSpy = vi.spyOn(JSON, 'parse').mockImplementation((text, reviver) => {
+                    if (!injectedC3 && text === c2) {
+                        injectedC3 = true
+                        // Sibling subdomain writes C3 between initial read (C2) and live race-recheck.
+                        document.cookie = `${storageKey}=${encodeURIComponent(c3)}; path=/`
+                    }
+                    return realJsonParse(text, reviver)
+                })
+                try {
+                    return realSync()
+                } finally {
+                    parseSpy.mockRestore()
+                }
+            })
+
+            posthog.capture('checkout')
+
+            expect(cookieStore._parse(storageKey).distinct_id).toBe('user-3')
+            expect(lastEvent().properties.distinct_id).toBe('user-3')
+        })
+    })
 })

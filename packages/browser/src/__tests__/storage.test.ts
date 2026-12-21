@@ -8,9 +8,12 @@ import {
     createLocalPlusCookieStore,
     getCookiePersistedPropertiesMetadataName,
     cookieStore,
+    parseCookieValue,
+    readRawDocumentCookie,
     resetLocalStorageSupported,
     resetCookieStorageSupported,
     memoryStore,
+    withRawCookieCache,
 } from '../storage'
 
 describe('sessionStore', () => {
@@ -289,5 +292,120 @@ describe('memoryStore', () => {
         expect(memoryStore._get('opt_out')).not.toEqual(memoryStore._get('unset_key'))
 
         memoryStore._remove('opt_out')
+    })
+})
+
+describe('parseCookieValue', () => {
+    it('returns undefined when rawCookie is undefined and null when empty or absent', () => {
+        expect(parseCookieValue(undefined, '_fbc')).toBeUndefined()
+        expect(parseCookieValue(null, '_fbc')).toBeNull()
+        expect(parseCookieValue('', '_fbc')).toBeNull()
+        expect(parseCookieValue('foo=1; bar=2', '_fbc')).toBeNull()
+    })
+
+    it('does not match a cookie whose name only ends with the target name', () => {
+        expect(parseCookieValue('other_fbc=wrong; _fbp=right', '_fbc')).toBeNull()
+        expect(parseCookieValue('other_fbc=wrong; _fbc=right', '_fbc')).toBe('right')
+    })
+
+    it('decodes URI-encoded values and returns null on malformed percent-encoding', () => {
+        expect(parseCookieValue('a=1; ph_test=%7B%22a%22%3A1%7D', 'ph_test')).toBe('{"a":1}')
+        expect(parseCookieValue('bad=%E0%A4%A', 'bad')).toBeNull()
+    })
+})
+
+describe('cookieStore._remove', () => {
+    afterEach(() => {
+        vi.restoreAllMocks()
+    })
+
+    it.each([false, true])(
+        'does not throw when reading document.cookie throws (cross_subdomain: %s)',
+        (crossSubdomain) => {
+            vi.spyOn(document, 'cookie', 'get').mockImplementation(() => {
+                throw new Error('SecurityError: Storage is disabled inside data: URLs')
+            })
+
+            expect(() => cookieStore._remove('ph_test_posthog', crossSubdomain)).not.toThrow()
+        }
+    )
+})
+
+describe('withRawCookieCache', () => {
+    afterEach(() => {
+        cookieStore._remove('ph_cache_test', false)
+        vi.restoreAllMocks()
+    })
+
+    it('caches repeated readRawDocumentCookie calls within a scope and stops caching after exit', () => {
+        cookieStore._set('ph_cache_test', { v: 1 })
+        const getter = vi.spyOn(document, 'cookie', 'get')
+
+        const values = withRawCookieCache(() => [readRawDocumentCookie(), readRawDocumentCookie()])
+
+        expect(getter).toHaveBeenCalledTimes(1)
+        expect(values[0]).toBe(values[1])
+        expect(parseCookieValue(values[0], 'ph_cache_test')).toBe('{"v":1}')
+
+        readRawDocumentCookie()
+        expect(getter).toHaveBeenCalledTimes(2)
+    })
+
+    it('invalidates the cache automatically after cookieStore._set', () => {
+        cookieStore._set('ph_cache_test', { v: 1 })
+        const getter = vi.spyOn(document, 'cookie', 'get')
+
+        withRawCookieCache(() => {
+            expect(parseCookieValue(readRawDocumentCookie(), 'ph_cache_test')).toBe('{"v":1}')
+            expect(getter).toHaveBeenCalledTimes(1)
+
+            cookieStore._set('ph_cache_test', { v: 2 })
+
+            expect(parseCookieValue(readRawDocumentCookie(), 'ph_cache_test')).toBe('{"v":2}')
+            expect(getter).toHaveBeenCalledTimes(2)
+            expect(parseCookieValue(readRawDocumentCookie(), 'ph_cache_test')).toBe('{"v":2}')
+            expect(getter).toHaveBeenCalledTimes(2)
+        })
+    })
+
+    it('invalidates outer nested frames when an inner scope writes a cookie', () => {
+        cookieStore._set('ph_cache_test', { v: 1 })
+        const getter = vi.spyOn(document, 'cookie', 'get')
+
+        withRawCookieCache(() => {
+            expect(parseCookieValue(readRawDocumentCookie(), 'ph_cache_test')).toBe('{"v":1}')
+            expect(getter).toHaveBeenCalledTimes(1)
+
+            withRawCookieCache(() => {
+                cookieStore._set('ph_cache_test', { v: 2 })
+                expect(parseCookieValue(readRawDocumentCookie(), 'ph_cache_test')).toBe('{"v":2}')
+                expect(getter).toHaveBeenCalledTimes(2)
+            })
+
+            // Outer frame must observe the write made inside the nested scope.
+            expect(parseCookieValue(readRawDocumentCookie(), 'ph_cache_test')).toBe('{"v":2}')
+            expect(getter).toHaveBeenCalledTimes(3)
+        })
+    })
+
+    it('bypasses the cache when readRawDocumentCookie(true) is called', () => {
+        cookieStore._set('ph_cache_test', { v: 1 })
+        const getter = vi.spyOn(document, 'cookie', 'get')
+
+        withRawCookieCache(() => {
+            expect(parseCookieValue(readRawDocumentCookie(), 'ph_cache_test')).toBe('{"v":1}')
+            expect(getter).toHaveBeenCalledTimes(1)
+
+            document.cookie = `ph_cache_test=${encodeURIComponent('{"v":2}')}; path=/`
+
+            // Cached read still sees the prior snapshot, while bypassCache reads live
+            // and refreshes the active frame so subsequent cached reads see the new value.
+            expect(parseCookieValue(readRawDocumentCookie(), 'ph_cache_test')).toBe('{"v":1}')
+            expect(getter).toHaveBeenCalledTimes(1)
+            expect(parseCookieValue(readRawDocumentCookie(true), 'ph_cache_test')).toBe('{"v":2}')
+            expect(getter).toHaveBeenCalledTimes(2)
+            expect(parseCookieValue(readRawDocumentCookie(), 'ph_cache_test')).toBe('{"v":2}')
+            expect(getter).toHaveBeenCalledTimes(2)
+        })
     })
 })
