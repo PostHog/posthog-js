@@ -3,4 +3,4 @@
 'posthog-js': patch
 ---
 
-Open Link questions in isolated tabs and keep their destinations out of session replay on customer sites.
+Open survey links in isolated tabs and keep destination URLs out of Replay page snapshots on customer sites.
