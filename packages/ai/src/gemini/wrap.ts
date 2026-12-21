@@ -10,12 +10,7 @@ export function instrumentGoogleGenAI<T extends GoogleGenAILike, Result = Wrappe
   options: WrapOptions,
   { streamShape }: { streamShape: StreamShape }
 ): Result {
-  if (streamShape === 'generator' && !('interactions' in client)) {
-    // The deprecated class creates this client itself and its type promises interactions, so older SDKs get a create
-    // that fails with the version it needs and records the failed call.
-    Object.assign(client, { interactions: { create: requireInteractionsSdk } })
-  }
-  return instrument<T, Result>(client, (target) => googleGenAITable(target, options, streamShape))
+  return instrument<T, Result>(client, (target) => googleGenAITable(target, options, streamShape), options.posthog)
 }
 
 function googleGenAITable(client: GoogleGenAILike, options: WrapOptions, streamShape: StreamShape): InterceptorTable {
@@ -28,10 +23,11 @@ function googleGenAITable(client: GoogleGenAILike, options: WrapOptions, streamS
   }
 }
 
-async function requireInteractionsSdk(): Promise<never> {
-  throw new Error('Gemini Interactions requires @google/genai 2.18.0 or newer')
-}
-
+/**
+ * Instruments an existing `GoogleGenAI` client: `models.generateContent`, `models.generateContentStream`,
+ * `models.embedContent` and, on SDKs that have it, `interactions.create` capture PostHog AI events.
+ * `generateContentStream` keeps the SDK's `Promise<AsyncGenerator>` shape.
+ */
 export function wrapGoogleGenAI<T extends GoogleGenAILike>(client: T, options: WrapOptions): WrappedGoogleGenAI<T> {
   return instrumentGoogleGenAI(client, options, { streamShape: 'sdk' })
 }

@@ -38,6 +38,11 @@ interface BackgroundResponseState {
   posthogParams: MonitoringEventPropertiesWithDefaults
 }
 
+// The SDK's `parse` calls `this._client.responses.create` before it returns. On a deprecated client class that create
+// is instrumented too, so it passes through while a parse is starting, or the parse would capture twice. Module level,
+// so a parse through a second wrap of that client is covered as well.
+let parseStarting = false
+
 export function responsesHandlers(
   context: OpenAIHandlerContext
 ): Pick<InterceptorTable, 'responses.create' | 'responses.retrieve' | 'responses.cancel' | 'responses.parse'> {
@@ -70,6 +75,9 @@ export function responsesHandlers(
       target: object,
       [body, options]: [ResponsesCreateParamsBase & MonitoringParams, RequestOptions?]
     ): APIPromise<Response | Stream<ResponseStreamEvent>> => {
+      if (parseStarting) {
+        return original.apply(target, [body, options])
+      }
       const { providerParams: openAIParams, posthogParams } = extractPosthogParams(body)
       const startTime = Date.now()
 
@@ -339,7 +347,13 @@ export function responsesHandlers(
       const { providerParams: openAIParams, posthogParams } = extractPosthogParams(body)
       const startTime = Date.now()
 
-      const parentPromise = original.apply(target, [openAIParams, options])
+      parseStarting = true
+      let parentPromise: APIPromise<ParsedResponse<unknown>>
+      try {
+        parentPromise = original.apply(target, [openAIParams, options])
+      } finally {
+        parseStarting = false
+      }
 
       const wrappedPromise = parentPromise.then(
         async (result) => {

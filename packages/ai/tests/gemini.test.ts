@@ -1,6 +1,6 @@
 import { GoogleGenAI } from '@google/genai'
 import { PostHog } from 'posthog-node'
-import PostHogGemini, { wrapGoogleGenAI } from '../src/gemini'
+import PostHogGemini, { WrappedModels, wrapGoogleGenAI } from '../src/gemini'
 import { resetDeprecationWarnings } from '../src/deprecation'
 import { isInstrumented } from '../src/instrument'
 import { version } from '../package.json'
@@ -2045,12 +2045,53 @@ describe('PostHogGemini - wrapGoogleGenAI', () => {
 describe('PostHogGemini - deprecated class', () => {
   beforeEach(() => resetDeprecationWarnings())
 
-  test('returns an instrumented GoogleGenAI instance', () => {
+  const response = {
+    text: 'Hi',
+    candidates: [{ content: { parts: [{ text: 'Hi' }] }, finishReason: 'STOP' }],
+    usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
+  }
+  const params = { model: 'gemini-2.0-flash-001', contents: 'Hello' }
+
+  test('returns an instrumented PostHogGoogleGenAI instance', () => {
     const client = new PostHogGemini({ apiKey: 'test-api-key', posthog: new (PostHog as any)() })
 
-    expect(client instanceof GoogleGenAI).toBe(true)
-    expect(client instanceof PostHogGemini).toBe(false)
+    expect(client instanceof PostHogGemini).toBe(true)
     expect(isInstrumented(client)).toBe(true)
+  })
+
+  test('keeps a subclass with private fields working and captures once', async () => {
+    class Mine extends PostHogGemini {
+      #secret = 1
+      helper() {
+        return this.#secret
+      }
+      ask() {
+        return this.models.generateContent({ ...params, posthogDistinctId: 'u' })
+      }
+    }
+    const posthog = new (PostHog as any)()
+    const client = new Mine({ apiKey: 'test-api-key', posthog })
+    const generateContent = vi.mocked(genai.lastClient.models.generateContent).mockResolvedValue(response)
+
+    expect(client.helper()).toBe(1)
+    expect(client instanceof Mine).toBe(true)
+    await client.ask()
+
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+    expect(Object.keys(generateContent.mock.calls[0][0]).filter((key) => key.startsWith('posthog'))).toEqual([])
+  })
+
+  test('wrapGoogleGenAI returns the instance for its own posthog client and captures to another one only', async () => {
+    const posthog = new (PostHog as any)()
+    const other = new (PostHog as any)()
+    const client = new PostHogGemini({ apiKey: 'test-api-key', posthog })
+    genai.lastClient.models.generateContent.mockResolvedValue(response)
+
+    expect(wrapGoogleGenAI(client, { posthog })).toBe(client)
+    await wrapGoogleGenAI(client, { posthog: other }).models.generateContent(params)
+
+    expect(posthog.capture).not.toHaveBeenCalled()
+    expect(other.capture).toHaveBeenCalledTimes(1)
   })
 
   test('reports the SDK version Interactions needs when the client has none', async () => {
@@ -2081,5 +2122,40 @@ describe('PostHogGemini - deprecated class', () => {
       ],
     ])
     warn.mockRestore()
+  })
+})
+
+describe('WrappedModels - deprecated class', () => {
+  const response = {
+    text: 'Hi',
+    candidates: [{ content: { parts: [{ text: 'Hi' }] }, finishReason: 'STOP' }],
+    usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
+  }
+
+  test('captures the covered methods of the client it was given', async () => {
+    const posthog = new (PostHog as any)()
+    const client = new GoogleGenAI({ apiKey: 'test-api-key' })
+    vi.mocked(client.models.generateContent).mockResolvedValue(response as any)
+    const models = new WrappedModels(client, posthog)
+
+    expect(models instanceof WrappedModels).toBe(true)
+    await models.generateContent({ model: 'gemini-2.0-flash-001', contents: 'Hello', posthogDistinctId: 'u' })
+
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+  })
+
+  test('keeps the methods of a subclass', async () => {
+    class MyModels extends WrappedModels {
+      ask() {
+        return this.generateContent({ model: 'gemini-2.0-flash-001', contents: 'Hello' })
+      }
+    }
+    const posthog = new (PostHog as any)()
+    const client = new GoogleGenAI({ apiKey: 'test-api-key' })
+    vi.mocked(client.models.generateContent).mockResolvedValue(response as any)
+
+    await new MyModels(client, posthog).ask()
+
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
   })
 })

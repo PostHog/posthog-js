@@ -19,6 +19,7 @@ type InteractionStream = Extract<CreateResult, AsyncIterable<unknown>>
 export type InteractionEvent = InteractionStream extends AsyncIterable<infer Event> ? Event : never
 export type InstrumentedInteractionStream = ReadableStream<InteractionEvent> & AsyncIterable<InteractionEvent>
 
+/** The members `wrapGoogleGenAI` needs, so forks and compatible clients type-check. */
 export interface GoogleGenAILike {
   models: {
     generateContent: (...args: never[]) => unknown
@@ -56,6 +57,10 @@ export interface InstrumentedInteractions {
   ): Promise<Interaction | InstrumentedInteractionStream>
 }
 
+/**
+ * The client type `wrapGoogleGenAI` returns: `T` with `posthog*` fields accepted on the instrumented `models` methods
+ * and, when `T` has it, `interactions.create`. `generateContentStream` returns `Promise<AsyncGenerator>`.
+ */
 export type WrappedGoogleGenAI<T> = { models: InstrumentedModels } & ('interactions' extends keyof T
   ? { interactions: InstrumentedInteractions }
   : unknown) &

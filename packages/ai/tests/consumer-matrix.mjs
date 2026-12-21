@@ -24,7 +24,8 @@ export function runConsumerMatrix({
   const offline = process.env[`${name.toUpperCase()}_CONSUMER_OFFLINE`] === '1'
   const directory = mkdtempSync(join(tmpdir(), `posthog-${name}-consumers-`))
   const packageManager = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).packageManager
-  const env = { ...process.env, CI: '1', PREK: '0' }
+  // pnpm injects NODE_PATH and an ESM resolve hook into scripts; they would let consumers resolve packages that must stay absent.
+  const env = { ...process.env, CI: '1', PREK: '0', NODE_PATH: '', NODE_OPTIONS: '' }
   const pnpmEntry = process.env.npm_execpath
   console.log(`Consumer artifacts: ${directory}`)
 
@@ -35,7 +36,8 @@ export function runConsumerMatrix({
     return result.stdout
   }
   function pnpm(args, cwd, log) {
-    return run(pnpmEntry ? process.execPath : 'pnpm', pnpmEntry ? [pnpmEntry, ...args] : args, cwd, log)
+    const script = pnpmEntry && /\.[cm]?js$/.test(pnpmEntry)
+    return run(script ? process.execPath : pnpmEntry || 'pnpm', script ? [pnpmEntry, ...args] : args, cwd, log)
   }
 
   const tarballs = join(directory, 'tarballs')

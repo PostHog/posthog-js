@@ -284,7 +284,7 @@ interface StreamStep {
 
 export function interactionsCreate(context: InteractionsHandlerContext): Handler {
   return typedHandler(
-    async (
+    (
       original: (params: CreateParams, options?: CreateOptions) => Promise<CreateResult>,
       target: object,
       [params, options]: [CreateParams & MonitoringParams, CreateOptions?]
@@ -295,102 +295,109 @@ export function interactionsCreate(context: InteractionsHandlerContext): Handler
         providerOptions === undefined
           ? original.apply(target, [request])
           : original.apply(target, [request, providerOptions])
-      // Background and agent interactions are not traced, but the caller's provider call must still go through.
+      // Background and agent interactions are not traced, but the caller's provider call must still go through, and
+      // its promise is returned as is so SDK helpers such as `withResponse()` stay available.
       if (requestData.background === true || typeof requestData.model !== 'string' || requestData.agent !== undefined) {
         return callProvider(options)
       }
-      const startTime = Date.now()
+      return traced()
 
-      const capture = async (
-        interaction?: RecordValue,
-        error?: unknown,
-        output?: FormattedMessage[],
-        firstTokenTime?: number
-      ) => {
-        try {
-          const privateCapture = withPrivacyMode(context.posthog, posthogParams.privacyMode, false) === null
-          const model = string(interaction?.model) ?? string(requestData.model)
-          const generationConfig = record(requestData.generation_config)
-          const modelParameters = privateCapture
-            ? {}
-            : {
-                ...(number(generationConfig?.max_output_tokens) !== undefined
-                  ? { max_tokens: generationConfig?.max_output_tokens }
-                  : {}),
-                ...(string(generationConfig?.thinking_level) !== undefined
-                  ? { thinking_level: generationConfig?.thinking_level }
-                  : {}),
-              }
-          await captureAiGeneration(context.posthog, {
-            ...posthogParams,
-            model,
-            provider: 'gemini',
-            input: privateCapture
-              ? null
-              : inputFromRequest(
-                  sanitizeGemini(requestData.input, context.posthog),
-                  sanitizeGemini(requestData.system_instruction, context.posthog)
-                ),
-            output: privateCapture
-              ? null
-              : sanitizeGemini(
-                  output ?? outputFromSteps(interaction?.steps, string(interaction?.output_text)),
-                  context.posthog
-                ),
-            latency: (Date.now() - startTime) / 1000,
-            timeToFirstToken: firstTokenTime === undefined ? undefined : (firstTokenTime - startTime) / 1000,
-            baseURL: 'https://generativelanguage.googleapis.com',
-            modelParameters,
-            completionId: string(interaction?.id),
-            stopReason: string(interaction?.status),
-            servedServiceTier: string(interaction?.service_tier),
-            usage: usageFromInteraction(interaction?.usage, model),
-            tools: privateCapture ? undefined : safeTools(requestData.tools),
-            error: privateCapture && error ? new Error('Gemini interaction failed') : error,
-          })
-        } catch {
-          // Telemetry preparation is best effort, including getters, redaction, and capture.
-          // Never replace a provider result/error or expose content in diagnostics.
-        }
-      }
+      async function traced(): Promise<CreateResult | InstrumentedInteractionStream> {
+        const startTime = Date.now()
 
-      let streamAbort: StreamAbort | undefined
-      try {
-        streamAbort =
-          context.internals.supportsContinuation && requestData.stream === true && typeof AbortSignal.any === 'function'
-            ? createStreamAbort(options, context.internals.timeout)
-            : undefined
-        const result = await callProvider(streamAbort ? streamAbort.options : options)
-        if (requestData.stream === true) {
-          if (!isStream(result)) throw new Error('Gemini Interactions did not return a stream')
-          streamAbort?.pauseHopTimer()
-          return wrapStream(result, capture, streamAbort)
-        }
-        if (isStream(result)) throw new Error('Gemini Interactions returned an unexpected stream')
-
-        try {
-          const interaction = record(result)
-          // Pre-GA SDKs return the experimental schema, which this wrapper cannot read, so it captures nothing.
-          const unsupportedSchema = Array.isArray(interaction?.outputs) && !Array.isArray(interaction?.steps)
-          const status = interaction?.status
-          if (!unsupportedSchema && status !== 'queued' && status !== 'in_progress') {
-            await capture(interaction, isFailure(status) ? new Error(`Gemini interaction ${status}`) : undefined)
+        const capture = async (
+          interaction?: RecordValue,
+          error?: unknown,
+          output?: FormattedMessage[],
+          firstTokenTime?: number
+        ) => {
+          try {
+            const privateCapture = withPrivacyMode(context.posthog, posthogParams.privacyMode, false) === null
+            const model = string(interaction?.model) ?? string(requestData.model)
+            const generationConfig = record(requestData.generation_config)
+            const modelParameters = privateCapture
+              ? {}
+              : {
+                  ...(number(generationConfig?.max_output_tokens) !== undefined
+                    ? { max_tokens: generationConfig?.max_output_tokens }
+                    : {}),
+                  ...(string(generationConfig?.thinking_level) !== undefined
+                    ? { thinking_level: generationConfig?.thinking_level }
+                    : {}),
+                }
+            await captureAiGeneration(context.posthog, {
+              ...posthogParams,
+              model,
+              provider: 'gemini',
+              input: privateCapture
+                ? null
+                : inputFromRequest(
+                    sanitizeGemini(requestData.input, context.posthog),
+                    sanitizeGemini(requestData.system_instruction, context.posthog)
+                  ),
+              output: privateCapture
+                ? null
+                : sanitizeGemini(
+                    output ?? outputFromSteps(interaction?.steps, string(interaction?.output_text)),
+                    context.posthog
+                  ),
+              latency: (Date.now() - startTime) / 1000,
+              timeToFirstToken: firstTokenTime === undefined ? undefined : (firstTokenTime - startTime) / 1000,
+              baseURL: 'https://generativelanguage.googleapis.com',
+              modelParameters,
+              completionId: string(interaction?.id),
+              stopReason: string(interaction?.status),
+              servedServiceTier: string(interaction?.service_tier),
+              usage: usageFromInteraction(interaction?.usage, model),
+              tools: privateCapture ? undefined : safeTools(requestData.tools),
+              error: privateCapture && error ? new Error('Gemini interaction failed') : error,
+            })
+          } catch {
+            // Telemetry preparation is best effort, including getters, redaction, and capture.
+            // Never replace a provider result/error or expose content in diagnostics.
           }
-        } catch {
-          // Reading a provider's result is telemetry preparation and must not reject a successful call.
         }
-        return result
-      } catch (error) {
-        streamAbort?.pauseHopTimer()
-        let partialInteraction: RecordValue | undefined
+
+        let streamAbort: StreamAbort | undefined
         try {
-          // @google/genai 2.32 reports the completed, billed hops of an interrupted unary continuation.
-          partialInteraction = record(record(error)?.partialInteraction)
-        } catch {
-          // Reading the error is telemetry preparation and must not replace it.
+          streamAbort =
+            context.internals.supportsContinuation &&
+            requestData.stream === true &&
+            typeof AbortSignal.any === 'function'
+              ? createStreamAbort(options, context.internals.timeout)
+              : undefined
+          const result = await callProvider(streamAbort ? streamAbort.options : options)
+          if (requestData.stream === true) {
+            if (!isStream(result)) throw new Error('Gemini Interactions did not return a stream')
+            streamAbort?.pauseHopTimer()
+            return wrapStream(result, capture, streamAbort)
+          }
+          if (isStream(result)) throw new Error('Gemini Interactions returned an unexpected stream')
+
+          try {
+            const interaction = record(result)
+            // Pre-GA SDKs return the experimental schema, which this wrapper cannot read, so it captures nothing.
+            const unsupportedSchema = Array.isArray(interaction?.outputs) && !Array.isArray(interaction?.steps)
+            const status = interaction?.status
+            if (!unsupportedSchema && status !== 'queued' && status !== 'in_progress') {
+              await capture(interaction, isFailure(status) ? new Error(`Gemini interaction ${status}`) : undefined)
+            }
+          } catch {
+            // Reading a provider's result is telemetry preparation and must not reject a successful call.
+          }
+          return result
+        } catch (error) {
+          streamAbort?.pauseHopTimer()
+          let partialInteraction: RecordValue | undefined
+          try {
+            // @google/genai 2.32 reports the completed, billed hops of an interrupted unary continuation.
+            partialInteraction = record(record(error)?.partialInteraction)
+          } catch {
+            // Reading the error is telemetry preparation and must not replace it.
+          }
+          await capture(partialInteraction, error)
+          throw error
         }
-        await capture(partialInteraction, error)
-        throw error
       }
     }
   )

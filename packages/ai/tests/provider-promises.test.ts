@@ -233,6 +233,24 @@ describe.each(ENTRIES)('OpenAI provider promise compatibility with real SDK reso
     })
   })
 
+  test('OpenAI responses.parse captures one event', async () => {
+    const fetch = vi.fn(async () => jsonResponse(responsesResult))
+    const posthog = posthogClient()
+    const client = openAIClient(entry, posthog, fetch)
+
+    const response = await client.responses.parse({
+      model: 'gpt-4o-mini',
+      input: 'Where?',
+      text: { format: responsesFormat },
+      posthogDistinctId: 'parse-user',
+    })
+
+    expect(response.output_parsed).toEqual({ city: 'Paris' })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(posthog.capture).mock.calls[0][0].distinctId).toBe('parse-user')
+  })
+
   test('Azure chat and responses parse compose through wrapped provider promises', async () => {
     const fetch = vi.fn(async (request: RequestInfo | URL) =>
       jsonResponse(requestURL(request).includes('/responses') ? responsesResult : chatCompletion)
@@ -293,17 +311,19 @@ describe.each(ENTRIES)('OpenAI provider promise compatibility with real SDK reso
   })
 })
 
-describe('wrapOpenAI with the real SDK', () => {
-  test('withOptions returns an instrumented working client that reports its own base URL', async () => {
+describe.each([
+  { name: 'OpenAI', build: openAIClient, DeprecatedClass: PostHogOpenAI },
+  { name: 'Azure OpenAI', build: azureClient, DeprecatedClass: PostHogAzureOpenAI },
+] as const)('$name withOptions with the real SDK', ({ build, DeprecatedClass }) => {
+  test.each(ENTRIES)('%s entry returns an instrumented working client that reports its own base URL', async (entry) => {
     const fetch = vi.fn(async () => jsonResponse(chatCompletion))
     const posthog = posthogClient()
 
-    const derived = wrapOpenAI(new OpenAI({ apiKey: 'test', fetch, baseURL: 'https://a.example' }), {
-      posthog,
-    }).withOptions({ baseURL: 'https://b.example/v1' })
+    const derived = build(entry, posthog, fetch).withOptions({ baseURL: 'https://b.example/v1' })
     const completion = await derived.chat.completions.create({
       model: 'gpt-4o-mini',
       messages: [{ role: 'user', content: 'Hello' }],
+      posthogDistinctId: 'derived-user',
     })
 
     expect(completion.id).toBe(chatCompletion.id)
@@ -311,6 +331,33 @@ describe('wrapOpenAI with the real SDK', () => {
     expect(String(fetch.mock.calls[0][0])).toContain('https://b.example/v1')
     expect(posthog.capture).toHaveBeenCalledTimes(1)
     expect(vi.mocked(posthog.capture).mock.calls[0][0].properties?.$ai_base_url).toBe('https://b.example/v1')
+    if (entry === 'class') {
+      expect(derived).toBeInstanceOf(DeprecatedClass)
+    }
+  })
+})
+
+describe.each(ENTRIES)('Anthropic withOptions with the real SDK (%s entry)', (entry) => {
+  test('returns an instrumented working client that reports its own base URL', async () => {
+    const fetch = vi.fn(async () => jsonResponse(anthropicMessage, 'request-id'))
+    const posthog = posthogClient()
+
+    const derived = anthropicClient(entry, posthog, fetch).withOptions({ baseURL: 'https://b.example' })
+    const message = await derived.messages.create({
+      model: 'claude-sonnet-4-20250514',
+      messages: [{ role: 'user', content: 'Hello' }],
+      max_tokens: 32,
+      posthogDistinctId: 'derived-user',
+    })
+
+    expect(message.id).toBe(anthropicMessage.id)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(String(fetch.mock.calls[0][0])).toContain('https://b.example')
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(posthog.capture).mock.calls[0][0].properties?.$ai_base_url).toBe('https://b.example')
+    if (entry === 'class') {
+      expect(derived).toBeInstanceOf(PostHogAnthropic)
+    }
   })
 })
 

@@ -13,6 +13,7 @@ type MessageCreateParamsBase = AnthropicOriginal.Messages.MessageCreateParams
 type Message = AnthropicOriginal.Messages.Message
 type RawMessageStreamEvent = AnthropicOriginal.Messages.RawMessageStreamEvent
 
+/** The members `wrapAnthropic` needs, so forks and compatible clients type-check. */
 export interface AnthropicLike {
   messages: { create: (...args: never[]) => unknown }
   baseURL: string
@@ -30,4 +31,5 @@ export interface InstrumentedMessages {
   ): APIPromise<Stream<RawMessageStreamEvent> | Message>
 }
 
+/** The client type `wrapAnthropic` returns: `T` with `posthog*` fields accepted on `messages.create`. */
 export type WrappedAnthropic<T> = { messages: InstrumentedMessages } & T

@@ -1,4 +1,4 @@
-import { instrument, isInstrumented, InterceptorTable } from '../src/instrument'
+import { instrument, isInstrumented, markInstrumented, InterceptorTable } from '../src/instrument'
 
 class Client {
   #secret = 1
@@ -43,6 +43,8 @@ const wrapTable = (calls?: unknown[][]) => (): InterceptorTable => ({
   },
 })
 
+const KEY = 'posthog'
+
 class ForeignRoot {
   apiVersion = 'v1'
 }
@@ -59,47 +61,47 @@ class GenAIClient {
 
 describe('instrument', () => {
   it('routes a listed method through its handler', () => {
-    const wrapped = instrument(new Client(), wrapTable())
+    const wrapped = instrument(new Client(), wrapTable(), KEY)
     expect(wrapped.chat.completions.create({ a: 1 })).toEqual({ wrapped: { created: { a: 1 } } })
   })
 
   it('passes unlisted members through', () => {
     const client = new Client()
-    const wrapped = instrument(client, wrapTable())
+    const wrapped = instrument(client, wrapTable(), KEY)
     expect(wrapped.files.create()).toBe('file')
     expect(wrapped.files).toBe(client.files)
   })
 
   it('binds client methods to the raw client so private fields work', () => {
-    expect(instrument(new Client(), wrapTable()).readSecret()).toBe(1)
+    expect(instrument(new Client(), wrapTable(), KEY).readSecret()).toBe(1)
   })
 
   it('re-enters the handler from this.create inside a resource', () => {
-    const wrapped = instrument(new Client(), wrapTable())
+    const wrapped = instrument(new Client(), wrapTable(), KEY)
     expect(wrapped.chat.completions.helper()).toEqual({ wrapped: { created: { viaHelper: true } } })
   })
 
   it('re-enters the handler from this._client.<resource> inside a resource', () => {
     const calls: unknown[][] = []
-    const wrapped = instrument(new Client(), wrapTable(calls))
+    const wrapped = instrument(new Client(), wrapTable(calls), KEY)
     expect(wrapped.chat.completions.parse({})).toEqual({ wrapped: { created: { parsed: true } } })
     expect(calls).toHaveLength(1)
   })
 
   it('skips table paths the client does not have', () => {
-    const wrapped = instrument(new Client(), () => ({ 'audio.transcriptions.create': () => 'x' }))
+    const wrapped = instrument(new Client(), () => ({ 'audio.transcriptions.create': () => 'x' }), KEY)
     expect(Reflect.get(wrapped, 'audio')).toBeUndefined()
   })
 
   it('returns the same resource proxy on every read', () => {
-    const wrapped = instrument(new Client(), wrapTable())
+    const wrapped = instrument(new Client(), wrapTable(), KEY)
     expect(wrapped.chat).toBe(wrapped.chat)
     expect(wrapped.chat.completions).toBe(wrapped.chat.completions)
   })
 
   it('looks the original up at call time', () => {
     const client = new Client()
-    const wrapped = instrument(client, wrapTable())
+    const wrapped = instrument(client, wrapTable(), KEY)
     client.chat.completions.create = () => ({ created: { replaced: true } })
     expect(wrapped.chat.completions.create({})).toEqual({ wrapped: { created: { replaced: true } } })
   })
@@ -108,8 +110,8 @@ describe('instrument', () => {
     const client = new Client()
     const calls: unknown[][] = []
     const table = wrapTable(calls)
-    const wrapped = instrument(client, table)
-    expect(instrument(wrapped, table)).toBe(wrapped)
+    const wrapped = instrument(client, table, KEY)
+    expect(instrument(wrapped, table, KEY)).toBe(wrapped)
     wrapped.chat.completions.create({})
     expect(calls).toHaveLength(1)
     expect(isInstrumented(client)).toBe(false)
@@ -117,15 +119,15 @@ describe('instrument', () => {
   })
 
   it('leaves a resource _client alone when it is not the wrapped client', () => {
-    const wrapped = instrument(new GenAIClient(), () => ({ 'models.create': () => 'x' }))
+    const wrapped = instrument(new GenAIClient(), () => ({ 'models.create': () => 'x' }), KEY)
     expect(wrapped.interactions.get()).toBe('v1')
-    const listed = instrument(new GenAIClient(), () => ({ 'interactions.create': () => 'x' }))
+    const listed = instrument(new GenAIClient(), () => ({ 'interactions.create': () => 'x' }), KEY)
     expect(listed.interactions.get()).toBe('v1')
   })
 
   it('instruments the client that withOptions returns', () => {
     const calls: unknown[][] = []
-    const derived = instrument(new Client(), wrapTable(calls)).withOptions()
+    const derived = instrument(new Client(), wrapTable(calls), KEY).withOptions()
     expect(isInstrumented(derived)).toBe(true)
     expect(derived.chat.completions.create({ a: 1 })).toEqual({ wrapped: { created: { a: 1 } } })
     expect(calls).toEqual([[{ a: 1 }]])
@@ -134,10 +136,14 @@ describe('instrument', () => {
   it('builds the table from each client it instruments, including withOptions clones', () => {
     const root = new Client()
     const tableClients: Client[] = []
-    const derived = instrument(root, (client) => {
-      tableClients.push(client)
-      return wrapTable()()
-    }).withOptions()
+    const derived = instrument(
+      root,
+      (client) => {
+        tableClients.push(client)
+        return wrapTable()()
+      },
+      KEY
+    ).withOptions()
 
     expect(tableClients).toHaveLength(2)
     expect(tableClients[0]).toBe(root)
@@ -146,11 +152,66 @@ describe('instrument', () => {
     expect(isInstrumented(derived)).toBe(true)
   })
 
+  it('wraps a replaced resource rather than the one it saw first', () => {
+    const client = new Client()
+    const calls: unknown[][] = []
+    const wrapped = instrument(client, wrapTable(calls), KEY)
+    const first = wrapped.chat.completions
+    const replacement = new Completions(client)
+    replacement.create = () => ({ created: { replacement: true } })
+    client.chat.completions = replacement
+
+    expect(wrapped.chat.completions).not.toBe(first)
+    expect(wrapped.chat.completions).toBe(wrapped.chat.completions)
+    expect(wrapped.chat.completions.create({})).toEqual({ wrapped: { created: { replacement: true } } })
+    expect(calls).toHaveLength(1)
+  })
+
+  it('leaves a listed member that is not a function as it is', () => {
+    const wrapped = instrument(new Client(), () => ({ 'chat.completions.missing': () => 'x' }), KEY)
+    expect(typeof Reflect.get(wrapped.chat.completions, 'missing')).toBe('undefined')
+  })
+
+  it('keeps a resource constructor unbound', () => {
+    const client = new Client()
+    expect(instrument(client, wrapTable(), KEY).chat.constructor).toBe(client.chat.constructor)
+  })
+
+  it('instruments the raw client afresh for another key and returns the same proxy for the same key', () => {
+    const client = new Client()
+    const first: unknown[][] = []
+    const second: unknown[][] = []
+    const wrapped = instrument(client, wrapTable(first), 'a')
+    const rewrapped = instrument(wrapped, wrapTable(second), 'b')
+
+    expect(rewrapped).not.toBe(wrapped)
+    expect(rewrapped.chat.completions.create({ a: 1 })).toEqual({ wrapped: { created: { a: 1 } } })
+    expect(first).toEqual([])
+    expect(second).toEqual([[{ a: 1 }]])
+    expect(instrument(wrapped, wrapTable(), 'a')).toBe(wrapped)
+  })
+
+  it('treats a marked object as instrumented with its key', () => {
+    const calls: unknown[][] = []
+    const client = new Client()
+    const own = instrument(client, wrapTable(calls), 'a')
+    client.chat = own.chat
+    markInstrumented(client, 'a')
+
+    expect(isInstrumented(client)).toBe(true)
+    expect(instrument(client, wrapTable(), 'a')).toBe(client)
+
+    const other: unknown[][] = []
+    instrument(client, wrapTable(other), 'b').chat.completions.create({ b: 1 })
+    expect(calls).toEqual([])
+    expect(other).toEqual([[{ b: 1 }]])
+  })
+
   it('keeps constructor unbound', () => {
-    expect(instrument(new Client(), wrapTable()).constructor).toBe(Client)
+    expect(instrument(new Client(), wrapTable(), KEY).constructor).toBe(Client)
   })
 
   it('keeps instanceof', () => {
-    expect(instrument(new Client(), wrapTable()) instanceof Client).toBe(true)
+    expect(instrument(new Client(), wrapTable(), KEY) instanceof Client).toBe(true)
   })
 })

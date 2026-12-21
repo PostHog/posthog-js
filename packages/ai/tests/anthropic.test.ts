@@ -1,5 +1,5 @@
 import { PostHog } from 'posthog-node'
-import PostHogAnthropic from '../src/anthropic'
+import PostHogAnthropic, { WrappedMessages } from '../src/anthropic'
 import { wrapAnthropic } from '../src/anthropic/wrap'
 import { resetDeprecationWarnings } from '../src/deprecation'
 import { isInstrumented } from '../src/instrument'
@@ -1777,14 +1777,72 @@ describe.each(ENTRIES)('PostHogAnthropic - streaming usage (%s entry)', (entry) 
   })
 })
 
+const anthropicParams = {
+  model: 'claude-3-opus-20240229',
+  max_tokens: 32,
+  messages: [{ role: 'user' as const, content: 'hi' }],
+}
+
+const stubMessagesCreate = () => {
+  const create = vi.fn().mockResolvedValue({
+    id: 'msg_x',
+    type: 'message',
+    role: 'assistant',
+    model: 'claude-3-opus-20240229',
+    content: [{ type: 'text', text: 'hi' }],
+    stop_reason: 'end_turn',
+    usage: { input_tokens: 1, output_tokens: 1 },
+  })
+  ;(AnthropicOriginal as any).Messages.prototype.create = create
+  return create
+}
+
 describe('PostHogAnthropic - deprecated class', () => {
-  beforeEach(() => resetDeprecationWarnings())
+  beforeEach(() => {
+    resetDeprecationWarnings()
+    vi.clearAllMocks()
+  })
 
   it('returns an instrumented Anthropic instance', () => {
     const client = new PostHogAnthropic({ apiKey: 'test-api-key', posthog: new (PostHog as any)() })
     expect(client instanceof AnthropicOriginal).toBe(true)
     expect(client instanceof PostHogAnthropic).toBe(true)
     expect(isInstrumented(client)).toBe(true)
+  })
+
+  it('keeps a subclass with private fields working and captures once', async () => {
+    class Mine extends PostHogAnthropic {
+      #secret = 1
+      helper() {
+        return this.#secret
+      }
+      ask() {
+        return this.messages.create({ ...anthropicParams, posthogDistinctId: 'u' })
+      }
+    }
+    const create = stubMessagesCreate()
+    const posthog = new (PostHog as any)()
+    const client = new Mine({ apiKey: 'test-api-key', posthog })
+
+    expect(client.helper()).toBe(1)
+    expect(client instanceof Mine).toBe(true)
+    await client.ask()
+
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+    expect(Object.keys(create.mock.calls[0][0]).filter((key) => key.startsWith('posthog'))).toEqual([])
+  })
+
+  it('wrapAnthropic returns the instance for its own posthog client and captures to another one only', async () => {
+    stubMessagesCreate()
+    const posthog = new (PostHog as any)()
+    const other = new (PostHog as any)()
+    const client = new PostHogAnthropic({ apiKey: 'test-api-key', posthog })
+
+    expect(wrapAnthropic(client, { posthog })).toBe(client)
+    await wrapAnthropic(client, { posthog: other }).messages.create(anthropicParams)
+
+    expect(posthog.capture).not.toHaveBeenCalled()
+    expect(other.capture).toHaveBeenCalledTimes(1)
   })
 
   it('warns once per class', () => {
@@ -1800,5 +1858,26 @@ describe('PostHogAnthropic - deprecated class', () => {
       ],
     ])
     warn.mockRestore()
+  })
+})
+
+describe('WrappedMessages - deprecated class', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('stays an SDK resource that captures and keeps subclass methods', async () => {
+    class MyMessages extends WrappedMessages {
+      ask() {
+        return this.create(anthropicParams)
+      }
+    }
+    stubMessagesCreate()
+    const posthog = new (PostHog as any)()
+    const messages = new MyMessages(new AnthropicOriginal({ apiKey: 'test-api-key' }), posthog)
+
+    expect(messages instanceof WrappedMessages).toBe(true)
+    expect(messages instanceof AnthropicOriginal.Messages).toBe(true)
+    await messages.ask()
+
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
   })
 })

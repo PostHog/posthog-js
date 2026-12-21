@@ -26,6 +26,7 @@ type ResponsesCreateParamsStreaming = OpenAI.Responses.ResponseCreateParamsStrea
 type CreateEmbeddingResponse = OpenAI.CreateEmbeddingResponse
 type EmbeddingCreateParams = OpenAI.EmbeddingCreateParams
 
+/** The members `wrapOpenAI` needs, so forks and compatible clients type-check. */
 export interface OpenAILike {
   chat: { completions: { create: (...args: never[]) => unknown } }
   responses: { create: (...args: never[]) => unknown }
@@ -135,6 +136,10 @@ export interface InstrumentedTranscriptions {
 }
 
 // Instrumented members come first so their overloads resolve before the SDK's, which some of them correct (e.g. base64 embeddings on openai 6).
+/**
+ * The client type `wrapOpenAI` returns: `T` with `posthog*` fields accepted on the instrumented methods. Azure clients
+ * have no instrumented `audio`.
+ */
 export type WrappedOpenAI<T> = {
   chat: { completions: InstrumentedChatCompletions }
   responses: InstrumentedResponses

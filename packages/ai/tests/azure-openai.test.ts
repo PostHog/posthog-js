@@ -1579,8 +1579,53 @@ describe('PostHogAzureOpenAI - wrapOpenAI', () => {
 })
 
 describe('PostHogAzureOpenAI - deprecated class', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    ;(openaiModule as any).Chat.Completions.prototype.create = vi.fn().mockResolvedValue({
+      id: 'chatcmpl-x',
+      model: 'gpt-4',
+      object: 'chat.completion',
+      created: 0,
+      choices: [
+        {
+          index: 0,
+          finish_reason: 'stop',
+          message: { role: 'assistant', content: 'hi', refusal: null },
+          logprobs: null,
+        },
+      ],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    })
+  })
+
   it('keeps instanceof PostHogAzureOpenAI', () => {
     const client = new PostHogAzureOpenAI({ apiKey: 'test-api-key', posthog: new (PostHog as any)() })
     expect(client instanceof PostHogAzureOpenAI).toBe(true)
+  })
+
+  it('keeps a subclass with private fields working and captures once', async () => {
+    class Mine extends PostHogAzureOpenAI {
+      #secret = 1
+      helper() {
+        return this.#secret
+      }
+      ask() {
+        return this.chat.completions.create({
+          model: 'gpt-4',
+          messages: [{ role: 'user', content: 'hi' }],
+          posthogDistinctId: 'u',
+        })
+      }
+    }
+    const posthog = new (PostHog as any)()
+    const client = new Mine({ apiKey: 'test-api-key', posthog })
+
+    expect(client.helper()).toBe(1)
+    expect(client instanceof Mine).toBe(true)
+    await client.ask()
+
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+    const [providerParams] = (openaiModule as any).Chat.Completions.prototype.create.mock.calls[0]
+    expect(Object.keys(providerParams).filter((key) => key.startsWith('posthog'))).toEqual([])
   })
 })

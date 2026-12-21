@@ -4,18 +4,25 @@ export type InterceptorTable = Record<string, Handler> // key: dotted path, e.g.
 interface Node {
   handler?: Handler
   children: Map<string, Node>
+  proxies: WeakMap<object, object>
+}
+
+interface Instrumentation {
+  key: unknown
+  raw: object
 }
 
 const INSTRUMENTED = Symbol('posthog.instrumented')
+const RAW_RESOURCE = Symbol('posthog.rawResource')
 
 function buildTree(table: InterceptorTable): Node {
-  const root: Node = { children: new Map() }
+  const root: Node = { children: new Map(), proxies: new WeakMap() }
   for (const [path, handler] of Object.entries(table)) {
     let node = root
     for (const segment of path.split('.')) {
       let child = node.children.get(segment)
       if (!child) {
-        child = { children: new Map() }
+        child = { children: new Map(), proxies: new WeakMap() }
         node.children.set(segment, child)
       }
       node = child
@@ -25,17 +32,41 @@ function buildTree(table: InterceptorTable): Node {
   return root
 }
 
-export function isInstrumented(value: unknown): boolean {
-  return typeof value === 'object' && value !== null && Reflect.get(value, INSTRUMENTED) === true
+function instrumentation(value: unknown): Instrumentation | undefined {
+  return typeof value === 'object' && value !== null ? Reflect.get(value, INSTRUMENTED) : undefined
 }
 
+export function isInstrumented(value: unknown): boolean {
+  return instrumentation(value) !== undefined
+}
+
+/** Marks an object that instruments itself, so wrapping it again with the same key returns it unchanged. */
+export function markInstrumented(target: object, key: unknown): void {
+  const marker: Instrumentation = { key, raw: target }
+  Object.defineProperty(target, INSTRUMENTED, { value: marker, configurable: true })
+}
+
+/**
+ * Wrapping an instrumented client again with the same `key` returns it unchanged. Another key instruments the raw
+ * client afresh, so the earlier handlers never run.
+ */
 export function instrument<T extends object, Result = T>(
   client: T,
-  buildTable: (client: T) => InterceptorTable
+  buildTable: (client: T) => InterceptorTable,
+  key: unknown
 ): Result {
-  const instrumented = isInstrumented(client) ? client : createClientProxy(client, buildTable)
+  const existing = instrumentation(client)
+  const instrumented =
+    existing !== undefined && existing.key === key ? client : createClientProxy(rawClient(client), buildTable, key)
   // The compiler cannot tie the Proxy to the caller's result type.
   return instrumented as unknown as Result
+}
+
+function rawClient<T extends object>(client: T): T {
+  const target: object = client
+  // The marker is untyped; its raw object is the one `client` proxies or `client` itself, so it is a T.
+  const marker: { raw: T } | undefined = Reflect.get(target, INSTRUMENTED)
+  return marker?.raw ?? client
 }
 
 export function typedHandler<Params extends unknown[], Result, Args extends unknown[]>(
@@ -45,57 +76,62 @@ export function typedHandler<Params extends unknown[], Result, Args extends unkn
   return (original, target, args) => handler(original as (...params: Params) => Result, target, args as Args)
 }
 
-function createClientProxy<T extends object>(client: T, buildTable: (client: T) => InterceptorTable): T {
+function createClientProxy<T extends object>(client: T, buildTable: (client: T) => InterceptorTable, key: unknown): T {
   const root = buildTree(buildTable(client))
-  const resourceProxies = new Map<string, object>()
+  const marker: Instrumentation = { key, raw: client }
 
-  const resourceProxy = (node: Node, resource: object, path: string): object => {
-    const memoised = resourceProxies.get(path)
+  const resourceProxy = (node: Node, value: object): object => {
+    // A resource that is already one of our proxies (the deprecated classes keep theirs on the client) is wrapped by
+    // its raw object, so a second instrumentation never runs the first one's handlers.
+    const resource: object = Reflect.get(value, RAW_RESOURCE) ?? value
+    const memoised = node.proxies.get(resource)
     if (memoised) {
       return memoised
     }
     const proxy = new Proxy(resource, {
       get(target, prop, receiver) {
+        if (prop === RAW_RESOURCE) {
+          return target
+        }
         if (prop === '_client') {
           const own = Reflect.get(target, prop, target)
           return own === client ? clientProxy : own
         }
         const child = typeof prop === 'string' ? node.children.get(prop) : undefined
-        if (child?.handler) {
-          const handler = child.handler
-          // Handlers get the raw resource, so a handled method's own `this._client.<resource>.create` reaches
-          // the uninstrumented client. That keeps `responses.parse` from capturing twice; the receiver would not.
-          return (...args: unknown[]) => handler(Reflect.get(target, prop), target, args)
-        }
         const value = Reflect.get(target, prop, target)
+        if (child?.handler && typeof value === 'function') {
+          const handler = child.handler
+          // Handlers run the original on the raw resource, as the SDK method itself would.
+          return (...args: unknown[]) => handler(Reflect.get(target, prop, target), target, args)
+        }
         if (child && typeof value === 'object' && value !== null) {
-          return resourceProxy(child, value, `${path}.${String(prop)}`)
+          return resourceProxy(child, value)
         }
         // Bound to the proxy rather than the raw resource so that `this.create(...)` re-enters the handler.
-        return typeof value === 'function' ? value.bind(receiver) : value
+        return typeof value === 'function' && prop !== 'constructor' ? value.bind(receiver) : value
       },
     })
-    resourceProxies.set(path, proxy)
+    node.proxies.set(resource, proxy)
     return proxy
   }
 
   const clientProxy: T = new Proxy(client, {
     get(target, prop) {
       if (prop === INSTRUMENTED) {
-        return true
+        return marker
       }
       const value = Reflect.get(target, prop, target)
       if (prop === 'withOptions' && typeof value === 'function') {
         // SDK clones are new raw clients with their own options, so their table is built from the clone itself.
         return (...args: unknown[]): unknown => {
           const clone: T = value.apply(target, args)
-          return typeof clone === 'object' && clone !== null ? instrument(clone, buildTable) : clone
+          return typeof clone === 'object' && clone !== null ? instrument(clone, buildTable, key) : clone
         }
       }
       if (typeof prop === 'string' && typeof value === 'object' && value !== null) {
         const child = root.children.get(prop)
         if (child) {
-          return resourceProxy(child, value, prop)
+          return resourceProxy(child, value)
         }
       }
       // Bound to the raw client because SDK clients keep private fields that a Proxy receiver cannot reach.

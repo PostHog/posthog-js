@@ -347,6 +347,16 @@ describe.each(ENTRIES)('Gemini Interactions API (%s entry)', (entry) => {
     expect(posthog.capture).not.toHaveBeenCalled()
   })
 
+  test('returns the provider promise itself for calls it does not trace', () => {
+    const { gemini } = setup(entry)
+    const providerPromise = { then: vi.fn(), withResponse: vi.fn() }
+    provider.create.mockReturnValue(providerPromise)
+
+    expect(gemini.interactions.create({ model: 'gemini-3.8-flash', input: 'Hello', background: true })).toBe(
+      providerPromise
+    )
+  })
+
   test('does not report a queued response as a completed generation', async () => {
     const { posthog, gemini } = setup(entry)
     const queued = { id: 'v1_queued', model: 'gemini-3.8-flash', status: 'queued' }

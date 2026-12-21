@@ -38,10 +38,10 @@ wrapped.messages.create({ model, max_tokens, messages, posthogUnknown: 'u' })
 
 const betaUntouched: Equal<typeof wrapped.beta, Anthropic['beta']> = true
 
-const aliasKeepsSdkMembers: Equal<WrappedMessages['countTokens'], Anthropic['messages']['countTokens']> = true
+const deprecatedClassKeepsSdkMembers: Equal<WrappedMessages['countTokens'], Anthropic['messages']['countTokens']> = true
 
 void asSdk
-void aliasKeepsSdkMembers
+void deprecatedClassKeepsSdkMembers
 void trackedIsMessage
 void trackedLiteralIsMessage
 void trackedStreamIsStream

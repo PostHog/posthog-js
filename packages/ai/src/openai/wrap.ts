@@ -22,6 +22,10 @@ function openAITable(client: OpenAILike, options: WrapOptions): InterceptorTable
   }
 }
 
+/**
+ * Instruments an existing `OpenAI` or `AzureOpenAI` client: chat completions, responses, embeddings and (OpenAI only)
+ * audio transcriptions capture PostHog AI events. Clients from `withOptions()` stay instrumented.
+ */
 export function wrapOpenAI<T extends OpenAILike>(client: T, options: WrapOptions): WrappedOpenAI<T> {
-  return instrument<T, WrappedOpenAI<T>>(client, (target) => openAITable(target, options))
+  return instrument<T, WrappedOpenAI<T>>(client, (target) => openAITable(target, options), options.posthog)
 }

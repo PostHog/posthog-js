@@ -47,10 +47,11 @@ azure.audio.transcriptions.create({ ...transcriptionParams, posthogTraceId: 't' 
 
 const filesUntouched: Equal<typeof wrapped.files, OpenAI['files']> = true
 
-const aliasKeepsSdkMembers: Equal<WrappedCompletions['runTools'], OpenAI['chat']['completions']['runTools']> = true
+const deprecatedClassKeepsSdkMembers: Equal<WrappedCompletions['runTools'], OpenAI['chat']['completions']['runTools']> =
+  true
 
 void asSdk
-void aliasKeepsSdkMembers
+void deprecatedClassKeepsSdkMembers
 void trackedIsCompletion
 void trackedStreamIsStream
 void plainMatchesSdk
