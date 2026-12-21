@@ -36,7 +36,7 @@ export class PostHogGoogleGenAI {
     )
     this.models = wrapped.models
     this.interactions = wrapped.interactions
-    markInstrumented(this, posthog)
+    markInstrumented(this, posthog, client)
   }
 }
 

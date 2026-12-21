@@ -40,9 +40,12 @@ export function isInstrumented(value: unknown): boolean {
   return instrumentation(value) !== undefined
 }
 
-/** Marks an object that instruments itself, so wrapping it again with the same key returns it unchanged. */
-export function markInstrumented(target: object, key: unknown): void {
-  const marker: Instrumentation = { key, raw: target }
+/**
+ * Marks an object that instruments itself, so wrapping it again with the same key returns it unchanged. Another key
+ * instruments `raw`, which defaults to the object itself.
+ */
+export function markInstrumented(target: object, key: unknown, raw: object = target): void {
+  const marker: Instrumentation = { key, raw }
   Object.defineProperty(target, INSTRUMENTED, { value: marker, configurable: true })
 }
 
@@ -64,7 +67,8 @@ export function instrument<T extends object, Result = T>(
 
 function rawClient<T extends object>(client: T): T {
   const target: object = client
-  // The marker is untyped; its raw object is the one `client` proxies or `client` itself, so it is a T.
+  // The marker is untyped. Its raw object is the one `client` proxies, `client` itself, or the SDK client a deprecated
+  // class instruments; the tables only read the members the wrapper's `*Like` type names, which all of them have.
   const marker: { raw: T } | undefined = Reflect.get(target, INSTRUMENTED)
   return marker?.raw ?? client
 }

@@ -1603,6 +1603,22 @@ describe('PostHogAzureOpenAI - deprecated class', () => {
     expect(client instanceof PostHogAzureOpenAI).toBe(true)
   })
 
+  it('wrapOpenAI returns the instance for its own posthog client and captures to another one only', async () => {
+    const params = { model: 'gpt-4', messages: [{ role: 'user' as const, content: 'hi' }] }
+    const posthog = new (PostHog as any)()
+    const other = new (PostHog as any)()
+    const client = new PostHogAzureOpenAI({ apiKey: 'test-api-key', posthog })
+
+    const same = wrapOpenAI(client, { posthog })
+    expect(same).toBe(client)
+    await same.chat.completions.create(params)
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+
+    await wrapOpenAI(client, { posthog: other }).chat.completions.create(params)
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+    expect(other.capture).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps a subclass with private fields working and captures once', async () => {
     class Mine extends PostHogAzureOpenAI {
       #secret = 1

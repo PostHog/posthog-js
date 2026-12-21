@@ -2094,6 +2094,23 @@ describe('PostHogGemini - deprecated class', () => {
     expect(other.capture).toHaveBeenCalledTimes(1)
   })
 
+  test('wrapGoogleGenAI with another posthog client instruments the SDK client the class created', async () => {
+    const posthog = new (PostHog as any)()
+    const other = new (PostHog as any)()
+    const client = new PostHogGemini({ apiKey: 'test-api-key', posthog })
+    const sdkClient = genai.lastClient
+    sdkClient.apiClient.clientOptions.httpOptions.timeout = 1234
+    sdkClient.models.generateContent.mockResolvedValue(response)
+
+    const rewrapped: any = wrapGoogleGenAI(client, { posthog: other })
+
+    expect(rewrapped.apiClient.clientOptions.httpOptions.timeout).toBe(1234)
+    await rewrapped.models.generateContent(params)
+    expect(sdkClient.models.generateContent).toHaveBeenCalledTimes(1)
+    expect(posthog.capture).not.toHaveBeenCalled()
+    expect(other.capture).toHaveBeenCalledTimes(1)
+  })
+
   test('reports the SDK version Interactions needs when the client has none', async () => {
     const posthog = new (PostHog as any)()
     const client: any = new PostHogGemini({ apiKey: 'test-api-key', posthog })
