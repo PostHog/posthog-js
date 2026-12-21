@@ -2209,11 +2209,11 @@ describe('Vercel AI SDK - Dual Version Support', () => {
     const finishReason = version === 'v3' ? { unified: 'stop', raw: undefined } : 'stop'
 
     const toStreamParts = (part: any): unknown[] =>
-      part.type === 'text' || part.type === 'reasoning'
+      part.type === 'text'
         ? [
-            { type: `${part.type}-start`, id: 'part-1' },
-            ...(part.text ? [{ type: `${part.type}-delta`, id: 'part-1', delta: part.text }] : []),
-            { type: `${part.type}-end`, id: 'part-1' },
+            { type: 'text-start', id: 'part-1' },
+            { type: 'text-delta', id: 'part-1', delta: part.text },
+            { type: 'text-end', id: 'part-1' },
           ]
         : [part]
 
@@ -2285,27 +2285,9 @@ describe('Vercel AI SDK - Dual Version Support', () => {
           content: [toolCall, toolResult({ result: base64 })],
           expected: [recordedCall, recordedResult({ result: '[base64 redacted]' })],
         },
-        {
-          name: 'text without redacted reasoning',
-          content: [
-            { type: 'reasoning', text: '' },
-            { type: 'text', text: 'Hi' },
-          ],
-          expected: 'Hi',
-        },
         { name: 'text on its own', content: [{ type: 'text', text: 'Hi' }], expected: 'Hi' },
       ])('records $name', async ({ content, expected }) => {
         expect(await captureOutput(method, content)).toEqual([{ role: 'assistant', content: expected }])
-      })
-
-      it('records nothing when the only part is redacted reasoning', async () => {
-        const redacted = {
-          type: 'reasoning',
-          text: '',
-          providerMetadata: { anthropic: { redactedData: 'encrypted' } },
-        }
-
-        expect(await captureOutput(method, [redacted])).toEqual([])
       })
 
       it('caps a result with many long strings', async () => {

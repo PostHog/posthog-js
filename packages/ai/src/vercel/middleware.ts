@@ -346,14 +346,11 @@ const mapVercelOutput = (
   client: FullAiCaptureGate | undefined,
   budget: FileBudget
 ): PostHogInput[] => {
-  const recorded = result.filter((item, index) =>
-    item.type === 'tool-result'
-      ? !result.slice(index + 1).some((later) => later.type === 'tool-result' && later.toolCallId === item.toolCallId)
-      : item.type !== 'reasoning' || item.text
+  const recorded = result.filter(
+    (item, index) =>
+      item.type !== 'tool-result' ||
+      !result.slice(index + 1).some((later) => later.type === 'tool-result' && later.toolCallId === item.toolCallId)
   )
-  if (result.length > 0 && recorded.length === 0) {
-    return []
-  }
 
   const content: OutputContentItem[] = recorded.map((item) => {
     if (item.type === 'text') {
