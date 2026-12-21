@@ -6,6 +6,7 @@ const { expoFiles } = vi.hoisted(() => ({
     // Extra delay for files outside the cache directory, such as the events storage.
     stateReadDelayMs: 0,
     failingReads: new Set<string>(),
+    failingWrites: false,
     // Folders created; a folder holding a file also exists. A file written outside one fails, as on a device.
     directories: new Set<string>(['', 'cache/']),
     failingDirectoryCreates: 0,
@@ -73,6 +74,9 @@ vi.mock('../src/optional/OptionalExpoFileSystem', () => ({
         return content
       }
       async write(content: string): Promise<void> {
+        if (expoFiles.failingWrites) {
+          throw new Error('cannot write file')
+        }
         if (!expoFiles.hasDirectory(this.path.slice(0, this.path.lastIndexOf('/') + 1))) {
           throw new Error('missing directory')
         }
@@ -140,6 +144,7 @@ describe('React Native captureAi', () => {
     expoFiles.readDelayMs = 0
     expoFiles.stateReadDelayMs = 0
     expoFiles.failingReads.clear()
+    expoFiles.failingWrites = false
     expoFiles.directories = new Set(['', 'cache/'])
     expoFiles.failingDirectoryCreates = 0
     expoFiles.failingLists = false
@@ -2030,6 +2035,30 @@ describe('React Native captureAi', () => {
         expect(errors).toEqual([])
       })
 
+      it('keeps its original file when writing the stripped copy fails', async () => {
+        const client = await newClient()
+        const uuid = captureOfSize(client, 20_000)
+        await vi.waitFor(() => expect(storedEventOf(uuid)).toBeDefined())
+        const original = storedEventOf(uuid)!.file
+        let refused = false
+        respond = (request) => {
+          if (request.path !== AI_PATH) {
+            return { status: 200, body: { results: {} } }
+          }
+          if (refused) {
+            return { status: 503 }
+          }
+          refused = true
+          expoFiles.failingWrites = true
+          return capResponse(undefined, 200, { [uuid]: tooBig(10_000, 21_000) })
+        }
+        await client.flush()
+        expoFiles.failingWrites = false
+
+        expect(storedFiles()).toEqual([original])
+        expect(hasContent(storedEventOf(uuid)!.event)).toBe(true)
+      })
+
       it('is reported dropped when the resend is refused too, after exactly two sends', async () => {
         const client = await newClient()
         const uuid = captureOfSize(client, 11_000_000)
@@ -2171,6 +2200,34 @@ describe('React Native captureAi', () => {
         posthog = undefined
         expoFiles.stateReadDelayMs = 0
 
+        const relaunched = await newClient()
+        const uuid = captureOfSize(relaunched, 6_000_000)
+        await relaunched.flush()
+        expect(sentCopiesOf(uuid).map(hasContent)).toEqual([false])
+      })
+
+      it('stores a cap learned before storage has loaded only once it has, keeping what was stored', async () => {
+        const earlier = await newClient()
+        expect(earlier.getAnonymousId()).toBeTruthy()
+        await earlier.shutdown()
+        expoFiles.write.mockClear()
+
+        expoFiles.stateReadDelayMs = 300
+        posthog = new PostHog('test-token', {
+          flushInterval: 0,
+          preloadFeatureFlags: false,
+          captureAppLifecycleEvents: false,
+        })
+        ;(posthog as any)._learnAiEventCap('5000000')
+        await posthog.ready()
+        await posthog.shutdown()
+        posthog = undefined
+        expoFiles.stateReadDelayMs = 0
+
+        const stateWrites = expoFiles.write.mock.calls.filter(([path]) => path.startsWith('.posthog-rn-test-token'))
+        expect(stateWrites.length).toBeGreaterThan(0)
+        // A write before the load finished would hold only the cap, without the identity stored by the earlier launch.
+        expect(stateWrites.every(([, content]) => 'anonymous_id' in JSON.parse(content).content)).toBe(true)
         const relaunched = await newClient()
         const uuid = captureOfSize(relaunched, 6_000_000)
         await relaunched.flush()

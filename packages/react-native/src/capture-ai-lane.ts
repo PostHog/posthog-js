@@ -469,7 +469,8 @@ export class CaptureAiLane {
 
   /**
    * Replaces a queued event with its stripped copy. Its file is written again under a name that keeps its place in the
-   * queue, then the old file is deleted, so a crash between the two leaves a copy of the event rather than none.
+   * queue, and the old file is deleted only once that write lands, so a crash or a failed write leaves a copy of the
+   * event rather than none.
    */
   private _replaceStored(item: QueuedAiEvent, stripped: SerializedV1Event): void {
     const file = this._fileNames.get(item)
@@ -480,8 +481,15 @@ export class CaptureAiLane {
     const renamed = fileName(item, FILE_NAME.exec(file)![1])
     this._fileNames.set(item, renamed)
     this._heldFiles()?.add(renamed)
-    this._storeFile(item, renamed)
-    this._removeFile(file)
+    void this._storeFile(item, renamed).then((stored) => {
+      // A failed write leaves the event in its old file, unless it has left the queue meanwhile.
+      if (stored || this._fileNames.get(item) !== renamed) {
+        this._removeFile(file)
+        return
+      }
+      this._fileNames.set(item, file)
+      this._removeFile(renamed)
+    })
   }
 
   private _scheduleFlush(): void {
@@ -642,18 +650,22 @@ export class CaptureAiLane {
         this._fileNames.set(event, file)
         this._heldFiles()?.add(file)
         // Only events captured this launch are without a file, and they still hold their JSON.
-        this._storeFile(event, file)
+        void this._storeFile(event, file)
       }
     }
   }
 
-  /** Writes the event's JSON to `file`, then lets go of it unless a stripped copy has replaced it meanwhile. */
-  private _storeFile(event: QueuedAiEvent, file: string): void {
+  /**
+   * Writes the event's JSON to `file`, then lets go of it unless a stripped copy has replaced it meanwhile. Resolves
+   * whether the write landed.
+   */
+  private _storeFile(event: QueuedAiEvent, file: string): Promise<boolean> {
     const json = event.json!
-    void this._writeFile(file, json).then((stored) => {
+    return this._writeFile(file, json).then((stored) => {
       if (stored && event.json === json) {
         event.json = undefined
       }
+      return stored
     })
   }
 

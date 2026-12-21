@@ -568,6 +568,8 @@ export class PostHog extends PostHogCoreBase {
   private _aiEventFiles?: CaptureAiEventFiles
   private _aiLane: CaptureAiLane
   private _aiEventCap: AiEventCap
+  // Set once storage has loaded, so a learned cap can be written to it.
+  private _aiEventCapStorable = false
   // Set while `_shutdown` runs: core's drain loop calls `flush()`, and the AI lane drains on its own there.
   private _shuttingDown = false
   private _captureAiSender?: V1CaptureSender
@@ -829,7 +831,11 @@ export class PostHog extends PostHogCoreBase {
       const aiEventStorage =
         this.isDisabled || options?.customStorage ? undefined : buildAiEventStorage(this.projectToken)
       if (aiEventStorage) {
-        this._aiEventFiles = { storage: aiEventStorage, suffix: AI_EVENT_FILE_SUFFIX, projectToken: this.projectToken }
+        this._aiEventFiles = {
+          storage: aiEventStorage,
+          suffix: AI_EVENT_FILE_SUFFIX,
+          projectToken: this.projectToken,
+        }
       }
       // `allSettled` so one pipeline's preload failure doesn't block the other. The failing
       // cache starts empty; future writes still target its configured storage backend.
@@ -955,6 +961,7 @@ export class PostHog extends PostHogCoreBase {
 
     const initAfterStorage = (): void => {
       // A cap capture named while storage loaded is newer than the stored one, which the load put back.
+      this._aiEventCapStorable = true
       const learnedWhileLoading = this._aiEventCap.learned
       if (learnedWhileLoading === undefined) {
         this._aiEventCap.observe(this._eventsStorage.getItem(AI_MAX_EVENT_BYTES_KEY))
@@ -1567,12 +1574,15 @@ export class PostHog extends PostHogCoreBase {
     return this._captureAiSender
   }
 
-  /** Takes a cap capture named for this project, and stores it for the next launch when it changes. */
+  /**
+   * Takes a cap capture named for this project, and stores it for the next launch when it changes. Until storage has
+   * loaded it stays in memory, as a write would persist the incomplete cache over the stored identity and events.
+   */
   private _learnAiEventCap(value: unknown): void {
     const before = this._aiEventCap.learned
     this._aiEventCap.observe(value)
     const learned = this._aiEventCap.learned
-    if (learned !== before) {
+    if (learned !== before && this._aiEventCapStorable) {
       this._eventsStorage.setItem(AI_MAX_EVENT_BYTES_KEY, learned)
     }
   }
