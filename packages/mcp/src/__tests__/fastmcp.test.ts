@@ -4,6 +4,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { CallToolRequestSchema, CallToolResultSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { getRequestHeaders, instrumentFastMCP } from '../index'
+import { McpEventSink } from '../extensions/sink'
 import type { BeforeSendFn } from '../types'
 import { EventCapture, fakePostHog, waitForCaptures, nextTurn } from './test-utils'
 
@@ -45,6 +46,13 @@ class FakeFastMCPSession {
   }
 }
 
+/** Clients of the sessions a test opened, closed after it even when an assertion fails first. */
+const openClients: Client[] = []
+
+async function closeSessions(): Promise<void> {
+  await Promise.all(openClients.splice(0).map((client) => client.close()))
+}
+
 type EntryPoint = 'handleRequest' | 'handlePostMessage'
 type Headers = Record<string, string>
 type Deliver = () => Promise<void>
@@ -75,6 +83,7 @@ async function connectSession(
 
   const connected = session.connect(serverTransport)
   const client = new Client({ name: 'agent', version: '1.0' })
+  openClients.push(client)
   await client.connect(clientTransport)
   await connected
   return {
@@ -86,7 +95,6 @@ async function connectSession(
         CallToolResultSchema
       )
     },
-    close: () => client.close(),
   }
 }
 
@@ -101,6 +109,7 @@ describe('instrumentFastMCP', () => {
   })
 
   afterEach(async () => {
+    await closeSessions()
     await capture.stop()
   })
 
@@ -137,7 +146,6 @@ describe('instrumentFastMCP', () => {
       expect(properties.$mcp_input_keys).toEqual(['text'])
     }
     expect(new Set(captures('$mcp_tool_call').map((e) => e.properties.$session_id)).size).toBe(2)
-    await Promise.all(sessions.map((s) => s.close()))
   })
 
   it('instruments once when called twice', async () => {
@@ -149,7 +157,6 @@ describe('instrumentFastMCP', () => {
 
     await waitForCaptures()
     expect(captures('$mcp_tool_call')).toHaveLength(1)
-    await session.close()
   })
 
   it.each(['handleRequest', 'handlePostMessage'] as const)(
@@ -164,7 +171,6 @@ describe('instrumentFastMCP', () => {
       expect(captures('$mcp_tool_call')).toHaveLength(1)
       expect(captures('$mcp_initialize')[0]?.distinct_id).toBe('user_abc')
       expect(captures('$mcp_tool_call')[0].distinct_id).toBe('user_abc')
-      await session.close()
     }
   )
 
@@ -186,7 +192,6 @@ describe('instrumentFastMCP', () => {
       await waitForCaptures()
       expect(captures('$mcp_tool_call')).toHaveLength(2)
       expect(captures('$mcp_tool_call').map((e) => e.distinct_id)).toEqual(['user_bob', 'user_alice'])
-      await session.close()
     }
   )
 
@@ -214,6 +219,10 @@ describe('instrumentFastMCP with an async beforeSend', () => {
     fastmcp = { FastMCPSession: class extends FakeFastMCPSession {} }
   })
 
+  afterEach(async () => {
+    await closeSessions()
+  })
+
   it('sends every capture still inside beforeSend when the host calls shutdown()', async () => {
     const fetch = vi.fn(async (_url: string, _init: any) => ({
       status: 200,
@@ -237,20 +246,18 @@ describe('instrumentFastMCP with an async beforeSend', () => {
       .filter(([url]) => String(url).endsWith('/i/v1/analytics/events'))
       .flatMap(([, init]) => JSON.parse(init.body).batch.map((event: any) => event.event))
     expect(sent).toEqual(expect.arrayContaining(['$mcp_initialize', '$mcp_tool_call']))
-    await session.close()
   })
 
   it('captures as before on a client without addPendingPromise', async () => {
     const captured: EventMessage[] = []
     const posthog = { ...fakePostHog(), capture: (message: EventMessage) => captured.push(message) }
+    const sink = vi.spyOn(McpEventSink.prototype, 'capture')
     instrumentFastMCP(fastmcp, posthog, { beforeSend: slowBeforeSend })
     const session = await connectSession(fastmcp)
 
     await session.callEcho()
+    await Promise.all(sink.mock.results.map(({ value }) => value))
 
-    await vi.waitFor(() =>
-      expect(captured.map((message) => message.event)).toEqual(['$mcp_initialize', '$mcp_tool_call'])
-    )
-    await session.close()
+    expect(captured.map((message) => message.event).sort()).toEqual(['$mcp_initialize', '$mcp_tool_call'])
   })
 })

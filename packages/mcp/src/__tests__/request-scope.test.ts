@@ -117,6 +117,7 @@ describe('a custom event captured while a request is handled', () => {
   let loaded: Sdk | undefined
 
   afterEach(async () => {
+    vi.doUnmock('node:async_hooks')
     await loaded?.capture.stop()
     loaded = undefined
   })
