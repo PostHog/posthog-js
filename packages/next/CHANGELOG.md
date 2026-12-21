@@ -1,5 +1,13 @@
 # @posthog/next
 
+## 1.2.0
+
+### Minor Changes
+
+- [#6283](https://github.com/PostHog/posthog-js/pull/6283) [`5debf2a`](https://github.com/PostHog/posthog-js/commit/5debf2aea6077a3a9c09127cd7288dca80ceed63) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Stop Next.js 16.3+ from logging "encountered the unstable value `Date.now()` while prerendering" on every request when Cache Components and Partial Prefetching are on and you use `<PostHogProvider bootstrapFlags>`, `getPostHog()` or `withPostHogContext()`.
+
+  `@posthog/next` now needs Next.js 13.4 or later. To keep using it, upgrade Next.js to 13.4+, where the App Router left beta. (2026-12-21)
+
 ## 1.1.1
 
 ### Patch Changes
