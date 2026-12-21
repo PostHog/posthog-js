@@ -562,14 +562,43 @@ describe('posthogRollupPlugin', () => {
             await expect(fs.access(path.join(dir, 'index.css.map'))).rejects.toThrow()
         })
 
-        it('deletes only the CSS maps of an output with no chunks to upload', async () => {
+        it.each([true, false])('handles Vite worker maps with deleteAfterUpload: %s', async (deleteAfterUpload) => {
+            const plugin = testPlugin({ ...options, sourcemaps: { deleteAfterUpload } })
+            const workerMap = path.join(dir, 'worker.js.map')
+            const unrelatedMap = path.join(dir, 'other.js.map')
+            await fs.writeFile(workerMap, '{}')
+            await fs.writeFile(unrelatedMap, '{}')
+
+            await plugin.writeBundle.handler({ dir } as OutputOptions, {
+                ...bundle,
+                'worker.js': { type: 'asset' },
+                'worker.js.map': { type: 'asset' },
+                'other.js.map': { type: 'asset' },
+            })
+
+            expect(runSourcemapCli).toHaveBeenCalledWith(
+                expect.anything(),
+                expect.objectContaining({ filePaths: [path.join(dir, 'index.js')] })
+            )
+            await expect(fs.access(unrelatedMap)).resolves.toBeUndefined()
+            if (deleteAfterUpload) {
+                await expect(fs.access(workerMap)).rejects.toThrow()
+            } else {
+                await expect(fs.access(workerMap)).resolves.toBeUndefined()
+            }
+        })
+
+        it('deletes only asset maps in an output with no chunks to upload', async () => {
             const plugin = testPlugin(options)
             vi.spyOn(console, 'log').mockImplementation(() => {})
             const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
             await fs.writeFile(path.join(dir, 'style.css.map'), '{}')
             await fs.writeFile(path.join(dir, 'prebuilt.js.map'), '{}')
+            await fs.writeFile(path.join(dir, 'worker.mjs.map'), '{}')
 
             await plugin.writeBundle.handler({ dir } as OutputOptions, {
+                'worker.mjs': { type: 'asset' },
+                'worker.mjs.map': { type: 'asset' },
                 'prebuilt.js': { type: 'chunk', code: 'console.log("prebuilt");' },
                 'style.css': { type: 'asset' },
                 'style.css.map': { type: 'asset' },
@@ -578,6 +607,7 @@ describe('posthogRollupPlugin', () => {
             expect(runSourcemapCli).not.toHaveBeenCalled()
             expect(warn).not.toHaveBeenCalled()
             await expect(fs.access(path.join(dir, 'style.css.map'))).rejects.toThrow()
+            await expect(fs.access(path.join(dir, 'worker.mjs.map'))).rejects.toThrow()
             await expect(fs.access(path.join(dir, 'prebuilt.js.map'))).resolves.toBeUndefined()
         })
 

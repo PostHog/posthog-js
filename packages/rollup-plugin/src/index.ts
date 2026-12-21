@@ -335,7 +335,7 @@ export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
                 const uploadedMapPaths: string[] = []
                 // The maps of every JS chunk, which deleteAfterUpload removes when nothing was uploaded.
                 const jsMapPaths: string[] = []
-                const cssMapPaths: string[] = []
+                const assetMapPaths: string[] = []
                 const basePaths: string[] = []
 
                 if (options.dir) {
@@ -349,7 +349,13 @@ export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
                 for (const fileName in bundle) {
                     const chunk = bundle[fileName]
                     if (chunk.type === 'asset') {
-                        if (fileName.endsWith('.css.map')) cssMapPaths.push(path.resolve(...basePaths, fileName))
+                        // Vite emits worker scripts and their maps as assets. Only collect a JS map
+                        // paired with a script asset, leaving chunk maps to the upload logic below.
+                        if (fileName.endsWith('.css.map')) {
+                            assetMapPaths.push(path.resolve(...basePaths, fileName))
+                        } else if (JS_CHUNK_REGEX.test(fileName) && bundle[`${fileName}.map`]?.type === 'asset') {
+                            assetMapPaths.push(path.resolve(...basePaths, `${fileName}.map`))
+                        }
                         continue
                     }
                     if (!JS_CHUNK_REGEX.test(fileName)) continue
@@ -395,7 +401,7 @@ export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
                             errorMessage(failure.error)
                         )
                     }
-                    const mapPaths = [...jsMapPaths, ...cssMapPaths]
+                    const mapPaths = [...jsMapPaths, ...assetMapPaths]
                     if (posthogOptions.sourcemaps.deleteAfterUpload && mapPaths.length > 0) {
                         console.warn(
                             '[posthog-rollup-plugin] PostHog sourcemaps were not uploaded; deleting them because deleteAfterUpload is enabled.'
@@ -421,9 +427,9 @@ export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
                     console.log(
                         'No chunks found, skipping sourcemap processing for this stage. Your build may be multi-stage and this stage may not be relevant'
                     )
-                    // PostHog never uploads CSS maps, so a stage with only CSS deletes them as a successful upload would.
-                    if (posthogOptions.sourcemaps.deleteAfterUpload && cssMapPaths.length > 0) {
-                        await deleteFiles(cssMapPaths, 'uploaded')
+                    // An output containing only assets still needs cleanup.
+                    if (posthogOptions.sourcemaps.deleteAfterUpload && assetMapPaths.length > 0) {
+                        await deleteFiles(assetMapPaths, 'uploaded')
                     }
                     return
                 }
@@ -448,7 +454,7 @@ export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
                 // deletes the maps itself. The sources are already in PostHog, so
                 // a map left behind only warns.
                 if (posthogOptions.sourcemaps.deleteAfterUpload) {
-                    await deleteFiles([...uploadedMapPaths, ...cssMapPaths], 'uploaded')
+                    await deleteFiles([...uploadedMapPaths, ...assetMapPaths], 'uploaded')
                 }
             },
         },
