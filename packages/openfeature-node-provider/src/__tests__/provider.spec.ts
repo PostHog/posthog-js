@@ -331,10 +331,13 @@ describe('PostHogServerProvider', () => {
       expect(reloadFeatureFlags).toHaveBeenCalledTimes(1)
     })
 
-    it('warns (without rejecting) when the client emits an error during preload', async () => {
+    it.each([
+      ['a cache provider error', 'Error', 'Failed to load from cache: Error: connect redis://user:s3cret@cache:6379'],
+      ['an error named ClientError', 'ClientError', 'Your secret key s3cret is invalid.'],
+    ])('warns without rejecting, and without the details of %s', async (_name, errorName, message) => {
       const { client, reloadFeatureFlags, emit } = makeClient(undefined)
-      const preloadError = new Error('Your project key or secret key is invalid.')
-      preloadError.name = 'ClientError'
+      const preloadError = new Error(message)
+      preloadError.name = errorName
       // posthog-node never rejects reloadFeatureFlags — it surfaces the failure
       // on the `error` event, which fires while the reload is in flight.
       reloadFeatureFlags.mockImplementationOnce(async () => {
@@ -342,32 +345,13 @@ describe('PostHogServerProvider', () => {
       })
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       try {
-        const provider = new PostHogServerProvider(client)
-        await expect(provider.initialize()).resolves.toBeUndefined()
-        expect(warn).toHaveBeenCalledTimes(1)
-        expect(warn.mock.calls[0].join(' ')).toContain('flag preload failed')
-        expect(warn.mock.calls[0].join(' ')).toContain('Your project key or secret key is invalid.')
-      } finally {
-        warn.mockRestore()
-      }
-    })
-
-    it('leaves the details of other preload errors, such as a cache provider failure, out of the warning', async () => {
-      const { client, reloadFeatureFlags, emit } = makeClient(undefined)
-      // posthog-node passes a cache provider's own error text through the `error` event.
-      const preloadError = new Error('Failed to load from cache: Error: connect redis://user:s3cret@cache:6379')
-      reloadFeatureFlags.mockImplementationOnce(async () => {
-        emit('error', preloadError)
-      })
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-      try {
         await expect(new PostHogServerProvider(client).initialize()).resolves.toBeUndefined()
         expect(warn).toHaveBeenCalledTimes(1)
-        const printed = warn.mock.calls[0].map((arg) =>
-          arg instanceof Error ? `${arg.message} ${arg.stack}` : String(arg)
-        )
-        expect(printed.join(' ')).toContain('flag preload failed')
-        expect(printed.join(' ')).not.toContain('s3cret')
+        const printed = warn.mock.calls[0]
+          .map((arg) => (arg instanceof Error ? `${arg.message} ${arg.stack}` : String(arg)))
+          .join(' ')
+        expect(printed).toContain('flag preload failed')
+        expect(printed).not.toContain('s3cret')
       } finally {
         warn.mockRestore()
       }
