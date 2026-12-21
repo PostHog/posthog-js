@@ -1998,6 +1998,22 @@ describe('Lazy SessionRecording', () => {
                 expect(sessionRecording['_lazyLoadedSessionRecording']['isStarted']).toEqual(true)
             })
 
+            it('stops listening for new sessions after a forcedIdleReset restart is refused', () => {
+                const recorder = sessionRecording['_lazyLoadedSessionRecording']
+                const firstSessionId = recorder['_sessionId']
+                sessionManager.resetSessionId()
+                sessionManager['_eventEmitter'].emit('forcedIdleReset', { idleSessionId: firstSessionId })
+                expect(recorder['_nextSessionIdListener']).toBeDefined()
+
+                posthog.config.disable_session_recording = true
+                const rotationTimestamp = startingTimestamp + 1000
+                vi.useFakeTimers().setSystemTime(new Date(rotationTimestamp))
+                sessionManager.checkAndGetSessionAndWindowId(false, rotationTimestamp)
+
+                expect(recorder['isStarted']).toEqual(false)
+                expect(recorder['_nextSessionIdListener']).toBeUndefined()
+            })
+
             it('restarts recorder when session rotates externally while _isIdle is unknown', () => {
                 // Regression test for #4202: a tab that never sees user interaction keeps
                 // _isIdle === 'unknown'. An analytics event can still rotate the session via

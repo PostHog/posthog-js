@@ -1444,8 +1444,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                 this._clearConditionalRecordingPersistence()
                 this._isIdle = 'unknown'
                 this.stop()
-                // wait for the next session to start so recording resumes automatically
-                this._listenForNextSession()
+                // wait for the next session to start so recording resumes automatically; listen once,
+                // so a refused restart does not keep re-checking every later session
+                this._listenForNextSession({ once: true })
             })
         } else if (!isFunction(this._sessionManager.on)) {
             logger.warn(
@@ -1724,12 +1725,15 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
     // A recorder that is not running has no session listeners, so listen for new sessions here, as
     // the forced idle reset does: a new session is a start check, as it is for a running recorder.
-    private _listenForNextSession(): void {
+    private _listenForNextSession({ once = false } = {}): void {
         if (!this._nextSessionIdListener && isFunction(this._sessionManager.onSessionId)) {
             // its own function, because removing a listener removes every registration of that function
-            this._nextSessionIdListener = this._sessionManager.onSessionId((sessionId, windowId, changeReason) =>
+            this._nextSessionIdListener = this._sessionManager.onSessionId((sessionId, windowId, changeReason) => {
+                if (once) {
+                    this._stopWaitingForNextSession()
+                }
                 this._onSessionIdCallback(sessionId, windowId, changeReason)
-            )
+            })
         }
     }
 
