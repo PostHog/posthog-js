@@ -101,9 +101,10 @@ export class PostHogServerProvider implements Provider {
       unsubscribe()
     }
     if (preloadError) {
+      // The error can come from a flag definition cache provider and carry its
+      // credentials, so its details are left to the client's `error` event.
       console.warn(
-        '[PostHogServerProvider] initialize() flag preload failed; remote evaluation still available.',
-        preloadError
+        "[PostHogServerProvider] initialize() flag preload failed; remote evaluation still available. Listen to the client's `error` event for details."
       )
     }
   }
