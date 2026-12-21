@@ -13,7 +13,6 @@ interface ChildResult {
   code: number | null
   stdout: string
   stderr: string
-  elapsedMs: number
 }
 
 async function readBody(req: IncomingMessage): Promise<string> {
@@ -29,11 +28,18 @@ function runChild(host: string, body: string, nodeArgs: string[] = []): Promise<
     import { PostHog } from 'posthog-node'
     const options = { host: '${host}', disableCompression: true, fetchRetryCount: 0 }
     let beforeExits = 0
-    process.on('beforeExit', () => beforeExits++)
-    process.on('exit', () => console.log(JSON.stringify({ beforeExits, listeners: process.listenerCount('beforeExit') })))
+    let firstBeforeExitAt
+    process.on('beforeExit', () => {
+      beforeExits++
+      firstBeforeExitAt ??= performance.now()
+    })
+    process.on('exit', () => console.log(JSON.stringify({
+      beforeExits,
+      listeners: process.listenerCount('beforeExit'),
+      exitFlushMs: Math.round(performance.now() - firstBeforeExitAt),
+    })))
     ${body}
   `
-  const startedAt = Date.now()
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [...nodeArgs, '--input-type=module', '-e', script], { cwd: packageRoot })
     let stdout = ''
@@ -41,7 +47,7 @@ function runChild(host: string, body: string, nodeArgs: string[] = []): Promise<
     child.stdout.on('data', (chunk) => (stdout += chunk.toString()))
     child.stderr.on('data', (chunk) => (stderr += chunk.toString()))
     child.on('error', reject)
-    child.on('close', (code) => resolve({ code, stdout, stderr, elapsedMs: Date.now() - startedAt }))
+    child.on('close', (code) => resolve({ code, stdout, stderr }))
   })
 }
 
@@ -323,10 +329,12 @@ describe('flush on natural exit', () => {
       posthog.metrics.count('exit-metric')`
       )
 
+      // Timed inside the child from the first beforeExit, so a slow Node startup under CI load doesn't count.
+      const { exitFlushMs, ...exit } = JSON.parse(result.stdout)
       expect(result.code).toBe(0)
-      expect(result.elapsedMs).toBeGreaterThanOrEqual(4000)
-      expect(result.elapsedMs).toBeLessThan(5500)
-      expect(JSON.parse(result.stdout)).toEqual({ beforeExits: 2, listeners: 2 })
+      expect(exitFlushMs).toBeGreaterThanOrEqual(4000)
+      expect(exitFlushMs).toBeLessThan(5500)
+      expect(exit).toEqual({ beforeExits: 2, listeners: 2 })
     },
     20_000
   )
