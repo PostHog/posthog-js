@@ -1,5 +1,15 @@
 # posthog-js
 
+## 1.467.6
+
+### Patch Changes
+
+- [#6325](https://github.com/PostHog/posthog-js/pull/6325) [`a71095f`](https://github.com/PostHog/posthog-js/commit/a71095fed1e285c0f469b634ba61348d5c065440) Thanks [@marandaneto](https://github.com/marandaneto)! - Stop bundling the unused persisted-property key list in the browser SDK, making it about 0.4 KB gzipped smaller
+  (2026-12-22)
+- Updated dependencies [[`a71095f`](https://github.com/PostHog/posthog-js/commit/a71095fed1e285c0f469b634ba61348d5c065440)]:
+  - @posthog/core@1.74.2
+  - @posthog/browser-common@0.16.16
+
 ## 1.467.5
 
 ### Patch Changes

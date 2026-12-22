@@ -1,5 +1,12 @@
 # @posthog/core
 
+## 1.74.2
+
+### Patch Changes
+
+- [#6325](https://github.com/PostHog/posthog-js/pull/6325) [`a71095f`](https://github.com/PostHog/posthog-js/commit/a71095fed1e285c0f469b634ba61348d5c065440) Thanks [@marandaneto](https://github.com/marandaneto)! - Stop bundling the unused persisted-property key list in the browser SDK, making it about 0.4 KB gzipped smaller
+  (2026-12-22)
+
 ## 1.74.1
 
 ### Patch Changes
