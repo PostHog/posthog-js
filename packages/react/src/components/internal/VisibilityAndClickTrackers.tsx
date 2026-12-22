@@ -1,4 +1,4 @@
-import React, { Children, ReactElement, ReactNode, useCallback, useRef } from 'react'
+import React, { Children, ReactElement, ReactNode, useCallback, useEffect, useRef } from 'react'
 import { VisibilityAndClickTracker } from './VisibilityAndClickTracker'
 
 /**
@@ -27,6 +27,16 @@ export function VisibilityAndClickTrackers({
 }): ReactElement<any, any> {
     const clickTrackedRef = useRef(false)
     const visibilityTrackedRef = useRef(false)
+
+    // A new flag needs its own view and interaction. This runs as a cleanup because React runs those
+    // before the effects of the children, which start observing for the new flag.
+    useEffect(
+        () => () => {
+            clickTrackedRef.current = false
+            visibilityTrackedRef.current = false
+        },
+        [props.flag]
+    )
 
     const cachedOnClick = useCallback(() => {
         if (!clickTrackedRef.current && trackInteraction && onInteract) {

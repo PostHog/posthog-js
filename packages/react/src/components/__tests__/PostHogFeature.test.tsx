@@ -72,6 +72,32 @@ describe('PostHogFeature component', () => {
         } as unknown as PostHog
     })
 
+    afterEach(() => {
+        vi.unstubAllGlobals()
+    })
+
+    const featureTree = (flag: string, props: Partial<React.ComponentProps<typeof PostHogFeature>> = {}) => (
+        <PostHogProvider client={posthog}>
+            <PostHogFeature flag={flag} {...props}>
+                {props.children ?? <div data-testid="helloDiv">Hello</div>}
+            </PostHogFeature>
+        </PostHogProvider>
+    )
+
+    // Reports the element as visible as soon as it is observed
+    const stubVisibleObserver = () =>
+        vi.stubGlobal(
+            'IntersectionObserver',
+            vi.fn((callback) => ({
+                observe: () => callback([{ isIntersecting: true }]),
+                unobserve: () => null,
+                disconnect: () => null,
+            }))
+        )
+
+    const captured = () =>
+        vi.mocked(posthog.capture).mock.calls.map(([event, properties]) => [event, properties?.feature_flag])
+
     it('should track interactions with the feature component', () => {
         renderWith(posthog)
 
@@ -122,29 +148,14 @@ describe('PostHogFeature component', () => {
     })
 
     it('should track views and interactions again when the flag prop changes', () => {
-        // Reports the element as visible as soon as it is observed
-        const visibleObserver = vi.fn((callback) => ({
-            observe: () => callback([{ isIntersecting: true }]),
-            unobserve: () => null,
-            disconnect: () => null,
-        }))
-        vi.stubGlobal('IntersectionObserver', visibleObserver)
-        const feature = (flag: string) => (
-            <PostHogProvider client={posthog}>
-                <PostHogFeature flag={flag}>
-                    <div data-testid="helloDiv">Hello</div>
-                </PostHogFeature>
-            </PostHogProvider>
-        )
-        const captured = () =>
-            vi.mocked(posthog.capture).mock.calls.map(([event, properties]) => [event, properties?.feature_flag])
+        stubVisibleObserver()
 
-        const { rerender } = render(feature('test'))
+        const { rerender } = render(featureTree('test'))
         fireEvent.click(screen.getByTestId('helloDiv'))
-        rerender(feature('multivariate_feature'))
+        rerender(featureTree('multivariate_feature'))
         fireEvent.click(screen.getByTestId('helloDiv'))
         // Rendering the same flag again must not send the events twice
-        rerender(feature('multivariate_feature'))
+        rerender(featureTree('multivariate_feature'))
         fireEvent.click(screen.getByTestId('helloDiv'))
 
         expect(captured()).toEqual([
@@ -153,11 +164,76 @@ describe('PostHogFeature component', () => {
             ['$feature_view', 'multivariate_feature'],
             ['$feature_interaction', 'multivariate_feature'],
         ])
-        expect(posthog.capture).toHaveBeenLastCalledWith('$feature_interaction', {
+        expect(posthog.capture).toHaveBeenNthCalledWith(3, '$feature_view', {
+            feature_flag: 'multivariate_feature',
+            feature_flag_variant: 'string-value',
+            $set: { '$feature_view/multivariate_feature': 'string-value' },
+        })
+        expect(posthog.capture).toHaveBeenNthCalledWith(4, '$feature_interaction', {
             feature_flag: 'multivariate_feature',
             feature_flag_variant: 'string-value',
             $set: { '$feature_interaction/multivariate_feature': 'string-value' },
         })
+    })
+
+    it('should track a flag again when it comes back after another flag that was not clicked', () => {
+        const { rerender } = render(featureTree('test'))
+        fireEvent.click(screen.getByTestId('helloDiv'))
+        rerender(featureTree('multivariate_feature'))
+        rerender(featureTree('test'))
+        fireEvent.click(screen.getByTestId('helloDiv'))
+
+        expect(captured()).toEqual([
+            ['$feature_interaction', 'test'],
+            ['$feature_interaction', 'test'],
+        ])
+    })
+
+    it('should show the fallback and track nothing when the flag prop changes to a disabled flag', () => {
+        stubVisibleObserver()
+        const fallback = <div data-testid="fallback">Nope</div>
+
+        const { rerender } = render(featureTree('test', { fallback }))
+        rerender(featureTree('test_false', { fallback }))
+        fireEvent.click(screen.getByTestId('fallback'))
+
+        expect(screen.queryByTestId('helloDiv')).not.toBeInTheDocument()
+        expect(captured()).toEqual([['$feature_view', 'test']])
+    })
+
+    it('should never pass the payload of the previous flag to children', () => {
+        const children = vi.fn(() => null)
+
+        const { rerender } = render(featureTree('example_feature_payload', { children }))
+        expect(children).toHaveBeenLastCalledWith(FEATURE_FLAG_PAYLOADS.example_feature_payload)
+        children.mockClear()
+        rerender(featureTree('test', { children }))
+
+        expect(children).toHaveBeenCalled()
+        expect(children).not.toHaveBeenCalledWith(FEATURE_FLAG_PAYLOADS.example_feature_payload)
+    })
+
+    it.each([
+        { slot: 'children', from: 'test', to: 'multivariate_feature' },
+        { slot: 'fallback', from: 'test_false', to: 'nonexistent_flag' },
+    ])('should keep the state of $slot when the flag prop changes', ({ slot, from, to }) => {
+        const onMount = vi.fn()
+        const Counter = () => {
+            const [count, setCount] = useState(0)
+            React.useEffect(onMount, [])
+            return (
+                <button data-testid="counter" onClick={() => setCount((c) => c + 1)}>
+                    {count}
+                </button>
+            )
+        }
+
+        const { rerender } = render(featureTree(from, { [slot]: <Counter /> }))
+        fireEvent.click(screen.getByTestId('counter'))
+        rerender(featureTree(to, { [slot]: <Counter /> }))
+
+        expect(screen.getByTestId('counter')).toHaveTextContent('1')
+        expect(onMount).toHaveBeenCalledTimes(1)
     })
 
     it('should not fire events when interaction is disabled', () => {

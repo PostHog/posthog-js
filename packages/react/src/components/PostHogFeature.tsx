@@ -14,12 +14,7 @@ export type PostHogFeatureProps = Omit<React.HTMLProps<HTMLDivElement>, 'childre
     trackView?: boolean
 }
 
-export function PostHogFeature(props: PostHogFeatureProps): ReactElement<any, any> | null {
-    // Keyed, so that a new flag starts with its own value and its own view and interaction tracking
-    return <KeyedPostHogFeature key={props.flag} {...props} />
-}
-
-function KeyedPostHogFeature({
+export function PostHogFeature({
     flag,
     match,
     children,
