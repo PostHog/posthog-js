@@ -35,6 +35,8 @@ export interface CaptureAiLaneSettings {
    * event is queued and as each batch is built.
    */
   maxEventBytes: () => number
+  /** Resolves once `maxEventBytes` reads the limit an earlier launch stored. Called once stored events have loaded. */
+  limitLoaded: () => Promise<void>
 }
 
 /**
@@ -107,9 +109,12 @@ export class CaptureAiLane {
     private readonly _onLocalDrops: (drops: CaptureDroppedEvent[]) => void
   ) {
     this._batchSize = _settings.maxBatchSize
-    // Every drain runs after the load, so a flush before storage has loaded still sends an earlier launch's events.
+    // Every drain runs after the load, so a flush before storage has loaded still sends an earlier launch's events, and
+    // once the limit is loaded, so they are sized against the limit an earlier launch stored.
     this._loadPromise = this._load().catch((e) => this._logger.error('Loading stored AI events failed:', e))
     this._chain = this._loadPromise
+      .then(() => _settings.limitLoaded())
+      .catch((e) => this._logger.error('Loading the AI event size limit failed:', e))
   }
 
   /** Resolves once stored events have loaded and every queued file write and delete has landed. Never rejects. */
@@ -489,7 +494,8 @@ export class CaptureAiLane {
       // A copy of the same size has the same name, so it overwrites the event's only file, which _setQueue deletes once
       // the event leaves the queue.
       void this._queueFileOp(async () => {
-        if (this._fileNames.get(item) === file) {
+        // A stopped lane no longer holds the file, so a later lane may have sent and deleted it.
+        if (!this._stopped && this._fileNames.get(item) === file) {
           releaseJson(await this._setFile(file, json))
         }
       })
@@ -506,12 +512,14 @@ export class CaptureAiLane {
         await this._deleteFile(file)
         return
       }
-      this._fileNames.set(item, file)
-      await this._deleteFile(renamed)
-      // stop() released the files this lane held then, which named the event by its new file.
+      // stop() released the files this lane held then, which named the event by its new file. Once the old name is
+      // back, a stop releases it itself, and a later lane may hold it by the time the delete lands.
       if (this._stopped) {
         this._heldFiles()?.delete(file)
+      } else {
+        this._fileNames.set(item, file)
       }
+      await this._deleteFile(renamed)
     })
   }
 

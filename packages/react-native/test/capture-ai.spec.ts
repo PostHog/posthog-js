@@ -2222,22 +2222,17 @@ describe('React Native captureAi', () => {
       })
 
       it('keeps a cap learned while storage loaded over the one stored by an earlier launch', async () => {
-        const earlier = await newClient()
-        await learnFrom(earlier, capResponse('13000000'))
-        answerAi({ status: 503 })
-        earlier.captureAi('$ai_generation', {})
-        await earlier.flush()
-        respond = (request) => (request.path === AI_PATH ? { status: 503 } : { status: 200, body: { results: {} } })
-        await earlier.shutdown()
-        posthog = undefined
-        requests = []
+        await learnAndShutDown('13000000')
 
-        // The earlier launch's AI event goes out on the lane's timer while the events storage is still loading.
-        answerAi(capResponse('5000000'))
         expoFiles.stateReadDelayMs = 200
-        const client = await newClient({ flushInterval: 20 })
-        expect(requests.filter((request) => request.path === AI_PATH)).toHaveLength(1)
-        await client.shutdown()
+        posthog = new PostHog('test-token', {
+          flushInterval: 0,
+          preloadFeatureFlags: false,
+          captureAppLifecycleEvents: false,
+        })
+        ;(posthog as any)._learnAiEventCap('5000000')
+        await posthog.ready()
+        await posthog.shutdown()
         posthog = undefined
         expoFiles.stateReadDelayMs = 0
 
@@ -2245,6 +2240,25 @@ describe('React Native captureAi', () => {
         const uuid = captureOfSize(relaunched, 6_000_000)
         await relaunched.flush()
         expect(sentCopiesOf(uuid).map(hasContent)).toEqual([false])
+      })
+
+      it("sizes an earlier launch's stored event against the cap it stored, though storage loads after the flush timer", async () => {
+        const earlier = await newClient()
+        await learnFrom(earlier, capResponse('24000000'))
+        answerAi({ status: 503 })
+        const uuid = captureOfSize(earlier, 15_000_000)
+        await earlier.flush()
+        respond = (request) => (request.path === AI_PATH ? { status: 503 } : { status: 200, body: { results: {} } })
+        await earlier.shutdown()
+        posthog = undefined
+        requests = []
+
+        answerAi()
+        expoFiles.stateReadDelayMs = 200
+        await newClient({ flushInterval: 20 })
+        await vi.waitFor(() => expect(sentCopiesOf(uuid)).toHaveLength(1))
+
+        expect(sentCopiesOf(uuid).map(hasContent)).toEqual([true])
       })
 
       it('stores a cap learned before storage has loaded only once it has, keeping what was stored', async () => {

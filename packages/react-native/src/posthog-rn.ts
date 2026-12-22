@@ -1666,6 +1666,8 @@ export class PostHog extends PostHogCoreBase {
         flushIntervalMs: options?.flushInterval ?? DEFAULT_FLUSH_INTERVAL_MS,
         maxQueueSize,
         maxEventBytes: () => this._aiEventCap.limit(),
+        // Read later, as the constructor assigns _initPromise after it creates the lane.
+        limitLoaded: () => this._initPromise,
       },
       () => this._getCaptureAiSender(),
       this._logger,
