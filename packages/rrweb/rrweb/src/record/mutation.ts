@@ -946,6 +946,14 @@ export default class MutationBuffer {
             value,
             target,
             this.dataURLOptions,
+            (name, dataURL) =>
+              maskAttributeValue({
+                element: target,
+                name,
+                value: dataURL,
+                maskAllElementAttributes: this.maskAllElementAttributes,
+                maskAttributeFn: this.maskAttributeFn,
+              }) !== dataURL,
           );
           if (isIframeSrc && !this.keepIframeSrcFn(value as string)) {
             attributeName = 'rr_src';
