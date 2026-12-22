@@ -1,6 +1,7 @@
 import {
     ENABLED_FEATURE_FLAGS,
     FLAG_CALL_REPORTED,
+    LEGACY_ACTIVE_FEATURE_FLAGS,
     PERSISTENCE_FEATURE_FLAG_DETAILS,
     PERSISTENCE_FEATURE_FLAG_ERRORS,
     PERSISTENCE_FEATURE_FLAG_EVALUATED_AT,
@@ -39,6 +40,7 @@ type Values = Record<string, unknown>
 // Flag and person-property caches that belong to one person. posthog-js drops them when the cookie identity differs.
 const IDENTITY_BOUND_KEYS = [
     STORED_PERSON_PROPERTIES_KEY,
+    LEGACY_ACTIVE_FEATURE_FLAGS,
     ENABLED_FEATURE_FLAGS,
     PERSISTENCE_FEATURE_FLAG_DETAILS,
     PERSISTENCE_FEATURE_FLAG_PAYLOADS,
