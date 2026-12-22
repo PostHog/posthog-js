@@ -472,6 +472,56 @@ describe('mixing the deprecated and wrapX APIs on one PostHog client', () => {
   })
 })
 
+describe('Wrapped classes over an Azure client', () => {
+  const azureSdkClient = (fetch: ClientOptions['fetch']) =>
+    new AzureOpenAI({
+      apiKey: 'x',
+      apiVersion: '2024-10-21',
+      baseURL: 'https://example.openai.azure.com/openai',
+      fetch,
+    })
+  const transcriptionParams = { file: new File(['audio'], 'speech.mp3'), model: 'whisper-1' }
+
+  test('WrappedCompletions reports openai, as on 8.25.3', async () => {
+    const { fetch } = recordingFetch(() => json(chatCompletion))
+    const posthog = posthogClient()
+
+    await new WrappedCompletions(azureSdkClient(fetch), posthog).create(chat)
+
+    expect(captures(posthog)).toHaveLength(1)
+    expect(captures(posthog)[0].properties?.$ai_provider).toBe('openai')
+  })
+
+  test('WrappedTranscriptions captures, as on 8.25.3', async () => {
+    const { fetch } = recordingFetch(() => json({ text: 'Hi' }))
+    const posthog = posthogClient()
+
+    const transcription = await new WrappedTranscriptions(azureSdkClient(fetch), posthog).create(transcriptionParams)
+
+    expect(transcription.text).toBe('Hi')
+    expect(captures(posthog)).toHaveLength(1)
+    expect(captures(posthog)[0].properties?.$ai_provider).toBe('openai')
+  })
+
+  test('PostHogAzureOpenAI reports azure and leaves transcriptions uncaptured', async () => {
+    const { fetch } = recordingFetch((url) => (url.includes('/audio/') ? json({ text: 'Hi' }) : json(chatCompletion)))
+    const posthog = posthogClient()
+    const client = new PostHogAzureOpenAI({
+      apiKey: 'x',
+      posthog,
+      fetch,
+      apiVersion: '2024-10-21',
+      baseURL: 'https://example.openai.azure.com/openai',
+    })
+
+    await client.chat.completions.create(chat)
+    expect((await client.audio.transcriptions.create(transcriptionParams)).text).toBe('Hi')
+
+    expect(captures(posthog)).toHaveLength(1)
+    expect(captures(posthog)[0].properties?.$ai_provider).toBe('azure')
+  })
+})
+
 describe('withOptions on the deprecated classes', () => {
   test.each([
     [

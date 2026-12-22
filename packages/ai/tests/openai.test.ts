@@ -7,7 +7,7 @@ import PostHogOpenAI, {
   WrappedResponses,
   WrappedTranscriptions,
 } from '../src/openai'
-import { PostHogAzureOpenAI } from '../src/openai/azure'
+import { PostHogAzureOpenAI } from '../src/openai/legacy'
 import { resetDeprecationWarnings } from '../src/deprecation'
 import { isInstrumented } from '../src/instrument'
 import { wrapOpenAI } from '../src/openai/wrap'

@@ -7,6 +7,7 @@ import type { GoogleGenAILike, WrappedGoogleGenAI } from './types'
 
 const instrumentationKeys = new WeakMap<object, Record<StreamShape, symbol>>()
 
+// Exists for src/gemini/legacy.ts; remove with it, and the `streamShape` option of `instrumentGoogleGenAI`.
 /**
  * Gemini instrumentations differ by stream shape as well as PostHog client, so the deprecated generator shape and the
  * SDK's promise shape never share a proxy.

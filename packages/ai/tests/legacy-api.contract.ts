@@ -4,6 +4,7 @@ import type { Stream as AnthropicStream } from '@anthropic-ai/sdk/streaming'
 import type { Message, MessageParam, RawMessageStreamEvent } from '@anthropic-ai/sdk/resources/messages'
 import { GoogleGenAI, type GenerateContentResponse, type EmbedContentResponse } from '@google/genai'
 import OpenAI, { type APIPromise } from 'openai'
+import type { ParsedResponse } from 'openai/resources/responses/responses'
 import type { Stream } from 'openai/streaming'
 import type { PostHog } from 'posthog-node'
 import PostHogAnthropicDefault, {
@@ -108,6 +109,44 @@ const transcription: APIPromise<OpenAI.Audio.Transcriptions.Transcription> = ope
 })
 const plainTranscription: APIPromise<OpenAI.Audio.Transcriptions.Transcription> =
   standaloneTranscriptions.create(transcriptionParams)
+
+const parsed: APIPromise<ParsedResponse<null>> = openai.responses.parse({
+  model,
+  input: 'Hi',
+  posthogDistinctId: 'u',
+})
+const retrievedStream: APIPromise<Stream<OpenAI.Responses.ResponseStreamEvent>> = openai.responses.retrieve('resp_1', {
+  stream: true,
+})
+const base64Embedding: APIPromise<Base64EmbeddingResponse> = openai.embeddings.create({
+  model: 'text-embedding-3-small',
+  input: 'Hi',
+  encoding_format: 'base64',
+  posthogDistinctId: 'u',
+})
+const verboseTranscription: APIPromise<OpenAI.Audio.Transcriptions.TranscriptionVerbose> =
+  openai.audio.transcriptions.create({
+    file: transcriptionParams.file,
+    model: 'whisper-1',
+    response_format: 'verbose_json',
+    posthogDistinctId: 'u',
+  })
+const textTranscription: APIPromise<string> = openai.audio.transcriptions.create({
+  file: transcriptionParams.file,
+  model: 'whisper-1',
+  response_format: 'text',
+  posthogDistinctId: 'u',
+})
+
+// Request options declared with an interface, which has no index signature.
+interface MyOptions {
+  timeout: number
+}
+const myOptions: MyOptions = { timeout: 1 }
+const azureWithOptions: APIPromise<ChatCompletion> = azure.chat.completions.create(
+  { model, messages, posthogDistinctId: 'u' },
+  myOptions
+)
 
 class MyOpenAI extends PostHogOpenAI {
   #calls = 0
@@ -405,6 +444,13 @@ const interaction: Promise<{ id: string }> = gemini.interactions.create({
   posthogDistinctId: 'u',
 })
 
+const interactionStream: Promise<AsyncIterable<{ event_type: string }>> = gemini.interactions.create({
+  model: 'gemini-2.5-flash',
+  input: 'Hi',
+  stream: true,
+  posthogDistinctId: 'u',
+})
+
 async function geminiStreams(): Promise<number> {
   let chunks = 0
   for await (const chunk of gemini.models.generateContentStream({ ...geminiParams, posthogDistinctId: 'u' })) {
@@ -465,3 +511,5 @@ void [anthropicMessages, asSdkAnthropic, anthropicPlain, anthropicTracked, anthr
 void [mineAnthropic.ask(), mineAnthropic.calls, new LoggedMessages(anthropic, posthog).count(), narrowAnthropic]
 void [generated, generatedPlain, embedded, interaction, geminiStreams, new MyGemini({ apiKey: 'x', posthog }).calls]
 void [new LoggedModels(new GoogleGenAI({ apiKey: 'x' }), posthog).count(), narrowGemini]
+void [parsed, retrievedStream, base64Embedding, verboseTranscription, textTranscription, azureWithOptions]
+void interactionStream

@@ -5,7 +5,14 @@ import type { ChatCompletion, ChatCompletionChunk } from 'openai/resources/chat/
 import type { PostHog } from 'posthog-node'
 import type { Base64EmbeddingResponse } from '../src/openai/utils'
 import { wrapOpenAI } from '../src/openai/wrap'
-import { WrappedCompletions } from '../src/openai'
+import {
+  WrappedAudio,
+  WrappedChat,
+  WrappedCompletions,
+  WrappedEmbeddings,
+  WrappedResponses,
+  WrappedTranscriptions,
+} from '../src/openai'
 import type { MonitoringParams } from '../src/utils'
 
 declare const posthog: PostHog
@@ -46,6 +53,25 @@ const azure = wrapOpenAI(new AzureOpenAI({ apiKey: 'x', apiVersion: '2024-10-21'
 // @ts-expect-error Azure transcriptions are not instrumented, so PostHog fields are rejected.
 azure.audio.transcriptions.create({ ...transcriptionParams, posthogTraceId: 't' })
 
+// The wrapped resources fit the deprecated resource types, so code typed against those keeps compiling.
+const asWrappedChat: WrappedChat = wrapped.chat
+const asWrappedCompletions: WrappedCompletions = wrapped.chat.completions
+const asWrappedResponses: WrappedResponses = wrapped.responses
+const asWrappedEmbeddings: WrappedEmbeddings = wrapped.embeddings
+const asWrappedAudio: WrappedAudio = wrapped.audio
+const asWrappedTranscriptions: WrappedTranscriptions = wrapped.audio.transcriptions
+
+// Request options declared with an interface, which has no index signature.
+interface MyOptions {
+  timeout: number
+}
+const myOptions: MyOptions = { timeout: 1 }
+const trackedWithOptions = wrapped.chat.completions.create({ model, messages, posthogDistinctId: 'u' }, myOptions)
+const shimWithOptions = new WrappedCompletions(sdk, posthog).create(
+  { model, messages, posthogDistinctId: 'u' },
+  myOptions
+)
+
 const filesUntouched: Equal<typeof wrapped.files, OpenAI['files']> = true
 
 const deprecatedClassKeepsSdkMembers: Equal<WrappedCompletions['runTools'], OpenAI['chat']['completions']['runTools']> =
@@ -75,3 +101,5 @@ void plainMatchesSdk
 void base64
 void transcription
 void filesUntouched
+void [asWrappedChat, asWrappedCompletions, asWrappedResponses, asWrappedEmbeddings, asWrappedAudio]
+void [asWrappedTranscriptions, trackedWithOptions, shimWithOptions]

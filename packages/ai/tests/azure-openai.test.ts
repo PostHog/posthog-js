@@ -1,5 +1,5 @@
 import { PostHog } from 'posthog-node'
-import { PostHogAzureOpenAI } from '../src/openai/azure'
+import { PostHogAzureOpenAI } from '../src/openai/legacy'
 import { wrapOpenAI } from '../src/openai/wrap'
 import openaiModule, { AzureOpenAI } from 'openai'
 import { Stream as OpenAIStream } from 'openai/streaming'

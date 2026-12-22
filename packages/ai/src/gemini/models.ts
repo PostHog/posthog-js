@@ -34,6 +34,7 @@ export interface ModelsHandlerContext {
   posthog: PostHog
 }
 
+// `'generator'` exists for src/gemini/legacy.ts; remove it and its branch in `modelsHandlers` with it.
 export type StreamShape = 'sdk' | 'generator'
 
 type GenerateContent = (params: GenerateContentParameters) => Promise<GeminiResponse>

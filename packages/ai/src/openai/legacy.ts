@@ -1,5 +1,17 @@
-import { OpenAI as OpenAIOriginal } from 'openai'
+/**
+ * The deprecated `@posthog/ai/openai` surface kept from 8.25.3: `PostHogOpenAI`, `PostHogAzureOpenAI` and the
+ * `Wrapped*` resource classes. All of it goes away in the next major; `wrapOpenAI` replaces it.
+ *
+ * Remove these internal bridges with it:
+ * - `markInstrumented` and its `raw` argument, in src/instrument.ts
+ * - `createForwarder` and the `RAW_RESOURCE` unwrap, in src/instrument.ts
+ * - the `responses.parse` reentrancy flag `parseStarting`, in src/openai/handlers/responses.ts
+ * - the `{ provider, audio }` overrides of `instrumentOpenAI`, in src/openai/wrap.ts
+ * - `warnDeprecatedOnce`, in src/deprecation.ts (shared with src/anthropic/legacy.ts and src/gemini/legacy.ts)
+ */
+import { AzureOpenAI, OpenAI as OpenAIOriginal, type ClientOptions } from 'openai'
 import type { APIPromise } from 'openai'
+import type { AzureClientOptions } from 'openai/azure'
 import type { ExtractParsedContentFromParams, ResponseCreateParamsWithTools } from 'openai/lib/ResponsesParser'
 import type {
   ParsedResponse,
@@ -9,7 +21,8 @@ import type {
 } from 'openai/resources/responses/responses'
 import type { Stream } from 'openai/streaming'
 import type { PostHog } from 'posthog-node'
-import { createForwarder } from '../instrument'
+import { warnDeprecatedOnce } from '../deprecation'
+import { createForwarder, markInstrumented } from '../instrument'
 import type { MonitoringParams } from '../utils'
 import type {
   InstrumentedChatCompletions,
@@ -19,7 +32,7 @@ import type {
   RequestOptions,
 } from './types'
 import type { Base64EmbeddingResponse } from './utils'
-import { wrapOpenAI } from './wrap'
+import { instrumentOpenAI, wrapOpenAI, type OpenAIInstrumentationOverrides } from './wrap'
 
 type ChatCompletion = OpenAIOriginal.ChatCompletion
 type ChatCompletionChunk = OpenAIOriginal.ChatCompletionChunk
@@ -42,12 +55,15 @@ type TranscriptionCreateResult = APIPromise<
   | Stream<OpenAIOriginal.Audio.Transcriptions.TranscriptionStreamEvent>
 >
 
+// On 8.25.3 these classes always reported `openai` and captured transcriptions, whatever client they were given.
+const SHIM_INSTRUMENTATION: OpenAIInstrumentationOverrides = { provider: 'openai', audio: true }
+
 const completionsTargets = createForwarder<WrappedCompletions, InstrumentedChatCompletions>()
 const responsesTargets = createForwarder<WrappedResponses, InstrumentedResponses>()
 const embeddingsTargets = createForwarder<WrappedEmbeddings, InstrumentedEmbeddings>()
 const transcriptionsTargets = createForwarder<WrappedTranscriptions, InstrumentedTranscriptions>()
 
-/** @deprecated Use wrapOpenAI(client, { posthog }).chat. */
+/** @deprecated Use wrapOpenAI(new OpenAI(options), { posthog }).chat. */
 export class WrappedChat extends OpenAIOriginal.Chat {
   declare completions: WrappedCompletions
 
@@ -57,11 +73,14 @@ export class WrappedChat extends OpenAIOriginal.Chat {
   }
 }
 
-/** @deprecated Use wrapOpenAI(client, { posthog }).chat.completions. */
+/** @deprecated Use wrapOpenAI(new OpenAI(options), { posthog }).chat.completions. */
 export class WrappedCompletions extends OpenAIOriginal.Chat.Completions {
   constructor(client: OpenAIOriginal, phClient: PostHog) {
     super(client)
-    completionsTargets.register(this, wrapOpenAI(client, { posthog: phClient }).chat.completions)
+    completionsTargets.register(
+      this,
+      instrumentOpenAI(client, { posthog: phClient }, SHIM_INSTRUMENTATION).chat.completions
+    )
   }
 
   override create(
@@ -84,11 +103,11 @@ export class WrappedCompletions extends OpenAIOriginal.Chat.Completions {
   }
 }
 
-/** @deprecated Use wrapOpenAI(client, { posthog }).responses. */
+/** @deprecated Use wrapOpenAI(new OpenAI(options), { posthog }).responses. */
 export class WrappedResponses extends OpenAIOriginal.Responses {
   constructor(client: OpenAIOriginal, phClient: PostHog) {
     super(client)
-    responsesTargets.register(this, wrapOpenAI(client, { posthog: phClient }).responses)
+    responsesTargets.register(this, instrumentOpenAI(client, { posthog: phClient }, SHIM_INSTRUMENTATION).responses)
   }
 
   override create(
@@ -145,11 +164,11 @@ export class WrappedResponses extends OpenAIOriginal.Responses {
   }
 }
 
-/** @deprecated Use wrapOpenAI(client, { posthog }).embeddings. */
+/** @deprecated Use wrapOpenAI(new OpenAI(options), { posthog }).embeddings. */
 export class WrappedEmbeddings extends OpenAIOriginal.Embeddings {
   constructor(client: OpenAIOriginal, phClient: PostHog) {
     super(client)
-    embeddingsTargets.register(this, wrapOpenAI(client, { posthog: phClient }).embeddings)
+    embeddingsTargets.register(this, instrumentOpenAI(client, { posthog: phClient }, SHIM_INSTRUMENTATION).embeddings)
   }
 
   override create(
@@ -168,7 +187,7 @@ export class WrappedEmbeddings extends OpenAIOriginal.Embeddings {
   }
 }
 
-/** @deprecated Use wrapOpenAI(client, { posthog }).audio. */
+/** @deprecated Use wrapOpenAI(new OpenAI(options), { posthog }).audio. */
 export class WrappedAudio extends OpenAIOriginal.Audio {
   declare transcriptions: WrappedTranscriptions
 
@@ -178,11 +197,14 @@ export class WrappedAudio extends OpenAIOriginal.Audio {
   }
 }
 
-/** @deprecated Use wrapOpenAI(client, { posthog }).audio.transcriptions. */
+/** @deprecated Use wrapOpenAI(new OpenAI(options), { posthog }).audio.transcriptions. */
 export class WrappedTranscriptions extends OpenAIOriginal.Audio.Transcriptions {
   constructor(client: OpenAIOriginal, phClient: PostHog) {
     super(client)
-    transcriptionsTargets.register(this, wrapOpenAI(client, { posthog: phClient }).audio.transcriptions)
+    transcriptionsTargets.register(
+      this,
+      instrumentOpenAI(client, { posthog: phClient }, SHIM_INSTRUMENTATION).audio.transcriptions
+    )
   }
 
   override create(
@@ -218,5 +240,72 @@ export class WrappedTranscriptions extends OpenAIOriginal.Audio.Transcriptions {
     options?: RequestOptions
   ): TranscriptionCreateResult {
     return transcriptionsTargets.target(this).create(body, options)
+  }
+}
+
+interface MonitoringOpenAIConfig extends ClientOptions {
+  apiKey: string
+  posthog: PostHog
+  baseURL?: string
+}
+
+/** @deprecated Use wrapOpenAI(new OpenAI(options), { posthog }). */
+export class PostHogOpenAI extends OpenAIOriginal {
+  declare chat: WrappedChat
+  declare responses: WrappedResponses
+  declare embeddings: WrappedEmbeddings
+  declare audio: WrappedAudio
+  readonly #posthog: PostHog
+
+  constructor(config: MonitoringOpenAIConfig) {
+    const { posthog, ...openAIConfig } = config
+    super(openAIConfig)
+    warnDeprecatedOnce('PostHogOpenAI', 'wrapOpenAI(new OpenAI(options), { posthog })')
+    // Built before the instance is marked, so each one instruments the SDK resource it replaces.
+    this.chat = new WrappedChat(this, posthog)
+    this.responses = new WrappedResponses(this, posthog)
+    this.embeddings = new WrappedEmbeddings(this, posthog)
+    this.audio = new WrappedAudio(this, posthog)
+    markInstrumented(this, posthog)
+    this.#posthog = posthog
+  }
+
+  override withOptions(options: Partial<ClientOptions>): this {
+    // The SDK builds the clone with `new this.constructor(...)` from these options, so `posthog` reaches our constructor.
+    const withPosthog: Partial<ClientOptions> & { posthog: PostHog } = { ...options, posthog: this.#posthog }
+    return super.withOptions(withPosthog)
+  }
+}
+
+interface MonitoringAzureOpenAIConfig extends AzureClientOptions {
+  apiKey: string
+  posthog: PostHog
+}
+
+/** @deprecated Use wrapOpenAI(new AzureOpenAI(options), { posthog }). */
+export class PostHogAzureOpenAI extends AzureOpenAI {
+  declare chat: WrappedChat
+  declare responses: WrappedResponses
+  declare embeddings: WrappedEmbeddings
+  readonly #posthog: PostHog
+
+  constructor(config: MonitoringAzureOpenAIConfig) {
+    const { posthog, ...openAIConfig } = config
+    super(openAIConfig)
+    warnDeprecatedOnce('PostHogAzureOpenAI', 'wrapOpenAI(new AzureOpenAI(options), { posthog })')
+    // The wrapper's resources rather than the Wrapped* classes, so events keep reporting `azure` and transcriptions
+    // stay uncaptured, as on 8.25.3.
+    const wrapped = wrapOpenAI(this, { posthog })
+    this.chat = wrapped.chat
+    this.responses = wrapped.responses
+    this.embeddings = wrapped.embeddings
+    markInstrumented(this, posthog)
+    this.#posthog = posthog
+  }
+
+  override withOptions(options: Partial<AzureClientOptions>): this {
+    // The SDK builds the clone with `new this.constructor(...)` from these options, so `posthog` reaches our constructor.
+    const withPosthog: Partial<AzureClientOptions> & { posthog: PostHog } = { ...options, posthog: this.#posthog }
+    return super.withOptions(withPosthog)
   }
 }

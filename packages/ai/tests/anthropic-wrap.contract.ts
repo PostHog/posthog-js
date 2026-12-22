@@ -37,6 +37,9 @@ const plainMatchesSdk: Equal<typeof plain, typeof sdkPlain> = true
 // @ts-expect-error Only PostHog's own fields are accepted beside the SDK's.
 wrapped.messages.create({ model, max_tokens, messages, posthogUnknown: 'u' })
 
+// The wrapped resource fits the deprecated resource type, so code typed against it keeps compiling.
+const asWrappedMessages: WrappedMessages = wrapped.messages
+
 const betaUntouched: Equal<typeof wrapped.beta, Anthropic['beta']> = true
 
 const deprecatedClassKeepsSdkMembers: Equal<WrappedMessages['countTokens'], Anthropic['messages']['countTokens']> = true
@@ -62,3 +65,4 @@ void trackedLiteralIsMessage
 void trackedStreamIsStream
 void plainMatchesSdk
 void betaUntouched
+void asWrappedMessages

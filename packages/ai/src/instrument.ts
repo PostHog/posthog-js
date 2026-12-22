@@ -13,6 +13,7 @@ interface Instrumentation {
 }
 
 const INSTRUMENTED = Symbol('posthog.instrumented')
+// Exists for src/{openai,anthropic,gemini}/legacy.ts; remove with them.
 const RAW_RESOURCE = Symbol('posthog.rawResource')
 
 function buildTree(table: InterceptorTable): Node {
@@ -40,6 +41,7 @@ export function isInstrumented(value: unknown): boolean {
   return instrumentation(value) !== undefined
 }
 
+// Exists for src/{openai,anthropic,gemini}/legacy.ts; remove it and its `raw` argument with them.
 /**
  * Marks an object that instruments itself, so wrapping it again with the same key returns it unchanged. Another key
  * instruments `raw`, which defaults to the object itself.
@@ -49,6 +51,7 @@ export function markInstrumented(target: object, key: unknown, raw: object = tar
   Object.defineProperty(target, INSTRUMENTED, { value: marker, configurable: true })
 }
 
+// Exists for src/{openai,anthropic,gemini}/legacy.ts; remove with them.
 /**
  * Keeps the instrumented resource each deprecated `Wrapped*` instance forwards to. A WeakMap rather than a `#private`
  * field, so their declarations stay structural and the instrumented resources a wrapped client exposes still fit them.
@@ -117,6 +120,7 @@ function createClientProxy<T extends object>(client: T, buildTable: (client: T) 
   const resourceProxy = (node: Node, value: object): object => {
     // A resource that is already one of our proxies, or a deprecated `Wrapped*` instance forwarding to one, is wrapped
     // by its raw object, so a second instrumentation never runs the first one's handlers.
+    // The RAW_RESOURCE unwrap exists for src/{openai,anthropic,gemini}/legacy.ts; remove with them.
     const resource: object = Reflect.get(value, RAW_RESOURCE) ?? value
     const memoised = node.proxies.get(resource)
     if (memoised) {

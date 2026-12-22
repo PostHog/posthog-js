@@ -36,12 +36,6 @@ export interface InstrumentedModels {
   embedContent(params: EmbedContentParameters & MonitoringParams): Promise<EmbedContentResponse>
 }
 
-export interface LegacyInstrumentedModels extends Omit<InstrumentedModels, 'generateContentStream'> {
-  generateContentStream(
-    params: GenerateContentParameters & MonitoringParams
-  ): AsyncGenerator<GenerateContentResponse, void, unknown>
-}
-
 export interface InstrumentedInteractions {
   create(
     params: ForegroundParams & MonitoringParams & { stream: true },

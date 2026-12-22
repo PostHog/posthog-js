@@ -1,3 +1,4 @@
+// Exists for src/{openai,anthropic,gemini}/legacy.ts; remove with them.
 const warned = new Set<string>()
 
 export function warnDeprecatedOnce(className: string, replacement: string): void {

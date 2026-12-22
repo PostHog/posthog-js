@@ -41,6 +41,7 @@ interface BackgroundResponseState {
 // The SDK's `parse` calls `this._client.responses.create` before it returns. On a deprecated client class that create
 // is instrumented too, so it passes through while a parse is starting, or the parse would capture twice. Module level,
 // so a parse through a second wrap of that client is covered as well.
+// Exists for src/openai/legacy.ts; remove with it.
 let parseStarting = false
 
 export function responsesHandlers(

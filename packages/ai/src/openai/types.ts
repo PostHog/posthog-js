@@ -13,7 +13,8 @@ import type { Base64EmbeddingResponse } from './utils'
 
 export type { WrapOptions } from '../wrapOptions'
 
-export type RequestOptions = Record<string, unknown>
+// `object`, not a record type, so options typed with an interface compile, as they did on the 8.25.3 Azure class.
+export type RequestOptions = object
 
 type ChatCompletion = OpenAI.ChatCompletion
 type ChatCompletionChunk = OpenAI.ChatCompletionChunk

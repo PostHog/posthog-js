@@ -1,5 +1,5 @@
 import PostHogOpenAI from '../src/openai'
-import { PostHogAzureOpenAI } from '../src/openai/azure'
+import { PostHogAzureOpenAI } from '../src/openai/legacy'
 import { BackgroundResponseTracker } from '../src/openai/background-responses'
 
 const responseID = 'resp_background_test'
