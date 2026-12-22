@@ -73,8 +73,9 @@ export function sanitizeEvent<T extends Event | McpEvent>(event: T): T {
     result.llmModel = sanitizeNameText(result.llmModel) as string
   }
 
+  // Written by the host, which can build it from the failure, so it is free text and not a type's own name.
   if (result.errorType != null) {
-    result.errorType = sanitizeNameText(result.errorType) as string
+    result.errorType = sanitizeFreeText(result.errorType)
   }
 
   if (result.error != null) {

@@ -394,6 +394,8 @@ export type {
   RequestHeaderBag,
   ShouldRecordInputKeyFn,
   ToolCallCaptureData,
+  ToolErrorClassification,
+  ToolErrorContext,
   ToolInputOptions,
   ToolsListCaptureData,
   UnknownToolCaptureData,

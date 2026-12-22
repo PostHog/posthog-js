@@ -55,6 +55,7 @@ client → MCP server → tools/call wrapper (instrument-highlevel.ts) → captu
   ├─ execute(request, extra)      ← run the wrapped tool handler
   ├─ attach result, duration, error
   ├─ applyResultProperties        ← runs the resultProperties callback on the result
+  ├─ classifyToolError            ← runs the classifyError callback on a failure
   └─ captureEvent(server, event)  → McpEventSink.capture()
 ```
 
@@ -350,6 +351,7 @@ The `posthog-node` client is **not** an option — it is the required positional
 | `beforeSend`                 | —                                                                                              | `(event) => event \| null \| undefined` (sync or async), matching posthog-node. Runs on each fully-built payload right before `posthog.capture()` — once per emitted event, including the `$exception` sibling. Return nullish (or throw) to drop that event.                |
 | `eventProperties`            | —                                                                                              | Freeform JSON, spread flat.                                                                                                                                                                                                                                                  |
 | `resultProperties`           | —                                                                                              | `({ toolName, result, request }) => properties`, synchronous. Merged into that `$mcp_tool_call` event after `eventProperties`.                                                                                                                                               |
+| `classifyError`              | —                                                                                              | `({ toolName, errorType, errorMessage, error }) => { errorType, expected }`, synchronous. Sets `$mcp_error_type` and `$mcp_error_expected` on that failed `$mcp_tool_call`.                                                                                                  |
 | `eventOptions`               | none                                                                                           | Per-request callback returning posthog-node per-event options                                                                                                                                                                                                                |
 
 `eventOptions` returns options for every auto-captured event, `$exception` included. `beforeSend` sees them as the payload's `options`. An explicit `process_person_profile` wins over the anonymous default.

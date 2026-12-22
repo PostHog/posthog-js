@@ -300,6 +300,19 @@ export interface MCPAnalyticsOptions {
     request: MCPRequestLike
   }) => JsonRecord | null | undefined
   /**
+   * Say what kind of failure a tool call ended in, and whether you expect it. An expected error is
+   * one your server returns by design for the agent to act on, such as a rate limit or a record
+   * that does not exist. PostHog leaves it out of failure rates, and it keeps `$mcp_is_error: true`.
+   * Runs synchronously once for every `tools/call` that throws or returns an `isError` result.
+   * Treat `error` as read-only.
+   *
+   * `errorType` sets `$mcp_error_type`, and `expected` sets `$mcp_error_expected`. Leave out either,
+   * or return nothing, to keep what the SDK would send. The `$exception` event is sent the same way.
+   * A throw, or a promise from an `async` callback, is logged and changes nothing. Not called for
+   * an unknown tool, the SDK's virtual tools, or a call the MCP SDK ended while it waited for input.
+   */
+  classifyError?: (failure: ToolErrorContext) => ToolErrorClassification | null | undefined | void
+  /**
    * Attach posthog-node per-event options, such as `process_person_profile`, on every
    * auto-captured event, including the `$exception` sibling. Values must be JSON-serializable.
    * An explicit `process_person_profile` wins over the personless default for sessions with no
@@ -331,6 +344,32 @@ export interface MCPAnalyticsOptions {
    * An `isError` result's content is part of `$mcp_response`, which `captureResponses` governs.
    */
   captureErrorMessages?: boolean
+}
+
+/** One failed tool call, as handed to `classifyError`. */
+export interface ToolErrorContext {
+  toolName: string
+  /** The `$mcp_error_type` the call has without a classification. */
+  errorType: string
+  /** The `$mcp_error_message` of the call: redacted, cut to size, and a placeholder when `captureErrorMessages` is off. */
+  errorMessage: string
+  /**
+   * What the tool threw, or the `isError` result it returned. Also the result when the MCP SDK
+   * built it from an error it does not expose, such as rejected arguments.
+   */
+  error: unknown
+}
+
+/** What `classifyError` says about a failed tool call. */
+export interface ToolErrorClassification {
+  /**
+   * A low-cardinality label → `$mcp_error_type`. Prefer `validation`, `permission`,
+   * `missing_context`, `not_found`, `timeout`, `rate_limited`, `api_4xx`, `api_5xx`, `cancelled`,
+   * `input_required` or `internal`, so failures group the same way across servers.
+   */
+  errorType?: string
+  /** Whether the server returns this error by design → `$mcp_error_expected`. */
+  expected?: boolean
 }
 
 export interface MCPAnalyticsContextOptions {
@@ -500,6 +539,8 @@ export interface Event {
    * (the `$exception_list` entry's `type`).
    */
   errorType?: string
+  /** Whether the host expects this failure → `$mcp_error_expected`. Unset when it did not say. */
+  errorExpected?: boolean
   /** Replace each exception's value with a placeholder that names what failed, once the event is sanitized. */
   withholdErrorText?: boolean
   eventId?: string
@@ -867,6 +908,12 @@ export interface ToolCallCaptureData extends McpCaptureCommon {
    * When omitted on an error, the SDK falls back to the thrown error's type.
    */
   errorType?: string
+  /**
+   * Whether the server returns this error by design for the agent to act on, such as a rate limit
+   * → `$mcp_error_expected`. An expected error keeps `$mcp_is_error: true`, and PostHog leaves it
+   * out of failure rates. Ignored unless `isError` is true, and not sent when omitted.
+   */
+  errorExpected?: boolean
 }
 
 /** Payload for {@link PostHogMCP.captureInitialize}. Emits `$mcp_initialize`. */

@@ -83,6 +83,23 @@ export function withoutErrorText<T extends McpEvent>(event: T, error: ErrorPrope
   }
 }
 
+/** Whether `value` names a failure category. A blank one counts as none, so the next source applies. */
+export function isErrorType(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== ''
+}
+
+/** What `$mcp_error_type` and `$mcp_error_message` say about a failed event. */
+export function getErrorDetails(event: Pick<McpEvent, 'error' | 'errorType'>): {
+  errorType?: string
+  errorMessage?: string
+} {
+  const firstException = event.error?.$exception_list?.[0]
+  return {
+    errorType: isErrorType(event.errorType) ? event.errorType : firstException?.type,
+    errorMessage: firstException?.value,
+  }
+}
+
 function buildCaptureEvent(event: Event): PostHogCaptureEvent {
   const distinctId = getDistinctId(event)
   const timestamp = getTimestamp(event)
@@ -229,14 +246,16 @@ function addCommonEventProperties(event: Event, properties: Record<string, unkno
     // Surface the failure reason directly on the primary event so the dashboard
     // can break errors down by cause without joining to the `$exception` sibling
     // (which can be disabled, and isn't emitted when no error value is passed).
-    const firstException = event.error?.$exception_list?.[0]
-    const errorType = event.errorType ?? firstException?.type
+    const { errorType, errorMessage } = getErrorDetails(event)
     if (errorType) {
       properties[PostHogMCPAnalyticsProperty.ErrorType] = errorType
     }
-    if (firstException?.value) {
+    if (errorMessage) {
       // Already bounded to MAX_ERROR_MESSAGE_LENGTH by `truncateExceptionList`.
-      properties[PostHogMCPAnalyticsProperty.ErrorMessage] = firstException.value
+      properties[PostHogMCPAnalyticsProperty.ErrorMessage] = errorMessage
+    }
+    if (typeof event.errorExpected === 'boolean') {
+      properties[PostHogMCPAnalyticsProperty.ErrorExpected] = event.errorExpected
     }
     if (event.errorStatus !== undefined) {
       properties[PostHogMCPAnalyticsProperty.ErrorStatus] = event.errorStatus

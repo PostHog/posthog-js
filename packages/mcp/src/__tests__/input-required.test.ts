@@ -384,11 +384,13 @@ describe('input_required rounds', () => {
           }),
       },
     ])('records a failed call of type input_required when the MCP SDK $ending', async ({ server, ask }) => {
-      await legacyCall(build(ask, { server }))
+      const classifyError = vi.fn(() => ({ errorType: 'not_found', expected: true }))
+      await legacyCall(build(ask, { server, analytics: { classifyError } }))
 
       expect(rounds()).toHaveLength(0)
       expect(calls()).toHaveLength(1)
       expect(calls()[0]).toMatchObject({ [P.IsError]: true, [P.ErrorType]: 'input_required' })
+      expect(classifyError).not.toHaveBeenCalled()
     })
 
     it('records a failed call of type input_required over HTTP without a version header', async () => {
