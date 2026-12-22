@@ -992,6 +992,7 @@ function serializeElementNode(
   const len = n.attributes.length;
   for (let i = 0; i < len; i++) {
     const attr = n.attributes[i];
+    if (needBlock && attr.name !== 'class') continue;
     if (!ignoreAttribute(tagName, attr.name, attr.value)) {
       attributes[attr.name] = transformAttribute(
         doc,
@@ -1151,7 +1152,12 @@ function serializeElementNode(
   // when a canvas mask provider is configured, canvas pixels only ever reach
   // the payload through the masked frame stream — serializing them here would
   // bypass the masking
-  if (tagName === 'canvas' && recordCanvas && !canvasMaskingConfigured?.()) {
+  if (
+    tagName === 'canvas' &&
+    recordCanvas &&
+    !needBlock &&
+    !canvasMaskingConfigured?.()
+  ) {
     // `toDataURL` throws a SecurityError on a canvas the page tainted with a
     // cross-origin draw. This runs inside the full-snapshot serialize pass, so
     // an escaping throw costs the whole recording: no FullSnapshot event is
