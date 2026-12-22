@@ -85,7 +85,8 @@ describe.each(Object.keys(SERVERS))('$mcp_response_bytes on a %s', (kind) => {
 
       expect(properties[P.ResponseBytes]).toBe(bytes)
       expect(properties).not.toHaveProperty(P.Response)
-      expect(JSON.stringify(sent)).not.toMatch(/Found 3|Olá|quoted|count|not found|AAAA|aaaa/)
+      // The runs are longer than one letter can repeat in a random id.
+      expect(JSON.stringify(sent)).not.toMatch(/Found 3|Olá|quoted|count|not found|A{100}|a{100}/)
     }
   )
 
