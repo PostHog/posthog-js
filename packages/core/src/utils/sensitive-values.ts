@@ -4,7 +4,7 @@
 // Define the core pattern for matching credit card numbers
 const coreCCPattern = `(4[0-9]{12}(?:[0-9]{3})?)|(5[1-5][0-9]{14})|(6(?:011|5[0-9]{2})[0-9]{12})|(3[47][0-9]{13})|(3(?:0[0-5]|[68][0-9])[0-9]{11})|((?:2131|1800|35[0-9]{3})[0-9]{11})`
 /** @internal Exposed for cross-package use within this SDK; not part of the stable public API. */
-export const anchoredCCRegex = new RegExp(`^(?:${coreCCPattern})$`)
+export const anchoredCCRegex = /* @__PURE__ */ new RegExp(`^(?:${coreCCPattern})$`)
 // Visible text can group a card number with any whitespace, such as a non-breaking space.
 const groupedDigitsRegex = /[0-9][0-9\s-]*[0-9]/g
 const digitGroupSeparatorRegex = /([\s-]+)/
@@ -23,7 +23,7 @@ export const maxCheckedElementValueLength = 100000
 // Define the core pattern for matching SSNs with optional dashes
 const coreSSNPattern = `\\d{3}-?\\d{2}-?\\d{4}`
 /** @internal Exposed for cross-package use within this SDK; not part of the stable public API. */
-export const anchoredSSNRegex = new RegExp(`^(${coreSSNPattern})$`)
+export const anchoredSSNRegex = /* @__PURE__ */ new RegExp(`^(${coreSSNPattern})$`)
 
 /** @internal Exposed for cross-package use within this SDK; not part of the stable public API. */
 export function passesLuhnCheck(value: string): boolean {

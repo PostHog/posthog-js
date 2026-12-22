@@ -6,7 +6,7 @@ import { Features, transform as transformCss } from 'lightningcss'
 import fs from 'fs'
 import path from 'path'
 import crossBundlePropertyConfig from './terser-cross-bundle-properties.cjs'
-import { modernTransformOptions } from './oxc.config.mjs'
+import { loaderTransformOptions, modernTransformOptions } from './oxc.config.mjs'
 import { loaderMethods } from './scripts/loader-methods.mjs'
 
 const { crossBundlePrivateProperties, globallyReservedPrivateProperties } = crossBundlePropertyConfig
@@ -69,7 +69,7 @@ const finalTerser = (options) => ({
     },
 })
 
-const plugins = (es5, noExternal, preserveCrossBundleProperties, useBabel) => [
+const plugins = (es5, noExternal, preserveCrossBundleProperties, useBabel, isLoader) => [
     {
         name: 'lightningcss',
         transform(code, id) {
@@ -104,9 +104,9 @@ const plugins = (es5, noExternal, preserveCrossBundleProperties, useBabel) => [
                   allowAllFormats: true,
                   compact: true,
                   plugins: [
-                      '@babel/plugin-transform-nullish-coalescing-operator',
-                      // Explicitly included so we transform 1 ** 2 to Math.pow(1, 2) for ES6 compatibility
-                      '@babel/plugin-transform-exponentiation-operator',
+                      ...(es5 ? ['@babel/plugin-transform-nullish-coalescing-operator'] : []),
+                      // Explicitly included so we transform 1 ** 2 to Math.pow(1, 2) for ES5 compatibility
+                      ...(es5 ? ['@babel/plugin-transform-exponentiation-operator'] : []),
                   ],
                   presets: [
                       [
@@ -115,6 +115,8 @@ const plugins = (es5, noExternal, preserveCrossBundleProperties, useBabel) => [
                               loose: true,
                               modules: false,
                               exclude: ['transform-dynamic-import'],
+                              // Lower only the optional calls that Chrome 80 to 90 get wrong, not every `?.`.
+                              bugfixes: true,
                               targets: es5
                                   ? [
                                         '> 0.5%, last 2 versions, Firefox ESR, not dead',
@@ -126,12 +128,12 @@ const plugins = (es5, noExternal, preserveCrossBundleProperties, useBabel) => [
                                         'IE 11',
                                     ]
                                   : [
-                                        '> 0.5%, last 2 versions, Firefox ESR, not dead',
-                                        'chrome > 62',
-                                        'firefox > 59',
-                                        'ios_saf >= 10.3',
-                                        'opera > 50',
-                                        'safari > 12',
+                                        'chrome >= 80',
+                                        'edge >= 80',
+                                        'firefox >= 74',
+                                        'ios_saf >= 13.4',
+                                        'opera >= 67',
+                                        'safari >= 13.1',
                                     ],
                           },
                       ],
@@ -143,7 +145,7 @@ const plugins = (es5, noExternal, preserveCrossBundleProperties, useBabel) => [
         nameCache,
         toplevel: true,
         compress: {
-            ecma: es5 ? 5 : 6,
+            ecma: es5 ? 5 : isLoader ? 2015 : 2020,
             passes: 2,
             pure_getters: true,
             unsafe_methods: true,
@@ -403,11 +405,13 @@ const entrypointTargets = entrypoints.map((file) => {
     const preserveCrossBundleProperties = ['extension-bundles', 'module.slim'].includes(fileName)
     const useBabel =
         fileName.includes('es5') || ['extension-bundles', 'module.slim', 'module.slim.no-external'].includes(fileName)
+    const isLoader = fileName === 'loader' || fileName === 'loader-bootstrap'
     const pluginsForThisFile = plugins(
         fileName.includes('es5'),
         fileName.includes('no-external'),
         preserveCrossBundleProperties,
-        useBabel
+        useBabel,
+        isLoader
     )
 
     // we're allowed to console log in this file :)
@@ -428,7 +432,7 @@ const entrypointTargets = entrypoints.map((file) => {
     return {
         input: `src/entrypoints/${file}`,
         platform: 'browser',
-        ...(!useBabel ? { transform: modernTransformOptions } : {}),
+        ...(!useBabel ? { transform: isLoader ? loaderTransformOptions : modernTransformOptions } : {}),
         treeshake: {
             // @posthog/core is a pure utility package without package.json sideEffects metadata.
             // Declaring that here prevents unused barrel exports from being retained.
@@ -456,7 +460,7 @@ const entrypointTargets = entrypoints.map((file) => {
             ...(outputFormat === 'cjs' ? { exports: 'named' } : {}),
         })),
         plugins: [
-            ...(fileName === 'loader' || fileName === 'loader-bootstrap' ? [loaderMethods()] : []),
+            ...(isLoader ? [loaderMethods()] : []),
             ...pluginsForThisFile,
             visualizer({ filename: `bundle-stats-${fileName}.html`, gzipSize: true }),
         ],

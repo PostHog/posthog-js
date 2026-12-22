@@ -23,7 +23,6 @@ const knownNonAbiOverlaps = [
     '_enqueue',
     '_error',
     '_events',
-    '_extends',
     '_flush',
     '_get',
     '_instance',

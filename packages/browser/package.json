@@ -23,7 +23,7 @@
         "build:types": "BUILD_TYPES_ONLY=1 rolldown -c rollup.config.mjs",
         "bundle-size:array": "node scripts/compare-array-bundle-size.mjs",
         "benchmark:replay": "node scripts/benchmark-replay.mjs",
-        "postbuild": "node scripts/strip-lib-package-json.js && node scripts/check-mangled-property-consistency.js && node scripts/check-sourcemap-ignore-list.js",
+        "postbuild": "node scripts/strip-lib-package-json.js && node scripts/check-mangled-property-consistency.js && node scripts/check-sourcemap-ignore-list.js && node scripts/check-optional-call-spread.js",
         "prepack": "node scripts/strip-sourcemap-sources-content.js",
         "package": "pnpm pack --out $PACKAGE_DEST/%s.tgz",
         "lint": "oxlint --report-unused-disable-directives-severity error src && oxlint --report-unused-disable-directives-severity error playwright",

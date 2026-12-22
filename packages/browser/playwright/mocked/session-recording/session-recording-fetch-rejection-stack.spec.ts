@@ -2,7 +2,7 @@ import { expect, test } from '../utils/posthog-playwright-test-base'
 import { start, waitForSessionRecordingToStart } from '../utils/setup'
 
 for (const syncFetch of [false, true]) {
-    test(`uses opt-in application stack attribution when a recorded fetch rejects, sync fetch ${syncFetch}`, async ({
+    test(`keeps the application stack when a recorded fetch rejects, sync fetch ${syncFetch}`, async ({
         page,
         context,
         browserName,
@@ -69,9 +69,9 @@ for (const syncFetch of [false, true]) {
             )
             .toBe('order=123')
         // Firefox and WebKit expose an empty stack for the same rejected native fetch without Replay installed.
-        // Without explicit opt-in, even a newly built core and recorder retain the legacy ordering.
+        // Without the opt-in Replay still delegates late, but native async functions keep the application frames.
         if (browserName === 'chromium') {
-            expect(stack.includes('submitOrderFromApplication')).toBe(syncFetch)
+            expect(stack).toContain('submitOrderFromApplication')
         }
     })
 }

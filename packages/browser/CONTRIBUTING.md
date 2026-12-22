@@ -8,7 +8,7 @@ For repository-wide setup, see the root [CONTRIBUTING.md](../../CONTRIBUTING.md)
 
 After the initial build, run `pnpm dev` (or `pnpm start`) in this package to watch source changes. This runs TypeScript emission, Rolldown runtime bundling and Rolldown declaration bundling in parallel, using the same bundler configuration as production. Declaration bundling consumes the existing `lib/src/**/*.d.ts` files with `dtsInput: true`; TypeScript remains responsible for semantic checking and declaration generation. The build also preserves the unbundled declarations under `dist/src`.
 
-Modern Rolldown bundles use its built-in Oxc transformer with an ES2015 syntax ceiling and the existing minimum browser versions. Babel remains for `array.full.es5.js` (Oxc cannot emit ES5) and the three slim/extension entries: replacing their transformer currently loses source-map names required by the private-property ABI check. TestCafe also still uses Babel. Terser remains the minifier for every runtime bundle.
+Modern Rolldown bundles use its built-in Oxc transformer with an ES2020 syntax ceiling (Chrome and Edge 80, Firefox 74, Safari 13.1, iOS 13.4, Opera 67). `loader.js` and `loader-bootstrap.js` stay on ES2015: they define `window.posthog`, so a browser that cannot parse the core still needs them for the customer's own `posthog` calls not to throw. Babel remains for `array.full.es5.js` (Oxc cannot emit ES5) and the three slim/extension entries: replacing their transformer currently loses source-map names required by the private-property ABI check. TestCafe also still uses Babel. Terser remains the minifier for every runtime bundle.
 
 To test watch mode on Linux or macOS, run `pnpm turbo --filter=posthog-js build` followed by `pnpm test:dev-watch` from the repository root. The test temporarily edits browser and record entry points, verifies runtime and declaration rebuilds, then restores the source files and stops the watchers. Run it in an idle checkout without other builds or watchers. CI runs it after the unit tests.
 
@@ -22,7 +22,7 @@ Browser extension UI uses the configured Preact JSX runtime (`jsxImportSource: p
 
 ### Old-browser syntax and built-ins
 
-IE11 is not in the supported-browser list, but `array.full.es5.js` still uses IE11-compatible Babel targets in `rollup.config.mjs`. CI's `.github/workflows/es-check.yml` validates ES5/ES6 bundle syntax. Syntax validation and down-level compilation do not establish runtime built-in availability: a missing prototype method can still throw in valid ES5 code.
+IE11 is not in the supported-browser list, but `array.full.es5.js` still uses IE11-compatible Babel targets in `rollup.config.mjs`. CI's `.github/workflows/es-check.yml` validates ES5/ES6/ES2020 bundle syntax. Chrome 80 to 90 also misread arguments after a spread in an optional call (`a?.b(...c, d)`), which `scripts/check-optional-call-spread.js` rejects after each build. Syntax validation and down-level compilation do not establish runtime built-in availability: a missing prototype method can still throw in valid ES5 code.
 
 The polyfill canary in `src/__tests__/entrypoints/module.test.ts` evaluates all four web-vitals bundles in a frame with the post-baseline built-ins they call removed, then checks that those built-ins were installed. Preserve it when updating dependencies or transforms; `es-check` alone cannot detect missing polyfills.
 

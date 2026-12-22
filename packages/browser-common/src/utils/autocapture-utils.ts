@@ -848,7 +848,7 @@ const maxRepeatedlyDecodedLength = 4096
 
 // Network bodies exclude invalid SSN/ITIN groups and candidates within longer digit runs.
 const networkSSNPattern = `(?!000|666)[0-9]{3}-?(?!00)[0-9]{2}-?(?!0000)[0-9]{4}`
-const networkSSNCandidateRegex = new RegExp(`(^|[^0-9])(${networkSSNPattern})(?=$|([^0-9]))`, 'g')
+const networkSSNCandidateRegex = /* @__PURE__ */ new RegExp(`(^|[^0-9])(${networkSSNPattern})(?=$|([^0-9]))`, 'g')
 const identifierCharacterRegex = /[0-9A-Za-z_]/
 
 function containsCreditCardNumber(value: string): boolean {
