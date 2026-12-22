@@ -185,6 +185,10 @@ class PosthogReactNativePluginModule(
             PostHog.getConfig<PostHogConfig>()?.let { writeOptOutMirror(context, it.projectToken, it.host, true) }
             PostHog.optOut()
           }
+          // Like the opt-out above, turning capture off reaches the shared interceptor even on mismatch.
+          if (!getBoolean(sdkReplayConfig, "captureNetworkTelemetry", true)) {
+            PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry = false
+          }
           // The JS push identity provider now belongs to another project.
           pushModule = null
           return

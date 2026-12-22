@@ -121,7 +121,7 @@ class ProjectMismatchTest {
   }
 
   @Test
-  fun `leaves the running project's network capture setting unchanged on project mismatch`() {
+  fun `turns network capture off on project mismatch, but never back on`() {
     PosthogReactNativePlugin.bridgesIdentity = true
     PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry = true
 
@@ -140,9 +140,7 @@ class ProjectMismatchTest {
     )
 
     assertFalse(PosthogReactNativePlugin.bridgesIdentity)
-    assertTrue(PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry)
-
-    PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry = false
+    assertFalse(PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry)
 
     module.setupNativeSdkOnUiThread(
       sessionId = UUID.randomUUID().toString(),
@@ -160,5 +158,28 @@ class ProjectMismatchTest {
 
     assertFalse(PosthogReactNativePlugin.bridgesIdentity)
     assertFalse(PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry)
+  }
+
+  @Test
+  fun `leaves network capture on when sdkReplayConfig is null on project mismatch`() {
+    PosthogReactNativePlugin.bridgesIdentity = true
+    PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry = true
+
+    module.setupNativeSdkOnUiThread(
+      sessionId = UUID.randomUUID().toString(),
+      sdkOptions = JavaOnlyMap.of("projectToken", "phc_other", "host", "http://localhost:1"),
+      sessionReplayEnabled = true,
+      sdkReplayConfig = null,
+      decideReplayConfig = null,
+      nativeErrorTrackingAutocapture = false,
+      androidNdkCrashes = false,
+      fatalExceptionMarker = false,
+      exceptionStepsConfig = null,
+      pushConfig = null,
+      promise = FakePromise(),
+    )
+
+    assertFalse(PosthogReactNativePlugin.bridgesIdentity)
+    assertTrue(PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry)
   }
 }

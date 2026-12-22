@@ -12,6 +12,7 @@ import okhttp3.Cache
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import java.io.File
+import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicBoolean
@@ -25,7 +26,7 @@ internal class PostHogNetworkInstallInitializer : Initializer<Unit> {
   override fun create(context: Context) {
     try {
       val appContext = context.applicationContext ?: context
-      installClientFactoryHookOnce(defaultClientBuilderWithSharedCache(cacheDir = { appContext.cacheDir }))
+      installClientFactoryHookOnce(cacheDir = { appContext.cacheDir })
     } catch (e: Throwable) {
       Log.w(PosthogReactNativePluginModule.POSTHOG_TAG, "Network recording initializer failed: $e")
     }
@@ -51,8 +52,12 @@ internal object AndroidNetworkInstallLog : NetworkInstallLog {
 }
 
 // A JS reload creates a new module, and initialize() runs again.
-private val clientBuilderHookInstalled = AtomicBoolean(false)
+private val clientBuilderHookLock = Any()
+private var installedClientBuilder: CustomClientBuilder? = null
 private val clientFactoryHookInstalled = AtomicBoolean(false)
+
+@Volatile
+private var installedDefaultFactoryCache: DefaultFactoryCache? = null
 
 private const val CLIENT_BUILDER_FIELD = "customClientBuilder"
 
@@ -65,21 +70,54 @@ private const val HTTP_CACHE_SIZE_BYTES = 10L * 1024L * 1024L
 
 internal fun Class<*>.staticField(name: String): Field = getDeclaredField(name).apply { isAccessible = true }
 
-internal fun defaultClientBuilderWithSharedCache(
+internal class DefaultFactoryCache(
+  factory: OkHttpClientFactory,
+  private val readCurrentFactory: () -> OkHttpClientFactory?,
   cacheDir: () -> File?,
-  baseBuilder: () -> OkHttpClient.Builder = OkHttpClientProvider::createClientBuilder,
-): () -> OkHttpClient.Builder {
-  // Share one Cache across clients built by our wrapped factory so multiple clients don't open
-  // independent OkHttp caches on the same http-cache directory.
-  val sharedCache by lazy {
-    cacheDir()?.let { dir -> Cache(File(dir, HTTP_CACHE_DIR), HTTP_CACHE_SIZE_BYTES) }
+) {
+  private val factoryRef = WeakReference(factory)
+
+  // Share one Cache across NetworkingModule builders so they don't open independent OkHttp
+  // caches on the same http-cache directory, while context-free OkHttpClientProvider callers
+  // stay uncached.
+  private val sharedCache by lazy {
+    runCatching {
+      cacheDir()?.let { dir -> Cache(File(dir, HTTP_CACHE_DIR), HTTP_CACHE_SIZE_BYTES) }
+    }.getOrNull()
   }
-  return {
-    baseBuilder().apply {
-      sharedCache?.let(::cache)
-    }
+
+  fun cacheIfActive(): Cache? {
+    val installed = factoryRef.get() ?: return null
+    return if (readCurrentFactory() === installed) sharedCache else null
   }
 }
+
+private fun readFactoryField(readField: (String) -> Field): Pair<String, Field> =
+  CLIENT_FACTORY_FIELDS.firstNotNullOfOrNull { name -> runCatching { name to readField(name) }.getOrNull() }
+    ?: throw NoSuchFieldException(CLIENT_FACTORY_FIELDS.joinToString(" or "))
+
+internal fun defaultHttpCache(): Cache? = installedDefaultFactoryCache?.cacheIfActive()
+
+internal fun resetDefaultFactoryCacheForTesting() {
+  installedDefaultFactoryCache = null
+}
+
+internal fun resetClientBuilderHookForTesting() {
+  synchronized(clientBuilderHookLock) {
+    installedClientBuilder = null
+  }
+}
+
+private val builderCacheField: Field? by lazy {
+  runCatching {
+    OkHttpClient.Builder::class.java.declaredFields
+      .singleOrNull { it.type == Cache::class.java }
+      ?.apply { isAccessible = true }
+  }.getOrNull()
+}
+
+internal fun OkHttpClient.Builder.hasNoCache(): Boolean =
+  builderCacheField?.let { field -> runCatching { field.get(this) == null }.getOrDefault(false) } ?: false
 
 internal fun OkHttpClient.Builder.addInterceptorOnce(interceptor: Interceptor): OkHttpClient.Builder {
   if (interceptors().any { it is PostHogOkHttpInterceptor && it !== interceptor }) {
@@ -95,8 +133,14 @@ internal fun OkHttpClient.Builder.addInterceptorOnce(interceptor: Interceptor): 
 internal fun wrapClientBuilder(
   earlier: CustomClientBuilder?,
   interceptor: Interceptor,
+  defaultCache: () -> Cache? = { null },
 ): CustomClientBuilder =
   CustomClientBuilder { builder ->
+    // Only attach our shared cache when the builder has none, and before earlier so an app's
+    // CustomClientBuilder can still override or clear it.
+    if (builder.hasNoCache()) {
+      defaultCache()?.let(builder::cache)
+    }
     earlier?.apply(builder)
     builder.addInterceptorOnce(interceptor)
   }
@@ -112,20 +156,32 @@ internal fun wrapClientFactory(
   }
 
 internal fun installClientBuilderHookOnce() {
-  if (!clientBuilderHookInstalled.compareAndSet(false, true)) return
-  installClientBuilderHook(
-    // Resolved inside the hook, so a missing class is a logged failure and not a throw.
-    readField = { NetworkingModule::class.java.staticField(it) },
-    setBuilder = { NetworkingModule.setCustomClientBuilder(it) },
-  )
+  synchronized(clientBuilderHookLock) {
+    val readField: (String) -> Field = { NetworkingModule::class.java.staticField(it) }
+    val current = runCatching { readField(CLIENT_BUILDER_FIELD).readStatic(CustomClientBuilder::class.java) }.getOrNull()
+    if (installedClientBuilder != null && current === installedClientBuilder) return
+    var wrapped: CustomClientBuilder? = null
+    installClientBuilderHook(
+      // Resolved inside the hook, so a missing class is a logged failure and not a throw.
+      readField = readField,
+      setBuilder = {
+        NetworkingModule.setCustomClientBuilder(it)
+        wrapped = it
+      },
+    )
+    if (wrapped != null) {
+      installedClientBuilder = wrapped
+    }
+  }
 }
 
-internal fun installClientFactoryHookOnce(defaultBuilder: () -> OkHttpClient.Builder) {
+internal fun installClientFactoryHookOnce(cacheDir: () -> File?) {
   if (!clientFactoryHookInstalled.compareAndSet(false, true)) return
   installClientFactoryHook(
     readField = { OkHttpClientProvider::class.java.staticField(it) },
     setFactory = { OkHttpClientProvider.setOkHttpClientFactory(it) },
-    defaultBuilder = defaultBuilder,
+    defaultBuilder = OkHttpClientProvider::createClientBuilder,
+    cacheDir = cacheDir,
   )
 }
 
@@ -134,10 +190,11 @@ internal fun installClientBuilderHook(
   setBuilder: (CustomClientBuilder) -> Unit,
   interceptor: () -> Interceptor = PosthogReactNativePlugin::networkInterceptor,
   log: NetworkInstallLog = AndroidNetworkInstallLog,
+  defaultCache: () -> Cache? = { defaultHttpCache() },
 ): Boolean =
   try {
     val earlier = readField(CLIENT_BUILDER_FIELD).readStatic(CustomClientBuilder::class.java)
-    setBuilder(wrapClientBuilder(earlier, interceptor()))
+    setBuilder(wrapClientBuilder(earlier, interceptor(), defaultCache))
     log.installed("Network recording installed through NetworkingModule.$CLIENT_BUILDER_FIELD.")
     true
   } catch (e: Throwable) {
@@ -148,16 +205,28 @@ internal fun installClientBuilderHook(
 internal fun installClientFactoryHook(
   readField: (String) -> Field,
   setFactory: (OkHttpClientFactory) -> Unit,
-  defaultBuilder: () -> OkHttpClient.Builder,
+  defaultBuilder: () -> OkHttpClient.Builder = OkHttpClientProvider::createClientBuilder,
   interceptor: () -> Interceptor = PosthogReactNativePlugin::networkInterceptor,
   log: NetworkInstallLog = AndroidNetworkInstallLog,
+  cacheDir: (() -> File?)? = null,
+  onDefaultFactoryInstalled: (DefaultFactoryCache?) -> Unit = { installedDefaultFactoryCache = it },
 ): Boolean =
   try {
-    val (name, field) =
-      CLIENT_FACTORY_FIELDS.firstNotNullOfOrNull { name -> runCatching { name to readField(name) }.getOrNull() }
-        ?: throw NoSuchFieldException(CLIENT_FACTORY_FIELDS.joinToString(" or "))
+    val (name, field) = readFactoryField(readField)
     val earlier = field.readStatic(OkHttpClientFactory::class.java)
-    setFactory(wrapClientFactory(earlier, defaultBuilder, interceptor()))
+    val wrapped = wrapClientFactory(earlier, defaultBuilder, interceptor())
+    setFactory(wrapped)
+    onDefaultFactoryInstalled(
+      if (earlier == null && cacheDir != null) {
+        DefaultFactoryCache(
+          factory = wrapped,
+          readCurrentFactory = { runCatching { field.readStatic(OkHttpClientFactory::class.java) }.getOrNull() },
+          cacheDir = cacheDir,
+        )
+      } else {
+        null
+      },
+    )
     log.installed("Network recording installed through OkHttpClientProvider.$name.")
     true
   } catch (e: Throwable) {

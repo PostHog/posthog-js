@@ -71,12 +71,22 @@ SDK usage examples and code snippets live in the official documentation so they 
 
 The plugin records network requests in session replay on Android. It adds one OkHttp interceptor to React Native's networking client. You don't need to set anything up.
 
+Each recorded request includes the URL (with its query string), HTTP method, status code, duration, and transfer size. `user:password@` credentials in the URL, headers, and request or response bodies are not recorded. Because query strings are kept as-is, presigned `<Image>` URLs and URLs carrying query-string tokens are recorded. To drop or redact them, use `PosthogReactNativePlugin.addBeforeSend`, or set `sessionReplayConfig.captureNetworkTelemetry: false`.
+
 It does not record requests made with `HttpURLConnection`, Cronet, or private OkHttp clients inside other native libraries.
 
 Two settings turn it off:
 
 - `sessionReplayConfig.captureNetworkTelemetry: false` in `posthog-react-native`.
 - Network capture in your project's session replay settings. When it is off, nothing is recorded.
+
+The plugin installs its `OkHttpClientProvider` hook from `androidx.startup` before `Application.onCreate`. To remove that startup hook (this does not remove the `NetworkingModule` hook installed when the plugin package registers), add `xmlns:tools="http://schemas.android.com/tools"` to the `<manifest>` tag, and inside `<application>`:
+
+```xml
+<provider android:name="androidx.startup.InitializationProvider" android:authorities="${applicationId}.androidx-startup" tools:node="merge">
+  <meta-data android:name="com.posthogreactnativeplugin.PostHogNetworkInstallInitializer" tools:node="remove" />
+</provider>
+```
 
 `duration` ends when the response body is fully read. A response with no body is recorded when the headers arrive. A body that the app never reads or closes is not recorded.
 
@@ -97,7 +107,7 @@ val client = OkHttpClient.Builder()
     .build()
 ```
 
-Add it once per client. Every call returns the same instance, and the plugin's automatic hooks skip a client that already has it or a `PostHogOkHttpInterceptor`. If you add `networkInterceptor()` by hand to a client that already has posthog-android's `PostHogOkHttpInterceptor`, replace the `PostHogOkHttpInterceptor` with `networkInterceptor()` so requests aren't recorded twice.
+Add it once per client. Every call returns the same instance, and the plugin's automatic hooks skip a client that already has it or a `PostHogOkHttpInterceptor`. A client that already has an app-owned `PostHogOkHttpInterceptor` keeps the `captureNetworkTelemetry` flag passed to its constructor and ignores `sessionReplayConfig.captureNetworkTelemetry: false` from JS. Replace that `PostHogOkHttpInterceptor` with `PosthogReactNativePlugin.networkInterceptor()` so the JS setting applies and requests aren't recorded twice if you also add `networkInterceptor()` by hand.
 
 ## Documentation
 

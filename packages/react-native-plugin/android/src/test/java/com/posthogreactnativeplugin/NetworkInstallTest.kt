@@ -12,13 +12,16 @@ import com.posthog.PostHogConfig
 import com.posthog.PostHogOkHttpInterceptor
 import com.posthog.android.PostHogAndroidConfig
 import com.posthog.internal.PostHogMemoryPreferences
+import okhttp3.Cache
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.Response
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -27,8 +30,12 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.lang.reflect.Field
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.SocketException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class NetworkInstallTest {
   @get:Rule
@@ -83,6 +90,7 @@ class NetworkInstallTest {
     BuilderFields.customClientBuilder = null
     FactoryFields.factory = null
     OldFactoryFields.sFactory = null
+    resetDefaultFactoryCacheForTesting()
     PostHog.close()
     PosthogReactNativePlugin.ownConfig = null
     PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry = true
@@ -290,51 +298,351 @@ class NetworkInstallTest {
   }
 
   @Test
-  fun `clients built with no earlier factory share one lazy HTTP cache on http-cache`() {
+  fun `context-free factory client stays uncached while NetworkingModule builders share one lazy 10 MiB http-cache`() {
     val rootDir = tempFolder.newFolder("cache-root")
     var cacheDirCalls = 0
-    val defaultBuilder =
-      defaultClientBuilderWithSharedCache(
-        cacheDir = {
-          cacheDirCalls++
-          rootDir
-        },
-      )
-    val factory = installFactoryHook(FactoryFields::class.java::staticField, defaultBuilder)!!
+    val hits = AtomicInteger(0)
+    val server = ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))
+    val serverThread =
+      Thread {
+        while (!server.isClosed) {
+          val socket =
+            try {
+              server.accept()
+            } catch (_: SocketException) {
+              break
+            }
+          socket.use { conn ->
+            val reader = conn.getInputStream().bufferedReader()
+            while (true) {
+              val line = reader.readLine()
+              if (line.isNullOrEmpty()) break
+            }
+            hits.incrementAndGet()
+            val body = "hello"
+            val response =
+              "HTTP/1.1 200 OK\r\n" +
+                "Content-Type: text/plain\r\n" +
+                "Cache-Control: private, max-age=300\r\n" +
+                "Content-Length: ${body.length}\r\n" +
+                "Connection: close\r\n" +
+                "\r\n" +
+                body
+            conn.getOutputStream().apply {
+              write(response.toByteArray(Charsets.US_ASCII))
+              flush()
+            }
+          }
+        }
+      }.apply {
+        isDaemon = true
+        start()
+      }
 
-    assertEquals(0, cacheDirCalls)
-
-    val first = factory.createNewNetworkModuleClient()
-    val second = factory.createNewNetworkModuleClient()
-
+    var builderCache: Cache? = null
     try {
+      var defaultFactoryCache: DefaultFactoryCache? = null
+      assertTrue(
+        installClientFactoryHook(
+          readField = FactoryFields::class.java::staticField,
+          setFactory = { FactoryFields.factory = it },
+          interceptor = { forwarder },
+          cacheDir = {
+            cacheDirCalls++
+            rootDir
+          },
+          onDefaultFactoryInstalled = { defaultFactoryCache = it },
+          log = log,
+        ),
+      )
+      assertNotNull(defaultFactoryCache)
+      assertEquals(0, cacheDirCalls)
+
+      val factory = FactoryFields.factory!!
+      val builderHook =
+        wrapClientBuilder(
+          earlier = null,
+          interceptor = forwarder,
+          defaultCache = { defaultFactoryCache!!.cacheIfActive() },
+        )
+
+      val url = "http://127.0.0.1:${server.localPort}/item"
+      // Client A: context-free OkHttpClientProvider.createClient() / FrescoModule path.
+      val contextFree = factory.createNewNetworkModuleClient()
+      assertNull(contextFree.cache)
+      assertEquals(0, cacheDirCalls)
+      assertEquals(0, contextFree.connectTimeoutMillis)
+      assertEquals(0, contextFree.readTimeoutMillis)
+      assertEquals(0, contextFree.writeTimeoutMillis)
+      assertEquals(listOf<Interceptor>(forwarder), contextFree.interceptors)
+
+      repeat(2) {
+        contextFree.newCall(Request.Builder().url(url).build()).execute().use { res ->
+          assertEquals("hello", res.body?.string())
+          assertNull(res.cacheResponse)
+          assertNotNull(res.networkResponse)
+        }
+      }
+      assertEquals(2, hits.get())
+      assertEquals(0, cacheDirCalls)
+      assertFalse(File(rootDir, "http-cache").exists())
+
+      // Client B: NetworkingModule.sendRequestInternal() builds a fresh client from mClient.newBuilder() + builderHook.
+      val client1 = contextFree.newBuilder().also(builderHook::apply).build()
+      val client2 = contextFree.newBuilder().also(builderHook::apply).build()
+      builderCache = client1.cache
+
       assertEquals(1, cacheDirCalls)
-      assertNotNull(first.cache)
-      assertSame(first.cache, second.cache)
-      assertEquals(File(rootDir, "http-cache"), first.cache!!.directory)
-      assertEquals(10L * 1024L * 1024L, first.cache!!.maxSize())
-      assertEquals(0, first.connectTimeoutMillis)
-      assertEquals(0, first.readTimeoutMillis)
-      assertEquals(0, first.writeTimeoutMillis)
-      assertEquals(listOf<Interceptor>(forwarder), first.interceptors)
-      assertEquals(listOf<Interceptor>(forwarder), second.interceptors)
+      assertNotNull(client1.cache)
+      assertSame(client1.cache, client2.cache)
+      assertEquals(File(rootDir, "http-cache"), client1.cache!!.directory)
+      assertEquals(10L * 1024L * 1024L, client1.cache!!.maxSize())
+      assertEquals(listOf<Interceptor>(forwarder), client1.interceptors)
+      assertEquals(listOf<Interceptor>(forwarder), client2.interceptors)
+
+      client1.newCall(Request.Builder().url(url).build()).execute().use { res ->
+        assertEquals("hello", res.body?.string())
+        assertNull(res.cacheResponse)
+        assertNotNull(res.networkResponse)
+      }
+      assertEquals(3, hits.get())
+
+      client2.newCall(Request.Builder().url(url).build()).execute().use { res ->
+        assertEquals("hello", res.body?.string())
+        assertNotNull(res.cacheResponse)
+        assertNull(res.networkResponse)
+      }
+      assertEquals(3, hits.get())
+      assertEquals(1, client1.cache!!.writeSuccessCount())
     } finally {
-      first.cache?.close()
+      builderCache?.close()
+      server.close()
+      serverThread.join(2_000)
     }
   }
 
   @Test
-  fun `shared cache builder handles a null cache directory without throwing`() {
-    val factory =
-      installFactoryHook(
-        FactoryFields::class.java::staticField,
-        defaultClientBuilderWithSharedCache(cacheDir = { null }, baseBuilder = { OkHttpClient.Builder() }),
-      )!!
+  fun `wrapClientBuilder applies default cache before an app CustomClientBuilder so clear and override win`() {
+    val defaultDir = tempFolder.newFolder("default-http-cache")
+    val appDir = tempFolder.newFolder("app-http-cache")
+    val defaultCache = Cache(defaultDir, 10L * 1024L * 1024L)
+    val appCache = Cache(appDir, 1024L * 1024L)
 
-    val client = factory.createNewNetworkModuleClient()
+    try {
+      val clearingHook =
+        wrapClientBuilder(
+          earlier = CustomClientBuilder { it.cache(null) },
+          interceptor = forwarder,
+          defaultCache = { defaultCache },
+        )
+      assertNull(OkHttpClient.Builder().also(clearingHook::apply).build().cache)
+
+      val overridingHook =
+        wrapClientBuilder(
+          earlier = CustomClientBuilder { it.cache(appCache) },
+          interceptor = forwarder,
+          defaultCache = { defaultCache },
+        )
+      assertSame(appCache, OkHttpClient.Builder().also(overridingHook::apply).build().cache)
+    } finally {
+      defaultCache.close()
+      appCache.close()
+    }
+  }
+
+  @Test
+  fun `default cache is skipped when an app factory was set before or replaces our initializer`() {
+    val rootDir = tempFolder.newFolder("factory-override-cache")
+    val appCache = Cache(tempFolder.newFolder("app-factory-cache"), 1024L * 1024L)
+
+    try {
+      // Earlier factory present before initializer runs: no DefaultFactoryCache recorded.
+      FactoryFields.factory = OkHttpClientFactory { OkHttpClient.Builder().cache(appCache).build() }
+      var installedForEarlier: DefaultFactoryCache? = null
+      assertTrue(
+        installClientFactoryHook(
+          readField = FactoryFields::class.java::staticField,
+          setFactory = { FactoryFields.factory = it },
+          interceptor = { forwarder },
+          cacheDir = { rootDir },
+          onDefaultFactoryInstalled = { installedForEarlier = it },
+          log = log,
+        ),
+      )
+      assertNull(installedForEarlier)
+
+      // No earlier factory when initializer runs, then app replaces OkHttpClientProvider.factory later.
+      FactoryFields.factory = null
+      var installedDefault: DefaultFactoryCache? = null
+      assertTrue(
+        installClientFactoryHook(
+          readField = FactoryFields::class.java::staticField,
+          setFactory = { FactoryFields.factory = it },
+          interceptor = { forwarder },
+          cacheDir = { rootDir },
+          onDefaultFactoryInstalled = { installedDefault = it },
+          log = log,
+        ),
+      )
+      assertNotNull(installedDefault)
+
+      val builderHook =
+        wrapClientBuilder(
+          earlier = null,
+          interceptor = forwarder,
+          defaultCache = { installedDefault!!.cacheIfActive() },
+        )
+
+      FactoryFields.factory = OkHttpClientFactory { OkHttpClient.Builder().build() }
+      assertNull(FactoryFields.factory!!.createNewNetworkModuleClient().newBuilder().also(builderHook::apply).build().cache)
+
+      FactoryFields.factory = OkHttpClientFactory { OkHttpClient.Builder().cache(appCache).build() }
+      assertSame(appCache, FactoryFields.factory!!.createNewNetworkModuleClient().newBuilder().also(builderHook::apply).build().cache)
+    } finally {
+      appCache.close()
+    }
+  }
+
+  @Test
+  fun `default cache handles a null cache directory without throwing`() {
+    var installedDefault: DefaultFactoryCache? = null
+    assertTrue(
+      installClientFactoryHook(
+        readField = FactoryFields::class.java::staticField,
+        setFactory = { FactoryFields.factory = it },
+        interceptor = { forwarder },
+        cacheDir = { null },
+        onDefaultFactoryInstalled = { installedDefault = it },
+        log = log,
+      ),
+    )
+
+    val builderHook =
+      wrapClientBuilder(
+        earlier = null,
+        interceptor = forwarder,
+        defaultCache = { installedDefault!!.cacheIfActive() },
+      )
+    val client = FactoryFields.factory!!.createNewNetworkModuleClient().newBuilder().also(builderHook::apply).build()
 
     assertNull(client.cache)
     assertEquals(listOf<Interceptor>(forwarder), client.interceptors)
+  }
+
+  @Test
+  fun `package registration installs the client builder hook eagerly`() {
+    val field = NetworkingModule::class.java.staticField("customClientBuilder")
+    val previous = field.get(null)
+    try {
+      field.set(null, null)
+      resetClientBuilderHookForTesting()
+
+      PosthogReactNativePluginPackage().getReactModuleInfoProvider()
+      val installed = field.get(null) as? CustomClientBuilder
+      assertNotNull(installed)
+
+      val builder = OkHttpClient.Builder().also(installed!!::apply)
+      assertEquals(listOf(PosthogReactNativePlugin.networkInterceptor()), builder.interceptors())
+
+      // Repeated registration is a no-op and keeps the same wrapper.
+      PosthogReactNativePluginPackage().getReactModuleInfoProvider()
+      assertSame(installed, field.get(null))
+    } finally {
+      field.set(null, previous)
+      resetClientBuilderHookForTesting()
+    }
+  }
+
+  @Test
+  fun `installClientBuilderHookOnce re-wraps when customClientBuilder is overwritten after package registration`() {
+    val rootDir = tempFolder.newFolder("rewrap-cache-root")
+    val builderField = NetworkingModule::class.java.staticField("customClientBuilder")
+    val factoryField = OkHttpClientProvider::class.java.staticField("factory")
+    val previousBuilder = builderField.get(null)
+    val previousFactory = factoryField.get(null)
+    var builtCache: Cache? = null
+    try {
+      builderField.set(null, null)
+      factoryField.set(null, null)
+      resetClientBuilderHookForTesting()
+      resetDefaultFactoryCacheForTesting()
+
+      assertTrue(
+        installClientFactoryHook(
+          readField = OkHttpClientProvider::class.java::staticField,
+          setFactory = { OkHttpClientProvider.setOkHttpClientFactory(it) },
+          cacheDir = { rootDir },
+          log = log,
+        ),
+      )
+      assertNotNull(defaultHttpCache())
+
+      PosthogReactNativePluginPackage().getReactModuleInfoProvider()
+      val wrapperA = builderField.get(null) as? CustomClientBuilder
+      assertNotNull(wrapperA)
+
+      val marker = Marker()
+      var laterBuilderRan = false
+      val laterBuilder =
+        CustomClientBuilder { builder ->
+          laterBuilderRan = true
+          builder.addInterceptor(marker)
+        }
+      NetworkingModule.setCustomClientBuilder(laterBuilder)
+
+      // Simulates initialize() running after an app or later package overwrote customClientBuilder.
+      installClientBuilderHookOnce()
+      val wrapperB = builderField.get(null) as? CustomClientBuilder
+      assertNotNull(wrapperB)
+      assertNotSame(wrapperA, wrapperB)
+      assertNotSame(laterBuilder, wrapperB)
+
+      val client = OkHttpClient.Builder().also(wrapperB!!::apply).build()
+      builtCache = client.cache
+      assertTrue(laterBuilderRan)
+      assertNotNull(client.cache)
+      assertSame(defaultHttpCache(), client.cache)
+      assertEquals(File(rootDir, "http-cache"), client.cache!!.directory)
+      assertEquals(listOf(marker, PosthogReactNativePlugin.networkInterceptor()), client.interceptors)
+
+      // Calling again without an overwrite keeps the exact same wrapper reference.
+      installClientBuilderHookOnce()
+      assertSame(wrapperB, builderField.get(null))
+    } finally {
+      builtCache?.close()
+      builderField.set(null, previousBuilder)
+      factoryField.set(null, previousFactory)
+      resetClientBuilderHookForTesting()
+      resetDefaultFactoryCacheForTesting()
+    }
+  }
+
+  @Test
+  fun `wrapClientBuilder preserves an existing cache already set on the builder`() {
+    val existingCache = Cache(tempFolder.newFolder("existing-http-cache"), 1024L * 1024L)
+    val defaultCache = Cache(tempFolder.newFolder("unused-default-http-cache"), 10L * 1024L * 1024L)
+    var defaultCacheCalls = 0
+    try {
+      val hook =
+        wrapClientBuilder(
+          earlier = null,
+          interceptor = forwarder,
+          defaultCache = {
+            defaultCacheCalls++
+            defaultCache
+          },
+        )
+      val builder = OkHttpClient.Builder().cache(existingCache).build().newBuilder()
+
+      assertFalse(builder.hasNoCache())
+      hook.apply(builder)
+
+      assertSame(existingCache, builder.build().cache)
+      assertEquals(0, defaultCacheCalls)
+    } finally {
+      existingCache.close()
+      defaultCache.close()
+    }
   }
 
   @Test
