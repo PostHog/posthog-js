@@ -25,7 +25,8 @@ export default defineConfig({
         {
             name: 'chromium-compat',
             // csp.spec.ts serves dist/ directly and does not test version skew.
-            testIgnore: ['**/error-tracking/legacy-autocapture.spec.ts', '**/csp.spec.ts'],
+            // logs-client.spec.ts needs a core that loads logs-client.js, which npm latest may not be yet.
+            testIgnore: ['**/error-tracking/legacy-autocapture.spec.ts', '**/csp.spec.ts', '**/logs-client.spec.ts'],
             use: {
                 ...devices['Desktop Chrome'],
                 staticOverrides: {
@@ -67,6 +68,24 @@ export default defineConfig({
                     'lazy-recorder.js': 'lazy-recorder.npm-legacy.js',
                     'recorder.js': 'recorder.npm-legacy.js',
                 },
+            },
+        },
+        {
+            name: 'chromium-legacy-logs-core',
+            // A core that bundles the logs queue, with the current logs.js.
+            testMatch: '**/logs-version-skew-smoke.spec.ts',
+            use: {
+                ...devices['Desktop Chrome'],
+                staticOverrides: { 'array.js': 'array.npm-legacy-logs.js' },
+            },
+        },
+        {
+            name: 'chromium-legacy-logs-extension',
+            // The current core, with a cached logs.js from before logs-client.js existed.
+            testMatch: ['**/logs-client.spec.ts', '**/logs-version-skew-smoke.spec.ts'],
+            use: {
+                ...devices['Desktop Chrome'],
+                staticOverrides: { 'logs.js': 'logs.npm-legacy.js' },
             },
         },
         {

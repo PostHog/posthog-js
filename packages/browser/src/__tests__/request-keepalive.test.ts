@@ -1,7 +1,7 @@
 import { createLogsClient } from './helpers/logs-client'
 import { request } from '../request'
 import { Compression, OtlpLogsPayload, RequestWithOptions } from '../types'
-import { PostHogLogs } from '../posthog-logs'
+import { LogsClient } from '../extensions/logs-client'
 import type { PostHog } from '../posthog-core'
 import { fetch, navigator } from '@posthog/browser-common/utils/globals'
 import { gzipSync, strToU8 } from 'fflate'
@@ -122,9 +122,14 @@ describe('request fetch aggregate keepalive', () => {
             // Exercise the real logs callback/Promise bridge with uncompressed request bodies.
             _send_request: (options: RequestWithOptions) => request({ ...options, compression: undefined }),
         } as unknown as PostHog
-        const logs = new PostHogLogs(instance)
         const client = createLogsClient(instance)
-        logs.setup(client)
+        const logs = new LogsClient({
+            client,
+            logger: client.logger,
+            getConfig: () => undefined,
+            getSdkContext: () => ({}),
+            isRequestReady: () => true,
+        })
         const payload: OtlpLogsPayload = {
             resourceLogs: [
                 {

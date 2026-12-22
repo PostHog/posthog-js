@@ -26,6 +26,8 @@ const extensionBundlesDts = fs.readFileSync(path.join(__dirname, '../../../dist/
 const webVitalsSoftNavsJs = fs.readFileSync(path.join(__dirname, '../../../dist/web-vitals-soft-navs.js'), 'utf-8')
 const webVitalsJs = fs.readFileSync(path.join(__dirname, '../../../dist/web-vitals.js'), 'utf-8')
 const webMCPJs = fs.readFileSync(path.join(__dirname, '../../../dist/webmcp.js'), 'utf-8')
+const logsJs = fs.readFileSync(path.join(__dirname, '../../../dist/logs.js'), 'utf-8')
+const logsClientJs = fs.readFileSync(path.join(__dirname, '../../../dist/logs-client.js'), 'utf-8')
 const metricsJs = fs.readFileSync(path.join(__dirname, '../../../dist/metrics.js'), 'utf-8')
 const networkMetricsJs = fs.readFileSync(path.join(__dirname, '../../../dist/network-metrics.js'), 'utf-8')
 const webVitalsWithAttributionJs = fs.readFileSync(
@@ -299,6 +301,84 @@ experiments.getWebExperimentsAndEvaluateDisplayLogic()
         const { frameWindow, iframe } = evaluateBundle(bundleEntry(entry))
         try {
             expect(frameWindow.document.querySelector('#experiment-target')?.innerHTML).toBe(expected)
+        } finally {
+            iframe.remove()
+        }
+    })
+
+    it.each([
+        ['array.js', arrayJs],
+        ['module.js', moduleJs],
+    ])('leaves the logs queue to logs-client.js instead of %s', (_, code) => {
+        expect(logsClientJs).toContain('captureLog dropping logs')
+        expect(code).not.toContain('captureLog dropping logs')
+        // Core's persisted property enum, which only the queue reads.
+        expect(code).not.toContain('logs_queue')
+    })
+
+    it('keeps the logs queue out of logs.js, which published cores that bundle it also load', () => {
+        expect(logsJs).not.toContain('captureLog dropping logs')
+    })
+
+    it.each([
+        ['array.no-external.js', arrayNoExternalJs],
+        ['module.no-external.js', moduleNoExternalJs],
+    ])('bundles the logs queue in %s, which cannot load logs-client.js', (_, code) => {
+        expect(code).toContain('captureLog dropping logs')
+    })
+
+    it('sends logs through the built logs-client.js with the consent, logger and SDK info of the core', async () => {
+        const { frameWindow, iframe } = evaluateBundle(logsClientJs)
+        const sent: any[] = []
+        const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), critical: vi.fn(), createLogger: vi.fn() }
+        const beforeSend = vi.fn((log) => log)
+        const config = { beforeSend, maxLogsPerInterval: 2 }
+        const client = {
+            canCapture: true,
+            projectToken: 'test_token',
+            library: { name: 'web-test', version: '9.9.9' },
+            sendRequest: async (path: string, init: any) => {
+                sent.push({ path, ...init })
+                return { statusCode: 200 }
+            },
+        }
+        try {
+            const queue = (frameWindow as any).__PosthogExtensions__.logsClient.createClient({
+                client,
+                logger,
+                getConfig: () => config,
+                getSdkContext: () => ({ distinctId: 'live-user' }),
+                isRequestReady: () => true,
+            })
+            const early = { context: { distinctId: 'early-user' }, occurredAtMs: 1700000000000 }
+            queue.capture({ body: 'early' }, false, early)
+            queue.capture({ body: 'live' }, false)
+            client.canCapture = false
+            queue.capture({ body: 'opted out' }, false)
+            client.canCapture = true
+            queue.capture({ body: 'live 2' }, false)
+            queue.capture({ body: 'over the cap' }, false)
+            await queue.flush()
+
+            const { resource, scopeLogs } = sent[0].body.resourceLogs[0]
+            expect(sent).toHaveLength(1)
+            expect(resource.attributes).toContainEqual({
+                key: 'telemetry.sdk.name',
+                value: { stringValue: 'web-test' },
+            })
+            expect(
+                scopeLogs[0].logRecords.map((record: any) => [
+                    record.body.stringValue,
+                    record.attributes[0].value.stringValue,
+                ])
+            ).toEqual([
+                ['early', 'early-user'],
+                ['live', 'live-user'],
+                ['live 2', 'live-user'],
+            ])
+            expect(scopeLogs[0].logRecords[0].timeUnixNano).toBe('1700000000000000000')
+            expect(beforeSend).not.toHaveBeenCalled()
+            expect(logger.warn).toHaveBeenCalledWith('captureLog dropping logs: exceeded 2 logs per 3000ms')
         } finally {
             iframe.remove()
         }

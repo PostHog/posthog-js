@@ -1,6 +1,7 @@
 import './helpers/posthog-instance'
 import { PostHog } from '../posthog-core'
 import { PostHogLogs } from '../posthog-logs'
+import '../entrypoints/logs-client'
 import type { OtlpLogsPayload, PostHogConfig } from '../types'
 
 const options: Partial<PostHogConfig> = {
@@ -40,8 +41,8 @@ it('retains logs captured immediately after init through transient failures', as
     sdk.init('logs-same-turn-init', { ...options, logs: { flushIntervalMs: 0, maxBufferSize: 200 } })
     for (let i = 0; i < 100; i++) sdk.captureLog({ body: `message-${i}` })
     await settle()
-    expect((sdk.logs as any)._consecutiveStatusZeroFailures).toBe(0)
-    expect((sdk.logs as any)._queue).toHaveLength(100)
+    expect((sdk.logs as any)._logsClient._consecutiveStatusZeroFailures).toBe(0)
+    expect((sdk.logs as any)._logsClient._queue).toHaveLength(100)
     const delivered: unknown[] = []
     let attempts = 0
     const send = vi.spyOn(sdk, '_send_request').mockImplementation((request) => {
@@ -53,14 +54,14 @@ it('retains logs captured immediately after init through transient failures', as
         sdk.logs!.flushLogs()
         await settle()
         expect(send).toHaveBeenCalledTimes(i)
-        expect((sdk.logs as any)._queue).toHaveLength(100)
-        expect((sdk.logs as any)._consecutiveStatusZeroFailures).toBe(i)
+        expect((sdk.logs as any)._logsClient._queue).toHaveLength(100)
+        expect((sdk.logs as any)._logsClient._consecutiveStatusZeroFailures).toBe(i)
     }
     sdk.logs!.flushLogs()
     await settle()
     expect(send).toHaveBeenCalledTimes(3)
     expect(delivered).toEqual(Array.from({ length: 100 }, (_, i) => ({ stringValue: `message-${i}` })))
-    expect((sdk.logs as any)._queue).toHaveLength(0)
+    expect((sdk.logs as any)._logsClient._queue).toHaveLength(0)
 })
 
 it('resets the breaker before a reconnect listener registered after SDK construction captures', async () => {
@@ -85,8 +86,8 @@ it('resets the breaker before a reconnect listener registered after SDK construc
             await settle()
         }
         expect(send).toHaveBeenCalledTimes(3)
-        expect((sdk.logs as any)._queue).toHaveLength(1)
-        expect((sdk.logs as any)._consecutiveStatusZeroFailures).toBe(3)
+        expect((sdk.logs as any)._logsClient._queue).toHaveLength(1)
+        expect((sdk.logs as any)._logsClient._consecutiveStatusZeroFailures).toBe(3)
         online = false
         window.dispatchEvent(new Event('offline'))
         await settle()
@@ -97,7 +98,7 @@ it('resets the breaker before a reconnect listener registered after SDK construc
         sdk.logs!.flushLogs()
         await settle()
         expect(delivered).toEqual([{ stringValue: 'initial' }, { stringValue: 'online' }])
-        expect((sdk.logs as any)._queue).toHaveLength(0)
+        expect((sdk.logs as any)._logsClient._queue).toHaveLength(0)
     } finally {
         window.removeEventListener('online', onOnline)
     }

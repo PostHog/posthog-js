@@ -256,9 +256,9 @@ describe('console instrumentation lifecycle', () => {
                 get_distinct_id: () => 'user',
             } as unknown as PostHog
             let loaded: (error?: Error) => void
-            // Hold only delivery of the lazy script; both instrumentation modules run.
-            assignableWindow.__PosthogExtensions__.loadExternalDependency = vi.fn((_host, _name, callback) => {
-                loaded = callback
+            // Hold only delivery of logs.js; both instrumentation modules run. logs-client.js is requested too.
+            assignableWindow.__PosthogExtensions__.loadExternalDependency = vi.fn((_host, name, callback) => {
+                if (name === 'logs') loaded = callback
             }) as any
             const logs = new copy.PostHogLogs(host)
             cleanups.push(() => logs.dispose())

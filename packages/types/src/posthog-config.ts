@@ -1835,6 +1835,12 @@ export interface PostHogConfig {
 
     /**
      * Logs-specific configuration options.
+     * The logs queue loads lazily from `logs-client.js` on the first log; up to 1000 logs captured before it
+     * arrives are kept, and sent with `sendBeacon` if the page closes first. If it can't load, logs are still sent,
+     * but not retried. `array.no-external.js`, `posthog-js/no-external` and the full bundles include it.
+     * `module.slim.no-external`, or a lazy build with `disable_external_dependency_loading: true`, needs
+     * `import 'posthog-js/dist/logs-client'` for retries (snippet users switch to `array.no-external.js` or
+     * `array.full.js`).
      *
      * @default undefined
      */

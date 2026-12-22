@@ -5,6 +5,7 @@
 import './lazy-recorder'
 import './surveys'
 import './logs'
+import './logs-client'
 import './exception-autocapture'
 import './tracing-headers'
 // Full bundles must include every web-vitals callback flavor because no-external

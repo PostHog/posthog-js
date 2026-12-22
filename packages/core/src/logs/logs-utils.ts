@@ -1,4 +1,5 @@
 import type {
+  BeforeSendLogFn,
   CaptureLogOptions,
   LogAttributeValue,
   LogSeverityLevel,
@@ -9,7 +10,7 @@ import type {
 } from '@posthog/types'
 import type { Logger } from '../types'
 import type { LogSdkContext, ResolvedPostHogLogsConfig } from './types'
-import { isNullish, isNumber, isUndefined } from '../utils'
+import { isArray, isNullish, isNumber, isUndefined } from '../utils'
 import { sanitizeString, UNSERIALIZABLE_VALUE } from '../utils/json-utils'
 import { toOtlpKeyValueList } from '../utils/otlp-any-value'
 import { buildOtlpResourceAttributes, toOtlpResourceKeyValueList } from '../utils/otlp-resource'
@@ -35,6 +36,43 @@ export function getOtlpSeverityText(level: LogSeverityLevel): OtlpSeverityText {
 
 export function getOtlpSeverityNumber(level: LogSeverityLevel): number {
   return (OTLP_SEVERITY_MAP[level] || DEFAULT_OTLP_SEVERITY).number
+}
+
+// ============================================================================
+// beforeSend
+// ============================================================================
+
+/**
+ * Runs the configured `beforeSend` hook(s) on a capture record:
+ *   - single fn OR array of fns (chain, left-to-right)
+ *   - returning `null`, or a record with an empty body, drops the record (logged at info)
+ *   - a thrown error is logged and the record is dropped
+ */
+export function runLogBeforeSend(
+  options: CaptureLogOptions,
+  beforeSend: BeforeSendLogFn | BeforeSendLogFn[] | undefined,
+  logger: Logger
+): CaptureLogOptions | null {
+  if (!beforeSend) {
+    return options
+  }
+  let result: CaptureLogOptions | null = options
+  for (const fn of isArray(beforeSend) ? beforeSend : [beforeSend]) {
+    try {
+      result = fn(result)
+    } catch (e) {
+      logger.error(`Error in beforeSend function for log:`, e)
+      return null
+    }
+    if (!result) {
+      break
+    }
+  }
+  if (!result?.body) {
+    logger.info(`Log was rejected in beforeSend function`)
+    return null
+  }
+  return result
 }
 
 // ============================================================================

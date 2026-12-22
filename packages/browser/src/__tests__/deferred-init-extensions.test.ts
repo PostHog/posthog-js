@@ -7,6 +7,7 @@ import { SURVEYS, SURVEYS_LOADED_AT } from '../constants'
 import { SurveyType } from '@posthog/browser-common'
 import { assignableWindow } from '../utils/globals'
 import { PostHogLogs } from '../posthog-logs'
+import '../entrypoints/logs-client'
 import * as mockedGlobals from '@posthog/browser-common/utils/globals'
 
 vi.mock('@posthog/browser-common/utils/globals', async (importOriginal) => {
@@ -79,16 +80,16 @@ describe('deferred extension initialization', () => {
                     options.callback?.({ statusCode: 0, error: new Error('blocked') })
                 })
                 posthog.captureLog({ body: 'ready' })
-                const core = (posthog.logs as any)._core
+                const core = (posthog.logs as any)._logsClient._core
                 for (let i = 0; i < 3; i++) await core.flush().catch(() => {})
                 expect(send).toHaveBeenCalledTimes(3)
-                expect((posthog.logs as any)._consecutiveStatusZeroFailures).toBe(3)
+                expect((posthog.logs as any)._logsClient._consecutiveStatusZeroFailures).toBe(3)
                 expect(setup).toHaveBeenCalledTimes(1)
                 send.mockImplementation((options) => options.callback?.({ statusCode: 200 }))
                 window.dispatchEvent(new Event('online'))
                 await core.flush()
                 expect(send).toHaveBeenCalledTimes(4)
-                expect((posthog.logs as any)._queue).toHaveLength(0)
+                expect((posthog.logs as any)._logsClient._queue).toHaveLength(0)
                 expect(setup).toHaveBeenCalledTimes(1)
                 posthog.logs!.dispose()
                 await posthog.shutdown()
@@ -121,7 +122,7 @@ describe('deferred extension initialization', () => {
                             instance.identify('early-logs-user')
                             instance.captureLog({ body: 'loaded callback' })
                             logger.info('logger callback')
-                            expect((requirePostHogInstance(instance).logs as any)._queue).toHaveLength(0)
+                            expect((requirePostHogInstance(instance).logs as any)._pending).toHaveLength(0)
                             expect(setup).not.toHaveBeenCalled()
                             expect(loader).not.toHaveBeenCalled()
                             expect(console.log).toBe(originalLog)
@@ -134,18 +135,19 @@ describe('deferred extension initialization', () => {
                 await vi.advanceTimersByTimeAsync(0)
                 expect(setup).toHaveBeenCalledTimes(1)
                 expect(loader).toHaveBeenCalledTimes(1)
-                expect((posthog.logs as any)._queue).toHaveLength(0)
+                expect((posthog.logs as any)._logsClient).toBeUndefined()
+                expect((posthog.logs as any)._pending).toHaveLength(0)
                 posthog.captureLog({ body: 'after setup' })
                 logger!.info('logger after setup')
-                expect((posthog.logs as any)._queue).toHaveLength(2)
-                expect((posthog.logs as any)._queue[0].record.attributes).toContainEqual({
+                expect((posthog.logs as any)._logsClient._queue).toHaveLength(2)
+                expect((posthog.logs as any)._logsClient._queue[0].record.attributes).toContainEqual({
                     key: 'posthogDistinctId',
                     value: { stringValue: 'early-logs-user' },
                 })
                 posthog.opt_out_capturing()
                 posthog.captureLog({ body: 'denied' })
                 logger!.info('also denied')
-                expect((posthog.logs as any)._queue).toHaveLength(2)
+                expect((posthog.logs as any)._logsClient._queue).toHaveLength(2)
                 posthog.opt_in_capturing()
                 await posthog.shutdown()
             } finally {

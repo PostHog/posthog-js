@@ -124,6 +124,7 @@ describe('require_subresource_integrity callers', () => {
             'dead-clicks-autocapture',
             'web-vitals-with-attribution',
             'logs',
+            'logs-client',
             'conversations',
             'tracing-headers',
             'intercom-integration',

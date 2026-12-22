@@ -11,6 +11,7 @@ export const EXTENSION_FILES = [
     'exception-autocapture.js',
     'intercom-integration.js',
     'lazy-recorder.js',
+    'logs-client.js',
     'logs.js',
     'metrics.js',
     'network-metrics.js',
