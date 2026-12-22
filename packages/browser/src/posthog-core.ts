@@ -1184,18 +1184,9 @@ export class PostHog implements PostHogInterface {
 
         if (!startInCookielessMode) {
             this.sessionManager = new SessionIdManager(this)
+            this.pageViewManager._setupSessionRotationHandler()
             this.sessionPropsManager = new SessionPropsManager(this, this.sessionManager, this.persistence)
-            // Clear user-registered session properties when the current PostHog session is replaced.
-            // Browser sessionStorage can outlive multiple PostHog sessions in the same tab.
-            this.sessionManager.onSessionId((_sessionId, _windowId, changeReason) => {
-                if (
-                    changeReason?.activityTimeout ||
-                    changeReason?.sessionPastMaximumLength ||
-                    changeReason?.crossTabAdoption
-                ) {
-                    this._clearSessionRegisteredProps()
-                }
-            })
+            this._clearPropsOnSessionEnd(this.sessionManager)
         }
 
         if (!isUndefined(this.get_distinct_id()) && !this._hasValidDistinctId()) {
@@ -2470,7 +2461,7 @@ export class PostHog implements PostHogInterface {
 
         let pageviewProperties: Record<string, any>
         if (eventName === EVENT_PAGEVIEW && !readOnly) {
-            pageviewProperties = this.pageViewManager.doPageView(timestamp, uuid)
+            pageviewProperties = this.pageViewManager.doPageView(timestamp, uuid, properties['$session_id'])
         } else if (eventName === EVENT_PAGELEAVE && !readOnly) {
             pageviewProperties = this.pageViewManager.doPageLeave(timestamp)
         } else {
@@ -2799,6 +2790,23 @@ export class PostHog implements PostHogInterface {
 
     _register_single(prop: string, value: Property) {
         this.register({ [prop]: value })
+    }
+
+    private _clearPropsOnSessionEnd(sessionManager: SessionIdManager): void {
+        // Clear user-registered session properties when the current PostHog session is replaced.
+        // Browser sessionStorage can outlive multiple PostHog sessions in the same tab.
+        sessionManager.onSessionId((_sessionId, _windowId, changeReason) => {
+            if (
+                changeReason?.activityTimeout ||
+                changeReason?.sessionPastMaximumLength ||
+                changeReason?.crossTabAdoption
+            ) {
+                this._clearSessionRegisteredProps()
+            }
+        })
+        sessionManager.on('forcedIdleReset', () => {
+            this._clearSessionRegisteredProps()
+        })
     }
 
     _clearSessionRegisteredProps(): void {
@@ -5226,6 +5234,7 @@ export class PostHog implements PostHogInterface {
             this.pageViewManager?.destroy()
             this.sessionManager = new SessionIdManager(this)
             this.pageViewManager = new PageViewManager(this)
+            this._clearPropsOnSessionEnd(this.sessionManager)
             if (this.persistence) {
                 this.sessionPropsManager = new SessionPropsManager(this, this.sessionManager, this.persistence)
             }
