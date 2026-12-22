@@ -1,6 +1,7 @@
 import { uuidv7 } from '@posthog/browser-common/utils/uuidv7'
+import * as eventUtils from '@posthog/browser-common/utils/event-utils'
 import { defaultPostHog } from './helpers/posthog-instance'
-import { PERSISTENCE_FACEBOOK_BROWSER_ID, PERSISTENCE_FACEBOOK_CLICK_ID } from '../constants'
+import { INITIAL_PERSON_INFO, PERSISTENCE_FACEBOOK_BROWSER_ID, PERSISTENCE_FACEBOOK_CLICK_ID } from '../constants'
 import { PostHogPersistence } from '../posthog-persistence'
 import type { CaptureResult, PostHogConfig } from '../types'
 
@@ -605,4 +606,32 @@ describe('capture() hot path', () => {
 
         expect(getItemSpy.mock.calls.filter(([key]) => key === storageKey)).toHaveLength(0)
     })
+
+    it.each<[PostHogConfig['persistence'], boolean]>([
+        ['localStorage+cookie', false],
+        ['localStorage+cookie', true],
+        ['localStorage', false],
+    ])(
+        'does not recompute $initial_person_info on subsequent captures (persistence: %s, cookieWinsOnConflict: %s)',
+        (persistence, cookieWinsOnConflict) => {
+            const { posthog } = setupWithManyFlags({ persistence, cookieWinsOnConflict })
+            expect(posthog.persistence!.props[INITIAL_PERSON_INFO]).toBeDefined()
+
+            const getPersonInfoSpy = vi.spyOn(eventUtils, 'getPersonInfo')
+            for (let i = 0; i < 5; i++) {
+                posthog.capture('$autocapture')
+            }
+
+            expect(getPersonInfoSpy).not.toHaveBeenCalled()
+
+            posthog.reset()
+            posthog.capture('$autocapture')
+            expect(getPersonInfoSpy).toHaveBeenCalled()
+            expect(posthog.persistence!.props[INITIAL_PERSON_INFO]).toBeDefined()
+
+            getPersonInfoSpy.mockClear()
+            posthog.capture('$autocapture')
+            expect(getPersonInfoSpy).not.toHaveBeenCalled()
+        }
+    )
 })
