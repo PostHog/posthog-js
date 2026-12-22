@@ -1,7 +1,6 @@
-import 'server-only'
-
 import { captureNextRequestError, sendNextRequestError } from './captureRequestError.js'
-import { getOrCreateNodeClient } from './clientCache.node.js'
+import { getEffectiveNodeClientOptions, getOrCreateNodeClient, resolveNodeProjectToken } from './clientCache.node.js'
+import { isNodeRuntime } from './runtime.js'
 import { wrapProxy } from './withPostHogProxy.js'
 import type { NextProxyHandler } from './withPostHogProxy.js'
 import type {
@@ -47,7 +46,16 @@ export async function captureRequestError(
         return
     }
 
-    await captureNextRequestError(error, request, context, options, getOrCreateNodeClient)
+    await captureNextRequestError(
+        error,
+        request,
+        context,
+        options,
+        getOrCreateNodeClient,
+        resolveNodeProjectToken,
+        'onRequestError',
+        getEffectiveNodeClientOptions
+    )
 }
 
 /**
@@ -82,14 +90,16 @@ export function withPostHogProxy<TResult>(
 ): NextProxyHandler<Promise<Awaited<TResult>>> {
     return wrapProxy(proxy, (error, request, context) =>
         !options.disabled && isNodeRuntime()
-            ? sendNextRequestError(error, request, context, options, getOrCreateNodeClient)
+            ? sendNextRequestError(
+                  error,
+                  request,
+                  context,
+                  options,
+                  getOrCreateNodeClient,
+                  resolveNodeProjectToken,
+                  'withPostHogProxy',
+                  getEffectiveNodeClientOptions
+              )
             : undefined
     )
-}
-
-function isNodeRuntime(): boolean {
-    // Next.js sets NEXT_RUNTIME to `edge` or `nodejs` inside instrumentation.
-    // In tests or older environments it may be undefined; treat that as Node.
-    const runtime = typeof process !== 'undefined' ? process.env.NEXT_RUNTIME : undefined
-    return !runtime || runtime === 'nodejs'
 }
