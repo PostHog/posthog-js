@@ -3572,6 +3572,11 @@ describe('Lazy SessionRecording', () => {
                     refreshSpy.mockRestore()
                 } finally {
                     delete config.persistence_save_debounce_ms
+                    // the memory store outlives this test: land the debounced save now and remove it,
+                    // or a later test's pagehide flushes the sibling id into its session
+                    const persistence = sessionManager['_persistence']
+                    persistence.flush()
+                    persistence.clear()
                 }
             })
 
