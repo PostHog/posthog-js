@@ -1267,6 +1267,64 @@ describe('Session ID manager', () => {
             delete config.persistence_save_debounce_ms
         })
 
+        it.each([
+            { readOnly: false, idle: true },
+            { readOnly: false, idle: false },
+            { readOnly: true, idle: true },
+        ])(
+            'adopts a fresh sibling session when the cached session is over 24 hours old (readOnly=$readOnly, idle=$idle)',
+            ({ readOnly, idle }) => {
+                const manager = sessionIdMgr(persistence)
+                const expiredStart = now - 25 * 60 * 60_000
+                manager['_setSessionId']('expired', idle ? expiredStart : now - 100, expiredStart)
+                manager['_setWindowId']('this-tab')
+                const listener = vi.fn()
+                manager.onSessionId(listener)
+                listener.mockClear()
+                vi.mocked(persistence.refreshKey).mockImplementation(() => {
+                    persistence.props[SESSION_ID] = [now - 500, 'sibling', now - 1000]
+                })
+
+                const result = manager.checkAndGetSessionAndWindowId(readOnly, now)
+
+                expect(result).toEqual({
+                    sessionId: 'sibling',
+                    windowId: 'this-tab',
+                    sessionStartTimestamp: now - 1000,
+                    lastActivityTimestamp: now - 500,
+                    changeReason: {
+                        noSessionId: false,
+                        activityTimeout: false,
+                        sessionPastMaximumLength: false,
+                        crossTabAdoption: true,
+                    },
+                })
+                expect(listener).toHaveBeenCalledTimes(1)
+                expect(listener).toHaveBeenCalledWith('sibling', 'this-tab', result.changeReason)
+                expect(persistence.props[SESSION_ID]).toEqual([readOnly ? now - 500 : now, 'sibling', now - 1000])
+            }
+        )
+
+        it('enforces the 24-hour limit on a refreshed session even when its activity is recent', () => {
+            const manager = sessionIdMgr(persistence)
+            const idleStart = now - manager.sessionTimeoutMs - 1000
+            manager['_setSessionId']('idle', idleStart, idleStart)
+            vi.mocked(persistence.refreshKey).mockImplementation(() => {
+                persistence.props[SESSION_ID] = [now - 100, 'expired', now - 25 * 60 * 60_000]
+            })
+
+            expect(manager.checkAndGetSessionAndWindowId(false, now)).toMatchObject({
+                sessionId: 'newUUID',
+                sessionStartTimestamp: now,
+                changeReason: {
+                    noSessionId: false,
+                    activityTimeout: false,
+                    sessionPastMaximumLength: true,
+                    crossTabAdoption: false,
+                },
+            })
+        })
+
         it('cross-tab refresh pulls only the SESSION_ID slot from storage', () => {
             // The cross-tab refresh path must NOT do a whole-blob
             // flush+load — that would write tab B's stale props to storage

@@ -20,6 +20,9 @@ export const MIN_SESSION_IDLE_TIMEOUT_SECONDS = 60 // 1 minute
 const SESSION_LENGTH_LIMIT_MILLISECONDS = 24 * 3600 * 1000 // 24 hours
 const BOOTSTRAP_SESSION_CLOCK_SKEW_TOLERANCE_MILLISECONDS = 60 * 1000 // 1 minute
 
+const pastMaximumLength = (timestamp: number, start: number): boolean =>
+    isPositiveNumber(start) && Math.abs(timestamp - start) > SESSION_LENGTH_LIMIT_MILLISECONDS
+
 const parseBootstrapSessionId = (sessionID: string, timestamp = new Date().getTime()): number | undefined => {
     try {
         const sessionStartTimestamp = uuid7ToTimestampMs(sessionID)
@@ -289,8 +292,10 @@ export class SessionIdManager {
     // `max` because either view can be ahead: the throttle holds in-memory
     // ahead of persisted, and a sibling tab can hold persisted ahead of a
     // frozen in-memory.
-    private _freshestActivityTimestamp(persistedActivity = this._getSessionId()[0]): number {
+    private _freshestActivityTimestamp(persistedActivity: number, sessionId = this._sessionId): number {
         const persisted = isPositiveNumber(persistedActivity) ? persistedActivity : 0
+        // Throttled activity belongs to this tab's session, never to a sibling's replacement.
+        if (sessionId && sessionId !== this._sessionId) return persisted
         const inMemory = isPositiveNumber(this._sessionActivityTimestamp) ? this._sessionActivityTimestamp : 0
         return Math.max(persisted, inMemory)
     }
@@ -300,7 +305,8 @@ export class SessionIdManager {
     // sibling keeping the session alive isn't seen as idle here.
     private _isSessionIdleAfterCrossTabRefresh(timestamp: number): boolean {
         this._refreshSessionIdFromStorage()
-        return this._sessionHasBeenIdleTooLong(timestamp, this._freshestActivityTimestamp())
+        const [activity, sessionId] = this._getSessionId()
+        return this._sessionHasBeenIdleTooLong(timestamp, this._freshestActivityTimestamp(activity, sessionId))
     }
 
     private _getSessionId(): [number, string, number] {
@@ -329,7 +335,7 @@ export class SessionIdManager {
             !isArray(session) ||
             session[1] !== this._sessionId ||
             !isPositiveNumber(this._sessionStartTimestamp) ||
-            Math.abs(now - this._sessionStartTimestamp) > SESSION_LENGTH_LIMIT_MILLISECONDS ||
+            pastMaximumLength(now, this._sessionStartTimestamp) ||
             this._sessionHasBeenIdleTooLong(now, this._freshestActivityTimestamp(session[0] ?? 0))
         ) {
             return undefined
@@ -450,96 +456,66 @@ export class SessionIdManager {
             this._persistence.syncCookieProperties?.()
             this._lastCookieSyncTimestamp = timestamp
         }
-        let [, sessionId, startTimestamp] = this._getSessionId()
-        const cookieSessionAdoption =
-            !isUndefined(managedSessionIdBeforeCookieSync) && sessionId !== managedSessionIdBeforeCookieSync
-        const lastActivityTimestamp = this._freshestActivityTimestamp()
-        let windowId = this._getWindowId()
+        const pending = this._pendingBootstrapSession
+        let [activity, sessionId, startTimestamp] = this._getSessionId()
+        const previousId = isUndefined(managedSessionIdBeforeCookieSync) ? sessionId : managedSessionIdBeforeCookieSync
+        let lastActivityTimestamp = this._freshestActivityTimestamp(activity, sessionId)
+        const hasStoredSession = !pending && !!sessionId
 
-        const pendingBootstrapSession = this._pendingBootstrapSession
-        const pendingBootstrapSessionPastMaximumLength =
-            !!pendingBootstrapSession &&
-            (pendingBootstrapSession.sessionStartTimestamp >
-                timestamp + BOOTSTRAP_SESSION_CLOCK_SKEW_TOLERANCE_MILLISECONDS ||
-                timestamp - pendingBootstrapSession.sessionStartTimestamp > SESSION_LENGTH_LIMIT_MILLISECONDS)
-        const sessionPastMaximumLength = pendingBootstrapSession
-            ? pendingBootstrapSessionPastMaximumLength
-            : isPositiveNumber(startTimestamp) &&
-              Math.abs(timestamp - startTimestamp) > SESSION_LENGTH_LIMIT_MILLISECONDS
-
-        let valuesChanged = false
-        let crossTabAdoption = cookieSessionAdoption
-        let noSessionId = !sessionId || !!pendingBootstrapSession
-        const preRefreshSessionId = sessionId
-        let activityTimeout =
-            !noSessionId && !readOnly && this._sessionHasBeenIdleTooLong(timestamp, lastActivityTimestamp)
-        if (activityTimeout) {
-            // Re-check against the freshest cross-tab view: a sibling tab
-            // may have kept the session alive.
-            activityTimeout = this._isSessionIdleAfterCrossTabRefresh(timestamp)
-            if (!activityTimeout) {
-                // The rare, timing-dependent case this path exists for: a
-                // sibling kept the session alive, so we avoid a spurious
-                // rotation. Logged because it is otherwise invisible in the
-                // wild and hard to reproduce.
-                logger.info('cross-tab refresh kept the session alive', { sessionId })
+        // A cached expiry is only a reason to refresh. A sibling may have extended
+        // or replaced the session. Decide from the refreshed ID and both timestamps.
+        if (
+            hasStoredSession &&
+            (pastMaximumLength(timestamp, startTimestamp) ||
+                (!readOnly && this._sessionHasBeenIdleTooLong(timestamp, lastActivityTimestamp)))
+        ) {
+            const cachedId = sessionId
+            const cachedStart = startTimestamp
+            this._refreshSessionIdFromStorage()
+            ;[activity, sessionId, startTimestamp] = this._getSessionId()
+            // A newer start for the same ID cannot extend its 24-hour lifetime.
+            if (sessionId === cachedId && pastMaximumLength(timestamp, cachedStart)) {
+                startTimestamp = cachedStart
             }
-            // The cross-tab refresh may have observed a sibling tab's
-            // session rotation. Re-sample sessionId / startTimestamp so we
-            // don't clobber the sibling's new session with our stale id when
-            // we write below. (`_flushPendingActivityTimestamp` re-reads the
-            // same way on the unload path, but bails instead of adopting.)
-            ;[, sessionId, startTimestamp] = this._getSessionId()
-            // The sibling may have reset the session to null: a stale
-            // `noSessionId` here would return and persist a null id.
-            // https://github.com/PostHog/posthog-js/issues/5036
-            // Only when the refresh cleared the timeout, so an idle rotation
-            // keeps `activityTimeout` as its sole reason.
-            if (!activityTimeout) {
-                noSessionId = !sessionId || !!pendingBootstrapSession
-            }
+            lastActivityTimestamp = this._freshestActivityTimestamp(activity, sessionId)
         }
-        if (noSessionId || activityTimeout || sessionPastMaximumLength) {
-            crossTabAdoption = false
-            const usePendingBootstrapSession = pendingBootstrapSession && !pendingBootstrapSessionPastMaximumLength
-            sessionId = usePendingBootstrapSession ? pendingBootstrapSession.sessionId : this._sessionIdGenerator()
+
+        const activityTimeout =
+            hasStoredSession && !readOnly && this._sessionHasBeenIdleTooLong(timestamp, lastActivityTimestamp)
+        // A sibling reset can clear storage during refresh. Keep a confirmed idle
+        // timeout as the sole reason so replay can still link the sessions.
+        const noSessionId = !!pending || (!sessionId && !activityTimeout)
+        const sessionPastMaximumLength = pending
+            ? pending.sessionStartTimestamp > timestamp + BOOTSTRAP_SESSION_CLOCK_SKEW_TOLERANCE_MILLISECONDS ||
+              timestamp - pending.sessionStartTimestamp > SESSION_LENGTH_LIMIT_MILLISECONDS
+            : pastMaximumLength(timestamp, startTimestamp)
+        const rotate = noSessionId || activityTimeout || sessionPastMaximumLength
+        const crossTabAdoption = !rotate && sessionId !== previousId
+        let windowId = this._getWindowId()
+        const valuesChanged = rotate || crossTabAdoption || !windowId
+
+        if (rotate) {
+            const bootstrap = sessionPastMaximumLength ? undefined : pending
+            sessionId = bootstrap ? bootstrap.sessionId : this._sessionIdGenerator()
             windowId = this._windowIdGenerator()
+            startTimestamp = bootstrap ? bootstrap.sessionStartTimestamp : timestamp
+            this._pendingBootstrapSession = undefined
             logger.info('new session ID assigned', {
                 sessionId,
                 windowId,
-                bootstrapped: !!usePendingBootstrapSession,
+                bootstrapped: !!bootstrap,
                 changeReason: { noSessionId, activityTimeout, sessionPastMaximumLength },
             })
-            startTimestamp = usePendingBootstrapSession ? pendingBootstrapSession.sessionStartTimestamp : timestamp
-            this._pendingBootstrapSession = undefined
-            valuesChanged = true
         } else {
-            if (!windowId) {
-                windowId = this._windowIdGenerator()
-                valuesChanged = true
-            }
-            // Not gated on debounce: the refresh + re-sample above run for all
-            // callers, so adoption can happen for all callers — and a session id
-            // change that handlers don't hear about leaves consumers (page-view
-            // state, a stopped recorder, session-scoped props) on the old
-            // session. If we adopted, we must notify.
-            crossTabAdoption = crossTabAdoption || sessionId !== preRefreshSessionId
+            windowId = windowId || this._windowIdGenerator()
             if (crossTabAdoption) {
-                // We took a sibling tab's session id (keeping our own window
-                // id). Fire handlers so downstream consumers (session
-                // recorder, session-scoped props, $pageview) follow the new
-                // session.
                 logger.info('adopted cross-tab session id', { sessionId, windowId })
-                valuesChanged = true
             }
         }
 
-        const noActivityTimestamp = !isPositiveNumber(lastActivityTimestamp)
-        const shouldPreserveActivityTimestamp = !noActivityTimestamp && readOnly && !sessionPastMaximumLength
-        const newActivityTimestamp = shouldPreserveActivityTimestamp ? lastActivityTimestamp : timestamp
-
-        const noStartTimestamp = !isPositiveNumber(startTimestamp)
-        const sessionStartTimestamp = noStartTimestamp ? new Date().getTime() : startTimestamp
+        const newActivityTimestamp =
+            readOnly && !rotate && isPositiveNumber(lastActivityTimestamp) ? lastActivityTimestamp : timestamp
+        const sessionStartTimestamp = isPositiveNumber(startTimestamp) ? startTimestamp : new Date().getTime()
 
         this._setWindowId(windowId)
         this._setSessionId(sessionId, newActivityTimestamp, sessionStartTimestamp)
@@ -558,7 +534,7 @@ export class SessionIdManager {
             windowId,
             sessionStartTimestamp,
             changeReason: valuesChanged ? changeReason : undefined,
-            lastActivityTimestamp: lastActivityTimestamp,
+            lastActivityTimestamp,
         }
     }
 
