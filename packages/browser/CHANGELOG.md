@@ -1,5 +1,12 @@
 # posthog-js
 
+## 1.467.5
+
+### Patch Changes
+
+- [#6323](https://github.com/PostHog/posthog-js/pull/6323) [`0783fdc`](https://github.com/PostHog/posthog-js/commit/0783fdcb2a40e0c085225797057aa318f1d7631a) Thanks [@marandaneto](https://github.com/marandaneto)! - Compile optional chaining to a shorter form, making `array.js`, `module.js` and `main.js` about 1 KB gzipped smaller
+  (2026-12-22)
+
 ## 1.467.4
 
 ### Patch Changes
