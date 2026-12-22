@@ -1,5 +1,12 @@
 # posthog-js
 
+## 1.467.7
+
+### Patch Changes
+
+- [#6305](https://github.com/PostHog/posthog-js/pull/6305) [`28c1dfa`](https://github.com/PostHog/posthog-js/commit/28c1dfafeb11013480e25267543162adb45ed7a3) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Skip redundant initial person info computation and cookie truncation on repeated captures
+  (2026-12-22)
+
 ## 1.467.6
 
 ### Patch Changes
