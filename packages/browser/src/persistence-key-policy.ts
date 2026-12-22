@@ -290,12 +290,16 @@ const SDK_STATE_EVENT_PROPERTY_NAMES: readonly string[] = [
 ]
 const CALLER_PROPERTY_KEY_PREFIX = '$caller_property/'
 
-// A name that already starts with the prefix gets it again, so every stored key decodes to exactly one name.
+// A name is stored with the prefix when it is one of those names or is the prefix and such a name, so every stored key
+// decodes to exactly one name. Any other name, including one that starts with the prefix, is stored as it is.
+const isStoredWithPrefix = (name: string): boolean =>
+    SDK_STATE_EVENT_PROPERTY_NAMES.indexOf(name) !== -1 ||
+    (name.indexOf(CALLER_PROPERTY_KEY_PREFIX) === 0 &&
+        isStoredWithPrefix(name.slice(CALLER_PROPERTY_KEY_PREFIX.length)))
+
 /** The persistence key of a property the caller registers. */
 export const callerPropertyKey = (name: string): string =>
-    SDK_STATE_EVENT_PROPERTY_NAMES.indexOf(name) !== -1 || name.indexOf(CALLER_PROPERTY_KEY_PREFIX) === 0
-        ? CALLER_PROPERTY_KEY_PREFIX + name
-        : name
+    isStoredWithPrefix(name) ? CALLER_PROPERTY_KEY_PREFIX + name : name
 
 /** The properties the caller registers, keyed by their persistence keys. */
 export const callerPropertyKeys = (properties: Properties): Properties => {
@@ -307,5 +311,7 @@ export const callerPropertyKeys = (properties: Properties): Properties => {
 }
 
 /** The event property name of a persistence key. */
-export const eventPropertyName = (key: string): string =>
-    key.indexOf(CALLER_PROPERTY_KEY_PREFIX) === 0 ? key.slice(CALLER_PROPERTY_KEY_PREFIX.length) : key
+export const eventPropertyName = (key: string): string => {
+    const name = key.slice(CALLER_PROPERTY_KEY_PREFIX.length)
+    return key.indexOf(CALLER_PROPERTY_KEY_PREFIX) === 0 && isStoredWithPrefix(name) ? name : key
+}

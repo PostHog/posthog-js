@@ -183,6 +183,25 @@ describe('SDK state under event property names', () => {
         expect(properties).not.toHaveProperty('$caller_property/$feature_flag_payloads')
     })
 
+    it('sends and unregisters a caller property an earlier version stored with the prefix in its name', async () => {
+        const token = uuidv7()
+        const first = await startClient(token, { persistence: 'localStorage' })
+        first.posthog.persistence!.flush?.()
+        const storageKey = `ph_${token}_posthog`
+        localStorage.setItem(
+            storageKey,
+            JSON.stringify({ ...JSON.parse(localStorage.getItem(storageKey)!), '$caller_property/plan': 'pro' })
+        )
+
+        const reloaded = await startClient(token, { persistence: 'localStorage' })
+        const properties = capturedProperties(reloaded)
+        expect(properties['$caller_property/plan']).toBe('pro')
+        expect(properties).not.toHaveProperty('plan')
+
+        reloaded.posthog.unregister('$caller_property/plan')
+        expect(capturedProperties(reloaded)).not.toHaveProperty('$caller_property/plan')
+    })
+
     it('stops sending a value the caller unregisters', async () => {
         const client = await startClient(uuidv7(), { persistence: 'localStorage' })
         client.posthog.register({ $feature_flag_payloads: { caller: true } })
