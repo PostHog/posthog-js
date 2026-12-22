@@ -82,7 +82,31 @@ const baseURL = `http://127.0.0.1:${server.address().port}/v1`
 async function waitForEvents(events, count) {
   for (let attempt = 0; attempt < 100 && events.length < count; attempt++)
     await new Promise((resolve) => setTimeout(resolve, 10))
+  await new Promise((resolve) => setTimeout(resolve, 20))
   assert.equal(events.length, count)
+}
+
+function collector() {
+  const events = []
+  const posthog = {
+    capture: (event) => events.push(event),
+    captureImmediate: async (event) => events.push(event),
+    privacy_mode: false,
+  }
+  return { events, posthog }
+}
+
+const privatePrompt = 'Private prompt'
+const privateChat = {
+  model: 'gpt-synthetic',
+  messages: [{ role: 'user', content: privatePrompt }],
+  posthogPrivacyMode: true,
+}
+
+function assertRedacted(event) {
+  assert.equal(event.properties.$ai_input, null)
+  assert.equal(event.properties.$ai_output_choices, null)
+  assert.equal(JSON.stringify(event.properties).includes(privatePrompt), false)
 }
 
 async function scenario(client) {
@@ -117,19 +141,16 @@ async function scenario(client) {
 }
 
 const options = { apiKey: 'local-test-key', baseURL, maxRetries: 0, timeout: 2000 }
+const esm = await import('@posthog/ai/openai')
+const cjs = require('@posthog/ai/openai')
 const summaries = []
 try {
   for (const [module, SdkOpenAI] of [
-    [await import('@posthog/ai/openai'), OpenAIEsm],
-    [require('@posthog/ai/openai'), require('openai')],
+    [esm, OpenAIEsm],
+    [cjs, require('openai')],
   ]) {
     for (const entry of ['class', 'wrapOpenAI']) {
-      const events = []
-      const posthog = {
-        capture: (event) => events.push(event),
-        captureImmediate: async (event) => events.push(event),
-        privacy_mode: false,
-      }
+      const { events, posthog } = collector()
       const client =
         entry === 'class'
           ? new module.OpenAI({ ...options, posthog })
@@ -153,8 +174,32 @@ try {
     }
   }
   for (const summary of summaries) assert.deepEqual(summary, summaries[0])
+
+  // An app can load both builds, and each carries its own copy of the instrumentation.
+  {
+    const { events, posthog } = collector()
+    const wrapped = esm.wrapOpenAI(new OpenAIEsm(options), { posthog })
+    const client = cjs.wrapOpenAI(wrapped, { posthog })
+    assert.equal(client, wrapped)
+    await client.chat.completions.create(privateChat)
+    await waitForEvents(events, 1)
+    assertRedacted(events[0])
+  }
+  {
+    const original = collector()
+    const current = collector()
+    const client = esm.wrapOpenAI(new cjs.OpenAI({ ...options, posthog: original.posthog }), {
+      posthog: current.posthog,
+    })
+    await client.chat.completions.create(privateChat)
+    await client.responses.parse({ model: 'gpt-synthetic', input: privatePrompt, posthogPrivacyMode: true })
+    await waitForEvents(current.events, 2)
+    assert.equal(original.events.length, 0)
+    for (const event of current.events) assertRedacted(event)
+  }
+
   process.stdout.write(
-    `openai ${process.argv[2]} ESM/CJS class and wrapOpenAI installed consumer passed (${requests.length} local requests)\n`
+    `openai ${process.argv[2]} ESM/CJS class, wrapOpenAI and cross-build installed consumer passed (${requests.length} local requests)\n`
   )
 } finally {
   server.closeAllConnections()

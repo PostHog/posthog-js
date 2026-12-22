@@ -5,7 +5,8 @@
  * Remove these internal bridges with it:
  * - `markInstrumented` and its `raw` argument, in src/instrument.ts
  * - `createForwarder` and the `RAW_RESOURCE` unwrap, in src/instrument.ts
- * - the `responses.parse` reentrancy flag `parseStarting`, in src/openai/handlers/responses.ts
+ * - the `variant` argument of `instrument`, in src/instrument.ts (shared with src/gemini/legacy.ts)
+ * - the `responses.parse` reentrancy flag (`PARSE_STARTING` and its helpers), in src/openai/handlers/responses.ts
  * - the `{ provider, audio }` overrides of `instrumentOpenAI`, in src/openai/wrap.ts
  * - `warnDeprecatedOnce`, in src/deprecation.ts (shared with src/anthropic/legacy.ts and src/gemini/legacy.ts)
  */

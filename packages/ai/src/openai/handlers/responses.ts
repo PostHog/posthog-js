@@ -39,10 +39,18 @@ interface BackgroundResponseState {
 }
 
 // The SDK's `parse` calls `this._client.responses.create` before it returns. On a deprecated client class that create
-// is instrumented too, so it passes through while a parse is starting, or the parse would capture twice. Module level,
-// so a parse through a second wrap of that client is covered as well.
+// is instrumented too, so it passes through while a parse is starting, or the parse would capture twice. Global rather
+// than module level, so a parse through a second wrap of that client is covered as well, even from the other build.
 // Exists for src/openai/legacy.ts; remove with it.
-let parseStarting = false
+const PARSE_STARTING = Symbol.for('@posthog/ai.responsesParseStarting')
+
+function isParseStarting(): boolean {
+  return Reflect.get(globalThis, PARSE_STARTING) === true
+}
+
+function setParseStarting(starting: boolean): void {
+  Reflect.set(globalThis, PARSE_STARTING, starting)
+}
 
 export function responsesHandlers(
   context: OpenAIHandlerContext
@@ -76,10 +84,10 @@ export function responsesHandlers(
       target: object,
       [body, options]: [ResponsesCreateParamsBase & MonitoringParams, RequestOptions?]
     ): APIPromise<Response | Stream<ResponseStreamEvent>> => {
-      if (parseStarting) {
-        return original.apply(target, [body, options])
-      }
       const { providerParams: openAIParams, posthogParams } = extractPosthogParams(body)
+      if (isParseStarting()) {
+        return original.apply(target, [openAIParams, options])
+      }
       const startTime = Date.now()
 
       const parentPromise = original.apply(target, [openAIParams, options])
@@ -348,12 +356,12 @@ export function responsesHandlers(
       const { providerParams: openAIParams, posthogParams } = extractPosthogParams(body)
       const startTime = Date.now()
 
-      parseStarting = true
+      setParseStarting(true)
       let parentPromise: APIPromise<ParsedResponse<unknown>>
       try {
         parentPromise = original.apply(target, [openAIParams, options])
       } finally {
-        parseStarting = false
+        setParseStarting(false)
       }
 
       const wrappedPromise = parentPromise.then(

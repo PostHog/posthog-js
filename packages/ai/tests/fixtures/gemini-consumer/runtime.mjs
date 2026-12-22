@@ -62,6 +62,27 @@ const server = createServer(async (request, response) => {
 })
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const baseUrl = `http://127.0.0.1:${server.address().port}`
+async function waitForEvents(events, count) {
+  for (let attempt = 0; attempt < 100 && events.length < count; attempt++)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(events.length, count)
+}
+
+function collector() {
+  const events = []
+  return { events, posthog: { capture: (event) => events.push(event), privacy_mode: false } }
+}
+
+const privatePrompt = 'Private prompt'
+const privateGeneration = { model: 'gemini-synthetic', contents: privatePrompt, posthogPrivacyMode: true }
+
+function assertRedacted(event) {
+  assert.equal(event.properties.$ai_input, null)
+  assert.equal(event.properties.$ai_output_choices, null)
+  assert.equal(JSON.stringify(event.properties).includes(privatePrompt), false)
+}
+
 async function scenario(client, events) {
   assert.equal(
     (
@@ -106,15 +127,16 @@ const options = {
   vertexai: false,
   httpOptions: { baseUrl, apiVersion: 'v1beta', timeout: 2000, retryOptions: { attempts: 1 } },
 }
+const esm = await import('@posthog/ai/gemini')
+const cjs = require('@posthog/ai/gemini')
 const summaries = []
 try {
   for (const [module, SdkGoogleGenAI] of [
-    [await import('@posthog/ai/gemini'), GoogleGenAIEsm],
-    [require('@posthog/ai/gemini'), require('@google/genai').GoogleGenAI],
+    [esm, GoogleGenAIEsm],
+    [cjs, require('@google/genai').GoogleGenAI],
   ]) {
     for (const entry of ['class', 'wrapGoogleGenAI']) {
-      const events = []
-      const posthog = { capture: (event) => events.push(event), privacy_mode: false }
+      const { events, posthog } = collector()
       const client =
         entry === 'class'
           ? new module.default({ ...options, posthog })
@@ -126,8 +148,31 @@ try {
     }
   }
   for (const summary of summaries) assert.deepEqual(summary, summaries[0])
+
+  // An app can load both builds, and each carries its own copy of the instrumentation.
+  {
+    const { events, posthog } = collector()
+    const wrapped = esm.wrapGoogleGenAI(new GoogleGenAIEsm(options), { posthog })
+    const client = cjs.wrapGoogleGenAI(wrapped, { posthog })
+    assert.equal(client, wrapped)
+    await client.models.generateContent(privateGeneration)
+    await waitForEvents(events, 1)
+    assertRedacted(events[0])
+  }
+  {
+    const original = collector()
+    const current = collector()
+    const client = esm.wrapGoogleGenAI(new cjs.default({ ...options, posthog: original.posthog }), {
+      posthog: current.posthog,
+    })
+    await client.models.generateContent(privateGeneration)
+    await waitForEvents(current.events, 1)
+    assert.equal(original.events.length, 0)
+    assertRedacted(current.events[0])
+  }
+
   process.stdout.write(
-    `SDK ${process.argv[2]} ESM/CJS class and wrapGoogleGenAI installed consumer passed (${requests.length} local requests)\n`
+    `SDK ${process.argv[2]} ESM/CJS class, wrapGoogleGenAI and cross-build installed consumer passed (${requests.length} local requests)\n`
   )
 } finally {
   server.closeAllConnections()

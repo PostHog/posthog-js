@@ -6,8 +6,9 @@
  * Remove these internal bridges with it:
  * - `markInstrumented` and its `raw` argument, in src/instrument.ts
  * - `createForwarder` and the `RAW_RESOURCE` unwrap, in src/instrument.ts
+ * - the `variant` argument of `instrument`, in src/instrument.ts (shared with src/openai/legacy.ts)
  * - the `'generator'` stream shape (`StreamShape` and its branch in `modelsHandlers`), in src/gemini/models.ts
- * - `geminiKey` and the `streamShape` option of `instrumentGoogleGenAI`, in src/gemini/wrap.ts
+ * - the `streamShape` option of `instrumentGoogleGenAI`, in src/gemini/wrap.ts
  * - `warnDeprecatedOnce`, in src/deprecation.ts (shared with src/openai/legacy.ts and src/anthropic/legacy.ts)
  */
 import { GoogleGenAI } from '@google/genai'
@@ -23,7 +24,7 @@ import { warnDeprecatedOnce } from '../deprecation'
 import { createForwarder, markInstrumented } from '../instrument'
 import type { MonitoringParams } from '../utils'
 import type { InstrumentedInteractions, InstrumentedModels } from './types'
-import { geminiKey, instrumentGoogleGenAI } from './wrap'
+import { instrumentGoogleGenAI } from './wrap'
 
 interface MonitoringGeminiConfig extends GoogleGenAIOptions {
   posthog: PostHog
@@ -62,7 +63,7 @@ export class PostHogGoogleGenAI {
       { posthog },
       { streamShape: 'generator' }
     ).interactions
-    markInstrumented(this, geminiKey(posthog, 'generator'), client)
+    markInstrumented(this, posthog, client, 'generator')
   }
 }
 

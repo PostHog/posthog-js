@@ -1,3 +1,4 @@
+import type { PostHog } from 'posthog-node'
 import { instrument, type InterceptorTable } from '../instrument'
 import type { WrapOptions } from '../wrapOptions'
 import { chatCompletionsCreate } from './handlers/chat'
@@ -14,56 +15,42 @@ export interface OpenAIInstrumentationOverrides {
   audio?: boolean
 }
 
-const overrideKeys = new WeakMap<object, Map<string, symbol>>()
-
-/** Instrumentations with different overrides capture differently, so they never share a proxy. */
-function instrumentationKey(posthog: object, { provider, audio }: OpenAIInstrumentationOverrides): object | symbol {
-  if (provider === undefined && audio === undefined) {
-    return posthog
-  }
-  let keys = overrideKeys.get(posthog)
-  if (keys === undefined) {
-    keys = new Map()
-    overrideKeys.set(posthog, keys)
-  }
-  const name = `${provider}:${audio}`
-  let key = keys.get(name)
-  if (key === undefined) {
-    key = Symbol(`openai ${name}`)
-    keys.set(name, key)
-  }
-  return key
+/** Instrumentations with different overrides capture differently, so each set of overrides is its own variant. */
+function overridesVariant({ provider, audio }: OpenAIInstrumentationOverrides): string | undefined {
+  return provider === undefined && audio === undefined ? undefined : `provider=${provider},audio=${audio}`
 }
 
 function openAITable(
   client: OpenAILike,
-  options: WrapOptions,
-  overrides: OpenAIInstrumentationOverrides
+  posthog: PostHog,
+  { provider, audio }: OpenAIInstrumentationOverrides
 ): InterceptorTable {
   const context: OpenAIHandlerContext = {
-    posthog: options.posthog,
-    provider: overrides.provider ?? ('apiVersion' in client ? 'azure' : 'openai'),
+    posthog,
+    provider: provider ?? ('apiVersion' in client ? 'azure' : 'openai'),
     baseURL: () => client.baseURL,
   }
   // Azure is not covered for transcriptions: adding it would start billing existing users for new events.
-  const audio = overrides.audio ?? context.provider === 'openai'
+  const capturesAudio = audio ?? context.provider === 'openai'
   return {
     'chat.completions.create': chatCompletionsCreate(context),
     ...responsesHandlers(context),
     'embeddings.create': embeddingsCreate(context),
-    ...(audio ? { 'audio.transcriptions.create': transcriptionsCreate(context) } : {}),
+    ...(capturesAudio ? { 'audio.transcriptions.create': transcriptionsCreate(context) } : {}),
   }
 }
 
 export function instrumentOpenAI<T extends OpenAILike>(
   client: T,
-  options: WrapOptions,
-  overrides: OpenAIInstrumentationOverrides = {}
+  { posthog }: WrapOptions,
+  { provider, audio }: OpenAIInstrumentationOverrides = {}
 ): WrappedOpenAI<T> {
+  const overrides: OpenAIInstrumentationOverrides = { provider, audio }
   return instrument<T, WrappedOpenAI<T>>(
     client,
-    (target) => openAITable(target, options, overrides),
-    instrumentationKey(options.posthog, overrides)
+    (target) => openAITable(target, posthog, overrides),
+    posthog,
+    overridesVariant(overrides)
   )
 }
 

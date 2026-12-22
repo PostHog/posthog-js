@@ -56,7 +56,32 @@ const baseURL = `http://127.0.0.1:${server.address().port}`
 async function waitForEvents(events, count) {
   for (let attempt = 0; attempt < 100 && events.length < count; attempt++)
     await new Promise((resolve) => setTimeout(resolve, 10))
+  await new Promise((resolve) => setTimeout(resolve, 20))
   assert.equal(events.length, count)
+}
+
+function collector() {
+  const events = []
+  const posthog = {
+    capture: (event) => events.push(event),
+    captureImmediate: async (event) => events.push(event),
+    privacy_mode: false,
+  }
+  return { events, posthog }
+}
+
+const privatePrompt = 'Private prompt'
+const privateMessage = {
+  model: 'claude-synthetic',
+  max_tokens: 16,
+  messages: [{ role: 'user', content: privatePrompt }],
+  posthogPrivacyMode: true,
+}
+
+function assertRedacted(event) {
+  assert.equal(event.properties.$ai_input, null)
+  assert.equal(event.properties.$ai_output_choices, null)
+  assert.equal(JSON.stringify(event.properties).includes(privatePrompt), false)
 }
 
 async function scenario(client) {
@@ -80,19 +105,16 @@ async function scenario(client) {
 }
 
 const options = { apiKey: 'local-test-key', baseURL, maxRetries: 0, timeout: 2000 }
+const esm = await import('@posthog/ai/anthropic')
+const cjs = require('@posthog/ai/anthropic')
 const summaries = []
 try {
   for (const [module, SdkAnthropic] of [
-    [await import('@posthog/ai/anthropic'), AnthropicEsm],
-    [require('@posthog/ai/anthropic'), require('@anthropic-ai/sdk')],
+    [esm, AnthropicEsm],
+    [cjs, require('@anthropic-ai/sdk')],
   ]) {
     for (const entry of ['class', 'wrapAnthropic']) {
-      const events = []
-      const posthog = {
-        capture: (event) => events.push(event),
-        captureImmediate: async (event) => events.push(event),
-        privacy_mode: false,
-      }
+      const { events, posthog } = collector()
       const client =
         entry === 'class'
           ? new module.Anthropic({ ...options, posthog })
@@ -115,8 +137,31 @@ try {
     }
   }
   for (const summary of summaries) assert.deepEqual(summary, summaries[0])
+
+  // An app can load both builds, and each carries its own copy of the instrumentation.
+  {
+    const { events, posthog } = collector()
+    const wrapped = esm.wrapAnthropic(new AnthropicEsm(options), { posthog })
+    const client = cjs.wrapAnthropic(wrapped, { posthog })
+    assert.equal(client, wrapped)
+    await client.messages.create(privateMessage)
+    await waitForEvents(events, 1)
+    assertRedacted(events[0])
+  }
+  {
+    const original = collector()
+    const current = collector()
+    const client = esm.wrapAnthropic(new cjs.Anthropic({ ...options, posthog: original.posthog }), {
+      posthog: current.posthog,
+    })
+    await client.messages.create(privateMessage)
+    await waitForEvents(current.events, 1)
+    assert.equal(original.events.length, 0)
+    assertRedacted(current.events[0])
+  }
+
   process.stdout.write(
-    `anthropic ${process.argv[2]} ESM/CJS class and wrapAnthropic installed consumer passed (${requests.length} local requests)\n`
+    `anthropic ${process.argv[2]} ESM/CJS class, wrapAnthropic and cross-build installed consumer passed (${requests.length} local requests)\n`
   )
 } finally {
   server.closeAllConnections()

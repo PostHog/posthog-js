@@ -1,3 +1,4 @@
+import type { PostHog } from 'posthog-node'
 import { instrument, type InterceptorTable } from '../instrument'
 import type { WrapOptions } from '../wrapOptions'
 import { readGeminiClientInternals } from './apiClient'
@@ -5,41 +6,23 @@ import { interactionsCreate } from './interactions'
 import { modelsHandlers, type StreamShape } from './models'
 import type { GoogleGenAILike, WrappedGoogleGenAI } from './types'
 
-const instrumentationKeys = new WeakMap<object, Record<StreamShape, symbol>>()
-
-// Exists for src/gemini/legacy.ts; remove with it, and the `streamShape` option of `instrumentGoogleGenAI`.
+// Exists for src/gemini/legacy.ts; remove the `streamShape` option with it.
 /**
- * Gemini instrumentations differ by stream shape as well as PostHog client, so the deprecated generator shape and the
- * SDK's promise shape never share a proxy.
+ * The stream shape is the instrumentation's variant, so the deprecated generator shape and the SDK's promise shape
+ * never share a proxy.
  */
-export function geminiKey(posthog: object, streamShape: StreamShape): symbol {
-  let keys = instrumentationKeys.get(posthog)
-  if (keys === undefined) {
-    keys = { sdk: Symbol('gemini sdk'), generator: Symbol('gemini generator') }
-    instrumentationKeys.set(posthog, keys)
-  }
-  return keys[streamShape]
-}
-
 export function instrumentGoogleGenAI<T extends GoogleGenAILike, Result = WrappedGoogleGenAI<T>>(
   client: T,
-  options: WrapOptions,
+  { posthog }: WrapOptions,
   { streamShape }: { streamShape: StreamShape }
 ): Result {
-  return instrument<T, Result>(
-    client,
-    (target) => googleGenAITable(target, options, streamShape),
-    geminiKey(options.posthog, streamShape)
-  )
+  return instrument<T, Result>(client, (target) => googleGenAITable(target, posthog, streamShape), posthog, streamShape)
 }
 
-function googleGenAITable(client: GoogleGenAILike, options: WrapOptions, streamShape: StreamShape): InterceptorTable {
+function googleGenAITable(client: GoogleGenAILike, posthog: PostHog, streamShape: StreamShape): InterceptorTable {
   return {
-    ...modelsHandlers({ posthog: options.posthog }, streamShape),
-    'interactions.create': interactionsCreate({
-      posthog: options.posthog,
-      internals: readGeminiClientInternals(client),
-    }),
+    ...modelsHandlers({ posthog }, streamShape),
+    'interactions.create': interactionsCreate({ posthog, internals: readGeminiClientInternals(client) }),
   }
 }
 

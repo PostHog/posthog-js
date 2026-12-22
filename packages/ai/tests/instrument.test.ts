@@ -191,6 +191,19 @@ describe('instrument', () => {
     expect(instrument(wrapped, wrapTable(), 'a')).toBe(wrapped)
   })
 
+  it('instruments the raw client afresh for another variant of the same key', () => {
+    const first: unknown[][] = []
+    const second: unknown[][] = []
+    const wrapped = instrument(new Client(), wrapTable(first), KEY)
+    const variant = instrument(wrapped, wrapTable(second), KEY, 'shim')
+
+    expect(variant).not.toBe(wrapped)
+    variant.chat.completions.create({ a: 1 })
+    expect(first).toEqual([])
+    expect(second).toEqual([[{ a: 1 }]])
+    expect(instrument(variant, wrapTable(), KEY, 'shim')).toBe(variant)
+  })
+
   it('treats a marked object as instrumented with its key', () => {
     const calls: unknown[][] = []
     const client = new Client()
@@ -213,5 +226,39 @@ describe('instrument', () => {
 
   it('keeps instanceof', () => {
     expect(instrument(new Client(), wrapTable(), KEY) instanceof Client).toBe(true)
+  })
+})
+
+describe('instrument across two copies of the module', () => {
+  // The CJS and ESM builds each carry their own copy of src/instrument.ts.
+  const loadCopy = async (): Promise<typeof import('../src/instrument')> => {
+    vi.resetModules()
+    return import('../src/instrument')
+  }
+
+  it('recognises a client the other copy instrumented with the same key', async () => {
+    const [esm, cjs] = [await loadCopy(), await loadCopy()]
+    expect(esm.instrument).not.toBe(cjs.instrument)
+    const calls: unknown[][] = []
+    const wrapped = esm.instrument(new Client(), wrapTable(calls), KEY)
+
+    expect(cjs.isInstrumented(wrapped)).toBe(true)
+    expect(cjs.instrument(wrapped, wrapTable(calls), KEY)).toBe(wrapped)
+    wrapped.chat.completions.create({})
+    expect(calls).toHaveLength(1)
+  })
+
+  it('unwraps what the other copy instrumented for another key', async () => {
+    const [esm, cjs] = [await loadCopy(), await loadCopy()]
+    const first: unknown[][] = []
+    const second: unknown[][] = []
+    const client = new Client()
+    const own = esm.instrument(client, wrapTable(first), 'a')
+    client.chat = own.chat
+    esm.markInstrumented(client, 'a')
+
+    cjs.instrument(client, wrapTable(second), 'b').chat.completions.create({ b: 1 })
+    expect(first).toEqual([])
+    expect(second).toEqual([[{ b: 1 }]])
   })
 })

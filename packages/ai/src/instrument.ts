@@ -9,12 +9,15 @@ interface Node {
 
 interface Instrumentation {
   key: unknown
+  variant: string | undefined
   raw: object
 }
 
-const INSTRUMENTED = Symbol('posthog.instrumented')
+// Registered symbols, because the CJS and ESM builds each load their own copy of this module and an app can load both:
+// a client one build instrumented must be recognised by the other.
+const INSTRUMENTED = Symbol.for('@posthog/ai.instrumented')
 // Exists for src/{openai,anthropic,gemini}/legacy.ts; remove with them.
-const RAW_RESOURCE = Symbol('posthog.rawResource')
+const RAW_RESOURCE = Symbol.for('@posthog/ai.rawResource')
 
 function buildTree(table: InterceptorTable): Node {
   const root: Node = { children: new Map(), proxies: new WeakMap() }
@@ -41,13 +44,13 @@ export function isInstrumented(value: unknown): boolean {
   return instrumentation(value) !== undefined
 }
 
-// Exists for src/{openai,anthropic,gemini}/legacy.ts; remove it and its `raw` argument with them.
+// Exists for src/{openai,anthropic,gemini}/legacy.ts; remove it and its `raw` and `variant` arguments with them.
 /**
- * Marks an object that instruments itself, so wrapping it again with the same key returns it unchanged. Another key
- * instruments `raw`, which defaults to the object itself.
+ * Marks an object that instruments itself, so wrapping it again with the same key and variant returns it unchanged.
+ * Any other instruments `raw`, which defaults to the object itself.
  */
-export function markInstrumented(target: object, key: unknown, raw: object = target): void {
-  const marker: Instrumentation = { key, raw }
+export function markInstrumented(target: object, key: unknown, raw: object = target, variant?: string): void {
+  const marker: Instrumentation = { key, variant, raw }
   Object.defineProperty(target, INSTRUMENTED, { value: marker, configurable: true })
 }
 
@@ -82,18 +85,23 @@ export function createForwarder<Shim extends object, Resource extends object>():
   }
 }
 
+// `variant` exists for src/{openai,gemini}/legacy.ts; remove it with them.
 /**
- * Wrapping an instrumented client again with the same `key` returns it unchanged. Another key instruments the raw
- * client afresh, so the earlier handlers never run.
+ * Wrapping an instrumented client again with the same `key` and `variant` returns it unchanged. Any other instruments
+ * the raw client afresh, so the earlier handlers never run. `variant` tells apart instrumentations of one key that
+ * capture differently.
  */
 export function instrument<T extends object, Result = T>(
   client: T,
   buildTable: (client: T) => InterceptorTable,
-  key: unknown
+  key: unknown,
+  variant?: string
 ): Result {
   const existing = instrumentation(client)
   const instrumented =
-    existing !== undefined && existing.key === key ? client : createClientProxy(rawClient(client), buildTable, key)
+    existing !== undefined && existing.key === key && existing.variant === variant
+      ? client
+      : createClientProxy(rawClient(client), buildTable, key, variant)
   // The compiler cannot tie the Proxy to the caller's result type.
   return instrumented as unknown as Result
 }
@@ -113,9 +121,14 @@ export function typedHandler<Params extends unknown[], Result, Args extends unkn
   return (original, target, args) => handler(original as (...params: Params) => Result, target, args as Args)
 }
 
-function createClientProxy<T extends object>(client: T, buildTable: (client: T) => InterceptorTable, key: unknown): T {
+function createClientProxy<T extends object>(
+  client: T,
+  buildTable: (client: T) => InterceptorTable,
+  key: unknown,
+  variant: string | undefined
+): T {
   const root = buildTree(buildTable(client))
-  const marker: Instrumentation = { key, raw: client }
+  const marker: Instrumentation = { key, variant, raw: client }
 
   const resourceProxy = (node: Node, value: object): object => {
     // A resource that is already one of our proxies, or a deprecated `Wrapped*` instance forwarding to one, is wrapped
@@ -163,7 +176,7 @@ function createClientProxy<T extends object>(client: T, buildTable: (client: T) 
         // SDK clones are new raw clients with their own options, so their table is built from the clone itself.
         return (...args: unknown[]): unknown => {
           const clone: T = value.apply(target, args)
-          return typeof clone === 'object' && clone !== null ? instrument(clone, buildTable, key) : clone
+          return typeof clone === 'object' && clone !== null ? instrument(clone, buildTable, key, variant) : clone
         }
       }
       if (typeof prop === 'string' && typeof value === 'object' && value !== null) {
