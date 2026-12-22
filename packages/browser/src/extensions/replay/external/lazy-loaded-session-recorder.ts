@@ -1599,25 +1599,17 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
     private _teardown() {
         window?.removeEventListener('beforeunload', this._onBeforeUnload)
-        window?.removeEventListener('pagehide', this._onPageHide)
         window?.removeEventListener('offline', this._onOffline)
         window?.removeEventListener('online', this._onOnline)
         document?.removeEventListener('visibilitychange', this._onVisibilityChange)
         window?.removeEventListener('storage', this._onStorage)
 
-        clearInterval(this._fullSnapshotTimer)
-        this._clearFlushBufferTimer()
-
         this._removePageViewCaptureHook?.()
         this._removePageViewCaptureHook = undefined
-        this._removeEventTriggerCaptureHook?.()
-        this._removeEventTriggerCaptureHook = undefined
-        this._onSessionIdListener?.()
-        this._onSessionIdListener = undefined
         this._onSessionIdleResetForcedListener?.()
         this._onSessionIdleResetForcedListener = undefined
 
-        this._strategy?.stop()
+        this._teardownEpoch()
 
         this._stopRecordingProducers(false)
 
@@ -1834,17 +1826,13 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                 this._isStoppingAfterCompression = false
                 this._flushBuffer()
                 this._clearOrCarryHeldBuffer()
-                this._releaseHoldAfterStop()
-                this._teardown()
-                logger.info('stopped')
+                this._finishStop()
             })
             .catch(() => {
                 // Keep stop() best-effort. Compression errors are handled per event,
                 // but never let an unexpected queue failure block teardown.
                 this._isStoppingAfterCompression = false
-                this._releaseHoldAfterStop()
-                this._teardown()
-                logger.info('stopped')
+                this._finishStop()
             })
 
         return true
@@ -1868,6 +1856,10 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // to a same-session restart instead of being discarded
         this._flushBuffer()
         this._clearOrCarryHeldBuffer()
+        this._finishStop()
+    }
+
+    private _finishStop() {
         this._releaseHoldAfterStop()
         this._teardown()
         logger.info('stopped')
@@ -2036,6 +2028,13 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._setFlushHold(undefined, { preserveLogDedup: true })
         this._heldEpochShipsOnUnload = false
 
+        this._teardownEpoch()
+
+        this._invalidateCompressionQueue()
+    }
+
+    // The session-scoped part of _teardown(), which a rotation also ends.
+    private _teardownEpoch() {
         clearInterval(this._fullSnapshotTimer)
         this._clearFlushBufferTimer()
         // Remove pagehide so start() re-registers it after rrweb's own pagehide listener.
@@ -2050,8 +2049,6 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._removeEventTriggerCaptureHook?.()
         this._removeEventTriggerCaptureHook = undefined
         this._strategy?.stop()
-
-        this._invalidateCompressionQueue()
     }
 
     // ordering matters: the hold is set after _endEpochForRotation() (so the old epoch flushes
@@ -2095,9 +2092,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                 this._instance.has_opted_out_capturing()
             ) {
                 cancellation.cancel()
-                this._releaseHoldAfterStop()
-                this._teardown()
-                logger.info('stopped')
+                this._finishStop()
                 return
             }
             // cost metrics are per-session; reset them only after the old recorder has
@@ -2129,8 +2124,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                 // start() bailed out (e.g. missing remote config, _canAskForRrweb refusal, or
                 // rrweb failed); clear any transient hold and finish full teardown so the
                 // instance listeners preserved by _endEpochForRotation() do not leak.
-                this._releaseHoldAfterStop()
-                this._teardown()
+                this._finishStop()
             }
         }
         try {
