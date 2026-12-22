@@ -47,6 +47,8 @@ export interface CaptureAiGenerationOptions {
   httpStatus?: number
   /** Wall-clock latency in seconds. */
   latency?: number
+  /** When the generation finished. Defaults to the time of capture. */
+  timestamp?: Date
   /** Time from request start to the first streamed token, in seconds. */
   timeToFirstToken?: number
 
@@ -278,6 +280,7 @@ export const captureAiGeneration = async (client: PostHog, options: CaptureAiGen
       event: eventType,
       ...eventOptionFields(client, properties, options.options, !distinctId),
       groups: options.groups,
+      ...(options.timestamp ? { timestamp: options.timestamp } : {}),
     }
 
     if (options.captureImmediate) {

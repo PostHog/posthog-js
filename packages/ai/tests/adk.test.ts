@@ -727,8 +727,8 @@ describe('PostHogADKPlugin', () => {
       })
     const emptyFinish = (finishReason: string) => ({ errorCode: finishReason, finishReason })
 
-    async function stream(responses: object[], ctx = createContext()): Promise<void> {
-      await plugin.beforeModelCallback({ callbackContext: ctx, llmRequest: createRequest() })
+    async function stream(responses: object[], ctx = createContext(), llmRequest = createRequest()): Promise<void> {
+      await plugin.beforeModelCallback({ callbackContext: ctx, llmRequest })
       for (const llmResponse of responses) {
         await plugin.afterModelCallback({ callbackContext: ctx, llmResponse: llmResponse as any })
       }
@@ -758,10 +758,21 @@ describe('PostHogADKPlugin', () => {
         [textBlock, functionBlock],
       ],
       [
-        'a function call that ADK parsed from the streamed text',
-        [partial({ text: '{"name":"get_weather"}' }), closed('STOP', functionCall)],
-        [functionBlock],
+        'text, then an image whose chunk also holds text that arrives at close',
+        [partial({ text: 'Here ' }), finished(image), closed('STOP', text)],
+        [{ type: 'text', text: 'Here ' }, imageBlock, { type: 'text', text: 'you go' }],
       ],
+      [
+        'an image with the finish reason, then text that arrives at close',
+        [finished(image), closed('STOP', text)],
+        [imageBlock, textBlock],
+      ],
+      [
+        'thinking and text, then only a function call at close',
+        [partial({ text: 'Hmm', thought: true }), partial(text), closed('STOP', functionCall)],
+        [{ type: 'reasoning', text: 'Hmm' }, textBlock, functionBlock],
+      ],
+      ['text cut off by a safety filter', [partial(text), emptyFinish('SAFETY'), closed('SAFETY', text)], [textBlock]],
       [
         'an image, then text aggregated at close',
         [flushed(image), partial(text), closed('STOP', text)],
@@ -795,6 +806,7 @@ describe('PostHogADKPlugin', () => {
       ],
     ])('captures one complete generation for %s', async (_name, responses, content) => {
       await stream(responses)
+      await plugin.afterRunCallback({ invocationContext: createInvocationContext() })
 
       expect(client.capture).toHaveBeenCalledTimes(1)
       const props = capturedEvent(client).properties
@@ -802,6 +814,136 @@ describe('PostHogADKPlugin', () => {
       expect(props.$ai_input).toHaveLength(2)
       expect(props.$ai_latency).toEqual(expect.any(Number))
       expect(props).not.toHaveProperty('$ai_is_error')
+    })
+
+    it('keeps only the function call that ADK parsed from the text of a Gemma 3 model', async () => {
+      const thought = { text: 'Hmm', thought: true }
+      await stream(
+        [partial(thought), partial({ text: '{"name":"get_weather"}' }), closed('STOP', functionCall)],
+        createContext(),
+        createRequest({ model: 'gemma-3-27b-it' })
+      )
+      await plugin.afterRunCallback({ invocationContext: createInvocationContext() })
+
+      expect(client.capture).toHaveBeenCalledTimes(1)
+      expect(capturedEvent(client).properties.$ai_output_choices).toEqual([
+        { role: 'assistant', content: [{ type: 'reasoning', text: 'Hmm' }, functionBlock] },
+      ])
+    })
+
+    const unmetered = { usageMetadata: undefined, modelVersion: undefined }
+
+    it.each([
+      [
+        'only earlier chunks carry them',
+        [partial(text), emptyFinish('MAX_TOKENS'), { ...closed('MAX_TOKENS', text), ...unmetered }],
+      ],
+      ['only the response from close() carries them', [{ ...finished(functionCall), ...unmetered }, closed()]],
+      [
+        'close() updates them',
+        [{ ...finished(image), usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 } }, closed()],
+      ],
+    ])('keeps the final tokens and model version when %s', async (_name, responses) => {
+      await stream(responses)
+
+      expect(client.capture).toHaveBeenCalledTimes(1)
+      const props = capturedEvent(client).properties
+      expect(props.$ai_input_tokens).toBe(12)
+      expect(props.$ai_output_tokens).toBe(8)
+      expect(props.$ai_reasoning_tokens).toBe(3)
+      expect(props.$ai_cache_read_input_tokens).toBe(4)
+      expect(props.$ai_model).toBe('gemini-2.0-flash-001')
+    })
+
+    it('waits for close() when an SSE call starts with an empty error finish', async () => {
+      const ctx = createContext({ invocationContext: { runConfig: { streamingMode: 'sse' } } })
+      await stream([emptyFinish('SAFETY'), closed('SAFETY')], ctx)
+
+      expect(client.capture).toHaveBeenCalledTimes(1)
+      expect(capturedEvent(client).properties.$ai_is_error).toBe(true)
+      expect(capturedEvent(client).properties.$ai_input_tokens).toBe(12)
+    })
+
+    describe('when close() has not arrived', () => {
+      const invocationContext = createInvocationContext()
+      const agent = { name: 'assistant' } as any
+      const functionOutput = [{ role: 'assistant', content: [functionBlock] }]
+
+      const boundaries: Array<[string, (ctx: any) => Promise<unknown>]> = [
+        [
+          'the next model call',
+          () => plugin.beforeModelCallback({ callbackContext: createContext(), llmRequest: createRequest() }),
+        ],
+        ['the end of the agent', (ctx) => plugin.afterAgentCallback({ agent, callbackContext: ctx })],
+        ['the end of the run', () => plugin.afterRunCallback({ invocationContext })],
+      ]
+
+      it.each(boundaries)('captures the finished call once at %s', async (_name, reach) => {
+        const ctx = createContext()
+        await plugin.beforeRunCallback({ invocationContext })
+        await plugin.beforeAgentCallback({ agent, callbackContext: ctx })
+        await stream([finished(functionCall)], ctx)
+        expect(client.capture).not.toHaveBeenCalled()
+
+        await reach(ctx)
+        await plugin.afterModelCallback({ callbackContext: ctx, llmResponse: closed() })
+        await plugin.afterRunCallback({ invocationContext })
+
+        const events = capturedEvents(client)
+        const generations = events.filter(({ event }) => event === '$ai_generation')
+        expect(events[0]).toBe(generations[0])
+        expect(generations).toHaveLength(1)
+        expect(generations[0].properties?.$ai_output_choices).toEqual(functionOutput)
+        expect(generations[0].properties?.$ai_input_tokens).toBe(12)
+        expect(generations[0].properties?.$ai_parent_id).not.toBe('inv_123')
+      })
+
+      it('captures the finished call after a while when no callback follows', async () => {
+        vi.useFakeTimers()
+        try {
+          const ctx = createContext()
+          await stream([finished(functionCall)], ctx)
+          await vi.runAllTimersAsync()
+          await plugin.afterModelCallback({ callbackContext: ctx, llmResponse: closed() })
+        } finally {
+          vi.useRealTimers()
+        }
+
+        expect(client.capture).toHaveBeenCalledTimes(1)
+        expect(capturedEvent(client).properties.$ai_output_choices).toEqual(functionOutput)
+      })
+
+      it('leaves tool time out of the latency and the timestamp', async () => {
+        vi.useFakeTimers({ now: 1_000_000 })
+        try {
+          const ctx = createContext()
+          const tool = { name: 'get_weather' } as any
+          await plugin.beforeModelCallback({ callbackContext: ctx, llmRequest: createRequest() })
+          vi.advanceTimersByTime(2_000)
+          await plugin.afterModelCallback({
+            callbackContext: ctx,
+            llmResponse: { ...finished(functionCall), ...unmetered },
+          })
+          await plugin.beforeToolCallback({ tool, toolArgs: {}, toolContext: ctx })
+          vi.advanceTimersByTime(30_000)
+          await plugin.afterToolCallback({ tool, toolArgs: {}, toolContext: ctx, result: {} })
+          await plugin.afterModelCallback({ callbackContext: ctx, llmResponse: closed() })
+        } finally {
+          vi.useRealTimers()
+        }
+
+        const generations = capturedEvents(client).filter(({ event }) => event === '$ai_generation')
+        expect(generations).toHaveLength(1)
+        expect(generations[0].properties?.$ai_latency).toBe(2)
+        expect(generations[0].properties?.$ai_input_tokens).toBe(12)
+        expect(generations[0].timestamp).toEqual(new Date(1_002_000))
+      })
+
+      it('captures text from close() at once, since an app may stop reading there', async () => {
+        await stream([partial({ text: 'Here ' }), partial({ text: 'you go' }), closed('STOP', text)])
+
+        expect(client.capture).toHaveBeenCalledTimes(1)
+      })
     })
 
     it('counts the tokens of a finished stream once', async () => {
@@ -818,6 +960,18 @@ describe('PostHogADKPlugin', () => {
         'a request failure after text',
         [partial(text), { errorCode: '500', errorMessage: 'Internal error' }],
         'Internal error',
+      ],
+      [
+        'a safety block with only a thought signature',
+        [
+          {
+            content: model({ text: '', thoughtSignature: 'sig_123' }),
+            finishReason: 'SAFETY',
+            errorCode: 'SAFETY',
+            errorMessage: 'Blocked by safety filter',
+          },
+        ],
+        'Blocked by safety filter',
       ],
     ])('captures one error for %s', async (_name, responses, message) => {
       await stream(responses)
@@ -872,6 +1026,35 @@ describe('PostHogADKPlugin', () => {
       const props = capturedEvent(client).properties
       expect(props.$ai_output_choices).toEqual([{ role: 'assistant', content: [textBlock] }])
       expect(JSON.stringify(props.$ai_input)).toContain('Second question')
+    })
+
+    it('keeps an abandoned stream out of a response recovered after a model error', async () => {
+      const request = (question: string) =>
+        createRequest({ contents: [{ role: 'user', parts: [{ text: question }] }], config: {} })
+      const next = createContext()
+      await stream([flushed(functionCall)], createContext(), request('Abandoned question'))
+      await plugin.beforeModelCallback({ callbackContext: next, llmRequest: request('Second question') })
+      await plugin.onModelErrorCallback({
+        callbackContext: next,
+        llmRequest: request('Second question'),
+        error: new Error('transient error'),
+      })
+      await plugin.afterModelCallback({ callbackContext: next, llmResponse: createResponse({ content: model(text) }) })
+
+      expect(client.capture).toHaveBeenCalledTimes(2)
+      const props = capturedEvent(client, 1).properties
+      expect(props.$ai_output_choices).toEqual([{ role: 'assistant', content: [textBlock] }])
+      expect(JSON.stringify(props.$ai_input)).not.toContain('Abandoned question')
+    })
+
+    it('captures a call whose context has no event actions', async () => {
+      const onError = vi.fn()
+      plugin = new PostHogADKPlugin({ client, distinctId: 'user@example.com', onError })
+      await stream([createResponse()], createContext({ eventActions: undefined }))
+
+      expect(client.capture).toHaveBeenCalledTimes(1)
+      expect(capturedEvent(client).properties.$ai_input).toHaveLength(2)
+      expect(onError).not.toHaveBeenCalled()
     })
 
     it('captures a response that has no pending call', async () => {
