@@ -162,6 +162,27 @@ describe('SDK state under event property names', () => {
         expect(capturedProperties(client)).not.toHaveProperty('$active_feature_flags')
     })
 
+    it('keeps a caller property named like the stored form of one of those names apart from it', async () => {
+        const token = uuidv7()
+        const first = await startClient(token, { persistence: 'localStorage' })
+        first.posthog.register({
+            $feature_flag_payloads: { caller: 'plain' },
+            '$caller_property/$feature_flag_payloads': { caller: 'prefixed' },
+        })
+        first.posthog.persistence!.flush?.()
+
+        const reloaded = await startClient(token, { persistence: 'localStorage' })
+        expect(capturedProperties(reloaded)).toMatchObject({
+            $feature_flag_payloads: { caller: 'plain' },
+            '$caller_property/$feature_flag_payloads': { caller: 'prefixed' },
+        })
+
+        reloaded.posthog.unregister('$caller_property/$feature_flag_payloads')
+        const properties = capturedProperties(reloaded)
+        expect(properties.$feature_flag_payloads).toEqual({ caller: 'plain' })
+        expect(properties).not.toHaveProperty('$caller_property/$feature_flag_payloads')
+    })
+
     it('stops sending a value the caller unregisters', async () => {
         const client = await startClient(uuidv7(), { persistence: 'localStorage' })
         client.posthog.register({ $feature_flag_payloads: { caller: true } })
