@@ -1610,12 +1610,12 @@ describe('PostHog Node.js', () => {
         expect.objectContaining({ method: 'POST' })
       )
 
+      expect(getLastBatchEvents()?.[0].properties).not.toHaveProperty('$active_feature_flags')
       expect(getLastBatchEvents()?.[0]).toEqual(
         expect.objectContaining({
           distinct_id: 'distinct_id',
           event: 'node test event',
           properties: expect.objectContaining({
-            $active_feature_flags: ['feature-1', 'feature-2', 'feature-array', 'feature-variant'],
             '$feature/feature-1': true,
             '$feature/feature-2': true,
             '$feature/feature-array': true,
@@ -1934,7 +1934,6 @@ describe('PostHog Node.js', () => {
       )
 
       expect(getLastBatchEvents()?.[0].properties).toEqual({
-        $active_feature_flags: ['feature-1', 'feature-2', 'feature-array', 'feature-variant'],
         '$feature/feature-1': true,
         '$feature/feature-2': true,
         '$feature/feature-array': true,
@@ -2611,7 +2610,6 @@ describe('PostHog Node.js', () => {
                 foo: 'bar',
                 '$feature/basic-flag': true,
                 '$feature/person-property-flag': true,
-                $active_feature_flags: ['basic-flag', 'person-property-flag'],
               }),
             })
           )
@@ -2660,7 +2658,6 @@ describe('PostHog Node.js', () => {
               foo: 'bar',
               '$feature/basic-flag': true,
               '$feature/group-property-flag': true,
-              $active_feature_flags: ['basic-flag', 'group-property-flag'],
             }),
           })
         )
@@ -2803,7 +2800,6 @@ describe('PostHog Node.js', () => {
             properties: expect.objectContaining({
               foo: 'bar',
               '$feature/basic-flag': true,
-              $active_feature_flags: ['basic-flag'],
             }),
           })
         )
@@ -2842,7 +2838,6 @@ describe('PostHog Node.js', () => {
               foo: 'bar',
               '$feature/basic-flag': true,
               '$feature/person-property-flag': true, // Should be true due to explicit personProperties
-              $active_feature_flags: ['basic-flag', 'person-property-flag'],
             }),
           })
         )
@@ -2884,7 +2879,6 @@ describe('PostHog Node.js', () => {
             properties: expect.objectContaining({
               foo: 'bar',
               '$feature/basic-flag': true, // Should be included
-              $active_feature_flags: ['basic-flag'], // Only basic-flag should be active
               // person-property-flag should NOT be included even though personProperties would match
             }),
           })

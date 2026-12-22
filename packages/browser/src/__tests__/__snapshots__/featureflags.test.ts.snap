@@ -44,9 +44,6 @@ exports[`minimal $feature_flag_called events > sends the full event when gated b
 {
   "event": "$feature_flag_called",
   "properties": {
-    "$active_feature_flags": [
-      "test-flag",
-    ],
     "$autocapture_disabled_server_side": false,
     "$browser": "Chrome",
     "$browser_language": "en-US",
@@ -59,13 +56,10 @@ exports[`minimal $feature_flag_called events > sends the full event when gated b
     "$device_type": "Desktop",
     "$feature/test-flag": true,
     "$feature_flag": "test-flag",
-    "$feature_flag_bootstrapped_payload": null,
     "$feature_flag_bootstrapped_response": null,
     "$feature_flag_evaluated_at": 1700000000000,
     "$feature_flag_has_experiment": true,
     "$feature_flag_id": 42,
-    "$feature_flag_payload": null,
-    "$feature_flag_payloads": {},
     "$feature_flag_request_id": "minimal-request-id",
     "$feature_flag_response": true,
     "$feature_flag_version": 3,

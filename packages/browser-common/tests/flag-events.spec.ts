@@ -798,11 +798,9 @@ describe('$experiment_exposure', () => {
             expect(own(events[0]!.properties)).toEqual({
                 $feature_flag: FLAG,
                 $feature_flag_response: 'annual',
-                $feature_flag_payload: null,
                 $feature_flag_request_id: REQUEST_ID,
                 $feature_flag_evaluated_at: EVALUATED_AT,
                 $feature_flag_bootstrapped_response: null,
-                $feature_flag_bootstrapped_payload: null,
                 $used_bootstrap_value: false,
                 $feature_flag_has_experiment: true,
                 $feature_flag_version: 3,
@@ -1000,9 +998,8 @@ describe('$experiment_exposure', () => {
         it('a record that an older SDK version stored sends the call as before, and no request', async () => {
             const harness = await setup()
             harness.client.kv.set({
-                $active_feature_flags: [FLAG],
                 $enabled_feature_flags: { [FLAG]: 'annual' },
-                $feature_flag_payloads: { [FLAG]: null },
+                $stored_feature_flag_payloads: { [FLAG]: null },
                 $feature_flag_details: { [FLAG]: olderRecord() },
             })
 
@@ -1245,7 +1242,7 @@ describe('$experiment_exposure', () => {
                     Object.fromEntries(
                         [
                             '$enabled_feature_flags',
-                            '$feature_flag_payloads',
+                            '$stored_feature_flag_payloads',
                             '$feature_flag_details',
                             '$feature_flag_request_id',
                             '$feature_flag_evaluated_at',

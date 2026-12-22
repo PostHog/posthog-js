@@ -84,6 +84,10 @@ test.describe('event capture', () => {
         }
     })
 
+    // Versions up to 1.467.3 sent the bootstrapped payload, which PostHog does not store.
+    const sendsBootstrappedPayload =
+        process.env.COMPAT_VERSION !== undefined && satisfies(process.env.COMPAT_VERSION, '<=1.467.3')
+
     test('captures $feature_flag_called event', async ({ page, context }) => {
         await start(startOptions, page, context)
         await page.click('[data-cy-feature-flag-button]')
@@ -93,7 +97,9 @@ test.describe('event capture', () => {
             .then((events) => events.find((e) => e.event === '$feature_flag_called'))
         expect(featureFlagCalledEvent).toBeTruthy()
         expect(featureFlagCalledEvent?.properties.$feature_flag_bootstrapped_response).toBeNull()
-        expect(featureFlagCalledEvent?.properties.$feature_flag_bootstrapped_payload).toBeNull()
+        expect(featureFlagCalledEvent?.properties.$feature_flag_bootstrapped_payload).toEqual(
+            sendsBootstrappedPayload ? null : undefined
+        )
         expect(featureFlagCalledEvent?.properties.$used_bootstrap_value).toEqual(false)
     })
 
@@ -126,7 +132,9 @@ test.describe('event capture', () => {
             .then((events) => events.find((e) => e.event === '$feature_flag_called'))
         expect(featureFlagCalledEvent).toBeTruthy()
         expect(featureFlagCalledEvent?.properties.$feature_flag_bootstrapped_response).toEqual('some-value')
-        expect(featureFlagCalledEvent?.properties.$feature_flag_bootstrapped_payload).toEqual('some-payload')
+        expect(featureFlagCalledEvent?.properties.$feature_flag_bootstrapped_payload).toEqual(
+            sendsBootstrappedPayload ? 'some-payload' : undefined
+        )
         expect(featureFlagCalledEvent?.properties.$used_bootstrap_value).toEqual(true)
     })
 

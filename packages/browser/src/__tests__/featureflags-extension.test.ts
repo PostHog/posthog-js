@@ -1,7 +1,6 @@
 import {
     ENABLED_FEATURE_FLAGS,
     DISTINCT_ID,
-    PERSISTENCE_ACTIVE_FEATURE_FLAGS,
     PERSISTENCE_FEATURE_FLAG_DETAILS,
     PERSISTENCE_FEATURE_FLAG_EVALUATED_AT,
     PERSISTENCE_FEATURE_FLAG_PAYLOADS,
@@ -55,7 +54,6 @@ describe('PostHogFeatureFlags extension lifecycle', () => {
         expect(subscribe).toHaveBeenCalledTimes(1)
         expect(subscribe.mock.instances[0]).toBe(persistence)
         expect(markChanges).toHaveBeenCalledWith({
-            [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: ['flag'],
             [ENABLED_FEATURE_FLAGS]: ['flag'],
             [STORED_PERSON_PROPERTIES_KEY]: ['$feature_enrollment/flag'],
         })
@@ -87,7 +85,6 @@ describe('PostHogFeatureFlags extension lifecycle', () => {
         const oldValue = window.localStorage.getItem(storageKey)
 
         siblingPersistence.register({
-            [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: ['early-access-flag'],
             [ENABLED_FEATURE_FLAGS]: { 'early-access-flag': true },
             [PERSISTENCE_FEATURE_FLAG_DETAILS]: {
                 'early-access-flag': {
@@ -121,7 +118,6 @@ describe('PostHogFeatureFlags extension lifecycle', () => {
             '$feature_flag_called',
             expect.objectContaining({
                 $feature_flag_response: true,
-                $feature_flag_payload: { source: 'fresh-sibling' },
                 $feature_flag_request_id: 'fresh-request',
                 $feature_flag_evaluated_at: 200,
                 $feature_flag_version: 3,
@@ -129,6 +125,7 @@ describe('PostHogFeatureFlags extension lifecycle', () => {
                 $feature_flag_id: 2,
             })
         )
+        expect(posthog.getFeatureFlagPayload('early-access-flag')).toEqual({ source: 'fresh-sibling' })
 
         siblingPersistence.destroy()
         await posthog.shutdown()
@@ -155,7 +152,6 @@ describe('PostHogFeatureFlags extension lifecycle', () => {
         const oldValue = window.localStorage.getItem(storageKey)
 
         siblingPersistence.register({
-            [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: ['flag'],
             [ENABLED_FEATURE_FLAGS]: { flag: 'fresh-sibling' },
             [PERSISTENCE_FEATURE_FLAG_PAYLOADS]: { flag: { source: 'fresh-sibling' } },
         })
@@ -227,7 +223,6 @@ describe('PostHogFeatureFlags extension lifecycle', () => {
         })
         const siblingPersistence = new PostHogPersistence(posthog.config)
         siblingPersistence.register({
-            [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: ['unseen-flag'],
             [ENABLED_FEATURE_FLAGS]: { 'unseen-flag': true },
             [PERSISTENCE_FEATURE_FLAG_PAYLOADS]: { 'unseen-flag': { source: 'sibling' } },
             [PERSISTENCE_FEATURE_FLAG_DETAILS]: {
@@ -238,7 +233,6 @@ describe('PostHogFeatureFlags extension lifecycle', () => {
         posthog.featureFlags?.receivedFeatureFlags({ flags: {} })
 
         const stored = JSON.parse(window.localStorage.getItem(`ph_${persistenceName}`) || '{}')
-        expect(stored[PERSISTENCE_ACTIVE_FEATURE_FLAGS]).toEqual([])
         expect(stored[ENABLED_FEATURE_FLAGS]).toEqual({})
         expect(stored[PERSISTENCE_FEATURE_FLAG_PAYLOADS]).toEqual({})
         expect(stored[PERSISTENCE_FEATURE_FLAG_DETAILS]).toEqual({})
@@ -277,7 +271,6 @@ describe('PostHogFeatureFlags extension lifecycle', () => {
             try {
                 sibling.register({
                     [ENABLED_FEATURE_FLAGS]: { flag: 'sibling-success' },
-                    [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: ['flag'],
                     [PERSISTENCE_FEATURE_FLAG_DETAILS]: {
                         flag: { key: 'flag', enabled: true, variant: 'sibling-success', metadata: {} },
                     },
@@ -463,7 +456,6 @@ describe('PostHogFeatureFlags extension lifecycle', () => {
             persistence_save_debounce_ms: 0,
         })
         posthog.persistence?.register({
-            [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: [],
             [ENABLED_FEATURE_FLAGS]: { flag: false },
             [PERSISTENCE_FEATURE_FLAG_PAYLOADS]: { flag: { source: 'stale-cache' } },
             [PERSISTENCE_FEATURE_FLAG_DETAILS]: {
@@ -472,7 +464,6 @@ describe('PostHogFeatureFlags extension lifecycle', () => {
         })
         const siblingPersistence = new PostHogPersistence(posthog.config)
         siblingPersistence.register({
-            [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: ['flag'],
             [ENABLED_FEATURE_FLAGS]: { flag: true },
             [PERSISTENCE_FEATURE_FLAG_PAYLOADS]: { flag: { source: 'fresh-sibling' } },
             [PERSISTENCE_FEATURE_FLAG_DETAILS]: {
@@ -760,11 +751,6 @@ describe('PostHogFeatureFlags extension lifecycle', () => {
                 data: expect.objectContaining({
                     event: 'ordinary-event',
                     properties: expect.objectContaining({
-                        $active_feature_flags: ['active', 'variant'],
-                        $feature_flag_payloads: {
-                            active: { configured: true },
-                            variant: 'payload',
-                        },
                         $feature_flag_request_id: 'request-id',
                         $override_feature_flags: { overridden: true },
                         '$feature/active': true,
@@ -774,21 +760,31 @@ describe('PostHogFeatureFlags extension lifecycle', () => {
             })
         )
 
-        expect(posthog.calculateEventProperties('segment-event', {})).toEqual(
+        const ordinaryData = enqueue.mock.calls[1][0].data
+        if (!ordinaryData || isArray(ordinaryData)) throw new Error('Expected a single event payload')
+        const segmentProperties = posthog.calculateEventProperties('segment-event', {})
+        expect(segmentProperties).toEqual(
             expect.objectContaining({
-                $active_feature_flags: ['active', 'variant'],
                 $feature_flag_request_id: 'request-id',
                 '$feature/active': true,
                 '$feature/variant': 'control',
             })
         )
+        for (const properties of [ordinaryData.properties, segmentProperties]) {
+            for (const dropped of [
+                '$active_feature_flags',
+                '$feature_flag_payloads',
+                PERSISTENCE_FEATURE_FLAG_PAYLOADS,
+            ]) {
+                expect(properties).not.toHaveProperty(dropped)
+            }
+        }
         featureFlags.dispose()
     })
 
     it('hydrates browser-v1 persistence synchronously', async () => {
         const posthog = await createPosthogInstance(undefined, { advanced_disable_feature_flags: true })
         posthog.persistence?.register({
-            [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: ['cached-flag'],
             [ENABLED_FEATURE_FLAGS]: { 'cached-flag': 'control' },
         })
         const featureFlags = new SharedFeatureFlags(new MutableFeatureFlagsConfigSource(defaultConfig()))

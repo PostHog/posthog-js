@@ -2560,10 +2560,7 @@ describe('PostHog React Native', () => {
       await posthog.ready()
       await (posthog as any)._logsStorage.preloadPromise
 
-      // Logs gates `[]` to save bytes — same as browser logs. Distinct from
-      // events, which emit `$active_feature_flags: []` for back-compat (the
-      // shared helper preserves the empty array; only the caller's gate
-      // differs).
+      // Logs gates `[]` to save bytes — same as browser logs.
       vi.spyOn(posthog as any, 'getFeatureFlagValues').mockReturnValue({} as any)
 
       posthog.captureLog({ body: 'empty-flags' })

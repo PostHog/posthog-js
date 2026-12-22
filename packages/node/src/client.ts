@@ -436,8 +436,8 @@ function normalizeUnsetPersonProperties(value: string | string[]): string[] {
 }
 
 /**
- * Derive `$feature/{key}` and `$active_feature_flags` event properties from a flat
- * `{ key: value }` map returned by the legacy `sendFeatureFlags` path.
+ * Derive `$feature/{key}` event properties from a flat `{ key: value }` map returned by the legacy
+ * `sendFeatureFlags` path.
  */
 function buildFlagEventProperties(flagValues: Record<string, FeatureFlagValue> | undefined): Record<string, any> {
   if (!flagValues) {
@@ -446,12 +446,6 @@ function buildFlagEventProperties(flagValues: Record<string, FeatureFlagValue> |
   const additionalProperties: Record<string, any> = {}
   for (const [feature, variant] of Object.entries(flagValues)) {
     additionalProperties[`$feature/${feature}`] = variant
-  }
-  const activeFlags = Object.keys(flagValues)
-    .filter((flag) => flagValues[flag] !== false)
-    .sort()
-  if (activeFlags.length > 0) {
-    additionalProperties['$active_feature_flags'] = activeFlags
   }
   return additionalProperties
 }
@@ -1627,7 +1621,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   }
 
   /**
-   * `$feature/<key>` and `$active_feature_flags` from a `flags` snapshot or, when there is none,
+   * `$feature/<key>` from a `flags` snapshot or, when there is none,
    * from `sendFeatureFlags`. Any failure gives no flag properties, and the event is still sent.
    */
   private async _flagEventProperties(

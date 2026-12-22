@@ -281,8 +281,9 @@ function plain(value: unknown): unknown {
 }
 
 // The event properties the flags code owns, plus the one custom super property the scenarios
-// register. Every event also carries the loaded flags (`$feature/<key>`, `$active_feature_flags`
-// and `$feature_flag_payloads`); the recording keeps them on the events that are not flag events.
+// register. Every event also carries the loaded flags (`$feature/<key>`, and in 1.453.3
+// `$active_feature_flags` and `$feature_flag_payloads`); the recording keeps them on the events that
+// are not flag events.
 function flagProperties(event: string, properties: Record<string, unknown>): Record<string, unknown> {
     const isFlagEvent = event === '$feature_flag_called' || event === '$experiment_exposure'
     return Object.fromEntries(
@@ -296,7 +297,7 @@ function flagProperties(event: string, properties: Record<string, unknown>): Rec
 }
 
 const FLAG_STATE_KEY =
-    /^\$(feature_flag|enabled_feature_flags|active_feature_flags|flag_call|minimal_flag|override_feature)/
+    /^\$(feature_flag|enabled_feature_flags|active_feature_flags|stored_feature_flag_payloads|flag_call|minimal_flag|override_feature)/
 
 type FlagsRequest = { url: string; body: Record<string, unknown> }
 type FlagsResponse = { statusCode: number; json?: unknown; error?: unknown }

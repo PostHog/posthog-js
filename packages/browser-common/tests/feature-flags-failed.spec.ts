@@ -6,7 +6,6 @@ import {
     PERSISTENCE_FEATURE_FLAG_PAYLOADS,
     PERSISTENCE_FEATURE_FLAG_DETAILS,
     PERSISTENCE_FEATURE_FLAG_ERRORS,
-    PERSISTENCE_ACTIVE_FEATURE_FLAGS,
     PERSISTENCE_OVERRIDE_FEATURE_FLAGS,
 } from '../src/constants'
 
@@ -37,7 +36,6 @@ describe('failed browser flag records', () => {
             [ENABLED_FEATURE_FLAGS]: { failed: 'placeholder' },
             [PERSISTENCE_FEATURE_FLAG_DETAILS]: { failed },
             [PERSISTENCE_FEATURE_FLAG_PAYLOADS]: { failed: '{"remote":true}' },
-            [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: ['failed'],
             [PERSISTENCE_FEATURE_FLAG_ERRORS]: errorsWhileComputingFlags ? ['errors_while_computing_flags'] : [],
         })
         const flags = setupFlags(client, createConfig({ remoteRequestsDisabled: true }))
@@ -65,8 +63,8 @@ describe('failed browser flag records', () => {
         vi.mocked(client.capture).mockRestore()
         client.capture('other')
         expect(client.capturedEvents[0]?.properties).not.toHaveProperty('$feature/failed')
-        expect(client.capturedEvents[0]?.properties[PERSISTENCE_FEATURE_FLAG_PAYLOADS]).toEqual({})
-        expect(client.capturedEvents[0]?.properties[PERSISTENCE_ACTIVE_FEATURE_FLAGS]).toEqual([])
+        expect(client.capturedEvents[0]?.properties).not.toHaveProperty('$feature_flag_payloads')
+        expect(client.capturedEvents[0]?.properties).not.toHaveProperty('$active_feature_flags')
         flags.updateFlags({ healthy: true }, undefined, { merge: true })
         expect(flags.getFlagVariants()).toEqual({ healthy: true })
         expect(flags.getFlagPayloads()).toEqual({})
@@ -165,11 +163,9 @@ describe('failed browser flag records', () => {
             )
             vi.mocked(client.capture).mockRestore()
             client.capture('other')
-            expect(client.capturedEvents[0]?.properties).toMatchObject({
-                '$feature/failed': true,
-                [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: ['failed', 'healthy'],
-                [PERSISTENCE_FEATURE_FLAG_PAYLOADS]: { healthy: '{"healthy":true}' },
-            })
+            expect(client.capturedEvents[0]?.properties).toMatchObject({ '$feature/failed': true })
+            expect(client.capturedEvents[0]?.properties).not.toHaveProperty('$active_feature_flags')
+            expect(client.capturedEvents[0]?.properties).not.toHaveProperty('$feature_flag_payloads')
             flags.dispose()
             const reopened = setupFlags(client, config)
             expect(reopened.getFeatureFlagResult('failed', { send_event: false })).toEqual({
@@ -495,7 +491,6 @@ describe('failed browser flag records', () => {
                 '$feature_flag_called',
                 expect.objectContaining({
                     $feature_flag_response: undefined,
-                    $feature_flag_payload: null,
                     $feature_flag_error: errorsWhileComputingFlags
                         ? 'errors_while_computing_flags,evaluation_failed'
                         : 'evaluation_failed',

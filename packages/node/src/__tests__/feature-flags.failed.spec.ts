@@ -215,7 +215,7 @@ describe('failed Node flag records', () => {
         .filter((message) => message.event === 'snapshot used')
       expect(event).toMatchObject({ properties: { '$feature/disabled': false } })
       expect(event.properties).not.toHaveProperty('$feature/failed')
-      expect(event.properties.$active_feature_flags).toEqual(withLocal ? ['local-0', 'local-2'] : undefined)
+      expect(event.properties).not.toHaveProperty('$active_feature_flags')
       expect(
         vi.mocked(globalThis.fetch).mock.calls.filter(([url]) => String(url).includes('/flags/?v=4'))
       ).toHaveLength(1)

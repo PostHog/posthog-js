@@ -278,25 +278,15 @@ export class FeatureFlagEvaluations {
   }
 
   /**
-   * Build the `$feature/*` and `$active_feature_flags` event properties derived
-   * from the current flag set. Called by `capture()` when an event is captured
-   * with `flags: ...`.
+   * Build the `$feature/*` event properties derived from the current flag set.
+   * Called by `capture()` when an event is captured with `flags: ...`.
    *
    * @internal
    */
   _getEventProperties(): Record<string, any> {
     const properties: Record<string, any> = {}
-    const activeFlags: string[] = []
     for (const [key, flag] of Object.entries(this._flags)) {
-      const value = flag.enabled === false ? false : (flag.variant ?? true)
-      properties[`$feature/${key}`] = value
-      if (flag.enabled) {
-        activeFlags.push(key)
-      }
-    }
-    if (activeFlags.length > 0) {
-      activeFlags.sort()
-      properties['$active_feature_flags'] = activeFlags
+      properties[`$feature/${key}`] = flag.enabled === false ? false : (flag.variant ?? true)
     }
     return properties
   }

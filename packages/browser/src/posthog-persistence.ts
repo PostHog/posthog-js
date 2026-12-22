@@ -24,7 +24,14 @@ import {
     INITIAL_CAMPAIGN_PARAMS,
     INITIAL_PERSON_INFO,
     INITIAL_REFERRER_INFO,
-    PERSISTENCE_ACTIVE_FEATURE_FLAGS,
+    LEGACY_ACTIVE_FEATURE_FLAGS,
+    LEGACY_FEATURE_FLAG_PAYLOADS,
+    LEGACY_PRODUCT_TOURS,
+    LEGACY_PRODUCT_TOURS_ACTIVATED,
+    LEGACY_PRODUCT_TOURS_ACTIVATED_SESSION,
+    LEGACY_PRODUCT_TOURS_ENABLED_SERVER_SIDE,
+    LEGACY_SDK_KEYS_CALLER_OWNED,
+    LEGACY_SURVEYS_ACTIVATED,
     PERSISTENCE_FEATURE_FLAG_DETAILS,
     PERSISTENCE_FEATURE_FLAG_ERRORS,
     PERSISTENCE_FEATURE_FLAG_EVALUATED_AT,
@@ -35,6 +42,7 @@ import {
     PERSISTENCE_MINIMAL_FLAG_CALLED_EVENTS,
     STORED_GROUP_PROPERTIES_KEY,
     STORED_PERSON_PROPERTIES_KEY,
+    SURVEYS_ACTIVATED,
     SURVEYS_LOADED_AT,
     USER_STATE,
     USER_STATE_ANONYMOUS,
@@ -122,7 +130,6 @@ const MAIN_STORAGE_SLOT = 'main'
 // flag update when it next writes the persistence blob.
 const CROSS_TAB_FEATURE_FLAG_KEYS = [
     ENABLED_FEATURE_FLAGS,
-    PERSISTENCE_ACTIVE_FEATURE_FLAGS,
     PERSISTENCE_FEATURE_FLAG_DETAILS,
     PERSISTENCE_FEATURE_FLAG_PAYLOADS,
     PERSISTENCE_FEATURE_FLAG_REQUEST_ID,
@@ -130,6 +137,52 @@ const CROSS_TAB_FEATURE_FLAG_KEYS = [
     PERSISTENCE_MINIMAL_FLAG_CALLED_EVENTS,
     STORED_PERSON_PROPERTIES_KEY,
 ] as const
+
+// Earlier versions stored their own state under event property names and kept those names off events, which
+// also hid a caller's value under them. This version keeps its state under internal keys and sets
+// LEGACY_SDK_KEYS_CALLER_OWNED when it stores a value under one of these names, which only a caller does. Without
+// the marker, a value under these names is an earlier version's state: it moves to the internal key or is removed.
+const LEGACY_PRODUCT_TOUR_KEYS = [
+    LEGACY_PRODUCT_TOURS,
+    LEGACY_PRODUCT_TOURS_ACTIVATED,
+    LEGACY_PRODUCT_TOURS_ENABLED_SERVER_SIDE,
+    LEGACY_PRODUCT_TOURS_ACTIVATED_SESSION,
+] as const
+const LEGACY_SDK_KEYS = [
+    LEGACY_ACTIVE_FEATURE_FLAGS,
+    LEGACY_FEATURE_FLAG_PAYLOADS,
+    LEGACY_SURVEYS_ACTIVATED,
+    LEGACY_PRODUCT_TOURS,
+    LEGACY_PRODUCT_TOURS_ACTIVATED,
+    LEGACY_PRODUCT_TOURS_ENABLED_SERVER_SIDE,
+    LEGACY_PRODUCT_TOURS_ACTIVATED_SESSION,
+] as const
+const LEGACY_PRODUCT_TOUR_LOCAL_STORAGE_PREFIXES = [
+    'ph_product_tour_shown_',
+    'ph_product_tour_completed_',
+    'ph_product_tour_dismissed_',
+    'ph_last_seen_tour_date_',
+]
+const LEGACY_PRODUCT_TOUR_SESSION_STORAGE_KEY = 'ph_active_product_tour'
+
+const removeLegacyProductTourStorage = (): void => {
+    try {
+        const localStorage = window?.localStorage
+        if (localStorage) {
+            const keys: string[] = []
+            for (let i = 0; i < localStorage.length; i++) {
+                const key = localStorage.key(i)
+                if (key && LEGACY_PRODUCT_TOUR_LOCAL_STORAGE_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+                    keys.push(key)
+                }
+            }
+            keys.forEach((key) => localStorage.removeItem(key))
+        }
+        window?.sessionStorage?.removeItem(LEGACY_PRODUCT_TOUR_SESSION_STORAGE_KEY)
+    } catch {
+        // Storage access can throw when blocked; the leftover keys are never read.
+    }
+}
 
 const isCrossTabFeatureFlagKey = (key: string): boolean =>
     (CROSS_TAB_FEATURE_FLAG_KEYS as readonly string[]).indexOf(key) !== -1
@@ -718,13 +771,6 @@ export class PostHogPersistence {
             return this.props[key]
         }
 
-        if (key === PERSISTENCE_ACTIVE_FEATURE_FLAGS) {
-            const merged = new Set<string>(isArray(nextValue) ? nextValue : [])
-            const local = new Set<string>(isArray(this.props[key]) ? this.props[key] : [])
-            pendingChanges.forEach((flag) => (local.has(flag) ? merged.add(flag) : merged.delete(flag)))
-            return Array.from(merged)
-        }
-
         const merged: Properties = isObject(nextValue) ? { ...nextValue } : {}
         const local: Properties = isObject(this.props[key]) ? this.props[key] : {}
         pendingChanges.forEach((property) => {
@@ -759,29 +805,7 @@ export class PostHogPersistence {
         }
 
         const pendingChanges = new Set<string>(existingPendingChanges || [])
-        if (key === PERSISTENCE_ACTIVE_FEATURE_FLAGS) {
-            if (
-                (!isUndefined(previousValue) && !isArray(previousValue)) ||
-                (!isUndefined(durableValue) && !isArray(durableValue)) ||
-                !isArray(nextValue)
-            ) {
-                this._setCrossTabFeatureFlagChangesPending(key, true)
-                return
-            }
-            const previous = new Set<string>(previousValue || [])
-            const durable = new Set<string>(durableValue || [])
-            const next = new Set<string>(nextValue)
-            new Set([...previous, ...next]).forEach((flag) => {
-                if (previous.has(flag) !== next.has(flag)) {
-                    pendingChanges.add(flag)
-                }
-            })
-            pendingChanges.forEach((flag) => {
-                if (durable.has(flag) === next.has(flag)) {
-                    pendingChanges.delete(flag)
-                }
-            })
-        } else if (isObject(nextValue)) {
+        if (isObject(nextValue)) {
             if (
                 (!isUndefined(previousValue) && !isObject(previousValue)) ||
                 (isUndefined(previousValue) && isEmptyObject(nextValue) && isUndefined(durableValue))
@@ -987,7 +1011,6 @@ export class PostHogPersistence {
             this._cookieIdentityChangePending = true
             sessionStore._set(getCookieIdentityChangePendingName(this._name), true)
             this._deleteProp(STORED_PERSON_PROPERTIES_KEY)
-            this._deleteProp(PERSISTENCE_ACTIVE_FEATURE_FLAGS)
             this._deleteProp(ENABLED_FEATURE_FLAGS)
             this._deleteProp(PERSISTENCE_FEATURE_FLAG_DETAILS)
             this._deleteProp(PERSISTENCE_FEATURE_FLAG_PAYLOADS)
@@ -1217,6 +1240,7 @@ export class PostHogPersistence {
         if (this._splitStorage) {
             this._loadGroupEntries()
         }
+        this._migrateLegacySdkKeys()
 
         if (reconcileCookieIdentity && entry) {
             const previousDistinctId = localEntryBeforeMerge?.[DISTINCT_ID]
@@ -1296,6 +1320,30 @@ export class PostHogPersistence {
         // arbitrary later snapshot as observed.
     }
 
+    private _migrateLegacySdkKeys(): void {
+        if (this.props[LEGACY_SDK_KEYS_CALLER_OWNED]) {
+            return
+        }
+        if (LEGACY_FEATURE_FLAG_PAYLOADS in this.props) {
+            this._setProp(PERSISTENCE_FEATURE_FLAG_PAYLOADS, this.props[LEGACY_FEATURE_FLAG_PAYLOADS], false)
+            this._markGroupDirty(PERSISTENCE_FEATURE_FLAG_PAYLOADS)
+        }
+        if (LEGACY_SURVEYS_ACTIVATED in this.props) {
+            this._setProp(SURVEYS_ACTIVATED, this.props[LEGACY_SURVEYS_ACTIVATED], false)
+        }
+        const hadProductTourState = LEGACY_PRODUCT_TOUR_KEYS.some((key) => key in this.props)
+        this._deleteProp(LEGACY_ACTIVE_FEATURE_FLAGS, false)
+        this._deleteProp(LEGACY_FEATURE_FLAG_PAYLOADS, false)
+        this._deleteProp(LEGACY_SURVEYS_ACTIVATED, false)
+        this._deleteProp(LEGACY_PRODUCT_TOURS, false)
+        this._deleteProp(LEGACY_PRODUCT_TOURS_ACTIVATED, false)
+        this._deleteProp(LEGACY_PRODUCT_TOURS_ENABLED_SERVER_SIDE, false)
+        this._deleteProp(LEGACY_PRODUCT_TOURS_ACTIVATED_SESSION, false)
+        if (hadProductTourState && !this._disabled) {
+            removeLegacyProductTourStorage()
+        }
+    }
+
     // Merge each group entry over `props`, which already holds the main blob.
     // On a first upgrade the main blob may still carry the old flag
     // values; a present group entry wins, so we resolve
@@ -1310,6 +1358,12 @@ export class PostHogPersistence {
             // must not be tracked, or `_writeNowSplit` would re-create it as `{}`.
             const groupEntry = localStore._parse(this._groupEntryName(group))
             if (groupEntry && !isEmptyObject(groupEntry)) {
+                // A caller's value never lands in a group entry, so a legacy name there is always SDK state. Without
+                // the marker it merges in to be moved; with it, it must not replace the caller's value.
+                const carriesLegacySdkKeys = LEGACY_SDK_KEYS.some((key) => key in groupEntry)
+                if (this.props[LEGACY_SDK_KEYS_CALLER_OWNED]) {
+                    LEGACY_SDK_KEYS.forEach((key) => delete groupEntry[key])
+                }
                 const state = this._slotWriteState(group)
                 state.persisted = true
                 // Seed the no-op fingerprint with the snapshot we just read, so the
@@ -1325,7 +1379,7 @@ export class PostHogPersistence {
                 // `_writeEntry` group fast-path skips on `!dirty && fingerprint set`,
                 // which would otherwise short-circuit that write before the
                 // fingerprint is even compared.
-                if (!this._mainCarriesGroupKey(group)) {
+                if (!this._mainCarriesGroupKey(group) && !carriesLegacySdkKeys) {
                     state.fingerprint = this._entryFingerprint(groupEntry, group)
                 }
                 // The group entry is normally the migrated-forward home and wins
@@ -2135,6 +2189,9 @@ export class PostHogPersistence {
     private _setProp(prop: string, to: any, trackLocalChange: boolean = true): void {
         const previousValue = this.props[prop]
         this.props[prop] = to
+        if ((LEGACY_SDK_KEYS as readonly string[]).indexOf(prop) !== -1) {
+            this.props[LEGACY_SDK_KEYS_CALLER_OWNED] = true
+        }
         if (!trackLocalChange) {
             return
         }

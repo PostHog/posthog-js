@@ -213,13 +213,12 @@ describe('featureflags', () => {
         vi.spyOn(window.console, 'warn').mockImplementation(() => {})
 
         instance.persistence.register({
-            $feature_flag_payloads: {
+            $stored_feature_flag_payloads: {
                 'beta-feature': {
                     some: 'payload',
                 },
                 'alpha-feature-2': 200,
             },
-            $active_feature_flags: ['beta-feature', 'alpha-feature-2', 'multivariate-flag'],
             $enabled_feature_flags: {
                 'beta-feature': true,
                 'alpha-feature-2': true,
@@ -1418,9 +1417,11 @@ describe('minimal $feature_flag_called events', () => {
             $feature_flag_has_experiment: true,
             super_prop: 'super_value',
             '$feature/test-flag': true,
-            $active_feature_flags: ['test-flag'],
             $used_bootstrap_value: expect.any(Boolean),
         })
+        expect(event.properties).not.toHaveProperty('$active_feature_flags')
+        expect(event.properties).not.toHaveProperty('$feature_flag_payloads')
+        expect(event.properties).not.toHaveProperty('$feature_flag_payload')
         expect(normalizeCaptureResult(event)).toMatchSnapshot()
     })
 
@@ -1490,5 +1491,77 @@ describe('minimal $feature_flag_called events', () => {
         expect(event.properties).not.toHaveProperty('$used_bootstrap_value')
         expect(event.properties).not.toHaveProperty('$browser_language')
         expect(event.properties).not.toHaveProperty('$pathname')
+    })
+})
+
+describe('event properties PostHog does not store', () => {
+    const DROPPED_PROPERTIES = [
+        '$active_feature_flags',
+        '$feature_flag_payloads',
+        '$feature_flag_payload',
+        '$feature_flag_bootstrapped_payload',
+        '$feature_flag_original_payload',
+        '$surveys_activated',
+        '$product_tours_activated',
+        'ph_product_tours',
+        '$product_tours_enabled_server_side',
+    ]
+
+    const createInstance = async (config: Record<string, any> = {}) => {
+        const events: any[] = []
+        const posthog = await createPosthogInstance(undefined, {
+            advanced_disable_feature_flags: true,
+            before_send: (event) => {
+                events.push(event)
+                return null
+            },
+            ...config,
+        })
+        return { posthog, events }
+    }
+
+    it('are left off events, which keep every $feature/<key> value', async () => {
+        const { posthog, events } = await createInstance({
+            bootstrap: { featureFlagPayloads: { checkout: { cta: 'Bootstrap' } } },
+        })
+        posthog.featureFlags.receivedFeatureFlags({
+            featureFlags: { checkout: 'blue', 'legacy-ui': '' },
+            featureFlagPayloads: { checkout: '{"cta":"Try now"}' },
+        })
+        vi.spyOn(console, 'log').mockImplementation(() => {})
+        posthog.featureFlags.overrideFeatureFlags({ payloads: { checkout: { cta: 'Override' } } })
+
+        posthog.capture('Signed Up')
+        expect(posthog.getFeatureFlag('checkout')).toBe('blue')
+
+        const signedUp = events.find((event) => event.event === 'Signed Up')
+        expect(signedUp.properties).toMatchObject({ '$feature/checkout': 'blue', '$feature/legacy-ui': '' })
+        const flagCalled = events.find((event) => event.event === '$feature_flag_called')
+        expect(flagCalled.properties).toMatchObject({ $feature_flag: 'checkout', $feature_flag_response: 'blue' })
+        for (const event of [signedUp, flagCalled]) {
+            for (const property of DROPPED_PROPERTIES) {
+                expect(event.properties).not.toHaveProperty(property)
+            }
+        }
+        expect(posthog.getFeatureFlagPayload('checkout')).toEqual({ cta: 'Override' })
+    })
+
+    it('are sent unchanged when the caller supplies them', async () => {
+        const { posthog, events } = await createInstance()
+        posthog.featureFlags.receivedFeatureFlags({ featureFlags: { checkout: 'blue' } })
+        posthog.register({ $surveys_activated: ['registered-survey'], ph_product_tours: ['registered-tour'] })
+
+        posthog.capture('Clicked Buy', {
+            $active_feature_flags: ['custom'],
+            $feature_flag_payloads: { custom: true },
+        })
+
+        expect(events.find((event) => event.event === 'Clicked Buy').properties).toMatchObject({
+            '$feature/checkout': 'blue',
+            $active_feature_flags: ['custom'],
+            $feature_flag_payloads: { custom: true },
+            $surveys_activated: ['registered-survey'],
+            ph_product_tours: ['registered-tour'],
+        })
     })
 })

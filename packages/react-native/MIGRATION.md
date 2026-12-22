@@ -22,7 +22,7 @@ Read the checklist first, then the sections that apply to you.
 - [ ] You pass a personal API key (`phx_...`) as the project token → [Use a project token](#use-a-project-token)
 - [ ] You build for iOS or Android with React Native older than 0.75, or build for iOS with Xcode older than 26 (older than 26.3 with CocoaPods) or a deployment target below iOS 15 → [Check your toolchain](#check-your-toolchain)
 - [ ] You send distinct IDs or event names over 200 UTF-8 bytes, such as a JWT as the distinct ID → [Shorten long IDs](#shorten-long-ids)
-- [ ] You read `enabled` from `getFeatureFlagResult()` or `getAllFeatureFlags()` for a flag whose variant is an empty string, or filter on `$active_feature_flags` → [Rename empty variants](#rename-empty-variants)
+- [ ] You read `enabled` from `getFeatureFlagResult()` or `getAllFeatureFlags()` for a flag whose variant is an empty string → [Rename empty variants](#rename-empty-variants)
 
 **During your upgrade**
 
@@ -122,7 +122,7 @@ A flag whose variant is an empty string reads as disabled everywhere in 5.x.x, s
 
 - **`isFeatureEnabled()`.** It already read the flag as disabled in 4.x.x.
 - **`enabled`.** It's `false` in `getFeatureFlagResult()`, `getAllFeatureFlags()`, and `useFeatureFlagResult()`.
-- **Captured events.** They leave the flag out of `$active_feature_flags`. Disabled flags are also left out of `$active_feature_flags`.
+- **Captured events.** They carry `$feature/<key>` with the empty string.
 
 ## During your upgrade
 
@@ -290,7 +290,7 @@ To tell a flag that's off from one with no value, use `getFeatureFlagResult(key)
 ### Update flag filters
 
 - **`$used_bootstrap_value`.** `$feature_flag_called` events carry `$used_bootstrap_value` only for a flag set in `bootstrap.featureFlags`, as posthog-ios and posthog-android send it. In 4.x.x every `$feature_flag_called` event carried it. To find flag calls for bootstrapped flags, filter on `$feature_flag_bootstrapped_response` being set.
-- **`$active_feature_flags`.** Captured events leave disabled flags, and flags whose variant is an empty string, out of `$active_feature_flags` (see [Rename empty variants](#rename-empty-variants)).
+- **`$active_feature_flags`.** Captured events don't carry `$active_feature_flags`, because PostHog doesn't store it. Filter on `$feature/<key>` instead.
 
 ### Update error handling
 
@@ -333,7 +333,7 @@ posthog.on('error', (err) => report(err.message, (err.drops?.length ?? 0) + (err
 
 5.x.x sets properties on events the way posthog-ios 4.x.x, posthog-android 4.x.x, and posthog_flutter 6.x.x do.
 
-- **SDK properties.** A registered property replaces the SDK's own value of the same name, such as `$os_name`, `$app_version`, `$screen_width`, `$feature/<key>`, or `$active_feature_flags`. A property passed on the call wins over both. In 4.x.x the SDK's value replaced a registered one. Unregister a property to send the SDK's value again.
+- **SDK properties.** A registered property replaces the SDK's own value of the same name, such as `$os_name`, `$app_version`, `$screen_width`, or `$feature/<key>`. A property passed on the call wins over both. In 4.x.x the SDK's value replaced a registered one. Unregister a property to send the SDK's value again.
 - **`$lib` and `$lib_version`.** The SDK fills them as a pair after your properties. A `$lib` you pass or register without `$lib_version` is sent without one, so the SDK's version isn't attributed to another library. A `$lib_version` without `$lib` is replaced by the SDK's pair. In 4.x.x the SDK's pair replaced a registered one, and a caller `$lib` got the SDK's `$lib_version`.
 - **`$geoip_disable`.** A registered or caller `$geoip_disable` wins over the `disableGeoip` option. A per-call `disableGeoip` capture option wins over the `disableGeoip` option and a registered value, and is sent as `$geoip_disable: true` or `false`. A `$geoip_disable` passed on the call wins over all of them. In 4.x.x `disableGeoip: true` always sent `$geoip_disable: true`, and a per-call `disableGeoip: false` sent nothing.
 - **Session replay debug properties.** A registered or caller `$recording_status` or `$sdk_debug_*` property wins over the SDK's session replay debug value, except `$sdk_debug_pending_queue_size`, which the SDK always sets. In 4.x.x the SDK's values replaced them.

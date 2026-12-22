@@ -58,12 +58,9 @@ const LEGACY_RESERVED_PERSISTENCE_KEYS = new Set<string>([
     constants.INITIAL_REFERRER_INFO,
     constants.ENABLE_PERSON_PROCESSING,
     constants.INITIAL_PERSON_INFO,
-    constants.PRODUCT_TOURS,
-    constants.PRODUCT_TOURS_ACTIVATED,
     constants.SURVEYS_ACTIVATED_SESSION,
     constants.SURVEYS_ACTIVATED_TIMESTAMPS,
-    constants.PRODUCT_TOURS_ACTIVATED_SESSION,
-    constants.PRODUCT_TOURS_ENABLED_SERVER_SIDE,
+    constants.LEGACY_PRODUCT_TOURS_ACTIVATED_SESSION,
     constants.SESSION_RECORDING_REMOTE_CONFIG,
     constants.PERSISTENCE_OVERRIDE_FEATURE_FLAG_PAYLOADS,
     constants.SESSION_RECORDING_FLUSHED_SIZE,
@@ -821,6 +818,7 @@ const collectPostHogPersistenceMutationBoundaryIssues = (): string[] => {
         '_mergeMetaIdentifierProperties',
         '_adoptMetaIdentifiersFromCookie',
         '_truncateExistingPersonInfoForCookie',
+        '_migrateLegacySdkKeys',
         'register',
         'register_once',
         'unregister',
@@ -893,10 +891,12 @@ describe('persistence key policy', () => {
     it('matches legacy exact-key event visibility from before the policy migration', () => {
         const extensionOwnedFeatureFlagKeys = new Set([
             constants.ENABLED_FEATURE_FLAGS,
-            constants.PERSISTENCE_ACTIVE_FEATURE_FLAGS,
             constants.PERSISTENCE_FEATURE_FLAG_PAYLOADS,
             constants.PERSISTENCE_FEATURE_FLAG_REQUEST_ID,
             constants.PERSISTENCE_OVERRIDE_FEATURE_FLAGS,
+            // SDK state that earlier versions stored under event property names, which events no longer carry.
+            constants.SURVEYS_ACTIVATED,
+            constants.LEGACY_SDK_KEYS_CALLER_OWNED,
         ])
         const compatibilitySnapshot = Object.entries(PERSISTENCE_KEY_POLICY)
             .map(([key, policy]) => [
@@ -1237,7 +1237,6 @@ describe('persistence key policy', () => {
             expect(keysInGroup('flags')).toEqual(
                 [
                     constants.ENABLED_FEATURE_FLAGS,
-                    constants.PERSISTENCE_ACTIVE_FEATURE_FLAGS,
                     constants.PERSISTENCE_FEATURE_FLAG_DETAILS,
                     constants.PERSISTENCE_FEATURE_FLAG_PAYLOADS,
                     constants.PERSISTENCE_FEATURE_FLAG_REQUEST_ID,

@@ -451,7 +451,7 @@ describe('layered event values', () => {
 
           for (const properties of [event.properties, hookSaw.properties]) {
             expect(properties['$feature/x']).toBe('v')
-            expect(properties.$active_feature_flags).toStrictEqual(['x'])
+            expect(properties).not.toHaveProperty('$active_feature_flags')
           }
         })
 
@@ -1052,9 +1052,9 @@ describe('layered event values', () => {
       expect(event.properties).toMatchObject({
         custom: 1,
         '$feature/x': 'v',
-        $active_feature_flags: ['x'],
         $exception_level: 'warning',
       })
+      expect(event.properties).not.toHaveProperty('$active_feature_flags')
       expect(event.properties.$exception_list[0]).toMatchObject({ type: 'Error', value: 'boom' })
       expect(console.error).not.toHaveBeenCalled()
     })

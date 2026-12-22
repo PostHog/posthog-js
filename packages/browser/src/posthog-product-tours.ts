@@ -1,71 +1,20 @@
 import { PostHog } from './posthog-core'
 import { ProductTour, ProductTourCallback } from './posthog-product-tours-types'
-import {
-    PRODUCT_TOURS,
-    PRODUCT_TOURS_ACTIVATED,
-    PRODUCT_TOURS_ACTIVATED_SESSION,
-    PRODUCT_TOURS_ENABLED_SERVER_SIDE,
-} from './constants'
 import { Extension } from './extensions/types'
 import { createLogger } from '@posthog/browser-common/utils/logger'
-import { window } from './utils/globals'
 
 const logger = /* @__PURE__ */ createLogger('[Product Tours]')
-
-const LEGACY_PERSISTED_KEYS = [
-    PRODUCT_TOURS,
-    PRODUCT_TOURS_ACTIVATED,
-    PRODUCT_TOURS_ACTIVATED_SESSION,
-    PRODUCT_TOURS_ENABLED_SERVER_SIDE,
-] as const
-
-const LEGACY_LOCAL_STORAGE_PREFIXES = [
-    'ph_product_tour_shown_',
-    'ph_product_tour_completed_',
-    'ph_product_tour_dismissed_',
-    'ph_last_seen_tour_date_',
-]
-const LEGACY_SESSION_STORAGE_KEY = 'ph_active_product_tour'
 
 /**
  * @deprecated Product tours has been removed. Every method is a no-op.
  */
 export class PostHogProductTours implements Extension {
-    private _instance: PostHog
     private _loggedDeprecation = false
 
-    constructor(instance: PostHog) {
-        this._instance = instance
-    }
+    constructor(_instance: PostHog) {}
 
-    initialize(): void {
-        const persistence = this._instance.persistence
-        // Only visitors who ran an earlier tour-capable SDK pay for the storage scan.
-        if (
-            !persistence ||
-            persistence.isDisabled?.() ||
-            !LEGACY_PERSISTED_KEYS.some((key) => key in persistence.props)
-        ) {
-            return
-        }
-        persistence.unregister(LEGACY_PERSISTED_KEYS)
-        try {
-            const localStorage = window?.localStorage
-            if (localStorage) {
-                const keys: string[] = []
-                for (let i = 0; i < localStorage.length; i++) {
-                    const key = localStorage.key(i)
-                    if (key && LEGACY_LOCAL_STORAGE_PREFIXES.some((prefix) => key.startsWith(prefix))) {
-                        keys.push(key)
-                    }
-                }
-                keys.forEach((key) => localStorage.removeItem(key))
-            }
-            window?.sessionStorage?.removeItem(LEGACY_SESSION_STORAGE_KEY)
-        } catch {
-            // Storage access can throw when blocked; the leftover keys are never read.
-        }
-    }
+    /** Persistence removes the tour state that earlier versions stored, so there is nothing to set up. */
+    initialize(): void {}
 
     private _warnDeprecated(): void {
         if (!this._loggedDeprecation) {

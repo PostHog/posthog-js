@@ -3,7 +3,6 @@ import { PostHogPersistence } from '../posthog-persistence'
 import { SessionIdManager } from '../sessionid'
 import {
     ENABLED_FEATURE_FLAGS,
-    PERSISTENCE_ACTIVE_FEATURE_FLAGS,
     PERSISTENCE_FEATURE_FLAG_DETAILS,
     PERSISTENCE_FEATURE_FLAG_EVALUATED_AT,
     PERSISTENCE_FEATURE_FLAG_PAYLOADS,
@@ -702,7 +701,6 @@ describe('cross-tab persistence interactions', () => {
             const tabA = new PostHogPersistence(config)
             tabA.register({
                 [ENABLED_FEATURE_FLAGS]: initialFlags,
-                [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: [],
                 [STORED_PERSON_PROPERTIES_KEY]: initialProperties,
             })
             tabA.flush()
@@ -710,7 +708,6 @@ describe('cross-tab persistence interactions', () => {
 
             tabB.register({
                 [ENABLED_FEATURE_FLAGS]: { ...initialFlags, 'flag-b': true },
-                [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: ['flag-b'],
                 [STORED_PERSON_PROPERTIES_KEY]: {
                     ...initialProperties,
                     '$feature_enrollment/flag-b': true,
@@ -719,7 +716,6 @@ describe('cross-tab persistence interactions', () => {
             const oldValue = window.localStorage.getItem(STORAGE_KEY)
             tabA.register({
                 [ENABLED_FEATURE_FLAGS]: { ...initialFlags, 'flag-a': true },
-                [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: ['flag-a'],
                 [STORED_PERSON_PROPERTIES_KEY]: {
                     ...initialProperties,
                     '$feature_enrollment/flag-a': true,
@@ -731,7 +727,6 @@ describe('cross-tab persistence interactions', () => {
             dispatchStorageChange(STORAGE_KEY, oldValue, siblingEventValue)
 
             expect(tabB.get_property(ENABLED_FEATURE_FLAGS)).toEqual({ 'flag-a': true, 'flag-b': true })
-            expect(tabB.get_property(PERSISTENCE_ACTIVE_FEATURE_FLAGS)).toEqual(['flag-a', 'flag-b'])
             expect(tabB.get_property(STORED_PERSON_PROPERTIES_KEY)).toEqual({
                 '$feature_enrollment/flag-a': true,
                 '$feature_enrollment/flag-b': true,

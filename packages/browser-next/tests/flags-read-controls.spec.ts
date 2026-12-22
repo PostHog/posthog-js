@@ -612,7 +612,7 @@ it('returns bootstrapped payloads with their original types', async () => {
     }
 })
 
-it('reports bootstrapped payloads as supplied on flag calls', async () => {
+it('leaves bootstrapped payloads and the flag list off flag calls', async () => {
     const client = await create({
         flags: {
             featureFlagEvaluation: false,
@@ -627,8 +627,15 @@ it('reports bootstrapped payloads as supplied on flag calls', async () => {
     client.onEvent(captured)
     flags.getFeatureFlag('sku')
     flags.getFeatureFlag('healthy')
-    expect(captured.mock.calls.map(([event]) => event.properties.$feature_flag_bootstrapped_payload)).toEqual([
-        '123',
-        { ok: true },
-    ])
+    expect(captured.mock.calls.map(([event]) => event.properties.$feature_flag)).toEqual(['sku', 'healthy'])
+    for (const [event] of captured.mock.calls) {
+        for (const property of [
+            '$feature_flag_payload',
+            '$feature_flag_bootstrapped_payload',
+            '$active_feature_flags',
+            '$feature_flag_payloads',
+        ]) {
+            expect(event.properties).not.toHaveProperty(property)
+        }
+    }
 })

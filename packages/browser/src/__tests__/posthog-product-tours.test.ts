@@ -5,12 +5,14 @@ import { createPosthogInstance, createRemoteConfig } from './helpers/posthog-ins
 import { uuidv7 } from '@posthog/browser-common/utils/uuidv7'
 import { assignableWindow } from '../utils/globals'
 import {
-    PRODUCT_TOURS,
-    PRODUCT_TOURS_ACTIVATED,
-    PRODUCT_TOURS_ACTIVATED_SESSION,
-    PRODUCT_TOURS_ENABLED_SERVER_SIDE,
+    LEGACY_PRODUCT_TOURS as PRODUCT_TOURS,
+    LEGACY_PRODUCT_TOURS_ACTIVATED as PRODUCT_TOURS_ACTIVATED,
+    LEGACY_PRODUCT_TOURS_ACTIVATED_SESSION as PRODUCT_TOURS_ACTIVATED_SESSION,
+    LEGACY_PRODUCT_TOURS_ENABLED_SERVER_SIDE as PRODUCT_TOURS_ENABLED_SERVER_SIDE,
 } from '../constants'
 import type { ProductTour } from '../posthog-product-tours-types'
+import { PostHogPersistence } from '../posthog-persistence'
+import type { PostHogConfig } from '../types'
 
 describe('deprecated product tours stub', () => {
     const tourRequests = (spy: ReturnType<typeof vi.spyOn>) =>
@@ -96,6 +98,19 @@ describe('deprecated product tours stub', () => {
         expect(Object.keys(window.localStorage).filter((key) => key.includes('tour'))).toEqual([])
         expect(window.localStorage.getItem('unrelated')).toBe('kept')
         expect(window.sessionStorage.getItem('ph_active_product_tour')).toBeNull()
+    })
+
+    it('keeps a value the caller registers under a former tour key', async () => {
+        const token = uuidv7()
+        new PostHogPersistence({ token, persistence: 'localStorage' } as PostHogConfig).register({
+            [PRODUCT_TOURS]: ['caller-tour'],
+        })
+        window.localStorage.setItem('ph_product_tour_shown_old-tour', 'true')
+
+        const posthog = await createPosthogInstance(token, { persistence: 'localStorage' })
+
+        expect(posthog.persistence!.properties()).toMatchObject({ [PRODUCT_TOURS]: ['caller-tour'] })
+        expect(window.localStorage.getItem('ph_product_tour_shown_old-tour')).toBe('true')
     })
 
     it.each([

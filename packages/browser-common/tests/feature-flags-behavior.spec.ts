@@ -54,13 +54,12 @@ describe('featureflags', () => {
         mockWarn = vi.spyOn(window.console, 'warn').mockImplementation(() => {})
 
         client.kv.set({
-            $feature_flag_payloads: {
+            $stored_feature_flag_payloads: {
                 'beta-feature': {
                     some: 'payload',
                 },
                 'alpha-feature-2': 200,
             },
-            $active_feature_flags: ['beta-feature', 'alpha-feature-2', 'multivariate-flag'],
             $enabled_feature_flags: {
                 'beta-feature': true,
                 'alpha-feature-2': true,
@@ -148,7 +147,6 @@ describe('featureflags', () => {
         ;(window as any).POSTHOG_DEBUG = true
         featureFlags._hasLoadedFlags = false
         client.kv.remove('$enabled_feature_flags')
-        client.kv.remove('$active_feature_flags')
 
         expect(featureFlags.getFlags()).toEqual([])
         expect(featureFlags.isFeatureEnabled('beta-feature')).toEqual(undefined)
@@ -230,7 +228,6 @@ describe('featureflags', () => {
         it('should return defaultValue when flags have not loaded', () => {
             featureFlags._hasLoadedFlags = false
             client.kv.remove('$enabled_feature_flags')
-            client.kv.remove('$active_feature_flags')
 
             expect(featureFlags.isFeatureEnabled('beta-feature', { defaultValue: true })).toEqual(true)
         })
@@ -665,7 +662,7 @@ describe('featureflags', () => {
         it('should return raw string payload when JSON parsing fails', () => {
             featureFlags._hasLoadedFlags = true
             client.kv.set({
-                $feature_flag_payloads: {
+                $stored_feature_flag_payloads: {
                     'invalid-json-flag': 'not valid json {{{',
                 },
                 $enabled_feature_flags: {
@@ -759,19 +756,17 @@ describe('featureflags', () => {
             // Common setup used across multiple tests
 
             client.kv.remove([
-                '$active_feature_flags',
                 '$enabled_feature_flags',
-                '$feature_flag_payloads',
+                '$stored_feature_flag_payloads',
                 '$override_feature_flags',
                 '$feature_flag_details',
             ])
             client.kv.set({
-                $active_feature_flags: ['beta-feature', 'alpha-feature-2'],
                 $enabled_feature_flags: {
                     'beta-feature': true,
                     'alpha-feature-2': true,
                 },
-                $feature_flag_payloads: {
+                $stored_feature_flag_payloads: {
                     'beta-feature': { original: 'payload' },
                     'alpha-feature-2': 123,
                 },
@@ -865,9 +860,8 @@ describe('featureflags', () => {
 
             it('supports basic flag details overrides with warning behavior', () => {
                 client.kv.remove([
-                    '$active_feature_flags',
                     '$enabled_feature_flags',
-                    '$feature_flag_payloads',
+                    '$stored_feature_flag_payloads',
                     '$override_feature_flags',
                     '$feature_flag_details',
                 ])
@@ -986,9 +980,8 @@ describe('featureflags', () => {
 
             it('supports payload overrides with details', () => {
                 client.kv.remove([
-                    '$active_feature_flags',
                     '$enabled_feature_flags',
-                    '$feature_flag_payloads',
+                    '$stored_feature_flag_payloads',
                     '$override_feature_flags',
                     '$feature_flag_details',
                 ])
@@ -1088,7 +1081,7 @@ describe('featureflags', () => {
                 expect(featureFlags.getFlagPayloads()['beta-feature']).toEqual({ original: 'payload' })
             })
 
-            it('includes overridden payload in feature flag called event', () => {
+            it('leaves the overridden payload off the feature flag called event', () => {
                 featureFlags.overrideFeatureFlags({
                     flags: { 'beta-feature': true },
                     payloads: { 'beta-feature': { overridden: 'payload' } },
@@ -1100,19 +1093,17 @@ describe('featureflags', () => {
                 expect(client.capture).toHaveBeenCalledWith('$feature_flag_called', {
                     $feature_flag: 'beta-feature',
                     $feature_flag_response: true,
-                    $feature_flag_payload: { overridden: 'payload' },
                     $feature_flag_bootstrapped_response: null,
-                    $feature_flag_bootstrapped_payload: null,
                     $used_bootstrap_value: true,
                 })
             })
 
-            it('preserves falsy payload and bootstrap values in feature flag called events', () => {
+            it('preserves a falsy bootstrap value and sends no payload in feature flag called events', () => {
                 config.bootstrap = {
                     featureFlags: { 'beta-feature': false },
                     featureFlagPayloads: { 'beta-feature': false },
                 }
-                client.kv.set('$feature_flag_payloads', { 'beta-feature': false })
+                client.kv.set('$stored_feature_flag_payloads', { 'beta-feature': false })
                 client.capture = vi.fn()
                 featureFlags._hasLoadedFlags = true
 
@@ -1121,18 +1112,18 @@ describe('featureflags', () => {
                 expect(client.capture).toHaveBeenCalledWith(
                     '$feature_flag_called',
                     expect.objectContaining({
-                        $feature_flag_payload: false,
                         $feature_flag_bootstrapped_response: false,
-                        $feature_flag_bootstrapped_payload: false,
                     })
                 )
+                const properties = vi.mocked(client.capture).mock.calls[0][1]
+                expect(properties).not.toHaveProperty('$feature_flag_payload')
+                expect(properties).not.toHaveProperty('$feature_flag_bootstrapped_payload')
             })
 
-            it('includes original values in feature flag called event when details are available', () => {
+            it('includes original values but not the original payload in feature flag called event', () => {
                 client.kv.remove([
-                    '$active_feature_flags',
                     '$enabled_feature_flags',
-                    '$feature_flag_payloads',
+                    '$stored_feature_flag_payloads',
                     '$override_feature_flags',
                     '$feature_flag_details',
                 ])
@@ -1174,12 +1165,9 @@ describe('featureflags', () => {
                 expect(client.capture).toHaveBeenCalledWith('$feature_flag_called', {
                     $feature_flag: 'beta-feature',
                     $feature_flag_response: true,
-                    $feature_flag_payload: { overridden: { status: 'overridden' } },
                     $feature_flag_bootstrapped_response: null,
-                    $feature_flag_bootstrapped_payload: null,
                     $used_bootstrap_value: true,
                     $feature_flag_original_response: false,
-                    $feature_flag_original_payload: { status: 'original' },
                     $feature_flag_request_id: undefined,
                 })
 
@@ -1190,9 +1178,7 @@ describe('featureflags', () => {
                 expect(client.capture).toHaveBeenCalledWith('$feature_flag_called', {
                     $feature_flag: 'alpha-feature-2',
                     $feature_flag_response: 'variant-1',
-                    $feature_flag_payload: null,
                     $feature_flag_bootstrapped_response: null,
-                    $feature_flag_bootstrapped_payload: null,
                     $used_bootstrap_value: true,
                     $feature_flag_original_response: false,
                     $feature_flag_request_id: undefined,
@@ -1205,9 +1191,7 @@ describe('featureflags', () => {
                 expect(client.capture).toHaveBeenCalledWith('$feature_flag_called', {
                     $feature_flag: 'multivariate-flag',
                     $feature_flag_response: false,
-                    $feature_flag_payload: null,
                     $feature_flag_bootstrapped_response: null,
-                    $feature_flag_bootstrapped_payload: null,
                     $used_bootstrap_value: true,
                     $feature_flag_original_response: 'multivariate-variant-1',
                     $feature_flag_request_id: undefined,
@@ -2556,13 +2540,12 @@ describe('featureflags', () => {
         beforeEach(() => {
             // Need to register v2 flags to test v2 behavior.
             client.kv.set({
-                $feature_flag_payloads: {
+                $stored_feature_flag_payloads: {
                     'beta-feature': {
                         some: 'payload',
                     },
                     'alpha-feature-2': 200,
                 },
-                $active_feature_flags: ['beta-feature', 'alpha-feature-2', 'multivariate-flag'],
                 $enabled_feature_flags: {
                     'beta-feature': true,
                     'alpha-feature-2': true,
@@ -2628,14 +2611,13 @@ describe('featureflags', () => {
     describe('when subsequent /flags?v=2 calls return failed flags with errorsWhileComputingFlags', () => {
         beforeEach(() => {
             client.kv.set({
-                $feature_flag_payloads: {
+                $stored_feature_flag_payloads: {
                     'beta-feature': {
                         some: 'payload',
                     },
                     'alpha-feature-2': 200,
                     'x-flag': 'stale-payload',
                 },
-                $active_feature_flags: ['beta-feature', 'alpha-feature-2', 'multivariate-flag'],
                 $enabled_feature_flags: {
                     'beta-feature': true,
                     'alpha-feature-2': true,
@@ -3156,13 +3138,12 @@ describe('parseFlagsResponse', () => {
 
         expect(persistence.register).toHaveBeenCalledWith({
             $minimal_flag_called_events: false,
-            $active_feature_flags: ['beta-feature', 'alpha-feature-2', 'multivariate-flag'],
             $enabled_feature_flags: {
                 'beta-feature': true,
                 'alpha-feature-2': true,
                 'multivariate-flag': 'variant-1',
             },
-            $feature_flag_payloads: {
+            $stored_feature_flag_payloads: {
                 'beta-feature': 300,
                 'alpha-feature-2': 'fake-payload',
             },
@@ -3190,7 +3171,7 @@ describe('parseFlagsResponse', () => {
 
         expect(persistence.register).toHaveBeenCalledWith(
             expect.objectContaining({
-                $feature_flag_payloads: { 'beta-feature': false },
+                $stored_feature_flag_payloads: { 'beta-feature': false },
             })
         )
     })
@@ -3213,13 +3194,12 @@ describe('parseFlagsResponse', () => {
 
         expect(persistence.register).toHaveBeenCalledWith({
             $minimal_flag_called_events: false,
-            $active_feature_flags: ['beta-feature', 'alpha-feature-2', 'multivariate-flag'],
             $enabled_feature_flags: {
                 'beta-feature': true,
                 'alpha-feature-2': true,
                 'multivariate-flag': 'variant-1',
             },
-            $feature_flag_payloads: {
+            $stored_feature_flag_payloads: {
                 'beta-feature': 300,
                 'alpha-feature-2': '"fake-payload"',
             },
@@ -3304,14 +3284,13 @@ describe('parseFlagsResponse', () => {
 
         expect(persistence.register).toHaveBeenCalledWith({
             $minimal_flag_called_events: false,
-            $active_feature_flags: ['beta-feature', 'alpha-feature', 'multivariate-flag'],
             $enabled_feature_flags: {
                 'alpha-feature': true,
                 'beta-feature': 'beta-variant-1',
                 'disabled-feature': false,
                 'multivariate-flag': 'multi-variant-2',
             },
-            $feature_flag_payloads: {
+            $stored_feature_flag_payloads: {
                 'beta-feature': 300,
                 'multivariate-flag': '"fake-payload"',
             },
@@ -3394,10 +3373,9 @@ describe('parseFlagsResponse', () => {
 
         expect(persistence.register).toHaveBeenLastCalledWith({
             $minimal_flag_called_events: false,
-            $active_feature_flags: ['beta-feature', 'alpha-feature-2'],
             $enabled_feature_flags: { 'beta-feature': true, 'alpha-feature-2': true },
             $feature_flag_details: {},
-            $feature_flag_payloads: {},
+            $stored_feature_flag_payloads: {},
         })
         expect(window.console.warn).toHaveBeenCalledWith(
             '[PostHog.js] [FeatureFlags]',
@@ -3457,10 +3435,9 @@ describe('parseFlagsResponse', () => {
 
         expect(persistence.register).toHaveBeenCalledWith({
             $minimal_flag_called_events: false,
-            $active_feature_flags: ['test-flag'],
             $enabled_feature_flags: { 'test-flag': true },
             $feature_flag_details: {},
-            $feature_flag_payloads: {},
+            $stored_feature_flag_payloads: {},
             $feature_flag_request_id: 'test-request-id-123',
         })
         expect(window.console.warn).toHaveBeenCalledWith(
@@ -3496,7 +3473,6 @@ describe('parseFlagsResponse', () => {
 
         expect(persistence.register).toHaveBeenCalledWith({
             $minimal_flag_called_events: false,
-            $active_feature_flags: ['test-flag'],
             $enabled_feature_flags: { 'test-flag': true },
             $feature_flag_details: {
                 'test-flag': {
@@ -3516,7 +3492,7 @@ describe('parseFlagsResponse', () => {
                     },
                 },
             },
-            $feature_flag_payloads: {},
+            $stored_feature_flag_payloads: {},
             $feature_flag_request_id: 'test-request-id-123',
         })
     })
@@ -3604,7 +3580,7 @@ describe('parseFlagsResponse', () => {
                 expect(persistence.register).toHaveBeenCalledWith(
                     expect.objectContaining({
                         $enabled_feature_flags: expectedFlags,
-                        $feature_flag_payloads: expectedPayloads,
+                        $stored_feature_flag_payloads: expectedPayloads,
                         $feature_flag_details: expectedDetails,
                     })
                 )
@@ -4077,7 +4053,7 @@ describe('updateFlags', () => {
             'persisted-flag': true,
             'variant-flag': 'control',
         })
-        expect(client.kv.get('$active_feature_flags')).toEqual(['persisted-flag', 'variant-flag'])
+        expect(client.kv.get('$active_feature_flags')).toBeUndefined()
     })
 })
 

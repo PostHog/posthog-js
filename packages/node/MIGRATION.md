@@ -305,7 +305,7 @@ Each event is built in this order. Each step fills only the properties and optio
    - `$lib` and `$lib_version`, the client's library name and version (see [Check SDK identity](#check-sdk-identity))
    - `$is_server` from `isServer`
    - `$geoip_disable` from `disableGeoip`
-   - The `$feature/<key>` and `$active_feature_flags` properties from `flags` or `sendFeatureFlags`
+   - The `$feature/<key>` properties from `flags` or `sendFeatureFlags`
    - `$trace_id` and `$span_id` from the active OpenTelemetry span on `$exception` events
    - `options.process_person_profile = false` for an event without a distinct ID
 5. `beforeSend`, which sees the result of steps 1 to 4 and can change or remove any of it. Nothing is added after it.

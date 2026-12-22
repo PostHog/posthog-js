@@ -17,6 +17,51 @@ const recordingOf = (version: string): string => path.resolve(__dirname, `fixtur
 const RECORDING = recordingOf(RELEASED_VERSION)
 const recordVersion = process.env.RECORD_RELEASED_FLAGS
 
+// 1.453.3 also sent these, which events no longer carry because PostHog does not store them.
+const DROPPED_EVENT_PROPERTIES = [
+    '$active_feature_flags',
+    '$feature_flag_payloads',
+    '$feature_flag_payload',
+    '$feature_flag_bootstrapped_payload',
+    '$feature_flag_original_payload',
+]
+const RECORDED_EVENT_LISTS = ['events', 'firstPageEvents', 'eventsBeforeLoad']
+
+/**
+ * The recording without the event properties that this source no longer sends. 1.453.3 stored the
+ * payloads under `$feature_flag_payloads` and the enabled flag keys under `$active_feature_flags`;
+ * this source stores the payloads under an internal key and no longer stores the keys.
+ */
+const withoutDroppedProperties = (results: Results): Results =>
+    Object.fromEntries(
+        Object.entries(results).map(([scenario, recorded]) => {
+            const changed: Record<string, any> = { ...recorded }
+            for (const name of Object.keys(changed)) {
+                if (RECORDED_EVENT_LISTS.includes(name) && isArray(changed[name])) {
+                    changed[name] = changed[name].map(([event, properties]: RecordedEvent) => [
+                        event,
+                        Object.fromEntries(
+                            Object.entries(properties).filter(([key]) => !DROPPED_EVENT_PROPERTIES.includes(key))
+                        ),
+                    ])
+                } else if (name.startsWith('stored')) {
+                    const { $active_feature_flags: _active, $feature_flag_payloads, ...stored } = changed[name]
+                    if ($feature_flag_payloads) {
+                        stored.$stored_feature_flag_payloads = $feature_flag_payloads
+                    }
+                    changed[name] = Object.fromEntries(
+                        Object.keys(stored)
+                            .sort()
+                            .map((key) => [key, stored[key]])
+                    )
+                }
+            }
+            return [scenario, changed]
+        })
+    )
+
+const readRecording = (): Results => (existsSync(RECORDING) ? JSON.parse(readFileSync(RECORDING, 'utf8')).results : {})
+
 const run = async (shape: Shape): Promise<Results> => {
     vi.useFakeTimers()
     vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -306,7 +351,7 @@ const expected = (scenario: string, recorded: Record<string, any>, shape: Shape)
 describe.skipIf(recordVersion || !existsSync(RECORDING)).each<Shape>(['v2', 'v4'])(
     'flag results from the %s response',
     (shape) => {
-        const released: Results = existsSync(RECORDING) ? JSON.parse(readFileSync(RECORDING, 'utf8')).results : {}
+        const released: Results = withoutDroppedProperties(readRecording())
         let results: Results
 
         beforeAll(async () => {
@@ -336,8 +381,9 @@ describe.skipIf(recordVersion || !existsSync(RECORDING)).each<Shape>(['v2', 'v4'
             )
         })
 
-        it('stores no property that 1.453.3 does not store', () => {
-            // A released version adds every stored property it does not know to each event it sends.
+        it('stores no property that 1.453.3 does not store, except the payloads under their internal key', () => {
+            // A released version adds every stored property it does not know to each event it sends. After a rollback
+            // to such a version, events carry `$stored_feature_flag_payloads` until the next reset.
             for (const scenario of Object.keys(released)) {
                 expect(Object.keys(results[scenario].stored)).toEqual(Object.keys(released[scenario].stored))
             }
@@ -412,7 +458,8 @@ describe.skipIf(recordVersion || !existsSync(RECORDING)).each<Shape>(['v2', 'v4'
 )
 
 describe.skipIf(recordVersion || !existsSync(RECORDING))('flag state that 1.453.3 stored', () => {
-    const released: Results = existsSync(RECORDING) ? JSON.parse(readFileSync(RECORDING, 'utf8')).results : {}
+    const recording = readRecording()
+    const released = withoutDroppedProperties(recording)
 
     beforeEach(() => {
         vi.useFakeTimers()
@@ -431,7 +478,7 @@ describe.skipIf(recordVersion || !existsSync(RECORDING))('flag state that 1.453.
     // this source, which reads that state before its own response arrives.
     it('is read as 1.453.3 read it, with no typed record and no request', async () => {
         const recorded = released.getters
-        const { $flag_call_reported: _reported, ...storedFlags } = recorded.stored
+        const { $flag_call_reported: _reported, ...storedFlags } = recording.getters.stored
         const persistenceName = `released-flags-${uuidv7()}`
         window.localStorage.setItem(`ph_${persistenceName}`, JSON.stringify(storedFlags))
         const keys = [...PARITY_FLAGS.map((flag) => flag.key), 'missing']
@@ -454,7 +501,11 @@ describe.skipIf(recordVersion || !existsSync(RECORDING))('flag state that 1.453.
                     { ...properties, $used_bootstrap_value: true },
                 ])
         )
-        const details = client.stored().$feature_flag_details as Record<string, any>
+        const stored = client.stored()
+        expect(stored).not.toHaveProperty('$active_feature_flags')
+        expect(stored).not.toHaveProperty('$feature_flag_payloads')
+        expect(stored.$stored_feature_flag_payloads).toEqual(storedFlags.$feature_flag_payloads)
+        const details = stored.$feature_flag_details as Record<string, any>
         expect(Object.keys(details)).toEqual(Object.keys(recorded.stored.$feature_flag_details))
         expect(Object.values(details).map((detail) => typedFlagDetailOf(detail))).toEqual(
             Object.values(details).map(() => undefined)
