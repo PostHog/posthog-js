@@ -866,6 +866,56 @@ describe('evaluateFlags', () => {
       expect(remoteFlagCalls).toHaveLength(0)
     })
 
+    describe('the flag version on events', () => {
+      const load = async (version: number | null): Promise<void> => {
+        const variants = [{ key: 'blue', rollout_percentage: 100 }]
+        const filters = { groups: [{ properties: [], rollout_percentage: 100 }], multivariate: { variants } }
+        const definition = { id: 42, name: '', key: 'local-flag', active: true, version, filters }
+        mockedFetch.mockImplementation(apiImplementation({ localFlags: { flags: [definition] } }))
+        await posthog.reloadFeatureFlags()
+      }
+      const calledProperties = async (): Promise<Record<string, unknown>> => {
+        await waitForPromises()
+        return captures.find((m) => m.event === '$feature_flag_called').properties
+      }
+      const READS: [string, () => Promise<unknown>][] = [
+        ['getFeatureFlag', () => posthog.getFeatureFlag('local-flag', 'user-1')],
+        ['evaluateFlags', async () => (await posthog.evaluateFlags('user-1')).getFlag('local-flag')],
+      ]
+
+      // Waits for the load the constructor started.
+      beforeEach(() => posthog.reloadFeatureFlags())
+
+      it.each(READS)('is the version of the definition that gave the value (%s)', async (_name, read) => {
+        await load(7)
+        // An edited definition loads while the flag is being evaluated.
+        const subtle = globalThis.crypto.subtle
+        const digest = subtle.digest.bind(subtle)
+        const digestSpy = vi.spyOn(subtle, 'digest').mockImplementationOnce(async (...args) => {
+          await load(8)
+          return digest(...args)
+        })
+
+        expect(await read()).toBe('blue')
+        expect(digestSpy).toHaveBeenCalled()
+        digestSpy.mockRestore()
+        expect(await calledProperties()).toMatchObject({
+          $feature_flag_id: 42,
+          $feature_flag_version: 7,
+          locally_evaluated: true,
+        })
+      })
+
+      it.each(READS)('is left out when the definition has none (%s)', async (_name, read) => {
+        await load(null)
+
+        expect(await read()).toBe('blue')
+        const properties = await calledProperties()
+        expect(properties.$feature_flag_id).toBe(42)
+        expect(properties.$feature_flag_version).toBeUndefined()
+      })
+    })
+
     it('returns an empty snapshot without property setup or local/remote work for an empty key list', async () => {
       await posthog.reloadFeatureFlags()
       const poller = (posthog as any).featureFlagsPoller

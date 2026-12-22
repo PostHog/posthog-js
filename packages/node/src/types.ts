@@ -852,6 +852,8 @@ export type PostHogFeatureFlag = {
   rollout_percentage: null | number
   ensure_experience_continuity: boolean
   experiment_set: number[]
+  /** The flag's revision, sent as `$feature_flag_version`. Absent or null when the server does not report it. */
+  version?: number | null
   /** Whether the flag is linked to an experiment. Absent when the server does not report it. */
   has_experiment?: boolean
   /**

@@ -5629,6 +5629,7 @@ Supports multiple formats:
 | <a id="key-2"></a> `key` | `string` | - |
 | <a id="name-4"></a> `name` | `string` | - |
 | <a id="rollout_percentage-1"></a> `rollout_percentage` | `null` \| `number` | - |
+| <a id="version"></a> `version?` | `number` \| `null` | The flag's revision, sent as `$feature_flag_version`. Absent or null when the server does not report it. |
 
 ### `PostHogFetchBodyBytes`
 
