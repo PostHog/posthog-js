@@ -3,4 +3,4 @@
 '@posthog/browser-common': patch
 ---
 
-Cache static environment properties (timezone, user-agent/device detection, and bot detection) across event captures to reduce per-capture CPU overhead.
+Cache static environment properties (timezone and user-agent/device detection) across event captures to reduce per-capture CPU overhead.

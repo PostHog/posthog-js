@@ -423,7 +423,7 @@ export function getEventProperties(
 
     const nav = typeof navigator !== 'undefined' ? navigator : undefined
     const vendor = nav?.vendor
-    const brave = !!(nav && (nav as Record<string, any>).brave)
+    const brave = !!getBrowserDetectionHints().brave
     const userAgentDataPlatform = nav?.userAgentData?.platform
     const maxTouchPoints = nav?.maxTouchPoints
     const screenWidth = window?.screen?.width
