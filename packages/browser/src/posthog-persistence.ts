@@ -296,6 +296,7 @@ export class PostHogPersistence {
     private _metaIdentifierStorageSnapshot: string | undefined
     private readonly _crossTabFeatureFlagHandlers = new Set<() => void>()
     private _onStorage?: (event: StorageEvent) => void
+    private _onUnload?: () => void
 
     /**
      * @param {PostHogConfig} config initial PostHog configuration
@@ -336,9 +337,9 @@ export class PostHogPersistence {
         // we'd otherwise miss the listener install and lose pending writes
         // on close.
         if (window) {
-            const flush = (): void => this.flush()
-            addEventListener(window, 'beforeunload', flush as EventListener, { capture: false })
-            addEventListener(window, 'pagehide', flush as EventListener, { capture: false })
+            this._onUnload = (): void => this.flush()
+            addEventListener(window, 'beforeunload', this._onUnload as EventListener, { capture: false })
+            addEventListener(window, 'pagehide', this._onUnload as EventListener, { capture: false })
             this._onStorage = (event: StorageEvent): void => {
                 if (
                     !this._splitStorageEligible ||
@@ -394,6 +395,12 @@ export class PostHogPersistence {
     }
 
     destroy(): void {
+        this.flush()
+        if (this._onUnload && window) {
+            window.removeEventListener('beforeunload', this._onUnload as EventListener)
+            window.removeEventListener('pagehide', this._onUnload as EventListener)
+            this._onUnload = undefined
+        }
         if (this._onStorage && window) {
             window.removeEventListener('storage', this._onStorage as EventListener)
             this._onStorage = undefined

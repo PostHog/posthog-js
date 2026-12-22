@@ -794,6 +794,39 @@ describe('persistence', () => {
                     debounced.destroy()
                 }
             )
+
+            it('destroy() writes a pending debounced save', () => {
+                const config = {
+                    ...makePostHogConfig('test-destroy-flushes', persistenceMode),
+                    persistence_save_debounce_ms: 250,
+                }
+                const debounced = new PostHogPersistence(config)
+                const spy = vi.spyOn(debounced['_storage'], '_set')
+                debounced.register({ distinct_id: 'pending' })
+                spy.mockClear()
+
+                debounced.destroy()
+
+                expect(spy).toHaveBeenCalledTimes(1)
+                debounced.clear()
+            })
+
+            it.each(['pagehide', 'beforeunload'])('does not write on %s after destroy()', (eventName) => {
+                const config = {
+                    ...makePostHogConfig('test-destroy-unload', persistenceMode),
+                    persistence_save_debounce_ms: 250,
+                }
+                const debounced = new PostHogPersistence(config)
+                const spy = vi.spyOn(debounced['_storage'], '_set')
+                debounced.destroy()
+                debounced.register({ distinct_id: 'stale' })
+                spy.mockClear()
+
+                window?.dispatchEvent(new Event(eventName))
+
+                expect(spy).not.toHaveBeenCalled()
+                debounced.clear()
+            })
         })
     })
 
