@@ -292,10 +292,13 @@ const CALLER_PROPERTY_KEY_PREFIX = '$caller_property/'
 
 // A name is stored with the prefix when it is one of those names or is the prefix and such a name, so every stored key
 // decodes to exactly one name. Any other name, including one that starts with the prefix, is stored as it is.
-const isStoredWithPrefix = (name: string): boolean =>
-    SDK_STATE_EVENT_PROPERTY_NAMES.indexOf(name) !== -1 ||
-    (name.indexOf(CALLER_PROPERTY_KEY_PREFIX) === 0 &&
-        isStoredWithPrefix(name.slice(CALLER_PROPERTY_KEY_PREFIX.length)))
+const isStoredWithPrefix = (name: string): boolean => {
+    let rest = name
+    while (rest.indexOf(CALLER_PROPERTY_KEY_PREFIX) === 0) {
+        rest = rest.slice(CALLER_PROPERTY_KEY_PREFIX.length)
+    }
+    return SDK_STATE_EVENT_PROPERTY_NAMES.indexOf(rest) !== -1
+}
 
 /** The persistence key of a property the caller registers. */
 export const callerPropertyKey = (name: string): string =>

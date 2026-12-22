@@ -202,6 +202,14 @@ describe('SDK state under event property names', () => {
         expect(capturedProperties(reloaded)).not.toHaveProperty('$caller_property/plan')
     })
 
+    it('registers a caller property whose name repeats the prefix many times', async () => {
+        const name = '$caller_property/'.repeat(200000) + '$feature_flag_payloads'
+        const client = await startClient(uuidv7(), { persistence: 'memory' })
+        client.posthog.register({ [name]: 'deep' })
+
+        expect(capturedProperties(client)[name]).toBe('deep')
+    })
+
     it('stops sending a value the caller unregisters', async () => {
         const client = await startClient(uuidv7(), { persistence: 'localStorage' })
         client.posthog.register({ $feature_flag_payloads: { caller: true } })
