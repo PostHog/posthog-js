@@ -277,6 +277,19 @@ class NetworkInstallTest {
   }
 
   @Test
+  fun `a custom builder that adds PostHogOkHttpInterceptor removes the forwarder inherited from the factory`() {
+    val existing = PostHogOkHttpInterceptor(true)
+    val factory = installFactoryHook(FactoryFields::class.java::staticField)!!
+    BuilderFields.customClientBuilder = CustomClientBuilder { it.addInterceptor(existing) }
+    val builderHook = installBuilderHook(BuilderFields::class.java::staticField)!!
+
+    val builder = factory.createNewNetworkModuleClient().newBuilder()
+    builderHook.apply(builder)
+
+    assertEquals(listOf<Interceptor>(existing), builder.interceptors())
+  }
+
+  @Test
   fun `clients built with no earlier factory share one lazy HTTP cache on http-cache`() {
     val rootDir = tempFolder.newFolder("cache-root")
     var cacheDirCalls = 0

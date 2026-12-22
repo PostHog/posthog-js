@@ -82,7 +82,11 @@ internal fun defaultClientBuilderWithSharedCache(
 }
 
 internal fun OkHttpClient.Builder.addInterceptorOnce(interceptor: Interceptor): OkHttpClient.Builder {
-  if (interceptors().none { it === interceptor || it is PostHogOkHttpInterceptor }) {
+  if (interceptors().any { it is PostHogOkHttpInterceptor && it !== interceptor }) {
+    interceptors().removeAll { it === interceptor }
+    return this
+  }
+  if (interceptors().none { it === interceptor }) {
     addInterceptor(interceptor)
   }
   return this
