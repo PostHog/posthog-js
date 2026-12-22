@@ -7172,6 +7172,56 @@ describe('quota limiting', () => {
       }
     }
   })
+
+  it('should load local flags again when the quota resets, though the definitions did not change', async () => {
+    let quotaLimited = false
+    const sentEtags: (string | undefined)[] = []
+    // Like the definitions service: it checks the quota first, then answers a matching ETag with 304.
+    const fetchDefinitions = vi.fn(async (_url: string, options: any) => {
+      const ifNoneMatch = options.headers['If-None-Match']
+      sentEtags.push(ifNoneMatch)
+      const status = quotaLimited ? 402 : ifNoneMatch === '"unchanged"' ? 304 : 200
+      return {
+        status,
+        headers: { get: (name: string) => (name === 'ETag' && !quotaLimited ? '"unchanged"' : null) },
+        text: async () => '',
+        json: async () => ({
+          flags: [
+            {
+              id: 1,
+              key: 'quota-flag',
+              active: true,
+              filters: { groups: [{ properties: [], rollout_percentage: 100 }] },
+            },
+          ],
+        }),
+      }
+    })
+    const posthog = new PostHog('TEST_API_KEY', {
+      host: 'http://example.com',
+      personalApiKey: 'TEST_PERSONAL_API_KEY',
+      fetch: fetchDefinitions as any,
+      sendFeatureFlagEvent: false,
+      ...posthogImmediateResolveOptions,
+    })
+    const evaluateLocally = () => posthog.getFeatureFlag('quota-flag', 'distinct-id', { onlyEvaluateLocally: true })
+
+    try {
+      await posthog.reloadFeatureFlags()
+      expect(await evaluateLocally()).toBe(true)
+
+      quotaLimited = true
+      await posthog.reloadFeatureFlags()
+      expect(await evaluateLocally()).toBeUndefined()
+
+      quotaLimited = false
+      await posthog.reloadFeatureFlags()
+      expect(await evaluateLocally()).toBe(true)
+      expect(sentEtags).toEqual([undefined, '"unchanged"', undefined])
+    } finally {
+      await posthog.shutdown()
+    }
+  })
 })
 
 describe('fetch context handling', () => {
