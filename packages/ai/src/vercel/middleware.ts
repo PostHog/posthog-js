@@ -30,7 +30,12 @@ import { captureAiGeneration } from '../captureAiGeneration'
 import { redactBase64DataUrl, sanitizeVercel } from '../sanitization'
 import { formatToolResult } from '../toolResult'
 import { isObject, isString } from '../typeGuards'
-import { isFullAiCaptureEnabled, type FullAiCaptureGate } from '../captureAiEvent'
+import {
+  isFullAiCaptureEnabled,
+  isPostHogNode6,
+  type AiLaneCapableClient,
+  type FullAiCaptureGate,
+} from '../captureAiEvent'
 
 // Union types for dual version support
 type LanguageModel = LanguageModelV2 | LanguageModelV3
@@ -48,6 +53,7 @@ type LanguageModelPrompt = LanguageModelV2Prompt | LanguageModelV3Prompt
 type LanguageModelContent = LanguageModelV2Content | LanguageModelV3Content
 type LanguageModelStreamPart = LanguageModelV2StreamPart | LanguageModelV3StreamPart
 type ToolResultPart = Extract<LanguageModelStreamPart, { type: 'tool-result' }>
+type ToolResultClient = Pick<AiLaneCapableClient, 'enableFullAiCapture' | 'registerOptions'>
 
 // Type guards
 function isV3Model(model: LanguageModel): model is LanguageModelV3 {
@@ -96,6 +102,11 @@ type OutputContentItem =
   | { type: 'tool-result'; toolCallId: string; toolName: string; output: unknown; isError?: boolean }
   | { type: 'file'; name: string; mediaType: string; data: string }
   | { type: 'source'; sourceType: string; id: string; url: string; title: string }
+
+type TextItem = Extract<OutputContentItem, { type: 'text' | 'reasoning' }>
+type ToolCallItem = Extract<OutputContentItem, { type: 'tool-call' }>
+type ToolResultItem = Extract<OutputContentItem, { type: 'tool-result' }>
+type StreamedItem = TextItem | ToolCallItem | ToolResultItem
 
 // Ingestion offloads only data URLs with a concrete type/subtype, so `image/*` or `audio/L16;rate=24000` would stay inline.
 const dataUrlMediaType = (mediaType?: string): string =>
@@ -317,42 +328,67 @@ const mapSource = (source: Extract<LanguageModelStreamPart, { type: 'source' }>)
 
 const serializedBytes = (value: unknown): number => utf8ByteLength(JSON.stringify(value) ?? '')
 
-const boundToolResult = (result: unknown, client: FullAiCaptureGate | undefined, budget: FileBudget): unknown => {
-  if (isFullAiCaptureEnabled(client)) {
-    const full = formatToolResult(result, client)
-    if (fitsBudget(serializedBytes(full), budget)) {
-      return full
-    }
-  }
-  const redacted = formatToolResult(result, undefined, MAX_OUTPUT_SIZE)
-  const bounded = serializedBytes(redacted) > MAX_OUTPUT_SIZE ? truncate(redacted) : redacted
-  return fitsBudget(serializedBytes(bounded), budget) ? bounded : '[Truncated]'
+const capToolResult = (result: unknown): unknown => {
+  const redacted = formatToolResult(result, undefined, Infinity)
+  return serializedBytes(redacted) > MAX_OUTPUT_SIZE ? truncate(redacted) : redacted
 }
 
-const mapToolResult = (
-  part: ToolResultPart,
-  client: FullAiCaptureGate | undefined,
-  budget: FileBudget
-): OutputContentItem => ({
+// Full capture keeps the raw result, since `fitToolResult` can only redact the original value.
+const mapToolResult = (part: ToolResultPart, client: ToolResultClient): ToolResultItem => ({
   type: 'tool-result',
   toolCallId: part.toolCallId,
   toolName: part.toolName,
-  output: boundToolResult(part.result, client, budget),
+  output: isFullAiCaptureEnabled(client) ? part.result : capToolResult(part.result),
   isError: part.isError,
 })
 
+const fitToolResult = (item: ToolResultItem, client: ToolResultClient, budget: FileBudget): ToolResultItem => {
+  let output = item.output
+  if (isFullAiCaptureEnabled(client)) {
+    const full = formatToolResult(output, client)
+    // posthog-node 6 removes the content of an oversized AI event and keeps its tokens and cost.
+    if (isPostHogNode6(client) || fitsBudget(serializedBytes(full), budget)) {
+      return { ...item, output: full }
+    }
+    output = capToolResult(output)
+  }
+  return { ...item, output: fitsBudget(serializedBytes(output), budget) ? output : '[Truncated]' }
+}
+
+const mapStreamedItems = (
+  items: Iterable<StreamedItem>,
+  client: ToolResultClient,
+  budget: FileBudget
+): OutputContentItem[] => {
+  const content: StreamedItem[] = []
+  for (const item of items) {
+    if (item.type === 'tool-result') {
+      content.push(fitToolResult(item, client, budget))
+    } else if (item.type === 'tool-call') {
+      if (item.function.name) {
+        content.push(item)
+      }
+    } else if (item.text) {
+      const previous = content[content.length - 1]
+      if (previous?.type === item.type) {
+        previous.text += item.text
+      } else {
+        content.push({ ...item })
+      }
+    }
+  }
+  return content.map((item) => ('text' in item ? { ...item, text: truncate(item.text, client) } : item))
+}
+
 const mapVercelOutput = (
   result: LanguageModelContent[],
-  client: FullAiCaptureGate | undefined,
+  client: ToolResultClient,
   budget: FileBudget
 ): PostHogInput[] => {
-  const recorded = result.filter(
-    (item, index) =>
-      item.type !== 'tool-result' ||
-      !result.slice(index + 1).some((later) => later.type === 'tool-result' && later.toolCallId === item.toolCallId)
-  )
+  const recorded = new Map<string | number, LanguageModelContent>()
+  result.forEach((item, index) => recorded.set(item.type === 'tool-result' ? item.toolCallId : index, item))
 
-  const content: OutputContentItem[] = recorded.map((item) => {
+  const content: OutputContentItem[] = [...recorded.values()].map((item) => {
     if (item.type === 'text') {
       return { type: 'text', text: truncate(item.text, client) }
     }
@@ -378,7 +414,7 @@ const mapVercelOutput = (
       return mapSource(item)
     }
     if (item.type === 'tool-result') {
-      return mapToolResult(item, client, budget)
+      return fitToolResult(mapToolResult(item, client), client, budget)
     }
     // Fallback for unknown types - try to extract text if possible
     return { type: 'text', text: truncate(JSON.stringify(item), client) }
@@ -736,8 +772,6 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
       value: async (params: LanguageModelCallOptions) => {
         const startTime = Date.now()
         let firstTokenTime: number | undefined
-        let generatedText = ''
-        let reasoningText = ''
         let stopReason: string | undefined
         let usage: {
           inputTokens?: number
@@ -763,16 +797,24 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
         const fileBudget = newFileBudget()
         const generatedFiles: OutputContentItem[] = []
         const generatedSources: OutputContentItem[] = []
-        const toolResults = new Map<string, ToolResultPart>()
-        // Map to track in-progress tool calls
-        const toolCallsInProgress = new Map<
-          string,
-          {
-            toolCallId: string
-            toolName: string
-            input: string
-          }
-        >()
+        const streamedItems = new Map<string | TextItem, StreamedItem>()
+        const openBlocks = new Map<string, TextItem>()
+
+        const openBlock = (type: TextItem['type'], id: string): TextItem => {
+          const block: TextItem = { type, text: '' }
+          openBlocks.set(`${type}:${id}`, block)
+          streamedItems.set(block, block)
+          return block
+        }
+
+        const appendDelta = (type: TextItem['type'], id: string, delta: string): void => {
+          const block = openBlocks.get(`${type}:${id}`) ?? openBlock(type, id)
+          block.text += delta
+        }
+
+        const setToolCall = (id: string, name: string, input: string): void => {
+          streamedItems.set(`tool-call:${id}`, { type: 'tool-call', id, function: { name, arguments: input } })
+        }
 
         const captureStreamGeneration = async (
           captureOptions: Parameters<typeof captureAiGeneration>[1]
@@ -794,17 +836,29 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
 
           const observeChunk = (chunk: LanguageModelStreamPart): void => {
             // Handle streaming patterns - compatible with both V2 and V3
+            if (chunk.type === 'text-start') {
+              openBlock('text', chunk.id)
+            }
+            if (chunk.type === 'reasoning-start') {
+              openBlock('reasoning', chunk.id)
+            }
+            if (chunk.type === 'text-end') {
+              openBlocks.delete(`text:${chunk.id}`)
+            }
+            if (chunk.type === 'reasoning-end') {
+              openBlocks.delete(`reasoning:${chunk.id}`)
+            }
             if (chunk.type === 'text-delta') {
               if (firstTokenTime === undefined) {
                 firstTokenTime = Date.now()
               }
-              generatedText += chunk.delta
+              appendDelta('text', chunk.id, chunk.delta)
             }
             if (chunk.type === 'reasoning-delta') {
               if (firstTokenTime === undefined) {
                 firstTokenTime = Date.now()
               }
-              reasoningText += chunk.delta
+              appendDelta('reasoning', chunk.id, chunk.delta)
             }
 
             // Handle tool call chunks
@@ -812,27 +866,19 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
               if (firstTokenTime === undefined) {
                 firstTokenTime = Date.now()
               }
-              toolCallsInProgress.set(chunk.id, {
-                toolCallId: chunk.id,
-                toolName: chunk.toolName,
-                input: '',
-              })
+              setToolCall(chunk.id, chunk.toolName, '')
             }
             if (chunk.type === 'tool-input-delta') {
-              const toolCall = toolCallsInProgress.get(chunk.id)
-              if (toolCall) {
-                toolCall.input += chunk.delta
+              const toolCall = streamedItems.get(`tool-call:${chunk.id}`)
+              if (toolCall?.type === 'tool-call') {
+                toolCall.function.arguments += chunk.delta
               }
             }
             if (chunk.type === 'tool-call') {
               if (firstTokenTime === undefined) {
                 firstTokenTime = Date.now()
               }
-              toolCallsInProgress.set(chunk.toolCallId, {
-                toolCallId: chunk.toolCallId,
-                toolName: chunk.toolName,
-                input: chunk.input,
-              })
+              setToolCall(chunk.toolCallId, chunk.toolName, chunk.input)
             }
 
             if (chunk.type === 'file') {
@@ -846,7 +892,7 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
             }
 
             if (chunk.type === 'tool-result' && !privacyMode) {
-              toolResults.set(chunk.toolCallId, chunk)
+              streamedItems.set(`tool-result:${chunk.toolCallId}`, mapToolResult(chunk, phClient))
             }
 
             if (chunk.type === 'source') {
@@ -894,32 +940,11 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
               const modelId = mergedOptions.posthogModelOverride ?? responseModelId ?? model.modelId
               const latency = (Date.now() - startTime) / 1000
               const timeToFirstToken = firstTokenTime !== undefined ? (firstTokenTime - startTime) / 1000 : undefined
-              const content: OutputContentItem[] = []
-              if (reasoningText) {
-                content.push({ type: 'reasoning', text: truncate(reasoningText, phClient) })
-              }
-              if (generatedText) {
-                content.push({ type: 'text', text: truncate(generatedText, phClient) })
-              }
-
-              for (const toolCall of toolCallsInProgress.values()) {
-                if (toolCall.toolName) {
-                  content.push({
-                    type: 'tool-call',
-                    id: toolCall.toolCallId,
-                    function: {
-                      name: toolCall.toolName,
-                      arguments: toolCall.input,
-                    },
-                  })
-                }
-              }
-
-              for (const toolResult of toolResults.values()) {
-                content.push(mapToolResult(toolResult, phClient, fileBudget))
-              }
-
-              content.push(...generatedFiles, ...generatedSources)
+              const content = [
+                ...mapStreamedItems(streamedItems.values(), phClient, fileBudget),
+                ...generatedFiles,
+                ...generatedSources,
+              ]
 
               const output =
                 content.length > 0

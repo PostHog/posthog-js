@@ -2209,11 +2209,11 @@ describe('Vercel AI SDK - Dual Version Support', () => {
     const finishReason = version === 'v3' ? { unified: 'stop', raw: undefined } : 'stop'
 
     const toStreamParts = (part: any): unknown[] =>
-      part.type === 'text'
+      part.type === 'text' || part.type === 'reasoning'
         ? [
-            { type: 'text-start', id: 'part-1' },
-            { type: 'text-delta', id: 'part-1', delta: part.text },
-            { type: 'text-end', id: 'part-1' },
+            { type: `${part.type}-start`, id: 'part-1' },
+            { type: `${part.type}-delta`, id: 'part-1', delta: part.text },
+            { type: `${part.type}-end`, id: 'part-1' },
           ]
         : [part]
 
@@ -2286,6 +2286,44 @@ describe('Vercel AI SDK - Dual Version Support', () => {
           expected: [recordedCall, recordedResult({ result: '[base64 redacted]' })],
         },
         { name: 'text on its own', content: [{ type: 'text', text: 'Hi' }], expected: 'Hi' },
+        {
+          name: 'a result before the text that follows it',
+          content: [toolResult(pages), { type: 'text', text: 'Final answer.' }],
+          expected: [recordedResult(pages), { type: 'text', text: 'Final answer.' }],
+        },
+        {
+          name: 'every part in the order it was produced',
+          content: [
+            { type: 'reasoning', text: 'Search first.' },
+            { type: 'text', text: 'Looking it up.' },
+            toolCall,
+            toolResult(pages),
+            { type: 'reasoning', text: 'Found it.' },
+            { ...toolCall, toolCallId: 'call-2' },
+            toolResult('more', { toolCallId: 'call-2' }),
+            { type: 'text', text: 'Final answer.' },
+          ],
+          expected: [
+            { type: 'reasoning', text: 'Search first.' },
+            { type: 'text', text: 'Looking it up.' },
+            recordedCall,
+            recordedResult(pages),
+            { type: 'reasoning', text: 'Found it.' },
+            { ...recordedCall, id: 'call-2' },
+            recordedResult('more', { toolCallId: 'call-2' }),
+            { type: 'text', text: 'Final answer.' },
+          ],
+        },
+        {
+          name: 'a final result in the place of its preview',
+          content: [
+            toolCall,
+            toolResult('partial', { preliminary: true }),
+            { type: 'text', text: 'Drawing.' },
+            toolResult('final'),
+          ],
+          expected: [recordedCall, recordedResult('final'), { type: 'text', text: 'Drawing.' }],
+        },
       ])('records $name', async ({ content, expected }) => {
         expect(await captureOutput(method, content)).toEqual([{ role: 'assistant', content: expected }])
       })
@@ -2297,6 +2335,28 @@ describe('Vercel AI SDK - Dual Version Support', () => {
 
         expect(message.content[1].output).toMatch(/^\[\{"page":"word .*\.\.\. \[truncated\]$/)
         expect(message.content[1].output.length).toBeLessThan(200_100)
+      })
+
+      it.each([
+        {
+          name: 'a three byte character',
+          result: '€'.repeat(66_667),
+          expected: `${'€'.repeat(66_666)}... [truncated]`,
+        },
+        {
+          name: 'a four byte character',
+          result: `a${'😀'.repeat(60_000)}`,
+          expected: `a${'😀'.repeat(49_999)}... [truncated]`,
+        },
+        {
+          name: 'a character inside a list',
+          result: [`a${'😀'.repeat(60_000)}`],
+          expected: `["a${'😀'.repeat(49_999)}... [truncated]`,
+        },
+      ])('truncates once when the limit splits $name', async ({ result, expected }) => {
+        const [message] = await captureOutput(method, [toolResult(result)])
+
+        expect(message.content[0].output === expected).toBe(true)
       })
 
       it('keeps results within the event size budget', async () => {
@@ -2325,12 +2385,197 @@ describe('Vercel AI SDK - Dual Version Support', () => {
         expect(message.content[1].output).toEqual({ result: '[base64 redacted]' })
       })
 
+      it('keeps every result whole under full capture on posthog-node 6', async () => {
+        const large = 'A'.repeat(4.5 * 1024 * 1024)
+        const content = [toolResult({ result: large }), toolResult({ result: large }, { toolCallId: 'call-2' })]
+
+        const [message] = await captureOutput(method, content, {
+          client: asPostHogNodeMajor({ enableFullAiCapture: true }, 6),
+        })
+
+        expect(message.content[0].output.result === large).toBe(true)
+        expect(message.content[1].output.result === large).toBe(true)
+      })
+
+      it('keeps the event size budget on posthog-node 6 without full capture', async () => {
+        const results = Array.from({ length: 60 }, (_, index) =>
+          toolResult('word '.repeat(40_000), { toolCallId: `call-${index}` })
+        )
+
+        const [message] = await captureOutput(method, results, { client: asPostHogNodeMajor({}, 6) })
+
+        expect(message.content[59].output).toBe('[Truncated]')
+      })
+
       it('records nothing in privacy mode', async () => {
         const output = await captureOutput(method, [toolCall, toolResult(pages)], {
           options: { posthogPrivacyMode: true },
         })
 
         expect(output).toBeNull()
+      })
+    })
+
+    describe('stream parts', () => {
+      const delta = (type: 'text' | 'reasoning', id: string, text: string) => ({
+        type: `${type}-delta`,
+        id,
+        delta: text,
+      })
+      const text = (value: string) => ({ type: 'text', text: value })
+      const reasoning = (value: string) => ({ type: 'reasoning', text: value })
+      const preview = toolResult('partial', { preliminary: true })
+      const finish = { type: 'finish', usage, finishReason }
+
+      const openStream = async (parts: object[], end: 'close' | 'error' = 'close') => {
+        const baseModel = createMockStreamingModel(version, [])
+        const pending = [...parts]
+        baseModel.doStream = vi.fn().mockResolvedValue({
+          stream: new ReadableStream({
+            pull(controller) {
+              if (pending.length > 0) {
+                controller.enqueue(pending.shift())
+              } else if (end === 'error') {
+                controller.error(new Error('connection lost'))
+              } else {
+                controller.close()
+              }
+            },
+          }),
+        }) as any
+        const model = withTracing(baseModel as LanguageModelV3, mockPostHogClient, { posthogDistinctId: 'test-user' })
+        const { stream } = await model.doStream({ prompt: [] })
+        return stream.getReader()
+      }
+
+      const drain = async (reader: ReadableStreamDefaultReader<unknown>): Promise<unknown[]> => {
+        const received: unknown[] = []
+        for (let next = await reader.read(); !next.done; next = await reader.read()) {
+          received.push(next.value)
+        }
+        await flushPromises()
+        return received
+      }
+
+      const capturedProperties = () => (mockPostHogClient.capture as vi.Mock).mock.calls[0][0].properties
+
+      it.each([
+        {
+          name: 'interleaved blocks by id',
+          parts: [
+            { type: 'reasoning-start', id: 'a' },
+            { type: 'text-start', id: 'b' },
+            delta('text', 'b', 'Hel'),
+            delta('reasoning', 'a', 'Think'),
+            delta('text', 'b', 'lo'),
+            delta('reasoning', 'a', 'ing'),
+          ],
+          expected: [reasoning('Thinking'), text('Hello')],
+        },
+        {
+          name: 'text and reasoning blocks that share an id',
+          parts: [delta('reasoning', '0', 'Think'), delta('text', '0', 'Hi'), delta('reasoning', '0', 'ing')],
+          expected: [reasoning('Thinking'), text('Hi')],
+        },
+        {
+          name: 'adjacent text blocks as one',
+          parts: [
+            { type: 'text-start', id: 'a' },
+            { type: 'text-start', id: 'b' },
+            delta('text', 'b', 'world'),
+            delta('text', 'a', 'Hello '),
+          ],
+          expected: 'Hello world',
+        },
+        {
+          name: 'a block id used again after a tool result',
+          parts: [
+            delta('text', '0', 'Before'),
+            { type: 'text-end', id: '0' },
+            toolResult('done'),
+            delta('text', '0', 'After'),
+          ],
+          expected: [text('Before'), recordedResult('done'), text('After')],
+        },
+        {
+          name: 'nothing for an empty block',
+          parts: [
+            delta('text', 'a', 'Hel'),
+            { type: 'reasoning-start', id: 'b' },
+            { type: 'reasoning-end', id: 'b' },
+            { type: 'text-start', id: 'c' },
+            delta('text', 'c', 'lo'),
+          ],
+          expected: 'Hello',
+        },
+        {
+          name: 'parallel tool calls where their input started',
+          parts: [
+            { type: 'tool-input-start', id: 'call-1', toolName: 'web_search' },
+            { type: 'tool-input-start', id: 'call-2', toolName: 'web_search' },
+            { type: 'tool-input-delta', id: 'call-2', delta: '{"q":' },
+            { type: 'tool-input-delta', id: 'call-1', delta: '{}' },
+            { type: 'tool-input-delta', id: 'call-2', delta: '2}' },
+            toolResult('second', { toolCallId: 'call-2' }),
+            toolCall,
+            toolResult('first'),
+            delta('text', 'a', 'Done'),
+          ],
+          expected: [
+            recordedCall,
+            { type: 'tool-call', id: 'call-2', function: { name: 'web_search', arguments: '{"q":2}' } },
+            recordedResult('second', { toolCallId: 'call-2' }),
+            recordedResult('first'),
+            text('Done'),
+          ],
+        },
+      ])('records $name', async ({ parts, expected }) => {
+        const sent = [...parts, finish]
+
+        expect(await drain(await openStream(sent))).toEqual(sent)
+
+        expect(capturedProperties().$ai_output_choices).toEqual([{ role: 'assistant', content: expected }])
+      })
+
+      it('records no output for an empty stream', async () => {
+        await drain(await openStream([finish]))
+
+        expect(capturedProperties().$ai_output_choices).toEqual([])
+      })
+
+      it.each(['error', 'cancel'] as const)('records what arrived before a stream %s', async (end) => {
+        const parts = [toolCall, preview, delta('text', 'a', 'Par')]
+        const reader = await openStream(parts, end === 'error' ? 'error' : 'close')
+
+        for (const part of parts) {
+          expect((await reader.read()).value).toEqual(part)
+        }
+        if (end === 'error') {
+          await expect(reader.read()).rejects.toThrow('connection lost')
+        } else {
+          await reader.cancel()
+        }
+        await flushPromises()
+
+        expect(mockPostHogClient.capture).toHaveBeenCalledTimes(1)
+        expect(capturedProperties()).toMatchObject({
+          $ai_is_error: true,
+          $ai_output_choices: [{ role: 'assistant', content: [recordedCall, recordedResult('partial'), text('Par')] }],
+        })
+      })
+
+      it('redacts a result when it arrives and leaves the part it passes on alone', async () => {
+        const base64 = Buffer.alloc(3000, 7).toString('base64')
+        const reader = await openStream([toolResult({ result: base64 }), finish])
+
+        const { value } = (await reader.read()) as { value: any }
+        expect(value.result).toEqual({ result: base64 })
+        value.result.result = 'changed by the caller'
+        await drain(reader)
+
+        expect(capturedProperties().$ai_output_choices).toEqual([
+          { role: 'assistant', content: [recordedResult({ result: '[base64 redacted]' })] },
+        ])
       })
     })
   })
