@@ -1,5 +1,7 @@
 import { rootHarness } from './root-fixture'
 window.rootHarness = rootHarness
+import { sendReferrerRequests } from './referrer-fixture'
+window.sendReferrerRequests = sendReferrerRequests
 import { requireInstalledExtension } from '../tests/helpers'
 import { autocaptureHarness } from './autocapture-fixture'
 window.autocaptureHarness = autocaptureHarness

@@ -26,6 +26,22 @@ const toApiResponse = async (response: Response): Promise<ApiResponse> => {
     }
 }
 
+// `location.origin` differs from the document's real origin in `srcdoc` and sandboxed frames. It is not a valid referrer
+// there, and WebKit would send a sandboxed frame's full URL instead.
+const getReferrerOptions = (): Pick<RequestInit, 'referrer' | 'referrerPolicy'> => {
+    const origin = globalThis.location?.origin
+    return origin && origin === globalThis.origin ? { referrer: `${origin}/` } : { referrerPolicy: 'strict-origin' }
+}
+
+/**
+ * Sends at most the page's origin as the referrer, never its path or query. Setting `referrer` and not
+ * `referrerPolicy` leaves the page's own policy, such as `no-referrer`, in charge of whether it is sent.
+ */
+export const withOriginReferrer =
+    (fetch: BrowserFetch): BrowserFetch =>
+    (input, init) =>
+        fetch(input, { ...getReferrerOptions(), ...init })
+
 /** The client's share of the browser's 64 KiB keepalive quota at unload, as posthog-js budgets it. */
 export const KEEPALIVE_BUDGET_BYTES = Math.floor(64 * 1024 * 0.8)
 
