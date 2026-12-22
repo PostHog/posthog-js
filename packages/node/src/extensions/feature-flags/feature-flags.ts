@@ -20,6 +20,8 @@ import {
   getHoldoutVariant,
   getFeatureFlagVariantLookupTable,
   InconclusiveMatchError,
+  isPlainObject,
+  isPromise,
   matchFeatureFlagProperty,
   parseFeatureFlagSemver,
   raceWithTimeout,
@@ -54,6 +56,33 @@ function definitionsOf(flagData: FlagDefinitionCacheInput): PostHogFeatureFlag[]
 }
 
 /**
+ * Why cache data cannot be loaded, or undefined when it can. Older cache data, and the raw
+ * flag-definitions JSON some SDKs store, can omit `cohorts` and `group_type_mapping`; they read as empty.
+ */
+function malformedCacheDataReason(flagData: unknown): string | undefined {
+  if (!isPlainObject(flagData)) {
+    return 'cache data is not an object'
+  }
+  const hasFlagsWithKeys = (flags: unknown): boolean =>
+    Array.isArray(flags) &&
+    flags.every((flag) => isPlainObject(flag) && typeof flag.key === 'string' && flag.key.trim().length > 0)
+  if (!hasFlagsWithKeys(flagData.flags)) {
+    return '`flags` is not an array of flags with a non-blank string `key`'
+  }
+  // A serializer can write an absent list as null, so a value that isn't a list counts as omitted.
+  const configV2Flags = flagData[CONFIG_V2_FLAGS_CACHE_FIELD]
+  if (Array.isArray(configV2Flags) && !hasFlagsWithKeys(configV2Flags)) {
+    return `\`${CONFIG_V2_FLAGS_CACHE_FIELD}\` is not an array of flags with a non-blank string \`key\``
+  }
+  for (const field of ['group_type_mapping', 'groupTypeMapping', 'cohorts']) {
+    if (flagData[field] != null && !isPlainObject(flagData[field])) {
+      return `\`${field}\` is not an object`
+    }
+  }
+  return undefined
+}
+
+/**
  * What local evaluation reads from cache data, as JSON with sorted object members, so data that a
  * cache provider stores in another member order, or under one of the two spellings, is the same.
  */
@@ -62,7 +91,7 @@ function definitionsFingerprint(flagData: FlagDefinitionCacheInput): string {
     {
       flags: definitionsOf(flagData),
       group_type_mapping: flagData.group_type_mapping ?? flagData.groupTypeMapping ?? {},
-      cohorts: flagData.cohorts,
+      cohorts: flagData.cohorts ?? {},
       property_matching_version: flagData.property_matching_version ?? flagData.propertyMatchingVersion,
       minimal_flag_called_events: (flagData.minimal_flag_called_events ?? flagData.minimalFlagCalledEvents) === true,
       // Dates without an offset read in it.
@@ -77,6 +106,20 @@ function definitionsFingerprint(flagData: FlagDefinitionCacheInput): string {
 
 const SIXTY_SECONDS = 60 * 1000
 const FAILED_FIRST_LOAD_RETRY_BACKOFF = 5 * 1000
+// Bounds each async flag definition cache provider call, so a provider that never settles cannot stop polling.
+const CACHE_PROVIDER_CALL_TIMEOUT_MS = 10_000
+
+/** Text for a value a provider threw, which may not convert to a string. */
+function describeError(err: unknown): string {
+  try {
+    return String(err)
+  } catch {
+    return Object.prototype.toString.call(err)
+  }
+}
+
+/** An error the SDK raised about a cache provider call, so its message holds no provider data. */
+class CacheProviderCallError extends Error {}
 
 // A definition with no runtime, or one from a server that does not know the field, reports the
 // default PostHog applies rather than a third "unknown" state callers would have to handle.
@@ -239,7 +282,14 @@ class FeatureFlagsPoller {
   onLoad?: (count: number) => void
   private cacheProvider?: FlagDefinitionCacheProvider<FlagDefinitionCacheInput>
   private loadingPromise?: Promise<void>
+  // Settles when the cache provider call in progress does, including one that timed out.
+  private pendingCacheProviderCall?: Promise<void>
+  private pendingCacheProviderCallAbandoned = false
+  private cacheProviderShutdownCalled = false
+  private cacheProviderShutDown: boolean = false
   private pollerStopped: boolean = false
+  // Aborted by stopPoller, ending a flag definitions request in flight.
+  private readonly pollerStopController = new AbortController()
   private flagsEtag?: string
   // The fingerprint of the definitions that `flagsEtag` validates, which a cache read compares
   // with what it installs. A string, so a provider that changes cache data in place cannot change it.
@@ -1151,7 +1201,7 @@ class FeatureFlagsPoller {
     this.parsedConfigV2Definitions = parseConfigV2Definitions(flags)
     this.filteredOutFlagKeys = filteredOutFlagKeys
     this.groupTypeMapping = flagData.group_type_mapping ?? flagData.groupTypeMapping ?? {}
-    this.cohorts = flagData.cohorts
+    this.cohorts = flagData.cohorts ?? {}
     this.propertyMatchingVersion = flagData.property_matching_version ?? flagData.propertyMatchingVersion
     this.timeZone = knownTimeZone(flagData.timezone)
     this.loadedSuccessfullyOnce = true
@@ -1225,6 +1275,59 @@ class FeatureFlagsPoller {
   }
 
   /**
+   * Reports a cache provider failure through `onError`, and as a warning so it shows without an `'error'` listener.
+   * The warning includes the error text only for errors the SDK raised itself, since an error thrown by the provider
+   * may carry credentials or cached data that the `'error'` listener should get the chance to redact.
+   */
+  private reportCacheProviderError(context: string, err?: unknown): void {
+    const ownError = err === undefined || err instanceof CacheProviderCallError
+    const detail = err === undefined ? '' : `: ${describeError(err)}`
+    console.warn(`[PostHog] [FEATURE FLAGS] ${context}${ownError ? detail : ' (details in the error event)'}`)
+    this.onError?.(new Error(`${context}${detail}`))
+  }
+
+  /**
+   * Calls the cache provider one call at a time, rejecting if an async result does not settle in time.
+   * Until a call's result settles, including one this gave up waiting for, later calls fail without
+   * reaching the provider, as do calls once the provider has been shut down.
+   */
+  private async callCacheProvider<T>(
+    method: string,
+    call: (provider: FlagDefinitionCacheProvider<FlagDefinitionCacheInput>) => Promise<T> | T,
+    timeoutMs: number = CACHE_PROVIDER_CALL_TIMEOUT_MS
+  ): Promise<T> {
+    if (!this.cacheProvider || this.cacheProviderShutDown) {
+      throw new CacheProviderCallError(`${method} skipped: the cache provider has been shut down`)
+    }
+    if (this.pendingCacheProviderCall) {
+      throw new CacheProviderCallError(`${method} skipped: an earlier cache provider call has not settled`)
+    }
+    const result = call(this.cacheProvider)
+    if (!isPromise(result)) {
+      return result as T
+    }
+    const pending: Promise<T> = Promise.resolve(result)
+    const settled = pending.then(
+      () => {},
+      () => {}
+    )
+    this.pendingCacheProviderCall = settled
+    this.pendingCacheProviderCallAbandoned = false
+    void settled.then(() => {
+      if (this.pendingCacheProviderCall === settled) {
+        this.pendingCacheProviderCall = undefined
+        this.pendingCacheProviderCallAbandoned = false
+      }
+    })
+    return (await raceWithTimeout(pending, timeoutMs, () => {
+      if (this.pendingCacheProviderCall === settled) {
+        this.pendingCacheProviderCallAbandoned = true
+      }
+      throw new CacheProviderCallError(`${method} timed out after ${timeoutMs}ms`)
+    })) as T
+  }
+
+  /**
    * Attempts to load flags from cache and update internal state.
    * Returns true if flags were successfully loaded from cache, false otherwise.
    */
@@ -1234,8 +1337,13 @@ class FeatureFlagsPoller {
     }
 
     try {
-      const cached = await this.cacheProvider.getFlagDefinitions()
-      if (cached) {
+      const cached = await this.callCacheProvider('getFlagDefinitions', (provider) => provider.getFlagDefinitions())
+      // undefined is the documented miss; null is accepted too, as many cache clients return it.
+      if (cached !== undefined && cached !== null) {
+        const malformedReason = malformedCacheDataReason(cached)
+        if (malformedReason) {
+          throw new CacheProviderCallError(`malformed flag definitions: ${malformedReason}`)
+        }
         // The ETag validates the definitions this client fetched. A 304 for it would keep other
         // definitions read from the cache, such as the legacy feed an older release wrote, until
         // the feed changes.
@@ -1254,7 +1362,9 @@ class FeatureFlagsPoller {
       }
       return false
     } catch (err) {
-      this.onError?.(new Error(`Failed to load from cache: ${err}`))
+      if (!this.cacheProviderShutDown) {
+        this.reportCacheProviderError('Failed to load from cache', err)
+      }
       return false
     }
   }
@@ -1282,6 +1392,10 @@ class FeatureFlagsPoller {
     }
 
     if (!this.loadingPromise) {
+      // Once stopped, a read still joins a load in flight but starts none.
+      if (this.pollerStopped) {
+        return
+      }
       this.loadingPromise = this._loadFeatureFlags()
         .catch((err) => this.logMsgIfDebug(() => console.debug(`[FEATURE FLAGS] Failed to load feature flags: ${err}`)))
         .finally(() => {
@@ -1371,12 +1485,20 @@ class FeatureFlagsPoller {
       let shouldFetch = true
       if (this.cacheProvider) {
         try {
-          shouldFetch = await this.cacheProvider.shouldFetchFlagDefinitions()
+          shouldFetch = await this.callCacheProvider('shouldFetchFlagDefinitions', (provider) =>
+            provider.shouldFetchFlagDefinitions()
+          )
         } catch (err) {
-          this.onError?.(new Error(`Error in shouldFetchFlagDefinitions: ${err}`))
-          // Important: if `shouldFetchFlagDefinitions` throws, we
-          // default to fetching.
+          if (!this.cacheProviderShutDown) {
+            this.reportCacheProviderError('Error in shouldFetchFlagDefinitions', err)
+          }
+          // Important: if `shouldFetchFlagDefinitions` throws or times out,
+          // we default to fetching.
         }
+      }
+
+      if (this.cacheProviderShutDown) {
+        return
       }
 
       if (!shouldFetch) {
@@ -1404,6 +1526,9 @@ class FeatureFlagsPoller {
         // worse: local evaluation is impossible.
       }
 
+      if (this.pollerStopped) {
+        return
+      }
       const res = await this._requestFeatureFlagDefinitions()
 
       // Handle undefined res case, this shouldn't happen, but it doesn't hurt to handle it anyway
@@ -1515,14 +1640,18 @@ class FeatureFlagsPoller {
           this.flagDefinitionsLoadedAt = Date.now()
           this.clearBackoff()
 
-          if (this.cacheProvider && shouldFetch) {
+          if (this.cacheProvider && shouldFetch && !this.pollerStopped) {
             // Only notify the cache if it's actually expecting new data
             // E.g., if we weren't supposed to fetch but we missed the
             // cache, we may not have a lock, so we skip this step
             try {
-              await this.cacheProvider.onFlagDefinitionsReceived(flagData)
+              await this.callCacheProvider('onFlagDefinitionsReceived', (provider) =>
+                provider.onFlagDefinitionsReceived(flagData)
+              )
             } catch (err) {
-              this.onError?.(new Error(`Failed to store in cache: ${err}`))
+              if (!this.cacheProviderShutDown) {
+                this.reportCacheProviderError('Failed to store in cache', err)
+              }
               // Continue anyway, the data at least made it to memory
             }
           }
@@ -1580,23 +1709,41 @@ class FeatureFlagsPoller {
 
     const options = this.getPersonalApiKeyRequestOptions('GET', this.flagsEtag)
 
+    const controller = new AbortController()
+    options.signal = controller.signal
     let abortTimeout = null
 
     if (this.timeout && typeof this.timeout === 'number') {
-      const controller = new AbortController()
       abortTimeout = safeSetTimeout(() => {
         controller.abort()
       }, this.timeout)
-      options.signal = controller.signal
     }
 
-    const clearAbortTimeout = () => clearTimeout(abortTimeout)
+    // Stopping the poller aborts the request and stops waiting for it, since a custom fetch may ignore the signal.
+    let rejectStopped!: (reason: Error) => void
+    const stopped = new Promise<never>((_, reject) => (rejectStopped = reject))
+    stopped.catch(() => {})
+    const onPollerStopped = (): void => {
+      controller.abort()
+      rejectStopped(new Error('flag definitions request stopped: the poller has been stopped'))
+    }
+    const pollerStopSignal = this.pollerStopController.signal
+    if (pollerStopSignal.aborted) {
+      onPollerStopped()
+    } else {
+      pollerStopSignal.addEventListener('abort', onPollerStopped)
+    }
+
+    const clearAbortTimeout = () => {
+      clearTimeout(abortTimeout)
+      pollerStopSignal.removeEventListener('abort', onPollerStopped)
+    }
 
     try {
       // Unbind fetch from `this` to avoid potential issues in edge environments, e.g., Cloudflare Workers:
       // https://developers.cloudflare.com/workers/observability/errors/#illegal-invocation-errors
       const fetch = this.fetch
-      const res = await fetch(url, options)
+      const res = await Promise.race([fetch(url, options), stopped])
 
       if (res.status !== 200) {
         clearAbortTimeout()
@@ -1609,14 +1756,14 @@ class FeatureFlagsPoller {
         body: res.body,
         text: async () => {
           try {
-            return await res.text()
+            return await Promise.race([res.text(), stopped])
           } finally {
             clearAbortTimeout()
           }
         },
         json: async () => {
           try {
-            return await res.json()
+            return await Promise.race([res.json(), stopped])
           } finally {
             clearAbortTimeout()
           }
@@ -1628,26 +1775,61 @@ class FeatureFlagsPoller {
     }
   }
 
+  /**
+   * Stops polling and shuts the cache provider down, all within `timeoutMs`. It aborts a flag
+   * definitions request in flight and waits for the rest of a load in progress and a pending
+   * provider call. If a provider call is still pending then, provider shutdown is deferred until that
+   * call settles, so it never overlaps another call.
+   */
   async stopPoller(timeoutMs: number = 30000): Promise<void> {
+    const deadline = Date.now() + timeoutMs
     this.pollerStopped = true
+    this.pollerStopController.abort()
     clearTimeout(this.poller)
     this.poller = undefined
 
-    if (this.cacheProvider) {
-      try {
-        const shutdownResult = this.cacheProvider.shutdown()
-
-        if (shutdownResult instanceof Promise) {
-          // This follows the same timeout logic defined in _shutdown.
-          // We time out after some period of time to avoid hanging the entire
-          // shutdown process if the cache provider misbehaves.
-          await raceWithTimeout(shutdownResult, timeoutMs, () => {
-            throw new Error(`Cache shutdown timeout after ${timeoutMs}ms`)
-          })
-        }
-      } catch (err) {
-        this.onError?.(new Error(`Error during cache shutdown: ${err}`))
+    if (!this.cacheProvider || this.cacheProviderShutDown) {
+      return
+    }
+    if (this.loadingPromise) {
+      await raceWithTimeout(this.loadingPromise, Math.max(0, deadline - Date.now()))
+    }
+    // A call that already outlived its own limit isn't waited for, so it can't use up the budget for flushing events.
+    if (this.pendingCacheProviderCall && !this.pendingCacheProviderCallAbandoned) {
+      await raceWithTimeout(this.pendingCacheProviderCall, Math.max(0, deadline - Date.now()))
+    }
+    const pending = this.pendingCacheProviderCall
+    if (pending) {
+      if (this.cacheProviderShutDown) {
+        return
       }
+      // No other provider call may start from here on. The provider still gets its cleanup, once the stuck call
+      // settles, so connections or timers it closes in shutdown() don't outlive the client.
+      this.cacheProviderShutDown = true
+      this.reportCacheProviderError(
+        'Deferred cache provider shutdown: an earlier cache provider call has not settled, so shutdown() runs once it does'
+      )
+      void pending.then(() => this.shutDownCacheProvider(CACHE_PROVIDER_CALL_TIMEOUT_MS))
+      return
+    }
+    await this.shutDownCacheProvider(Math.max(0, deadline - Date.now()))
+  }
+
+  private async shutDownCacheProvider(timeoutMs: number): Promise<void> {
+    if (!this.cacheProvider || this.cacheProviderShutdownCalled) {
+      return
+    }
+    this.cacheProviderShutdownCalled = true
+    this.cacheProviderShutDown = true
+    try {
+      const result = this.cacheProvider.shutdown()
+      if (isPromise(result)) {
+        await raceWithTimeout(Promise.resolve(result), timeoutMs, () => {
+          throw new CacheProviderCallError(`shutdown timed out after ${timeoutMs}ms`)
+        })
+      }
+    } catch (err) {
+      this.reportCacheProviderError('Error during cache shutdown', err)
     }
   }
 }

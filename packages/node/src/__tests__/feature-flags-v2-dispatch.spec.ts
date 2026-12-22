@@ -1589,6 +1589,23 @@ describe('the definitions request', () => {
     expect(requests.map((request) => request.ifNoneMatch)).toEqual([undefined, FEED_ETAG])
   })
 
+  it('keeps the ETag when the cache holds the definitions it fetched without cohorts', async () => {
+    const cache = new MemoryCache()
+    const { client, requests } = conditionalClient(definitionsBody([v1Definition('legacy-shelf'), BOOLEAN]), {
+      flagDefinitionCacheProvider: cache as any,
+    })
+
+    await client.reloadFeatureFlags()
+    const { cohorts: _cohorts, ...withoutCohorts } = cache.stored!
+    cache.stored = withoutCohorts
+    cache.fetching = false
+    await client.reloadFeatureFlags()
+    cache.fetching = true
+    await client.reloadFeatureFlags()
+
+    expect(requests.map((request) => request.ifNoneMatch)).toEqual([undefined, FEED_ETAG])
+  })
+
   it('drops the ETag when the cache changes its definitions in place', async () => {
     // A provider that keeps the object it receives, returns it, and later changes it in place.
     class InPlaceCache extends MemoryCache {
