@@ -416,9 +416,7 @@
       },
       "context": {
         "identifier": "person-12",
-        "properties": {
-          "plan": "free"
-        }
+        "properties": {}
       },
       "expected": {
         "status": "success",

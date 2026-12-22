@@ -3,7 +3,7 @@
   "repository": "https://github.com/PostHog/posthog-sdk-test-harness",
   "release": null,
   "pull_request": "https://github.com/PostHog/posthog-sdk-test-harness/pull/140",
-  "revision": "afd795dab19a45c45b1274eafa0118940a5a1a6f",
+  "revision": "77e2b4ef4ac7e38e3e5ed65fc811801dd4b5330b",
   "contract_directory": "contracts/feature_flag_rules_v2",
   "contract_version": "14.0.0",
   "files": {
@@ -53,7 +53,7 @@
     },
     "v2_local_evaluation.json": {
       "source_path": "corpus/v2_local_evaluation.json",
-      "sha256": "599624982bf8e8b3e1cda2cbda2254855f35fc5ef6e68c4801b70409d6fe46ec"
+      "sha256": "b64a8b8f1c7b543f73c183f4ecc01c32a968a5357e55b2537d6a81e9fd430868"
     },
     "v2_local_evaluation.schema.json": {
       "source_path": "schemas/v2_local_evaluation.schema.json",
