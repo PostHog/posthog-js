@@ -135,8 +135,9 @@ describe('the /flags?v=4 response', () => {
 
   it('vendors the contract fixtures unchanged from the recorded release', () => {
     const source = load('SOURCE.json')
-    expect(source.release).toBe('1.43.1')
-    expect(source.contract_version).toBe('13.1.0')
+    // Not released yet: the files come from the head of the harness pull request SOURCE.json names.
+    expect(source.release).toBeNull()
+    expect(source.contract_version).toBe('14.0.0')
     for (const [name, entry] of Object.entries<any>(source.files)) {
       const digest = createHash('sha256')
         .update(readFileSync(FIXTURES + name))

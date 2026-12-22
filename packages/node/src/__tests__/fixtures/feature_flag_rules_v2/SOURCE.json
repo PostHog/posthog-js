@@ -1,18 +1,19 @@
 {
-  "description": "Copied unchanged from the released feature flag rules v2 contract in PostHog/posthog-sdk-test-harness. Do not edit these files; copy a newer release instead.",
+  "description": "Copied unchanged from the feature flag rules v2 contract in PostHog/posthog-sdk-test-harness at the revision below. Do not edit these files; copy a newer release instead. The revision is the head of an unreleased pull request, so release is null until these files are copied again from its release.",
   "repository": "https://github.com/PostHog/posthog-sdk-test-harness",
-  "release": "1.43.1",
-  "revision": "ea70d217a5d72751385e45855b70eca5d218c35b",
+  "release": null,
+  "pull_request": "https://github.com/PostHog/posthog-sdk-test-harness/pull/140",
+  "revision": "afd795dab19a45c45b1274eafa0118940a5a1a6f",
   "contract_directory": "contracts/feature_flag_rules_v2",
-  "contract_version": "13.1.0",
+  "contract_version": "14.0.0",
   "files": {
     "readers.json": {
       "source_path": "fixtures/wire/readers.json",
-      "sha256": "e75abb9bf6656989a147dda4c6e5232e7b544b657d7d540164dce65688641501"
+      "sha256": "42b237cea6e74be21bc4a884324a89f807d381e7404917845e86a8da4446d90d"
     },
     "responses.json": {
       "source_path": "fixtures/wire/responses.json",
-      "sha256": "39aa62e340d66903e2fe86da226e622979c7dbc2efbf2b32afd040248a707c61"
+      "sha256": "6ff03ceeac4dc0195df4c53cec511dfcec51b1158fb20380e0507e3acb61dc5a"
     },
     "legacy_projection.json": {
       "source_path": "corpus/legacy_projection.json",
@@ -28,7 +29,7 @@
     },
     "feature_flag_called_context.schema.json": {
       "source_path": "schemas/feature_flag_called_context.schema.json",
-      "sha256": "490b2e3226c52ab11b0415804ac00b46496037428321f0a0d47b6ee6088e3b0e"
+      "sha256": "4f0e71d11f4f18985869dd1425cc68781faf279eceacc9247699858f6a83d471"
     },
     "v2_boolean_evaluation.json": {
       "source_path": "corpus/v2_boolean_evaluation.json",
@@ -36,7 +37,7 @@
     },
     "v2_experiment_evaluation.json": {
       "source_path": "corpus/v2_experiment_evaluation.json",
-      "sha256": "5d35e6edcf19a3613812af6b18e2c9f2d8190b480278fc63578db2d368e8ac03"
+      "sha256": "d21c5894f2da37f5cc7d661352cc60ea273d66b57bd610c8daf2ff7fb50983a4"
     },
     "hash_sha1_60_v1.json": {
       "source_path": "corpus/hash_sha1_60_v1.json",
@@ -52,11 +53,11 @@
     },
     "v2_local_evaluation.json": {
       "source_path": "corpus/v2_local_evaluation.json",
-      "sha256": "23870866f94b8440acdd793c238ef6dd0a7d4d0a71f62dfe9aab8a94354864d4"
+      "sha256": "599624982bf8e8b3e1cda2cbda2254855f35fc5ef6e68c4801b70409d6fe46ec"
     },
     "v2_local_evaluation.schema.json": {
       "source_path": "schemas/v2_local_evaluation.schema.json",
-      "sha256": "fd39c33ab2f60132a81b931464db09e68d9bb71400fcf56f2b916ede8d7bc2b9"
+      "sha256": "25b191f195069e6148659adafe719649c1449ff3d705d7842f585ec39f59d3ca"
     },
     "definitions_feed.json": {
       "source_path": "fixtures/wire/definitions_feed.json",
@@ -68,23 +69,23 @@
     },
     "manifest.json": {
       "source_path": "manifest.json",
-      "sha256": "38b8a4a2a296fc1d5dc1e58aa448ded1761a269fdd4e5542196358817fab9d19"
+      "sha256": "4394e58c869c6c6e2d42c74176af343b294e0e5b0047c56055e828b6559fc62d"
     },
     "config/valid/boolean_all_rule_types.json": {
       "source_path": "fixtures/config/valid/boolean_all_rule_types.json",
-      "sha256": "fc9a4e604326deb0dea43370c8a22e300de0610f2cfabaf384a9f465e2fcf3d6"
+      "sha256": "0693da602abfbed0665b639a085b05cd0ab9574d1b641d7b84ed0c9e7e69ee70"
     },
     "config/valid/boolean_targeted_and_percentage_rollout.json": {
       "source_path": "fixtures/config/valid/boolean_targeted_and_percentage_rollout.json",
       "sha256": "a13058d53aea73df52a6f8ce914f7e0b5153bb942c512d28e5349b8230755e05"
     },
-    "config/valid/experiment_rule_local_holdout.json": {
-      "source_path": "fixtures/config/valid/experiment_rule_local_holdout.json",
-      "sha256": "717160ad80189b99312392b49aa9891601503de57db4f310af75ac5b83d071fd"
+    "config/valid/flag_holdout.json": {
+      "source_path": "fixtures/config/valid/flag_holdout.json",
+      "sha256": "ea4273ff413274e9f88a7b63519c53a4bc069d6022b780eeb5486318219cb4da"
     },
     "config/valid/group_all_rule_types.json": {
       "source_path": "fixtures/config/valid/group_all_rule_types.json",
-      "sha256": "0681c035f38c5c2e58e93bf13b8ebca0057936ddf920c8ff8dd7a0bd854ad582"
+      "sha256": "c07887780eb2da8b16e02d3bd54463cf094c25e4fed6b321275006a7e9a972c8"
     },
     "config/valid/object_value_max_depth.json": {
       "source_path": "fixtures/config/valid/object_value_max_depth.json",
@@ -134,17 +135,17 @@
       "source_path": "fixtures/config/invalid/experiment_rule_with_experiment_id.json",
       "sha256": "6943387d2644b2d93d3798fafe1c6168d9287340b8464c93efa530469ffa18f7"
     },
+    "config/invalid/flag_holdout_with_id.json": {
+      "source_path": "fixtures/config/invalid/flag_holdout_with_id.json",
+      "sha256": "99bb857dcd1fd2e4b79c1443afbacb67977a7c4719e6f928b7b9da4b823befd2"
+    },
     "config/invalid/group_experiment_with_assign_by.json": {
       "source_path": "fixtures/config/invalid/group_experiment_with_assign_by.json",
-      "sha256": "6aebbfb2896ec6febb20c661a1d2e9d023210d37e60daf6caa9481a559252cba"
+      "sha256": "b54ffbe06b08db1c455108ff27f61e6c790eb1b37b8b655462ffbab7e596930e"
     },
     "config/invalid/group_percentage_rollout_with_assign_by.json": {
       "source_path": "fixtures/config/invalid/group_percentage_rollout_with_assign_by.json",
       "sha256": "82189b24744270ac2e4ad93b97efddbede530e6990d597fe80890cbd2820f70e"
-    },
-    "config/invalid/holdout_with_id.json": {
-      "source_path": "fixtures/config/invalid/holdout_with_id.json",
-      "sha256": "134ac9d3509fcf1e469ba761ee9d6061e9ad9424a3b66bdfd89efacb5f9c8721"
     },
     "config/invalid/missing_experiment_paused.json": {
       "source_path": "fixtures/config/invalid/missing_experiment_paused.json",
@@ -165,6 +166,10 @@
     "config/invalid/non_uuid_rule_id.json": {
       "source_path": "fixtures/config/invalid/non_uuid_rule_id.json",
       "sha256": "3e35c5e211d8ba159824009be3ed26c4ac6f12c1426109fa1b53b49ff63fc770"
+    },
+    "config/invalid/null_flag_holdout.json": {
+      "source_path": "fixtures/config/invalid/null_flag_holdout.json",
+      "sha256": "711e6c1358c4d8e7b4f74e782df107b7ae037bd89251df3a4d3246fb8b5304c8"
     },
     "config/invalid/null_rule_value.json": {
       "source_path": "fixtures/config/invalid/null_rule_value.json",
@@ -222,9 +227,13 @@
       "source_path": "fixtures/config/invalid/rollout_percentage_below_minimum.json",
       "sha256": "dc4102374a3e075c9501f915ead07e8061d46f07293d7b71c0eaa53d4e06fbcf"
     },
+    "config/invalid/rule_level_holdout.json": {
+      "source_path": "fixtures/config/invalid/rule_level_holdout.json",
+      "sha256": "06d9d0cb62bc7fba0a1c8dc17c35b0d54b446403501ef3e49c63906fee1e69c5"
+    },
     "config/invalid/seed_too_long.json": {
       "source_path": "fixtures/config/invalid/seed_too_long.json",
-      "sha256": "fa04a8b212c909684ab93ce189822a16031f432bcc4aa367f0e6ff83960f2805"
+      "sha256": "f5e267e297bb15dac494e8307ce9d55bedbd62702584b3ba006e8688c578c214"
     },
     "config/invalid/string_operator_boolean_value.json": {
       "source_path": "fixtures/config/invalid/string_operator_boolean_value.json",
@@ -264,11 +273,11 @@
     },
     "config/invalid/too_few_variants.json": {
       "source_path": "fixtures/config/invalid/too_few_variants.json",
-      "sha256": "57504f3d25f3f82ee265ef92f9f0764a5f0e0ebe2b3fd90d6330e6af327bc61e"
+      "sha256": "a54b9e4a82e64874052e05f99d082f84bd7d7005d352c6ce3ba61d937966921e"
     },
     "config/invalid/too_many_variants.json": {
       "source_path": "fixtures/config/invalid/too_many_variants.json",
-      "sha256": "0f6e4eaae67c1e9da008783ac7fd0dcce5880336ee5695ceaa1ceae1903ee7d4"
+      "sha256": "e589db3f03c60699bd9c3d4650f49b8fd32531f79d726f177a7e027a35928f3f"
     },
     "config/invalid/unknown_assignment_algorithm.json": {
       "source_path": "fixtures/config/invalid/unknown_assignment_algorithm.json",
@@ -304,7 +313,7 @@
     },
     "config/invalid/variant_key_invalid_characters.json": {
       "source_path": "fixtures/config/invalid/variant_key_invalid_characters.json",
-      "sha256": "c29268de3f3599a3fff87c1f2266d21fe5a005ae161831adf934440a42d3f7ab"
+      "sha256": "73b18cffa3616f498e67dcfd5551ff17312fd7f14f5e59268f655c187fd7b41c"
     },
     "config/invalid/variant_value_type_mismatch.json": {
       "source_path": "fixtures/config/invalid/variant_value_type_mismatch.json",
