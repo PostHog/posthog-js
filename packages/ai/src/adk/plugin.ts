@@ -13,7 +13,7 @@ import {
   withPrivacyMode,
 } from '../utils'
 import { sanitizeGemini } from '../sanitization'
-import { captureAiGeneration } from '../captureAiGeneration'
+import { captureAiGenerationAt } from '../captureAiGeneration'
 import { captureAiEvent, captureAiEventImmediate, eventOptionFields, userDistinctId } from '../captureAiEvent'
 import { formatAiError } from '../serializeError'
 import type { FormattedContent, FormattedMessage } from '../types'
@@ -119,7 +119,7 @@ const MAX_FINISH_HOLD_MS = 5 * 60 * 1000
  *
  * Run, agent, and tool callbacks build the trace hierarchy. Model callbacks
  * record input, output, model, token usage, latency, and finish reason through
- * the shared {@link captureAiGeneration} primitive so PostHog derives cost from
+ * the shared `captureAiGeneration` primitive so PostHog derives cost from
  * the model and tokens (never hardcoded here).
  *
  * ADK already emits OpenTelemetry `gen_ai.*` spans; this plugin is the
@@ -536,7 +536,9 @@ export class PostHogADKPlugin extends BasePlugin {
     const timeToFirstToken =
       pending?.firstTokenTime !== undefined ? (pending.firstTokenTime - pending.startTime) / 1000 : undefined
 
-    await captureAiGeneration(this._client, {
+    const finishedAt = pending?.finishTime !== undefined ? new Date(pending.finishTime) : undefined
+
+    await captureAiGenerationAt(this._client, finishedAt, {
       distinctId: this._resolveDistinctId(callbackContext),
       traceId: callbackContext.invocationId,
       model,
@@ -545,7 +547,6 @@ export class PostHogADKPlugin extends BasePlugin {
       input: pending?.input ?? [],
       output,
       latency,
-      timestamp: pending?.finishTime !== undefined ? new Date(pending.finishTime) : undefined,
       timeToFirstToken,
       modelParameters: pending?.modelParameters,
       usage: mapGeminiUsage(usage),
