@@ -817,6 +817,7 @@
         "_registerExtensionEventProperties",
         "_registerSurveyTriggers",
         "_register_single",
+        "_releaseHold",
         "_releaseHoldAfterStop",
         "_releaseHoldAndFlush",
         "_releaseRrweb",

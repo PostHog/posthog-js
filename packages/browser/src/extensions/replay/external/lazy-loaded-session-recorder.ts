@@ -2227,6 +2227,17 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         if (this._flushHold.status === 'suppressing' || !this._isFlushHeld) {
             return
         }
+        if (this._releaseHold()) {
+            // the overflowed hold retained its data, so the release ships it; a fresh full
+            // snapshot bridges the gap between the cap and this release
+            this._tryTakeFullSnapshot()
+        }
+        this._scheduleFlushBuffer()
+    }
+
+    // Returns whether the released hold had overflowed. A deferred stop that is still draining the
+    // held epoch keeps its metadata for the drain, marked released so the drain may flush.
+    private _releaseHold(): boolean {
         const wasOverflowed = this._isHeldBufferOverflowed
         if (this._flushHold.status === 'draining_held') {
             this._flushHold = { ...this._flushHold, overflowed: false, releasedWhileDraining: true }
@@ -2234,12 +2245,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         } else {
             this._setFlushHold(undefined)
         }
-        if (wasOverflowed) {
-            // the overflowed hold retained its data, so the release ships it; a fresh full
-            // snapshot bridges the gap between the cap and this release
-            this._tryTakeFullSnapshot()
-        }
-        this._scheduleFlushBuffer()
+        return wasOverflowed
     }
 
     discard({ discardProducerEvents = false }: { discardProducerEvents?: boolean } = {}) {
@@ -3306,15 +3312,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             hold.reason === 'no_interaction_since_recording_started' &&
             this._documentWasEverVisible
         ) {
-            if (hold.status === 'draining_held') {
-                // a deferred stop is still draining the held epoch: release it the way an override
-                // does, keeping its metadata for the drain
-                this._flushHold = { ...hold, overflowed: false, releasedWhileDraining: true }
-            } else {
-                this._setFlushHold(undefined)
-                if (hold.overflowed) {
-                    this._tryTakeFullSnapshot()
-                }
+            // a draining recorder has stopped rrweb, so there is nothing to snapshot
+            if (this._releaseHold() && hold.status === 'held') {
+                this._tryTakeFullSnapshot()
             }
         }
 
