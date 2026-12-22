@@ -33,6 +33,15 @@ import {
 } from '@posthog/browser-common/replay/sessionrecording-utils'
 export { SEVEN_MEGABYTES, splitBuffer } from '@posthog/browser-common/replay/sessionrecording-utils'
 import { getReplayPendingBufferKey } from '@posthog/browser-common/replay/replay-constants'
+import type { FlushHoldReason } from '@posthog/browser-common/replay/replay-constants'
+import {
+    checkRecordingIdle,
+    freshRecordingHold,
+    rotateRecording,
+    type RecordingRestart,
+    releaseRecordingHold,
+    type RecordingHold,
+} from '@posthog/browser-common/replay/recording-lifecycle'
 import { strFromU8 } from 'fflate'
 import {
     buildCompressedFullSnapshotEvent,
@@ -143,7 +152,17 @@ const SLOW_FULL_SNAPSHOT_THRESHOLD_MS = 500
 
 // why a flush is held. `status` still reads "active" for a held epoch, so the reason is
 // reported on captured events and logged, or a held recording looks like a shipping one.
-type FlushHoldReason = 'no_interaction_since_recording_started' | 'no_interaction_since_session_rotated'
+type FlushHoldState =
+    | RecordingHold
+    | {
+          // a deferred stop clears the reported hold reason right away, but the drain or a restart
+          // that overtakes it still has to carry the held epoch with its metadata, even after an
+          // override released it while stopping
+          status: 'draining_held'
+          reason: FlushHoldReason
+          overflowed: boolean
+          releasedWhileDraining: boolean
+      }
 
 // the session_recording options that decide what is masked, blocked or redacted while recording
 const MASKING_CONFIG_KEYS = [
@@ -440,20 +459,14 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     // events dropped because their JSON is longer than the engine's maximum string length. The
     // page keeps running and the recording loses them silently, so the count has to ship
     private _unstringifiableEventsDropped = 0
-    // true while the current epoch has had no user interaction; a held epoch is
-    // discarded (not shipped) by stop or a subsequent rotation
-    private _holdFlushUntilInteraction = false
-    private _flushHoldReason: FlushHoldReason | undefined
+    // State machine for flush holds: replaces separate boolean/reason/overflow/pending-stop flags
+    // so invalid combinations (e.g. overflowed while open, or stale reason while draining) are
+    // unrepresentable.
+    private _flushHold: FlushHoldState = { status: 'open' }
     private _lastLoggedFlushHold: string | undefined
-    // fresh-start holds ship on a clean unload (passive visits are captured, matching
-    // pre-hold behavior); rotation-born holds don't — that unload ship was the incident
-    private _heldEpochShipsOnUnload = false
     // Sticky for the document lifetime: background tabs that are never foregrounded should
     // not release a fresh-start hold just because they unload.
     private _documentWasEverVisible: boolean
-    // set when a held buffer hit the size cap and stopped collecting to bound memory; a
-    // release ships what was held and takes a fresh full snapshot to resume playable
-    private _heldBufferOverflowed = false
     // A held epoch that stop() would otherwise discard. Apps that stop and restart recording within
     // one session (auth refetches, flag flips) would lose everything before the restart; the next
     // start() adopts it only for the same session and window, so it still ships only on a release.
@@ -461,8 +474,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         | {
               buffer: SnapshotBuffer
               overflowed: boolean
-              reason: FlushHoldReason | undefined
-              shipsOnUnload: boolean
+              reason: FlushHoldReason
               context: HeldDataContext
           }
         | undefined
@@ -471,9 +483,6 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     // set by an opt-out or a switch between identified users; cleared only when a new epoch starts,
     // so it also covers a deferred stop that finishes after consent or identity changes again
     private _discardHeldBufferOnStop = false
-    // a deferred stop clears the reported hold reason right away, but the drain or a restart that
-    // overtakes it still has to carry the held epoch with its reason, even after an override released it
-    private _pendingHeldStop: { reason: FlushHoldReason | undefined; shipsOnUnload: boolean } | undefined
     // a release while the recorder is stopped (e.g. an override during startSessionRecording's
     // restart) must survive the next start(), whose fresh-start hold would otherwise swallow it
     private _suppressNextFreshStartHold = false
@@ -587,7 +596,6 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
     private _onSessionIdListener: (() => void) | undefined = undefined
     private _onSessionIdleResetForcedListener: (() => void) | undefined = undefined
-    private _forceIdleSessionIdListener: (() => void) | undefined = undefined
 
     constructor(
         private readonly _instance: PostHog,
@@ -1202,7 +1210,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // Only check TTL if recording hasn't started yet
         // Once started, trust the config until a hard page load
         // A rotation restart is briefly not-started between stop() and start(); it keeps that trust
-        if (!this.isStarted && !this._isRestartingForSessionIdChange && !this._isRestartingRrweb) {
+        if (!this.isStarted && this._rotationPhase !== 'restarting' && !this._isRestartingRrweb) {
             // default to now so that configs persisted by older SDK versions
             // (which never set cache_timestamp) are treated as fresh
             const cacheTimestamp = parsedConfig.cache_timestamp ?? Date.now()
@@ -1249,30 +1257,32 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // Invalidating also bumps the generation so the prior stop's async cleanup cannot tear
         // down this new recorder, and a later stop() is not mistaken for the old one.
         if (this._isStoppingAfterCompression) {
-            if (!isUndefined(this._pendingHeldStop) && !this._discardHeldBufferOnStop && !this._heldBufferOverflowed) {
-                // an override may have released the hold, but this drain must not flush mid-restart
-                const wasHeld = this._holdFlushUntilInteraction
-                this._holdFlushUntilInteraction = true
+            if (
+                this._flushHold.status === 'draining_held' &&
+                !this._discardHeldBufferOnStop &&
+                !this._flushHold.overflowed
+            ) {
+                // an override may have released the hold, but this drain must not flush mid-restart;
+                // stay in draining_held (with releasedWhileDraining: false) so _captureSnapshotBuffered
+                // still records overflowed=true if the drain hits the cap.
+                const priorReleased = this._flushHold.releasedWhileDraining
+                this._flushHold = { ...this._flushHold, releasedWhileDraining: false }
                 this._drainCompressionQueueSync()
-                this._holdFlushUntilInteraction = wasHeld
+                if (this._flushHold.status === 'draining_held') {
+                    this._flushHold = { ...this._flushHold, releasedWhileDraining: priorReleased }
+                }
             }
             this._clearOrCarryHeldBuffer()
             this._invalidateCompressionQueue()
         }
 
-        // any epoch that starts without confirmed user activity is held until there's
-        // evidence someone cares (interaction, event trigger, or explicit override) —
-        // a tab nobody touches (prefetch, background load) must not ship a billable
-        // recording. Rotation-born epochs re-set this in _restartForSessionIdChange
-        // after this returns. Guarded on isStarted so a re-entrant start() on a live
-        // held recorder (e.g. a remote-config refresh) cannot release a hold that only
-        // interaction evidence should release.
+        // Rotation already chose its hold before startup. A config refresh on a live
+        // recorder must also leave the current hold alone.
         if (!this.isStarted) {
-            const holdFreshStart = this._isIdle !== false && !this._suppressNextFreshStartHold
-            this._setFlushHold(holdFreshStart ? 'no_interaction_since_recording_started' : undefined)
+            if (startReason !== 'session_id_changed') {
+                this._setFlushHold(freshRecordingHold(this._isIdle, this._suppressNextFreshStartHold))
+            }
             this._suppressNextFreshStartHold = false
-            this._heldEpochShipsOnUnload = holdFreshStart
-            this._heldBufferOverflowed = false
             this._discardHeldBufferOnStop = false
         }
 
@@ -1381,7 +1391,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             () => this._instance.persistence?.unregister(SESSION_RECORDING_OVERRIDE_URL_TRIGGER)
         )
 
-        // Let strategy make sampling decisions
+        // Decide once per start, including rotations and post-reset sessions.
         this._strategy.makeSamplingDecisions(this.sessionId)
         if (stopGeneration === this._stopGeneration && this._instance.has_opted_out_capturing()) {
             this.stop()
@@ -1445,15 +1455,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                 this._clearConditionalRecordingPersistence()
                 this._isIdle = 'unknown'
                 this.stop()
-                // then we want a session id listener to restart the recording when a new session starts
-                this._forceIdleSessionIdListener = this._sessionManager.onSessionId(
-                    (sessionId, windowId, changeReason) => {
-                        // this should first unregister itself
-                        this._forceIdleSessionIdListener?.()
-                        this._forceIdleSessionIdListener = undefined
-                        this._onSessionIdCallback(sessionId, windowId, changeReason)
-                    }
-                )
+                // wait for the next session to start so recording resumes automatically; listen once,
+                // so a refused restart does not keep re-checking every later session
+                this._listenForNextSession({ once: true })
             })
         } else if (!isFunction(this._sessionManager.on)) {
             logger.warn(
@@ -1490,109 +1494,78 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         }
     }
 
+    private _rotationPhase?: 'rotating' | 'restarting'
+
     private _onSessionIdCallback: SessionIdChangedCallback = (sessionId, windowId, changeReason) => {
-        if (!changeReason) return
-
-        // Skip if session hasn't actually changed (callback might fire multiple times)
-        if (sessionId === this._sessionId && windowId === this._windowId) {
-            return
-        }
-
-        const wasLikelyReset = changeReason.noSessionId
-        const shouldLinkSessions =
-            !wasLikelyReset && (changeReason.activityTimeout || changeReason.sessionPastMaximumLength)
-
-        // Capture old IDs before start() updates them
-        const oldSessionId = this._sessionId
-        const oldWindowId = this._windowId
-
-        if (shouldLinkSessions) {
-            this._tryAddCustomEvent('$session_ending', {
-                currentSessionId: oldSessionId,
-                currentWindowId: oldWindowId,
-                nextSessionId: sessionId,
-                nextWindowId: windowId,
-                changeReason,
-                // we'll need to correct the time of this if it's captured when idle
-                // so we don't extend reported session time with a debug event
-                lastActivityTimestamp: this._lastActivityTimestamp,
-                flushed_size: this._flushedSizeTracker?.currentTrackedSize(oldSessionId),
-            })
-        }
-
-        // Reset first full snapshot timestamp for the new session
-        this._instance.persistence?.unregister(SESSION_RECORDING_FIRST_FULL_SNAPSHOT_TIMESTAMP)
-
-        if (!rrwebOwnedByOther(this)) {
-            getRRWeb()?.resetMaxDepthState?.()
-        }
-
-        this._tryAddCustomEvent('$session_id_change', { sessionId, windowId, changeReason })
-
-        this._clearConditionalRecordingPersistence()
-
-        // The $session_id_change emit above can synchronously re-enter
-        // _updateWindowAndSessionIds (rrweb delivers addCustomEvent through emit), which
-        // adopts the new ids and restarts the recorder itself. Restart here only when the
-        // ids are still stale — confirmed idle, stopped, or states where that emit never
-        // reached the session check (blocked URL, queued emit) — so a rotation restarts
-        // exactly once.
-        if (
-            (this._isIdle !== false || !this.isStarted) &&
-            (this._sessionId !== sessionId || this._windowId !== windowId)
-        ) {
-            // rotation while not confirmed-active: hold the new epoch's buffer until the
-            // user actually interacts, so idle tabs don't ship one recording per rotation.
-            // gated on a real session-id change (a windowId-only restart is not rotation-born)
-            // and read before _isIdle is overwritten with 'unknown'
-            const holdNextEpoch = this._sessionId !== sessionId && this._isIdle !== false
-            this._isIdle = 'unknown'
-            this._restartForSessionIdChange(holdNextEpoch)
-        }
-
-        if (shouldLinkSessions) {
-            this._tryAddCustomEvent('$session_starting', {
-                previousSessionId: oldSessionId,
-                previousWindowId: oldWindowId,
-                nextSessionId: sessionId,
-                nextWindowId: windowId,
-                changeReason,
-                // we'll need to correct the time of this if it's captured when idle
-                // so we don't extend reported session time with a debug event
-                lastActivityTimestamp: this._lastActivityTimestamp,
-            })
-        }
-
-        // always re-decide for the new session — guarding on the persisted config here would skip
-        // V2 trigger groups and post-reset() sessions, leaving them undecided (= ACTIVE, unsampled)
-        this._strategy?.makeSamplingDecisions(sessionId)
+        // Registration immediately echoes the current IDs without a change reason.
+        if (changeReason) this._rotateRecording(sessionId, windowId, changeReason)
     }
 
-    private _teardown(preserveStyleRuleSourceHandoff = false) {
+    private _rotateRecording: SessionIdChangedCallback = (sessionId, windowId, changeReason) => {
+        const effects = rotateRecording(
+            {
+                sessionId: this._sessionId,
+                windowId: this._windowId,
+                idle: this._isIdle,
+                lastActivityTimestamp: this._lastActivityTimestamp,
+                flushedSize: this._flushedSizeTracker?.currentTrackedSize(this._sessionId),
+            },
+            {
+                sessionId,
+                windowId,
+                changeReason,
+                now: Date.now(),
+                idleThreshold: this._sessionIdleThresholdMilliseconds,
+            }
+        )
+        if (!effects.length) return
+
+        // rrweb emits synchronously in both phases. A nested reset supersedes
+        // any effects left over from the session that triggered it.
+        const previousPhase = this._rotationPhase
+        let generation = this._stopGeneration
+        this._rotationPhase = 'rotating'
+        try {
+            for (const effect of effects) {
+                if (generation !== this._stopGeneration) break
+                if (effect.type === 'markIdle') {
+                    this._markIdle(effect.gap)
+                } else if (effect.type === 'restartRecording') {
+                    this._rotationPhase = 'restarting'
+                    if (!rrwebOwnedByOther(this)) getRRWeb()?.resetMaxDepthState?.()
+                    this._restartRecording(effect)
+                    if (!this.isStarted) break
+                    if (this._sessionId !== sessionId || this._windowId !== windowId) return
+                    generation = this._stopGeneration
+                    this._rotationPhase = 'rotating'
+                } else if (this.isStarted) {
+                    this._tryAddCustomEvent(effect.type, effect.payload)
+                }
+            }
+            if (!this.isStarted) {
+                this._sessionId = sessionId
+                this._windowId = windowId || ''
+            }
+        } finally {
+            this._rotationPhase = previousPhase
+        }
+    }
+
+    private _teardown() {
         window?.removeEventListener('beforeunload', this._onBeforeUnload)
-        window?.removeEventListener('pagehide', this._onPageHide)
         window?.removeEventListener('offline', this._onOffline)
         window?.removeEventListener('online', this._onOnline)
         document?.removeEventListener('visibilitychange', this._onVisibilityChange)
         window?.removeEventListener('storage', this._onStorage)
 
-        clearInterval(this._fullSnapshotTimer)
-        this._clearFlushBufferTimer()
-
         this._removePageViewCaptureHook?.()
         this._removePageViewCaptureHook = undefined
-        this._removeEventTriggerCaptureHook?.()
-        this._removeEventTriggerCaptureHook = undefined
-        this._onSessionIdListener?.()
-        this._onSessionIdListener = undefined
         this._onSessionIdleResetForcedListener?.()
         this._onSessionIdleResetForcedListener = undefined
-        this._forceIdleSessionIdListener?.()
-        this._forceIdleSessionIdListener = undefined
 
-        this._strategy?.stop()
+        this._teardownEpoch()
 
-        this._stopRecordingProducers(preserveStyleRuleSourceHandoff)
+        this._stopRecordingProducers()
 
         this._invalidateCompressionQueue()
     }
@@ -1605,7 +1578,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._queuedCompressionEvents = 0
         this._compressionQueue = undefined
         this._isStoppingAfterCompression = false
-        this._pendingHeldStop = undefined
+        if (this._flushHold.status === 'draining_held') {
+            this._flushHold = { status: 'open' }
+        }
     }
 
     private _stopRecordingProducers(preserveStyleRuleSourceHandoff = false) {
@@ -1664,12 +1639,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         }
     }
 
-    // kept through the restart that a new session runs: when that restart is refused, the next
-    // session checks again
     private _stopWaitingForNextSession(): void {
-        if (this._isRestartingForSessionIdChange) {
-            return
-        }
         this._nextSessionIdListener?.()
         this._nextSessionIdListener = undefined
     }
@@ -1687,7 +1657,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             !this._stopRrweb ||
             this._rrwebStartInProgress ||
             this._rrwebStopInProgress ||
-            this._isRestartingForSessionIdChange ||
+            this._rotationPhase === 'restarting' ||
             this._isRestartingRrweb
         ) {
             return
@@ -1699,12 +1669,15 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
     // A recorder that is not running has no session listeners, so listen for new sessions here, as
     // the forced idle reset does: a new session is a start check, as it is for a running recorder.
-    private _listenForNextSession(): void {
+    private _listenForNextSession({ once = false } = {}): void {
         if (!this._nextSessionIdListener && isFunction(this._sessionManager.onSessionId)) {
             // its own function, because removing a listener removes every registration of that function
-            this._nextSessionIdListener = this._sessionManager.onSessionId((sessionId, windowId, changeReason) =>
+            this._nextSessionIdListener = this._sessionManager.onSessionId((sessionId, windowId, changeReason) => {
+                if (once) {
+                    this._stopWaitingForNextSession()
+                }
                 this._onSessionIdCallback(sessionId, windowId, changeReason)
-            )
+            })
         }
     }
 
@@ -1788,12 +1761,11 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         }
 
         this._isStoppingAfterCompression = true
-        if (this._holdFlushUntilInteraction) {
-            this._pendingHeldStop = { reason: this._flushHoldReason, shipsOnUnload: this._heldEpochShipsOnUnload }
+        if (this._flushHold.status === 'held') {
+            // Transition to draining_held: externally stops reporting $sdk_debug_replay_flush_hold_reason
+            // while still suppressing the final flush and preserving metadata for _clearOrCarryHeldBuffer().
+            this._flushHold = { ...this._flushHold, status: 'draining_held', releasedWhileDraining: false }
         }
-        // The internal hold still suppresses the final flush, but it is no longer an actionable
-        // diagnostic once stop() has returned to the caller.
-        this._flushHoldReason = undefined
         const generation = this._compressionQueueGeneration
         this._clearFlushBufferTimer()
         // Stop rrweb synchronously so it cannot keep producing events while we wait
@@ -1809,23 +1781,19 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                 this._isStoppingAfterCompression = false
                 this._flushBuffer()
                 this._clearOrCarryHeldBuffer()
-                this._releaseHoldAfterStop()
-                this._teardown()
-                logger.info('stopped')
+                this._finishStop()
             })
             .catch(() => {
                 // Keep stop() best-effort. Compression errors are handled per event,
                 // but never let an unexpected queue failure block teardown.
                 this._isStoppingAfterCompression = false
-                this._releaseHoldAfterStop()
-                this._teardown()
-                logger.info('stopped')
+                this._finishStop()
             })
 
         return true
     }
 
-    stop(preserveStyleRuleSourceHandoff = false) {
+    stop() {
         this._stopGeneration += 1
         this._stopWaitingForNextSession()
         this._checkOptOut()
@@ -1833,12 +1801,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // stylesheet mutations through the emit path, and they must reach the
         // buffer (or the compression queue, checked next) before the final
         // flush below, or they are cleared unshipped.
-        this._stopRecordingProducers(preserveStyleRuleSourceHandoff)
+        this._stopRecordingProducers()
 
-        // a rotation's synchronous start() would invalidate a deferred drain, destroying the old session's tail
-        if (this._isRestartingForSessionIdChange) {
-            this._drainCompressionQueueSync()
-        } else if (this._stopAfterCompressionQueueDrains()) {
+        if (this._stopAfterCompressionQueueDrains()) {
             return
         }
 
@@ -1846,8 +1811,12 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // to a same-session restart instead of being discarded
         this._flushBuffer()
         this._clearOrCarryHeldBuffer()
+        this._finishStop()
+    }
+
+    private _finishStop() {
         this._releaseHoldAfterStop()
-        this._teardown(preserveStyleRuleSourceHandoff)
+        this._teardown()
         logger.info('stopped')
     }
 
@@ -1858,34 +1827,26 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     // discarded recorder keeps reporting a stale $sdk_debug_replay_flush_hold_reason on later
     // captured events, because the sdkDebugProperties getter still runs after stop() (the recorder
     // is torn down, not dropped).
-    // During a rotation restart, preserveLogDedup keeps _lastLoggedFlushHold: start() sets a
-    // transient fresh-start hold that _restartForSessionIdChange immediately overwrites with the
-    // real rotation reason. Explicit stops clear the key so a later held epoch logs again.
     private _releaseHoldAfterStop() {
-        this._setFlushHold(undefined, { preserveLogDedup: this._isRestartingForSessionIdChange })
-        this._heldEpochShipsOnUnload = false
+        this._setFlushHold(undefined)
     }
 
     // Runs after the final flush, so a non-empty buffer under a hold is data that never shipped.
-    // Rotations still discard it, because the next epoch belongs to another session. An opt-out
-    // keeps it: it was recorded with consent, and it ships only if a later epoch adopts it and is released.
+    // An opt-out keeps it: it was recorded with consent, and it ships only if a later epoch adopts
+    // it and is released. Rotations discard their held buffer directly in _endEpochForRotation().
     private _clearOrCarryHeldBuffer() {
         // a core older than this recorder never reports a later opt-out or user switch, so its
         // held data is discarded as it was before held data could be saved
         const mustDiscard =
-            this._isRestartingForSessionIdChange ||
-            this._discardHeldBufferOnStop ||
-            !isFunction(this._instance.sessionRecording?.discardHeldDataOnStop)
-        const pending = this._pendingHeldStop
-        this._pendingHeldStop = undefined
+            this._discardHeldBufferOnStop || !isFunction(this._instance.sessionRecording?.discardHeldDataOnStop)
+        const held = this._heldEpoch
         if (mustDiscard) {
             this._heldBufferCarriedAcrossStop = undefined
-        } else if ((this._holdFlushUntilInteraction || pending) && this._buffer.data.length > 0) {
+        } else if (held && this._buffer.data.length > 0) {
             this._heldBufferCarriedAcrossStop = {
                 buffer: this._buffer,
-                overflowed: this._heldBufferOverflowed,
-                reason: this._flushHoldReason ?? pending?.reason,
-                shipsOnUnload: pending ? pending.shipsOnUnload : this._heldEpochShipsOnUnload,
+                overflowed: held.overflowed,
+                reason: held.reason,
                 context: this._heldDataContextAtStop(),
             }
         }
@@ -1911,15 +1872,13 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._heldBufferCarriedAcrossStop = undefined
         this._buffer = carried.buffer
         this._heldDataContextAtStart = carried.context
-        if (!this._holdFlushUntilInteraction) {
+        if (this._flushHold.status !== 'held') {
             return
         }
         // a rotation-born hold must not become a fresh-start hold that ships on unload
-        if (carried.reason) {
-            this._setFlushHold(carried.reason)
-        }
-        this._heldEpochShipsOnUnload = this._heldEpochShipsOnUnload && carried.shipsOnUnload
-        this._heldBufferOverflowed = carried.overflowed
+        const reason =
+            this._flushHold.reason === 'no_interaction_since_session_rotated' ? this._flushHold.reason : carried.reason
+        this._setFlushHold(reason, { overflowed: carried.overflowed })
     }
 
     private _heldDataContext(): HeldDataContext {
@@ -1985,17 +1944,63 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._flushBuffer()
     }
 
-    // ordering matters: the hold is set after stop() (so the stop discards or ships the
-    // old epoch per its own flag) and after start() (whose fresh-start reset would
-    // otherwise clobber it); no flush can run synchronously in between
-    private _isRestartingForSessionIdChange = false
+    // End the outgoing session's epoch during rotation without tearing down instance-scoped
+    // listeners (beforeunload, offline/online, visibilitychange, storage, $pageview hook, and
+    // forced-idle reset listener). Only session-scoped state, producers, strategy, pagehide
+    // (which must re-register after rrweb's own pagehide listener), and _onSessionIdListener
+    // (which start() re-appends at the end of _sessionIdChangedHandlers) are torn down here.
+    private _endEpochForRotation(outgoing: RecordingRestart['outgoing']) {
+        this._stopGeneration += 1
+        // keeps the next-session listener: when the rotation restart is refused, the next session
+        // checks again
+        this._checkOptOut()
+        // Reset already flushed under the old identity. Suppress even size-cap flushes
+        // while rrweb emits deferred stylesheets under the replacement identity.
+        if (outgoing === 'discard') this._flushHold = { status: 'suppressing' }
+        this._stopRecordingProducers(true)
+        if (outgoing === 'flush') {
+            this._drainCompressionQueueSync()
+            this._flushBuffer()
+        }
 
-    private _restartForSessionIdChange(holdNextEpoch: boolean) {
+        // If a $snapshot capture hook re-entrantly started recording during _flushBuffer(),
+        // stop that producer before clearing the buffer so the outer start() initializes cleanly.
+        if (this._stopRrweb) {
+            this._stopRecordingProducers(true)
+        }
+
+        // Rotations never carry a held buffer into the next session.
+        this._heldBufferCarriedAcrossStop = undefined
+        this._clearBuffer()
+
+        this._setFlushHold(undefined)
+        this._teardownEpoch()
+
+        this._invalidateCompressionQueue()
+    }
+
+    // The session-scoped part of _teardown(), which a rotation also ends.
+    private _teardownEpoch() {
+        clearInterval(this._fullSnapshotTimer)
+        this._clearFlushBufferTimer()
+        // Remove pagehide so start() re-registers it after rrweb's own pagehide listener.
+        window?.removeEventListener('pagehide', this._onPageHide)
+
+        // Unsubscribe _onSessionIdListener so start() re-appends it at the end of
+        // _sessionIdChangedHandlers (matching full stop/start ordering and preventing
+        // re-entrant _onSessionIdCallback during start() if a flush hook reset the session).
+        this._onSessionIdListener?.()
+        this._onSessionIdListener = undefined
+
+        this._removeEventTriggerCaptureHook?.()
+        this._removeEventTriggerCaptureHook = undefined
+        this._strategy?.stop()
+    }
+
+    private _restartRecording(restart: RecordingRestart) {
+        this._isIdle = restart.idle
+        this._lastActivityTimestamp = restart.lastActivityTimestamp
         const previousHandoff = this._styleRuleSourceHandoff
-        const wasRestarting = this._isRestartingForSessionIdChange
-        this._isRestartingForSessionIdChange = true
-        // the new epoch's idle clock starts now, before teardown or the restart snapshot can emit
-        this._lastActivityTimestamp = Date.now()
         let cancelSources: (() => void) | undefined
         // A stop/opt-out inside teardown or startup must cancel the entire replacement.
         const cancellation = {
@@ -2007,14 +2012,19 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             },
         }
         this._styleRuleSourceHandoff = cancellation
-        const restart = () => {
-            this.stop(true)
+        const rotate = () => {
+            this._endEpochForRotation(restart.outgoing)
+            // Clear conditional persistence (sampling/trigger overrides) AFTER the old epoch's
+            // final flush in _endEpochForRotation() so a forced-in session does not lose its
+            // override before its buffered tail ships.
+            this._clearConditionalRecordingPersistence()
             if (
                 cancellation.cancelled ||
                 this._instance.config.disable_session_recording ||
                 this._instance.has_opted_out_capturing()
             ) {
                 cancellation.cancel()
+                this._finishStop()
                 return
             }
             // cost metrics are per-session; reset them only after the old recorder has
@@ -2032,15 +2042,24 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             if (!rrwebOwnedByOther(this)) {
                 getRRWeb()?.resetSnapshotCostState?.()
             }
+            // rrweb can emit synchronously. Install the final hold once, so a release
+            // or overflow during the first snapshot survives startup.
+            this._setFlushHold(restart.holdReason)
             this.start('session_id_changed')
             if (
-                // a stop then start inside record()'s first emits cancels this replacement but leaves a recorder running
-                (cancellation.cancelled && !this.isStarted) ||
+                // a stop then start inside record()'s first emits cancels this replacement but leaves a recorder running;
+                // a refusal by another instance already ran _teardown() + _listenForNextSession() inside start()
+                (cancellation.cancelled && !this.isStarted && !rrwebOwnedByOther(this)) ||
                 this._instance.config.disable_session_recording ||
                 this._instance.has_opted_out_capturing()
             ) {
                 cancellation.cancel()
                 this.discard({ discardProducerEvents: true })
+            } else if (!this.isStarted && !this._rrwebStartInProgress?.startRequested) {
+                // start() bailed out (e.g. missing remote config, _canAskForRrweb refusal, or
+                // rrweb failed); clear any transient hold and finish full teardown so the
+                // instance listeners preserved by _endEpochForRotation() do not leak.
+                this._finishStop()
             }
         }
         try {
@@ -2048,46 +2067,48 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             if (handoff && this._stopRrweb) {
                 handoff(this._stopRrweb, (cancel) => {
                     cancelSources = cancel
-                    restart()
+                    rotate()
                 })
             } else {
-                restart()
+                rotate()
             }
         } finally {
             this._styleRuleSourceHandoff = previousHandoff
-            this._isRestartingForSessionIdChange = wasRestarting
         }
-        // a refused restart has no epoch to hold
-        if (cancellation.cancelled || (!this.isStarted && rrwebOwnedByOther(this))) {
-            return
-        }
-        this._setFlushHold(holdNextEpoch ? 'no_interaction_since_session_rotated' : undefined)
-        this._heldEpochShipsOnUnload = false
+    }
+
+    private get _isFlushHeld(): boolean {
+        return (
+            this._flushHold.status === 'held' ||
+            this._flushHold.status === 'suppressing' ||
+            (this._flushHold.status === 'draining_held' && !this._flushHold.releasedWhileDraining)
+        )
+    }
+
+    private get _flushHoldReason(): FlushHoldReason | undefined {
+        return this._flushHold.status === 'held' ? this._flushHold.reason : undefined
+    }
+
+    // A deferred stop keeps the held epoch's reason and overflow until compression drains.
+    private get _heldEpoch() {
+        const hold = this._flushHold
+        return hold.status === 'held' || hold.status === 'draining_held' ? hold : undefined
+    }
+
+    private get _isHeldBufferOverflowed(): boolean {
+        return !!this._heldEpoch?.overflowed
     }
 
     // Keep the hold and its reported reason synchronized during normal recording transitions.
-    // Terminal paths can temporarily keep only the internal hold to prevent teardown-time flushes.
     // Nothing else announces a held epoch - no flush is scheduled while held, so the log has to
     // happen here rather than on a flush that may never run.
-    private _setFlushHold(reason: FlushHoldReason | undefined, { preserveLogDedup = false } = {}) {
-        this._holdFlushUntilInteraction = !isUndefined(reason)
-        this._flushHoldReason = reason
+    private _setFlushHold(reason: FlushHoldReason | undefined, { overflowed = false } = {}) {
         if (isUndefined(reason)) {
-            // a stop/discard preserves the dedup key so a rotation restart's transient
-            // fresh-start hold is not logged; a release clears it so a later hold re-logs
-            if (!preserveLogDedup) {
-                this._lastLoggedFlushHold = undefined
-            }
+            this._flushHold = { status: 'open' }
+            this._lastLoggedFlushHold = undefined
             return
         }
-        // Inside a rotation restart, start() sets a transient fresh-start hold that
-        // _restartForSessionIdChange overwrites with the real rotation reason on its next line
-        // (with this flag already cleared). Defer the log and dedup bookkeeping to that
-        // authoritative call, so a held rotation logs once, under the reason that actually sticks,
-        // instead of also emitting a mislabelled fresh-start line for the same epoch.
-        if (this._isRestartingForSessionIdChange) {
-            return
-        }
+        this._flushHold = { status: 'held', reason, overflowed }
         const holdKey = `${this.sessionId}:${reason}`
         if (holdKey === this._lastLoggedFlushHold) {
             return
@@ -2099,22 +2120,25 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     // releases run on evidence someone cares about the session: a user interaction, an event
     // trigger match, or an explicit override. Scheduling instead of flushing synchronously keeps
     // the release batched on the normal cadence and re-passes _flushBuffer's gates.
-    private _releaseHoldAndFlush() {
-        if (!this.isStarted) {
-            this._suppressNextFreshStartHold = true
+    private _releaseHoldAndFlush(missedChangesWhileIdle = false) {
+        if (!this.isStarted) this._suppressNextFreshStartHold = true
+        if (this._flushHold.status === 'suppressing' || (!this._isFlushHeld && !missedChangesWhileIdle)) return
+        const held = this._isFlushHeld
+        if (this._releaseHold(missedChangesWhileIdle)) this._tryTakeFullSnapshot()
+        if (held) this._scheduleFlushBuffer()
+    }
+
+    // Keep the outgoing IDs and reason until asynchronous compression finishes.
+    private _releaseHold(missedChangesWhileIdle = false): boolean {
+        const hold = this._flushHold
+        this._lastLoggedFlushHold = undefined
+        if (hold.status === 'draining_held') {
+            this._flushHold = { ...hold, overflowed: false, releasedWhileDraining: true }
+            return hold.overflowed
         }
-        if (!this._holdFlushUntilInteraction) {
-            return
-        }
-        this._setFlushHold(undefined)
-        this._heldEpochShipsOnUnload = false
-        if (this._heldBufferOverflowed) {
-            this._heldBufferOverflowed = false
-            // the overflowed hold retained its data, so the release ships it; a fresh full
-            // snapshot bridges the gap between the cap and this release
-            this._tryTakeFullSnapshot()
-        }
-        this._scheduleFlushBuffer()
+        const release = releaseRecordingHold(hold, missedChangesWhileIdle)
+        this._flushHold = release.hold
+        return release.takeFullSnapshot
     }
 
     discard({ discardProducerEvents = false }: { discardProducerEvents?: boolean } = {}) {
@@ -2127,9 +2151,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         ) {
             sessionStore._remove(this._pendingBufferStorageKey)
         }
-        // Reuse the internal hold as a synchronous discard guard. rrweb teardown can emit enough
-        // data to hit the size cap, but discard must never flush it.
-        this._holdFlushUntilInteraction = true
+        // Synchronous discard guard: rrweb teardown can emit enough data to hit the size cap,
+        // but discard must never flush it.
+        this._flushHold = { status: 'suppressing' }
         if (discardProducerEvents) {
             // rrweb teardown can synchronously emit deferred stylesheet mutations.
             // Clear first so those emissions cannot flush existing data, then clear them below too.
@@ -2284,7 +2308,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     private _processQueuedCompressionEventSync(queuedEvent: QueuedCompressionEvent) {
         try {
             // an overflowed held buffer drops every event, so don't compress them on the main thread
-            if (this._holdFlushUntilInteraction && this._heldBufferOverflowed) {
+            if (this._isFlushHeld && this._isHeldBufferOverflowed) {
                 return
             }
             let eventToSend: eventWithTime | compressedEventWithTime = queuedEvent.event
@@ -2888,7 +2912,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._clearFlushBufferTimer()
 
         // hold the buffer rather than ship a billable recording for an epoch nobody touched
-        if (this._holdFlushUntilInteraction) {
+        if (this._isFlushHeld) {
             return this._buffer
         }
 
@@ -3065,7 +3089,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             // we never want to flush a healthy same-session buffer while confirmed idle, but
             // 'unknown' still captures so its buffer must respect the size cap or it grows unbounded
             (this._isIdle !== true &&
-                !this._holdFlushUntilInteraction &&
+                !this._isFlushHeld &&
                 this._buffer.size + properties.$snapshot_bytes + additionalBytes > RECORDING_MAX_EVENT_SIZE)
         ) {
             const sessionBeforeFlush = this._sessionId
@@ -3089,11 +3113,14 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // keep what is held, so a release still ships the epoch from its start; the release
         // takes a fresh full snapshot to bridge the gap between cap and interaction
         if (
-            this._holdFlushUntilInteraction &&
-            (this._heldBufferOverflowed ||
+            this._isFlushHeld &&
+            (this._isHeldBufferOverflowed ||
                 this._buffer.size + properties.$snapshot_bytes + additionalBytes > RECORDING_MAX_EVENT_SIZE)
         ) {
-            this._heldBufferOverflowed = true
+            const held = this._heldEpoch
+            if (held) {
+                this._flushHold = { ...held, overflowed: true }
+            }
             return
         }
 
@@ -3104,7 +3131,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // Schedule the flush unless confirmed idle or held — a held epoch can't ship anyway
         // (scheduling would just churn a no-op timer every cycle) and every release path
         // schedules its own flush.
-        if (this._isIdle !== true && !this._holdFlushUntilInteraction) {
+        if (this._isIdle !== true && !this._isFlushHeld) {
             this._scheduleFlushBuffer()
         }
     }
@@ -3167,15 +3194,16 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return
         }
 
-        // a clean unload releases a fresh-start hold for passive visits (reading, video),
-        // but only if the document was ever visible. Rotation-born holds stay held. An
+        // a clean unload releases a fresh-start hold for passive visits (reading, video, matching
+        // pre-hold behavior), but only if the document was ever visible. Rotation-born holds stay
+        // held: shipping them on unload was the incident. An
         // overflowed hold takes its recovery snapshot here, not in _releaseHoldAndFlush:
         // that path early-returns once the hold is cleared, so a cancelled navigation
         // would never heal the gap between cap and the resumed recording.
-        if (this._holdFlushUntilInteraction && this._heldEpochShipsOnUnload && this._documentWasEverVisible) {
-            this._setFlushHold(undefined)
-            if (this._heldBufferOverflowed) {
-                this._heldBufferOverflowed = false
+        const hold = this._heldEpoch
+        if (hold?.reason === 'no_interaction_since_recording_started' && this._documentWasEverVisible) {
+            // a draining recorder has stopped rrweb, so there is nothing to snapshot
+            if (this._releaseHold() && hold.status === 'held') {
                 this._tryTakeFullSnapshot()
             }
         }
@@ -3263,106 +3291,87 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         )
     }
 
+    // rrweb emits during startup, before isStarted is true. A stop requested meanwhile ends that.
+    private get _isStartedOrStarting(): boolean {
+        return this.isStarted || (!!this._rrwebStartInProgress && !this._rrwebStartInProgress.stopRequested)
+    }
+
+    // A sleeping tab can wake to either a replay event or an external capture. Pin the
+    // backdated marker to the outgoing session before either path adopts the new IDs.
+    private _markIdle(gap: ReturnType<typeof checkRecordingIdle>) {
+        if (!gap) return
+        this._isIdle = gap.idle
+        clearInterval(this._fullSnapshotTimer)
+        if (!gap.marker || !this._isStartedOrStarting) return
+        this._tryAddCustomEvent('sessionIdle', {
+            ...gap.marker,
+            bufferLength: this._buffer.data.length,
+            bufferSize: this._buffer.size,
+            sessionId: this._sessionId,
+            windowId: this._windowId,
+        })
+        this._flushBuffer()
+    }
+
     private _updateWindowAndSessionIds(event: eventWithTime, nonInteractive?: boolean) {
-        // Some recording events are triggered by non-user events (e.g. "X minutes ago" text updating on the screen).
-        // We don't want to extend the session or trigger a new session in these cases. These events are designated by event
-        // type -> incremental update, and source -> mutation.
+        if (this._rotationPhase) {
+            return
+        }
 
         const isUserInteraction = this._isInteractiveEvent(event, nonInteractive)
-
-        if (!isUserInteraction && this._isIdle !== true) {
-            // We check if the lastActivityTimestamp is old enough to go idle
-            const timeSinceLastActivity = event.timestamp - this._lastActivityTimestamp
-            if (timeSinceLastActivity > this._sessionIdleThresholdMilliseconds) {
-                // we mark as idle right away,
-                // or else we get multiple idle events
-                // if there are lots of non-user activity events being emitted
-                this._isIdle = true
-
-                // don't take full snapshots while idle
-                clearInterval(this._fullSnapshotTimer)
-
-                this._tryAddCustomEvent('sessionIdle', {
-                    eventTimestamp: event.timestamp,
-                    lastActivityTimestamp: this._lastActivityTimestamp,
-                    threshold: this._sessionIdleThresholdMilliseconds,
-                    bufferLength: this._buffer.data.length,
-                    bufferSize: this._buffer.size,
-                    // pin the marker to the session that actually went idle: it is restamped to
-                    // lastActivityTimestamp + threshold, and if a pending rotation is adopted
-                    // before it is captured (e.g. waking from a long-suspended tab), routing it
-                    // by the live session id would backdate the rotation-born session's start
-                    // by the whole idle gap
-                    sessionId: this._sessionId,
-                    windowId: this._windowId,
-                })
-
-                // proactively flush the buffer in case the session is idle for a long time
-                this._flushBuffer()
-            }
-        }
+        const generation = this._stopGeneration
 
         // Check before updating activity: rotation synchronously emits $session_ending,
         // which must use the old session's last activity, not the waking interaction.
         // Read-only checks still enforce the 24-hour cap in every idle state.
-        const { windowId, sessionId } = this._sessionManager.checkAndGetSessionAndWindowId(
+        const { windowId, sessionId, changeReason } = this._sessionManager.checkAndGetSessionAndWindowId(
             !isUserInteraction,
             event.timestamp
         )
 
-        let returningFromIdle = false
+        if (!this._isStartedOrStarting) {
+            return
+        }
+
+        if (!isUserInteraction && generation === this._stopGeneration) {
+            this._markIdle(
+                checkRecordingIdle(
+                    this._isIdle,
+                    event.timestamp,
+                    this._lastActivityTimestamp,
+                    this._sessionIdleThresholdMilliseconds,
+                    !!changeReason?.noSessionId
+                )
+            )
+        }
+        // Both the session listener and the idle flush can synchronously start a newer session.
+        if (generation !== this._stopGeneration && (this._sessionId !== sessionId || this._windowId !== windowId)) {
+            return
+        }
+        const returningFromIdle = isUserInteraction && this._isIdle === true
         if (isUserInteraction) {
             this._lastActivityTimestamp = event.timestamp
-            if (this._isIdle) {
-                const idleWasUnknown = this._isIdle === 'unknown'
-                // Remove the idle state
-                this._isIdle = false
-                // if the idle state was unknown, we don't want to add an event, since we're just in bootup
-                // whereas if it was true, we know we've been idle for a while, and we can mark ourselves as returning from idle
-                if (!idleWasUnknown) {
-                    this._tryAddCustomEvent('sessionNoLongerIdle', {
-                        reason: 'user activity',
-                        type: event.type,
-                    })
-                    returningFromIdle = true
-                }
+            this._isIdle = false
+            if (returningFromIdle) {
+                this._tryAddCustomEvent('sessionNoLongerIdle', { reason: 'user activity', type: event.type })
             }
         }
 
-        const sessionIdChanged = this._sessionId !== sessionId
-        const windowIdChanged = this._windowId !== windowId
-
-        this._windowId = windowId
-        this._sessionId = sessionId
-
-        if (sessionIdChanged || windowIdChanged) {
-            const holdNextEpoch = sessionIdChanged && this._isIdle !== false
-            if (holdNextEpoch) {
-                // same idle bookkeeping as the session-manager callback path: a rotation born
-                // without interaction starts its epoch in the 'unknown' state (this path can
-                // adopt a rotation with _isIdle === true now that confirmed-idle emits still
-                // run the session check for the 24-hour cap)
-                this._isIdle = 'unknown'
-            }
-            this._restartForSessionIdChange(holdNextEpoch)
-        } else {
-            if (isUserInteraction) {
-                // first interaction within a held session ships the buffer, playable from t=0
-                this._releaseHoldAndFlush()
-            }
-            if (returningFromIdle) {
-                // a trigger-pending buffer ships on activation, so it needs the heal as
-                // much as a live recording; only sampled-out and disabled states skip it
-                const bufferCanShip =
-                    ['sampled', 'active'].includes(this.status) || this._strategy?.hasPendingTriggers(this.sessionId)
-                // a snapshot from _releaseHoldAndFlush above has already cleared the
-                // counter by the time this check runs, so we never take two in one tick
-                if (this._eventsDroppedWhileIdle > 0 && bufferCanShip) {
-                    this._tryTakeFullSnapshot()
-                }
-                this._scheduleJsonLdScan()
-                this._scheduleFullSnapshot()
-            }
+        if (this._sessionId !== sessionId || this._windowId !== windowId) {
+            this._rotateRecording(sessionId, windowId, changeReason)
+            return
+        }
+        if (isUserInteraction) {
+            // A trigger-pending buffer can still ship on activation.
+            const missedChanges =
+                returningFromIdle &&
+                this._eventsDroppedWhileIdle > 0 &&
+                (['sampled', 'active'].includes(this.status) || !!this._strategy?.hasPendingTriggers(this.sessionId))
+            this._releaseHoldAndFlush(missedChanges)
+        }
+        if (returningFromIdle) {
+            this._scheduleJsonLdScan()
+            this._scheduleFullSnapshot()
         }
     }
 

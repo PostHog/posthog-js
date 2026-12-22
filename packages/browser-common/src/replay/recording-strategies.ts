@@ -360,6 +360,7 @@ export class V1RecordingStrategy implements RecordingStrategy {
  */
 export class V2TriggerGroupStrategy implements RecordingStrategy {
     private _triggerGroupMatchers: TriggerGroupMatching[] = []
+    private _configuredGroupIds: string[] = []
     private _triggerGroupSamplingResults: Map<string, boolean> = new Map()
     private _hasCompletedInitialFlush: boolean = false
     private _removeEventTriggerCaptureHook: (() => void) | undefined
@@ -607,9 +608,8 @@ export class V2TriggerGroupStrategy implements RecordingStrategy {
         this._instance.persistence?.unregister(SESSION_RECORDING_SAMPLE_RATE)
         this._instance.persistence?.unregister(SESSION_RECORDING_PAST_MINIMUM_DURATION)
 
-        // V2: Clear per-group trigger keys
-        for (const matcher of this._triggerGroupMatchers) {
-            const groupId = matcher.group.id
+        // V2: Clear per-group trigger keys (uses _configuredGroupIds so cleanup still works after stop())
+        for (const groupId of this._configuredGroupIds) {
             this._instance.persistence?.unregister(SESSION_RECORDING_TRIGGER_V2_GROUP_EVENT_PREFIX + groupId)
             this._instance.persistence?.unregister(SESSION_RECORDING_TRIGGER_V2_GROUP_URL_PREFIX + groupId)
             this._instance.persistence?.unregister(SESSION_RECORDING_TRIGGER_V2_GROUP_SAMPLING_PREFIX + groupId)
@@ -687,6 +687,7 @@ export class V2TriggerGroupStrategy implements RecordingStrategy {
         // Clean up existing matchers
         this._triggerGroupMatchers.forEach((matcher) => matcher.stop())
         this._triggerGroupMatchers = []
+        this._configuredGroupIds = groups.map((group) => group.id)
         this._triggerGroupSamplingResults.clear()
 
         // Create a matcher for each group

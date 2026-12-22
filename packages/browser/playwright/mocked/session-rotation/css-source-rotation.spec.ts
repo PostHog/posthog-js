@@ -102,6 +102,9 @@ test.describe('CSS source across session rotation', () => {
                 document.adoptedStyleSheets = [...document.adoptedStyleSheets, win.rotationSheet]
             })
             await page.locator('#rotation-card').click()
+            // Only an ordinary timeout flushes the outgoing recording. A reset must
+            // discard teardown events before they can reach the new identity's hook.
+            if (mode.startsWith('callback-')) await page.clock.setFixedTime(Date.now() + 31 * 60_000)
             const ids = await page.evaluate((mode) => {
                 const win = window as FixtureWindow
                 const before = win.posthog.get_session_id()
@@ -141,7 +144,8 @@ test.describe('CSS source across session rotation', () => {
                         },
                     })
                 }
-                win.posthog.sessionManager!.resetSessionId()
+                if (mode.startsWith('callback-')) win.posthog.sessionManager!.checkAndGetSessionAndWindowId()
+                else win.posthog.sessionManager!.resetSessionId()
                 return { before, after: win.posthog.get_session_id() }
             }, mode)
             expect(ids.after).not.toBe(ids.before)
