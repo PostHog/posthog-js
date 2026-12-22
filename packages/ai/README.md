@@ -71,6 +71,12 @@ provider-specific size limits pending agreement on a shared capture policy:
   and direct Anthropic retain their existing string capture behavior. This change
   does not introduce a new 5 KB cap on opaque tool-output strings or text blocks.
   Responses keeps its existing serialized analytics input representation.
+- Vercel AI SDK provider-executed tool results in the output keep their structure up
+  to 200,000 UTF-8 bytes per result; a larger result becomes a marked text preview.
+  Tool results and files in one event also share a 7.5 MiB budget, and a result that
+  no longer fits is recorded as `[Truncated]`. Full AI capture lifts both limits for
+  tool results on `posthog-node` 6. On `posthog-node` 5 the 7.5 MiB budget still applies,
+  because that version drops an AI event over 8 MiB whole.
 
 Only provider-recognized result payloads are normalized, including Anthropic MCP
 and server-tool results and Responses code-interpreter outputs and file-search
