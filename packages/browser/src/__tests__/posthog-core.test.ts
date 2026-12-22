@@ -1569,6 +1569,36 @@ describe('posthog core', () => {
             expect(posthog.sessionPersistence?.props['link_id']).toBe('abc123')
         })
 
+        it('clears session-registered props when the forced idle timer resets the session', async () => {
+            vi.useFakeTimers()
+            try {
+                vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'))
+                const captured: any[] = []
+                const posthog = await createPosthogInstance(uuidv7(), {
+                    persistence: 'localStorage',
+                    before_send: (ev) => {
+                        if (ev) captured.push(ev)
+                        return ev
+                    },
+                })
+                posthog.register_for_session({ support_case_id: 'case-42' })
+                posthog.capture('first_event')
+                expect(captured.at(-1)?.properties?.support_case_id).toBe('case-42')
+
+                // Activity at minute 2 reuses the armed timer; advance past full 1.1x deadline (minute 35)
+                vi.advanceTimersByTime(2 * 60 * 1000)
+                posthog.capture('second_event')
+                vi.advanceTimersByTime(33 * 60 * 1000 + 1000)
+
+                expect(posthog.sessionPersistence?.props['support_case_id']).toBeUndefined()
+
+                posthog.capture('next_session_event')
+                expect(captured.at(-1)?.properties?.support_case_id).toBeUndefined()
+            } finally {
+                vi.useRealTimers()
+            }
+        })
+
         it('clears only user-registered keys, not system-managed session storage keys', async () => {
             const posthog = await createPosthogInstance(uuidv7(), { persistence: 'localStorage' })
 

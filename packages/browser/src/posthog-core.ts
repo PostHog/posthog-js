@@ -1197,6 +1197,9 @@ export class PostHog implements PostHogInterface {
                     this._clearSessionRegisteredProps()
                 }
             })
+            this.sessionManager.on('forcedIdleReset', () => {
+                this._clearSessionRegisteredProps()
+            })
         }
 
         if (!isUndefined(this.get_distinct_id()) && !this._hasValidDistinctId()) {
