@@ -25,62 +25,84 @@ export const EXTENSION_FILES = [
     'webmcp.js',
 ]
 
+// Holds the hash of every extension. Cores embed only this file's hash, so the chain is
+// core -> extension-integrity.js -> extension.
+export const INTEGRITY_FILE = 'extension-integrity.js'
+
 // Same length as a real `sha384-` value, so replacing it keeps every source-map column valid.
 // `~` and `.` are not base64, so an unreplaced placeholder fails integrity validation closed.
 export const placeholderFor = (file) => `sha384-${`~${file}`.padEnd(64, '~')}`
 
 const sha384 = (bytes) => `sha384-${createHash('sha384').update(bytes).digest('base64')}`
+const hashFile = (directory, file) => sha384(fs.readFileSync(path.join(directory, file)))
 
 const countOccurrences = (text, search) => text.split(search).length - 1
+const isMap = (file) => file.endsWith('.map')
 
-/**
- * Replaces the placeholders in every emitted bundle with the SHA-384 of the final extension bytes.
- * Extensions must not embed the map themselves, otherwise their hashes would be circular.
- */
-export function embedExtensionIntegrity(dist) {
-    const hashes = Object.fromEntries(
-        EXTENSION_FILES.map((file) => [file, sha384(fs.readFileSync(path.join(dist, file)))])
-    )
-    const placeholders = EXTENSION_FILES.map(placeholderFor)
-    const embedded = []
-    for (const file of fs.readdirSync(dist).sort()) {
-        if (!/\.(?:[cm]?js|map)$/.test(file)) {
-            continue
-        }
-        const filePath = path.join(dist, file)
-        const original = fs.readFileSync(filePath, 'utf8')
-        const counts = placeholders.map((placeholder) => countOccurrences(original, placeholder))
-        if (counts.every((count) => count === 0)) {
-            continue
-        }
-        if (EXTENSION_FILES.includes(file) || EXTENSION_FILES.includes(file.replace(/\.map$/, ''))) {
-            throw new Error(`${file} is an integrity-pinned extension and must not include the extension integrity map`)
-        }
-        if (!file.endsWith('.map') && counts.some((count) => count !== 1)) {
-            throw new Error(`${file} must contain each extension integrity placeholder exactly once`)
-        }
-        let updated = original
-        EXTENSION_FILES.forEach((extension, index) => {
-            updated = updated.split(placeholders[index]).join(hashes[extension])
-        })
-        // Only placeholder bytes may change, so mangled names and source-map columns stay identical.
-        let masked = updated
-        EXTENSION_FILES.forEach((extension, index) => {
-            masked = masked.split(hashes[extension]).join(placeholders[index])
-        })
-        if (masked !== original) {
-            throw new Error(`Embedding extension integrity changed bytes outside the placeholders in ${file}`)
-        }
-        fs.writeFileSync(filePath, updated)
-        if (!file.endsWith('.map')) {
-            embedded.push(file)
-        }
+/** Replaces the placeholder of each file in `hashes` in one emitted file. Returns whether it had any. */
+function replacePlaceholders(dist, file, hashes) {
+    const filePath = path.join(dist, file)
+    const original = fs.readFileSync(filePath, 'utf8')
+    const entries = Object.entries(hashes).map(([target, hash]) => [placeholderFor(target), hash])
+    const counts = entries.map(([placeholder]) => countOccurrences(original, placeholder))
+    if (counts.every((count) => count === 0)) {
+        return false
     }
-    return { hashes, embedded }
+    if (!isMap(file) && counts.some((count) => count !== 1)) {
+        throw new Error(`${file} must contain each extension integrity placeholder exactly once`)
+    }
+    const updated = entries.reduce((text, [placeholder, hash]) => text.split(placeholder).join(hash), original)
+    // Only placeholder bytes may change, so mangled names and source-map columns stay identical.
+    const masked = entries.reduce((text, [placeholder, hash]) => text.split(hash).join(placeholder), updated)
+    if (masked !== original) {
+        throw new Error(`Embedding extension integrity changed bytes outside the placeholders in ${file}`)
+    }
+    fs.writeFileSync(filePath, updated)
+    return true
 }
 
-/** Returns the extension integrity map embedded in a built bundle, or undefined if it has none. */
-export function readEmbeddedIntegrity(code) {
+/**
+ * Embeds the SHA-384 of the final extension bytes in extension-integrity.js, then the SHA-384 of that
+ * file in every core. The order matters: each file's bytes must be final before they are hashed, so
+ * extensions must not embed any hash and extension-integrity.js must not embed its own.
+ */
+export function embedExtensionIntegrity(dist) {
+    const hashes = Object.fromEntries(EXTENSION_FILES.map((file) => [file, hashFile(dist, file)]))
+    const emitted = fs
+        .readdirSync(dist)
+        .filter((file) => /\.(?:[cm]?js|map)$/.test(file))
+        .sort()
+    for (const file of emitted) {
+        const code = fs.readFileSync(path.join(dist, file), 'utf8')
+        const bundle = file.replace(/\.map$/, '')
+        if (
+            bundle !== INTEGRITY_FILE &&
+            EXTENSION_FILES.some((extension) => code.includes(placeholderFor(extension)))
+        ) {
+            throw new Error(`Only ${INTEGRITY_FILE} may contain the extension integrity map, but ${file} does`)
+        }
+        if (
+            (bundle === INTEGRITY_FILE || EXTENSION_FILES.includes(bundle)) &&
+            code.includes(placeholderFor(INTEGRITY_FILE))
+        ) {
+            throw new Error(`${file} is pinned by ${INTEGRITY_FILE}'s hash and must not embed it`)
+        }
+    }
+
+    for (const file of [INTEGRITY_FILE, `${INTEGRITY_FILE}.map`]) {
+        if (emitted.includes(file)) {
+            replacePlaceholders(dist, file, hashes)
+        }
+    }
+    const integrityFileHash = hashFile(dist, INTEGRITY_FILE)
+    const embedded = emitted.filter(
+        (file) => replacePlaceholders(dist, file, { [INTEGRITY_FILE]: integrityFileHash }) && !isMap(file)
+    )
+    return { hashes, integrityFileHash, embedded }
+}
+
+/** Returns the extension integrity map in a built extension-integrity.js, or undefined if it has none. */
+export function readIntegrityMap(code) {
     const result = {}
     for (const file of EXTENSION_FILES) {
         const match = code.match(
@@ -94,33 +116,52 @@ export function readEmbeddedIntegrity(code) {
 }
 
 /**
- * Checks that every bundle in `dist` embeds exactly the SHA-384 of the extension files in
- * `extensionsDist` (default: the same directory). The release workflow passes the S3 artifact.
+ * Returns the hash of extension-integrity.js embedded in a built core, or undefined for a bundle without
+ * the external scripts loader. Throws if a bundle loads that file without exactly one hash to check it.
+ */
+export function readEmbeddedIntegrity(code) {
+    const hashes = [...code.matchAll(/["'`](sha384-[A-Za-z0-9+/~.-]{64})["'`]/g)].map((match) => match[1])
+    if (!hashes.length && !code.includes(INTEGRITY_FILE)) {
+        return undefined
+    }
+    if (hashes.length !== 1) {
+        throw new Error(`Expected exactly one embedded hash for ${INTEGRITY_FILE}, found ${hashes.length}`)
+    }
+    return hashes[0]
+}
+
+/**
+ * Checks that every core in `dist` pins the bytes in `extensionsDist` (default: the same directory):
+ * it must embed the SHA-384 of that extension-integrity.js, which must hold the SHA-384 of every
+ * extension next to it. The release workflow passes the S3 artifact.
  */
 export function verifyEmbeddedIntegrity(dist, extensionsDist = dist) {
-    const expected = Object.fromEntries(
-        EXTENSION_FILES.map((file) => [file, sha384(fs.readFileSync(path.join(extensionsDist, file)))])
-    )
+    const integrityMap = readIntegrityMap(fs.readFileSync(path.join(extensionsDist, INTEGRITY_FILE), 'utf8')) ?? {}
+    for (const extension of EXTENSION_FILES) {
+        const expected = hashFile(extensionsDist, extension)
+        if (integrityMap[extension] !== expected) {
+            throw new Error(
+                `${INTEGRITY_FILE} holds ${integrityMap[extension] ?? 'no hash'} for ${extension}, expected ${expected}`
+            )
+        }
+    }
+    const expected = hashFile(extensionsDist, INTEGRITY_FILE)
     const checked = []
     for (const file of fs.readdirSync(dist).sort()) {
-        if (!/\.[cm]?js$/.test(file)) {
+        if (!/\.[cm]?js$/.test(file) || file === INTEGRITY_FILE) {
             continue
         }
         const embedded = readEmbeddedIntegrity(fs.readFileSync(path.join(dist, file), 'utf8'))
         if (!embedded) {
             continue
         }
-        for (const extension of EXTENSION_FILES) {
-            if (embedded[extension] !== expected[extension]) {
-                throw new Error(
-                    `${file} embeds ${embedded[extension] ?? 'no hash'} for ${extension}, expected ${expected[extension]}`
-                )
-            }
+        if (embedded !== expected) {
+            throw new Error(`${file} embeds ${embedded} for ${INTEGRITY_FILE}, expected ${expected}`)
         }
         checked.push(file)
     }
     if (!checked.length) {
-        throw new Error(`No bundle in ${dist} embeds the extension integrity map`)
+        throw new Error(`No bundle in ${dist} embeds the hash of ${INTEGRITY_FILE}`)
     }
     return checked
 }

@@ -5,8 +5,8 @@ const dist = path.resolve(import.meta.dirname, '../dist')
 const [command, extensionsDist] = process.argv.slice(2)
 
 if (command === 'verify') {
-    // Fails if the bundles in dist embed hashes other than those of the extensions in extensionsDist,
-    // e.g. the npm build against the S3 artifact.
+    // Fails unless the bundles in dist pin the extension-integrity.js in extensionsDist and that file pins
+    // the extensions next to it, e.g. the npm build against the S3 artifact.
     const checked = verifyEmbeddedIntegrity(dist, extensionsDist ? path.resolve(extensionsDist) : dist)
     // oxlint-disable-next-line no-console
     console.log(`Extension integrity matches in ${checked.join(', ')}`)

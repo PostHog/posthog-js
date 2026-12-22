@@ -1934,20 +1934,23 @@ export interface PostHogConfig {
      * recorder.js, surveys.js or web-vitals.js.
      *
      * When enabled, each extension loads only from the exact-version path
-     * `/static/<sdk version>/<name>.js` with `integrity` and `crossOrigin = 'anonymous'` set,
-     * using the SHA-384 hashes built into this SDK bundle. A missing hash, an integrity failure
-     * or a `prepare_external_dependency_script` hook that changes `integrity` or `crossOrigin`
-     * disables only that feature. The SDK never retries through the mutable legacy path,
+     * `/static/<sdk version>/<name>.js` with `integrity` and `crossOrigin = 'anonymous'` set.
+     * The expected SHA-384 hashes come from `/static/<sdk version>/extension-integrity.js`, which
+     * the SDK loads first and verifies the same way against the hash built into this SDK bundle.
+     * A missing hash, an integrity failure or a `prepare_external_dependency_script` hook that
+     * changes `integrity` or `crossOrigin` disables only that feature, or every extension if it
+     * affects `extension-integrity.js`. The SDK never retries through the mutable legacy path,
      * whatever {@link strict_script_versioning} says. The asset host, or a reverse proxy in
-     * front of it, must serve the scripts with CORS headers (`Access-Control-Allow-Origin`).
+     * front of it, must serve these scripts, including `extension-integrity.js`, with CORS headers
+     * (`Access-Control-Allow-Origin`).
      *
      * This mode also disables site apps, overriding {@link opt_in_site_apps}, including site app
      * code preloaded by the token-specific `/array/<token>/array.js`. It refuses the toolbar and the
      * executable `/array/<token>/config.js` remote config, which is then fetched as JSON.
      *
      * The guarantee covers the extension scripts this SDK instance inserts, anchored in the SDK
-     * code you already trust: an npm build, or an `array.js` you pin yourself. Because the
-     * extension hashes are part of `array.js`, pinning it with `data-core-integrity` on an
+     * code you already trust: an npm build, or an `array.js` you pin yourself. Because `array.js`
+     * contains the hash of `extension-integrity.js`, pinning it with `data-core-integrity` on an
      * exact-version `loader.js` that itself has an `integrity` attribute pins every extension too.
      * The token-specific `/array/<token>/array.js` changes with project configuration, so it cannot be
      * pinned: use `/static/<sdk version>/array.js`, the loader or npm instead. The guarantee does not
