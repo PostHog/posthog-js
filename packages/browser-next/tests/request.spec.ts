@@ -51,9 +51,10 @@ describe('request referrers', () => {
     it.each([
         ['a srcdoc frame', { origin: 'null' }, 'https://example.com'],
         ['a sandboxed frame', { origin: 'https://example.com' }, 'null'],
+        ['a data: document', { origin: 'null' }, 'null'],
         ['no document', undefined, undefined],
-    ])('falls back to strict-origin for %s', (_, location, origin) => {
-        expect(send(location, origin)).toEqual({ referrerPolicy: 'strict-origin' })
+    ])('suppresses the referrer for %s', (_, location, origin) => {
+        expect(send(location, origin)).toEqual({ referrer: '' })
     })
 
     it('applies to a custom fetch passed to the client', async () => {

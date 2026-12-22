@@ -24,22 +24,41 @@ const cases: {
     { name: 'a no-referrer page sends no Referer', policy: 'no-referrer', allowed: () => [undefined] },
     { name: 'a page with the default policy sends only its origin', allowed: (origin) => [`${origin}/`] },
     {
-        // Browsers differ on whether a sandboxed frame sends its origin or nothing.
-        name: 'a sandboxed frame never sends its path or query',
+        name: 'a sandboxed frame sends no Referer',
         path: '/sandbox',
-        allowed: (origin) => [undefined, `${origin}/`],
+        allowed: () => [undefined],
+    },
+    {
+        name: 'a no-referrer sandboxed frame sends no Referer',
+        policy: 'no-referrer',
+        path: '/sandbox',
+        allowed: () => [undefined],
+    },
+    {
+        name: 'a no-referrer srcdoc frame sends no Referer',
+        policy: 'no-referrer',
+        path: '/srcdoc',
+        allowed: () => [undefined],
+    },
+    {
+        name: 'a data: document delivers requests with no Referer',
+        path: '/data',
+        allowed: () => [undefined],
     },
 ]
+
+const escapeAttr = (value: string) => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
 
 for (const { name, policy, path = PAGE, allowed } of cases) {
     test(name, async ({ page }) => {
         const received: { kind: string; referer: string | undefined }[] = []
+        let origin = ''
         const server = createServer((request, response) => {
             request.resume()
             const { pathname } = new URL(request.url!, 'http://localhost')
             const kind = requestKind(pathname)
             if (kind && request.method !== 'OPTIONS') received.push({ kind, referer: request.headers.referer })
-            // Requests from the sandboxed frame are cross-origin.
+            // Requests from sandboxed and data: frames are cross-origin.
             response.setHeader('Access-Control-Allow-Origin', '*')
             response.setHeader(
                 'Access-Control-Allow-Headers',
@@ -48,21 +67,34 @@ for (const { name, policy, path = PAGE, allowed } of cases) {
             if (pathname === '/fixture.js') {
                 response.setHeader('Content-Type', 'text/javascript; charset=utf-8')
                 response.end(readFileSync(fixture))
-            } else if (pathname === '/private/page' || pathname === '/sandbox') {
+            } else if (
+                pathname === '/private/page' ||
+                pathname === '/sandbox' ||
+                pathname === '/srcdoc' ||
+                pathname === '/data'
+            ) {
                 response.setHeader('Content-Type', 'text/html; charset=utf-8')
                 if (policy) response.setHeader('Referrer-Policy', policy)
-                response.end(
-                    pathname === '/sandbox'
-                        ? `<!doctype html><iframe sandbox="allow-scripts" src="${PAGE}"></iframe>`
-                        : '<!doctype html><script src="/fixture.js"></script><script>sendReferrerRequests()</script>'
-                )
+                const frameDoc = `<!doctype html><script src="${origin}/fixture.js"></script><script>sendReferrerRequests(${JSON.stringify(origin)})</script>`
+                if (pathname === '/sandbox') {
+                    response.end(`<!doctype html><iframe sandbox="allow-scripts" src="${PAGE}"></iframe>`)
+                } else if (pathname === '/srcdoc') {
+                    response.end(`<!doctype html><iframe srcdoc="${escapeAttr(frameDoc)}"></iframe>`)
+                } else if (pathname === '/data') {
+                    const dataUrl = `data:text/html;charset=utf-8,${encodeURIComponent(frameDoc)}`
+                    response.end(`<!doctype html><iframe src="${escapeAttr(dataUrl)}"></iframe>`)
+                } else {
+                    response.end(
+                        '<!doctype html><script src="/fixture.js"></script><script>sendReferrerRequests()</script>'
+                    )
+                }
             } else {
                 response.setHeader('Content-Type', 'application/json')
                 response.end('{}')
             }
         })
         await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
-        const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+        origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
         try {
             await page.goto(`${origin}${path}`)
             // One capture request comes from the flush and one from pagehide.

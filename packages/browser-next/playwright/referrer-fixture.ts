@@ -1,10 +1,10 @@
 import { createPostHog } from '../src/composition/npm'
 
-/** Sends configuration, flags and one event to the page's own host. */
-export const sendReferrerRequests = async (): Promise<void> => {
+/** Sends configuration, flags and one event to the given host (or the page's own host). */
+export const sendReferrerRequests = async (apiHost = location.origin): Promise<void> => {
     const client = await createPostHog({
         projectToken: 'ph_referrer',
-        apiHost: location.origin,
+        apiHost,
         storage: false,
         disableBotDetection: true,
         capturePageview: false,

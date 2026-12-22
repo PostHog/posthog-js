@@ -26,11 +26,12 @@ const toApiResponse = async (response: Response): Promise<ApiResponse> => {
     }
 }
 
-// `location.origin` differs from the document's real origin in `srcdoc` and sandboxed frames. It is not a valid referrer
-// there, and WebKit would send a sandboxed frame's full URL instead.
-const getReferrerOptions = (): Pick<RequestInit, 'referrer' | 'referrerPolicy'> => {
+// `location.origin` differs from the document's real origin in `srcdoc` and sandboxed frames, and opaque documents
+// (such as `data:` and some `about:blank` frames) report `'null'` for both. Suppress the referrer there so Fetch
+// never resolves `"null/"` or overrides a document's `no-referrer` policy.
+const getReferrerOptions = (): Pick<RequestInit, 'referrer'> => {
     const origin = globalThis.location?.origin
-    return origin && origin === globalThis.origin ? { referrer: `${origin}/` } : { referrerPolicy: 'strict-origin' }
+    return { referrer: origin && origin !== 'null' && origin === globalThis.origin ? `${origin}/` : '' }
 }
 
 /**
