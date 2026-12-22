@@ -116,7 +116,7 @@ function filenameIsInApp(filename: string, isNative: boolean = false): boolean {
   // note that isNative appears to return true even for node core libraries, which should be
   // treated as internal frames for cleaner stack traces.
 
-  return !isInternal && filename !== undefined && !filename.includes('node_modules/')
+  return !isInternal && filename !== undefined && !/(?:^|[\\/])node_modules[\\/]/.test(filename)
 }
 
 function _parseIntOrUndefined(input: string | undefined): number | undefined {
