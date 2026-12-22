@@ -22,6 +22,7 @@ if (typeof performance === 'undefined' || typeof performance.now !== 'function')
 }
 
 import './surveys'
+import './logs-client'
 import './exception-autocapture'
 import './tracing-headers'
 import './web-experiments'

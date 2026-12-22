@@ -463,7 +463,7 @@ const collectPersistenceKeyIdentifiers = (sources: SourceInput[] = productionSou
             if (
                 isForwardedKeyValueStoreKey(expression, node, checker) ||
                 isForwardedFeatureFlagsStateKey(expression, node, checker) ||
-                (relativeFilePath === 'packages/browser-common/src/logs.ts' &&
+                (relativeFilePath === 'packages/browser-common/src/logs-capture.ts' &&
                     expression &&
                     ts.isPropertyAccessExpression(expression) &&
                     isLogsCaptureHintKey(getResolvedSymbol(expression.name, checker)))
@@ -1127,7 +1127,7 @@ describe('persistence key policy', () => {
                     sourceText: 'export interface LogsConfigSource { readonly captureHintKey: string }',
                 },
                 {
-                    filePath: path.join(REPOSITORY_ROOT, 'packages/browser-common/src/logs.ts'),
+                    filePath: path.join(REPOSITORY_ROOT, 'packages/browser-common/src/logs-capture.ts'),
                     sourceText: `
                 import type { LogsConfigSource } from './logs-config'
                 function persist(config: LogsConfigSource) { client.kv.set(config.captureHintKey, true) }

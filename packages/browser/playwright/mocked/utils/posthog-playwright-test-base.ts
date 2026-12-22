@@ -22,6 +22,7 @@ const lazyLoadedJSFiles = [
     'web-experiments',
     'webmcp',
     'metrics',
+    'logs-client',
     'network-metrics',
 ]
 

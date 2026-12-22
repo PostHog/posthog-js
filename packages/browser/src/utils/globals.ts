@@ -2,18 +2,21 @@ import { window as commonWindow } from '@posthog/browser-common/utils/globals'
 import type { Client } from '@posthog/browser-common'
 import type { WebVitalsCallbackFlavor, WebVitalsCallbacks } from '@posthog/browser-common/web-vitals'
 import type { DeferredStylesheetStats, MutationCost, SnapshotCost } from '@posthog/rrweb-record'
-import type { ErrorTracking } from '@posthog/core'
+import type { ErrorTracking, Logger } from '@posthog/core'
 import type { PosthogJsLogger } from '@posthog/browser-common/utils/logger'
 
 import type { PostHog } from '../posthog-core'
 import type { BufferedConsoleEntry } from '../logs-types'
+import type { BrowserLogsConfig } from '@posthog/browser-common/logs-config'
 import type { SessionIdManager } from '../sessionid'
 import type {
+    CaptureLogOptions,
     CaptureMetricOptions,
     DeadClicksAutoCaptureConfig,
     HistogramOptions,
     MetricSample,
     ExternalIntegrationKind,
+    LogSdkContext,
     Properties,
     RemoteConfig,
     SiteAppLoader,
@@ -195,6 +198,7 @@ export type PostHogExtensionKind =
     | 'tracing-headers'
     | 'surveys'
     | 'logs'
+    | 'logs-client'
     | 'conversations'
     | 'dead-clicks-autocapture'
     | 'remote-config'
@@ -263,6 +267,40 @@ export interface LazyLoadedMetricsInterface {
     recordFiltered?: (sample: MetricSample) => void
     flush: (transport?: 'XHR' | 'fetch' | 'sendBeacon') => Promise<void>
     reset: () => void
+}
+
+/** What the core lends to `logs-client.js`, so the consent, config, logger and SDK info of the loading bundle apply. */
+export interface LogsClientHost {
+    client: Client
+    logger: Logger
+    getConfig: () => BrowserLogsConfig | undefined
+    getSdkContext: () => LogSdkContext
+    isRequestReady: () => boolean
+}
+
+/**
+ * The queue behind `posthog.logs` in `logs-client.js`: rate cap, OTLP building, batching, retries and
+ * transport. The core checks consent and runs `logs.beforeSend` before it hands a log over. Cores load whichever
+ * logs-client.js the CDN serves, so never rename or remove members; only add optional ones.
+ *
+ * `logs.js` is a separate, older contract: it only patches the console and calls back into
+ * `posthog.logs.captureConsoleLog`. Published cores that bundle the queue load it too, so the queue is not
+ * in there.
+ */
+export interface LazyLoadedLogsInterface {
+    // `capturedAt` is the state of a log captured before this call. Without it, the log is captured as of now.
+    capture: (
+        options: CaptureLogOptions,
+        isConsole: boolean,
+        capturedAt?: { context?: LogSdkContext; occurredAtMs?: number }
+    ) => void
+    flushLogs: (transport?: 'XHR' | 'fetch' | 'sendBeacon') => void
+    flush: () => Promise<void>
+    // Drops queued console records only.
+    clearConsole: () => void
+    onReconnect: () => void
+    reset: () => void
+    dispose: () => void
 }
 
 export interface LazyLoadedDeadClicksAutocaptureInterface {
@@ -335,6 +373,9 @@ interface PostHogExtensions {
     logs?: {
         initializeLogs?: (host: PostHog | Client) => (() => void) | undefined
         replayConsoleBuffer?: (host: PostHog | Client, entries: BufferedConsoleEntry[]) => void
+    }
+    logsClient?: {
+        createClient?: (host: LogsClientHost) => LazyLoadedLogsInterface
     }
     /** @deprecated Use `postHogWebVitalsCallbacksByFlavor` to select callbacks explicitly. */
     postHogWebVitalsCallbacks?: WebVitalsCallbacks

@@ -21,6 +21,7 @@ import type {
     SessionIdChangedCallback,
 } from '../../types'
 import { createPosthogInstance } from '../helpers/posthog-instance'
+import '../../entrypoints/logs-client'
 import { FakePerformanceObserver, resourceEntry } from '../helpers/fake-performance-observer'
 
 interface MockPostHog extends PostHog {

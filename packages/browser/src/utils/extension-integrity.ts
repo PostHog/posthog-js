@@ -7,6 +7,7 @@ export const EXTENSION_INTEGRITY: Record<string, string> = {
     'exception-autocapture.js': 'sha384-~exception-autocapture.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
     'intercom-integration.js': 'sha384-~intercom-integration.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
     'lazy-recorder.js': 'sha384-~lazy-recorder.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+    'logs-client.js': 'sha384-~logs-client.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
     'logs.js': 'sha384-~logs.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
     'metrics.js': 'sha384-~metrics.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
     'network-metrics.js': 'sha384-~network-metrics.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',

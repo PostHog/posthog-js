@@ -61,7 +61,7 @@ export const extensionClasses = { ${extensions.map((name) => `...${name}`).join(
 
     it.each([
         ['LogsExtensions', 'Windows NT'],
-        ['LogsExtensions', '"TRACE"'],
+        ['LogsExtensions', 'posthog-browser-logs'],
         ['AnalyticsExtensions', 'previous'],
         ['AnalyticsExtensions', '4[0-9]{12}'],
         ['ExperimentsExtensions', 'utm_source'],
@@ -71,6 +71,10 @@ export const extensionClasses = { ${extensions.map((name) => `...${name}`).join(
     ])('retains helpers needed by %s (%s)', (extension, marker) => {
         const code = bundleExtensions([extension])
         expect(code.includes(marker)).toBe(true)
+    })
+
+    it.each(['"TRACE"', 'captureLog dropping logs'])('keeps the logs queue out of the logs bundle (%s)', (marker) => {
+        expect(bundleExtensions(['LogsExtensions']).includes(marker)).toBe(false)
     })
 
     it('keeps the metrics aggregator out of the metrics bundle', () => {

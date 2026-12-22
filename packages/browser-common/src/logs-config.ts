@@ -13,8 +13,13 @@ export interface LogsConfigSource {
     readonly remoteConfigWillArrive: boolean
 }
 
-const DEFAULT_FLUSH_INTERVAL_MS = 3000
-const DEFAULT_MAX_BUFFER_SIZE = 100
+// OTLP instrumentation-scope name for console auto-capture, distinguishing it from
+// programmatic logs (which use the SDK scope) in scope-based dashboards/queries.
+export const CONSOLE_SCOPE_NAME = 'console'
+export const CONSOLE_SERVICE_NAME = 'posthog-browser-logs'
+
+export const DEFAULT_FLUSH_INTERVAL_MS = 3000
+export const DEFAULT_MAX_BUFFER_SIZE = 100
 const DEFAULT_MAX_LOGS_PER_INTERVAL = 1000
 // Console runs uncapped, so this buffer depth is its only drop protection.
 const DEFAULT_CONSOLE_MAX_QUEUE_SIZE = 2048

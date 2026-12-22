@@ -9,6 +9,7 @@ import { LOGS_CAPTURE_ENABLED_SERVER_SIDE } from '../constants'
 import { PostHog } from '../posthog-core'
 
 import { assignableWindow } from '../utils/globals'
+import createLogsQueue from '../entrypoints/logs-client'
 
 // Mock the logger to avoid console output during tests
 const mockLogger = vi.hoisted(() => ({
@@ -77,6 +78,7 @@ describe('posthog-logs', () => {
             Object.defineProperty(assignableWindow, '__PosthogExtensions__', {
                 value: {
                     logs: { initializeLogs: mockInitializeLogs, replayConsoleBuffer: mockReplayConsoleBuffer },
+                    logsClient: { createClient: createLogsQueue },
                     loadExternalDependency: mockLoadExternalDependency,
                 },
                 writable: true,
@@ -388,7 +390,7 @@ describe('posthog-logs', () => {
                     expect(call.transport).toBe(transport)
                     expect(call.batchKey).toBe('logs')
                     expect(call.data.resourceLogs[0].scopeLogs[0].logRecords).toHaveLength(2)
-                    expect((logs as any)._queue).toHaveLength(0)
+                    expect((logs as any)._logsClient._queue).toHaveLength(0)
                 }
             )
         })

@@ -54,6 +54,9 @@
             "logs": [
                 "dist/logs.d.ts"
             ],
+            "logs-capture": [
+                "dist/logs-capture.d.ts"
+            ],
             "logs-types": [
                 "dist/logs-types.d.ts"
             ],
@@ -182,6 +185,11 @@
             "types": "./dist/logs.d.ts",
             "require": "./dist/logs.js",
             "import": "./dist/logs.mjs"
+        },
+        "./logs-capture": {
+            "types": "./dist/logs-capture.d.ts",
+            "require": "./dist/logs-capture.js",
+            "import": "./dist/logs-capture.mjs"
         },
         "./logs-types": {
             "types": "./dist/logs-types.d.ts",

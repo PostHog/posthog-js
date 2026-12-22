@@ -8,6 +8,8 @@ const NPM_ARRAY_FULL_FILE = path.join(DIST_DIR, 'array.full.npm-latest.js')
 const LEGACY_REPLAY_VERSION = '1.360.0'
 // Published recorder from before the private synchronous-fetch init option was introduced.
 const LEGACY_RECORDER_VERSION = '1.438.2'
+// The oldest release with today's logs.js contract. Its core bundles the queue that is now in logs-client.js.
+const LEGACY_LOGS_VERSION = '1.422.0'
 const LEGACY_EXCEPTION_AUTOCAPTURE_VERSION = '1.140.1'
 const LEGACY_EXCEPTION_AUTOCAPTURE_ARRAY_FILE = path.join(DIST_DIR, 'array.npm-legacy-exception-autocapture.js')
 const LEGACY_EXCEPTION_AUTOCAPTURE_ARRAY_FULL_FILE = path.join(
@@ -51,6 +53,14 @@ async function downloadNpmVersion(): Promise<void> {
         downloadFile(
             `https://unpkg.com/posthog-js@${LEGACY_RECORDER_VERSION}/dist/recorder.js`,
             path.join(DIST_DIR, 'recorder.npm-legacy.js')
+        ),
+        downloadFile(
+            `https://unpkg.com/posthog-js@${LEGACY_LOGS_VERSION}/dist/array.js`,
+            path.join(DIST_DIR, 'array.npm-legacy-logs.js')
+        ),
+        downloadFile(
+            `https://unpkg.com/posthog-js@${LEGACY_LOGS_VERSION}/dist/logs.js`,
+            path.join(DIST_DIR, 'logs.npm-legacy.js')
         ),
         downloadFile(`https://unpkg.com/posthog-js@${version}/dist/array.js`, NPM_ARRAY_FILE),
         downloadFile(`https://unpkg.com/posthog-js@${version}/dist/array.full.js`, NPM_ARRAY_FULL_FILE),

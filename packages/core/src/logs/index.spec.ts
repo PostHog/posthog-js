@@ -378,6 +378,45 @@ describe('PostHogLogs', () => {
       expect(record.observedTimeUnixNano).toBe(record.timeUnixNano)
     })
 
+    it('skips beforeSend for a record the caller already filtered', () => {
+      const beforeSend = vi.fn(() => null)
+      const logs = new PostHogLogs(
+        mockInstance,
+        resolveForTest({ beforeSend }),
+        logger,
+        getContextFor(mockInstance),
+        immediateOnReady
+      )
+
+      logs.captureLog({ body: 'filtered earlier' }, { filtered: true })
+      logs.captureLog({ body: 'not filtered yet' }, { occurredAtMs: Date.now() })
+
+      expect(beforeSend).toHaveBeenCalledTimes(1)
+      expect(readQueue(mockInstance).map(({ record }) => record.body.stringValue)).toEqual(['filtered earlier'])
+    })
+
+    it('counts a replayed record in the rate cap window it occurred in', () => {
+      const logs = new PostHogLogs(
+        mockInstance,
+        resolveForTest({ maxLogsPerInterval: 1, rateCapWindowMs: 1000 }),
+        logger,
+        getContextFor(mockInstance),
+        immediateOnReady
+      )
+      const now = Date.now()
+
+      logs.captureLog({ body: 'first window' }, { occurredAtMs: now - 5000 })
+      logs.captureLog({ body: 'over the first cap' }, { occurredAtMs: now - 4500 })
+      logs.captureLog({ body: 'second window' }, { occurredAtMs: now - 3000 })
+      logs.captureLog({ body: 'live' })
+
+      expect(readQueue(mockInstance).map(({ record }) => record.body.stringValue)).toEqual([
+        'first window',
+        'second window',
+        'live',
+      ])
+    })
+
     it('maps severity levels correctly', () => {
       const logs = new PostHogLogs(
         mockInstance,

@@ -1,7 +1,7 @@
 import type { LogAttributeValue } from '@posthog/types'
-import { buildOtlpLogRecord, buildOtlpLogsPayload, buildResourceAttributes } from './logs-utils'
+import { buildOtlpLogRecord, buildOtlpLogsPayload, buildResourceAttributes, runLogBeforeSend } from './logs-utils'
 import { Logger, PostHogPersistedProperty } from '../types'
-import { isArray, raceWithTimeout } from '../utils'
+import { raceWithTimeout } from '../utils'
 import { FlushTimer } from '../utils/flush-timer'
 import { RetryAfterWindow } from '../utils/retry-after'
 import { MAX_FLUSH_BACKOFF_MS, NO_JITTER, backoffDelayMs, drawJitter } from '../utils/backoff'
@@ -144,9 +144,14 @@ export class PostHogLogs {
    *
    * @param capturedAt State snapshotted when the event occurred, for a caller that
    * observes an event earlier than it can build the record. Defaults to the identity,
-   * session and flags as of now.
+   * session and flags as of now. The rate cap counts the record in the window it occurred
+   * in, so replaying a backlog doesn't spend the budget of the records captured after it.
+   * `filtered` marks a record the caller already ran `beforeSend` on, so it runs once.
    */
-  captureLog(options: CaptureLogOptions, capturedAt?: { context?: LogSdkContext; occurredAtMs?: number }): void {
+  captureLog(
+    options: CaptureLogOptions,
+    capturedAt?: { context?: LogSdkContext; occurredAtMs?: number; filtered?: boolean }
+  ): void {
     if (this._instance.isDisabled) {
       return
     }
@@ -159,18 +164,12 @@ export class PostHogLogs {
 
     // Ordering: beforeSend → rate cap → OTLP build. beforeSend runs first so
     // user-dropped records don't consume the per-interval budget.
-    const filtered = this._runBeforeSend(options)
-    if (filtered === null) {
-      return
-    }
-    // beforeSend could return a record with empty body — drop it, mirroring the
-    // null-return path so both beforeSend drops surface the same diagnostic.
-    if (!filtered.body) {
-      this._logger.info(`Log was rejected in beforeSend function`)
+    const filtered = capturedAt?.filtered ? options : runLogBeforeSend(options, this._config.beforeSend, this._logger)
+    if (!filtered) {
       return
     }
 
-    if (!this._checkRateLimit()) {
+    if (!this._checkRateLimit(capturedAt?.occurredAtMs)) {
       return
     }
 
@@ -186,35 +185,6 @@ export class PostHogLogs {
     const entry: BufferedLogEntry = { record }
 
     this._onReady(() => this._enqueue(entry))
-  }
-
-  /**
-   * Runs the configured `beforeSend` hook(s) on a capture record:
-   *   - single fn OR array of fns (chain, left-to-right)
-   *   - returning `null` drops the record (logged at info)
-   *   - a thrown error is logged and the record is dropped
-   */
-  private _runBeforeSend(options: CaptureLogOptions): CaptureLogOptions | null {
-    const beforeSend = this._config.beforeSend
-    if (!beforeSend) {
-      return options
-    }
-    const fns = isArray(beforeSend) ? beforeSend : [beforeSend]
-    let result: CaptureLogOptions = options
-    for (const fn of fns) {
-      try {
-        const next = fn(result)
-        if (!next) {
-          this._logger.info(`Log was rejected in beforeSend function`)
-          return null
-        }
-        result = next
-      } catch (e) {
-        this._logger.error(`Error in beforeSend function for log:`, e)
-        return null
-      }
-    }
-    return result
   }
 
   /**
@@ -237,11 +207,10 @@ export class PostHogLogs {
    * that won't enqueue. Cosmetic — no record is "lost" beyond what's
    * already gated, and the window rolls on its own.
    */
-  private _checkRateLimit(): boolean {
+  private _checkRateLimit(now: number = Date.now()): boolean {
     if (this._maxLogsPerInterval === undefined) {
       return true
     }
-    const now = Date.now()
     const elapsed = now - this._intervalWindowStart
     if (elapsed >= this._rateCapWindowMs || elapsed < 0) {
       this._intervalWindowStart = now
