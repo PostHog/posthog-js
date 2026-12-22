@@ -488,6 +488,24 @@ describe('session recording timing', () => {
         expect(posthog.session!.sessionId).toBe(firstSession)
     })
 
+    it('holds a delayed start after reset without adding an idle marker to the previous identity', async () => {
+        const { replay, posthog, transport: network } = await setup()
+        await started(replay)
+        interact()
+        await replay.flush?.()
+        posthog.reset()
+        network.snapshots.length = 0
+        advance(6 * 60_000)
+        posthog.capture('after_reset')
+        await replay.flush?.()
+        expect(snapshotEvents(network)).toHaveLength(0)
+        interact()
+        await replay.flush?.()
+        expect(snapshotEvents(network).map((event) => event.properties.$session_id)).toEqual([
+            posthog.session!.sessionId,
+        ])
+    })
+
     it('holds the rotated epoch and pins sessionIdle to the old session when an active tab wakes to an external capture after idle timeout', async () => {
         const { replay, posthog, transport: network } = await setup()
         await started(replay)
@@ -564,6 +582,36 @@ describe('session recording timing', () => {
         expect(snapshotEvents(network).filter((event) => event.properties.$session_id === blockedSession)).toHaveLength(
             0
         )
+    })
+
+    it('reports the rotation hold even during the first snapshot', async () => {
+        let onSnapshot: (() => void) | undefined
+        const { replay, posthog } = await setup(
+            {},
+            {
+                maskTextFn: (text) => {
+                    onSnapshot?.()
+                    return text
+                },
+            }
+        )
+        await started(replay)
+        const masked = document.createElement('div')
+        masked.className = 'ph-mask'
+        masked.textContent = 'private'
+        document.body.appendChild(masked)
+        let reason: unknown
+        const sub = posthog.onEvent(({ event, properties }) => {
+            if (event === '$pageview') reason = properties.$sdk_debug_replay_flush_hold_reason
+        })
+        onSnapshot = () => {
+            onSnapshot = undefined
+            posthog.capture('$pageview')
+        }
+        advance(31 * 60_000)
+        posthog.capture('rotate')
+        sub.dispose()
+        expect(reason).toBe('no_interaction_since_session_rotated')
     })
 
     it('reports rotated flush hold reason and takes a recovery FullSnapshot when rotation startup overflows the held buffer', async () => {

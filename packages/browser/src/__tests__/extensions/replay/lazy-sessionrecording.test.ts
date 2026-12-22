@@ -2087,6 +2087,23 @@ describe('Lazy SessionRecording', () => {
                     return rotationTimestamp
                 }
 
+                it('holds a delayed start after reset without adding an idle marker to the previous identity', () => {
+                    emitActiveEvent(startingTimestamp)
+                    sessionIdGeneratorMock.mockReturnValue('after-reset')
+                    sessionManager.resetSessionId()
+                    _addCustomEvent.mockClear()
+
+                    const nextStart = startingTimestamp + 6 * 60_000
+                    vi.setSystemTime(nextStart)
+                    sessionManager.checkAndGetSessionAndWindowId(false, nextStart)
+
+                    expect(_addCustomEvent).not.toHaveBeenCalledWith('sessionIdle', expect.anything())
+                    expect(
+                        sessionRecording['_lazyLoadedSessionRecording'].sdkDebugProperties
+                            .$sdk_debug_replay_flush_hold_reason
+                    ).toBe('no_interaction_since_session_rotated')
+                })
+
                 it('does not flush a rotation-born session on the timer without interaction', () => {
                     const rotationTimestamp = rotateExternallyWhileUnknown()
                     const snapshot = emitInactiveEvent(rotationTimestamp + 100, 'unknown')
@@ -2866,6 +2883,23 @@ describe('Lazy SessionRecording', () => {
                         expect(holdReason()).toEqual('no_interaction_since_recording_started')
                     })
 
+                    it('honours an override during rrweb startup in a rotated session', () => {
+                        const lazy = sessionRecording['_lazyLoadedSessionRecording']
+                        const record = assignableWindow.__PosthogExtensions__!.rrweb!.record as Mock
+                        let duringStart: unknown
+                        record.mockImplementationOnce(({ emit }) => {
+                            _emit = emit
+                            duringStart = holdReason()
+                            lazy.overrideSampling()
+                            return () => {}
+                        })
+
+                        rotateExternallyWhileUnknown()
+
+                        expect(duringStart).toBe('no_interaction_since_session_rotated')
+                        expect(holdReason()).toBeUndefined()
+                    })
+
                     it('names a rotation-born hold, and stops naming it once the hold releases', () => {
                         const rotationTimestamp = rotateExternallyWhileUnknown()
                         emitInactiveEvent(rotationTimestamp + 100, 'unknown')
@@ -2917,12 +2951,7 @@ describe('Lazy SessionRecording', () => {
                         assignableWindow.POSTHOG_DEBUG = undefined
                     })
 
-                    it('logs one reason for a rotation-born epoch even when the dedup key does not absorb the transient fresh-start hold', () => {
-                        // the "logs once" guarantee also has to hold when the previous dedup key
-                        // does not happen to match the transient fresh-start hold that start()
-                        // sets before the rotation reason overwrites it. A prior rotation leaves a
-                        // `...:no_interaction_since_session_rotated` key, so the second rotation's
-                        // transient `no_interaction_since_recording_started` no longer collides.
+                    it('logs only the rotation reason on consecutive rotations', () => {
                         assignableWindow.POSTHOG_DEBUG = true
                         const logSpy = vi.spyOn(window!.console, 'log').mockImplementation(() => {})
 

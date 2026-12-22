@@ -198,7 +198,6 @@ export class SessionRecorder {
     private _sessionSubscription: Disposable | undefined
     private _removeEventTriggerListener: (() => void) | undefined
     private _lastTouchTimestamp = 0
-    private _restarting = false
     private _isHandlingSessionChange = false
     private _activatingTrigger = false
     private _disposed = false
@@ -292,13 +291,16 @@ export class SessionRecorder {
         this._config = config
 
         if (!this.isStarted) {
-            // an epoch that starts without user activity is held until someone interacts, so an
-            // untouched tab (prefetch, background load) does not ship a recording
-            const holdFreshStart = this._isIdle !== false && !this._suppressNextFreshStartHold
-            this._flushHold = holdFreshStart
+            // Install the final hold before rrweb emits its first snapshot. Startup
+            // can release the hold or overflow the buffer synchronously.
+            const rotating = startReason === 'session_id_changed'
+            const hold = this._isIdle !== false && (rotating || !this._suppressNextFreshStartHold)
+            this._flushHold = hold
                 ? {
                       status: 'held',
-                      reason: 'no_interaction_since_recording_started',
+                      reason: rotating
+                          ? 'no_interaction_since_session_rotated'
+                          : 'no_interaction_since_recording_started',
                       overflowed: false,
                   }
                 : { status: 'open' }
@@ -650,7 +652,7 @@ export class SessionRecorder {
         if (!this._sessionSubscription) {
             this._sessionSubscription = this._client.onNewSession((session) => {
                 if (session.sessionId === this._sessionId) return
-                this._onSessionRotated(session)
+                this._rotateEpoch(session)
             })
         }
         if (this._subscriptions.length) return
@@ -712,10 +714,16 @@ export class SessionRecorder {
         this._queuedCustomEvents = []
     }
 
-    private _onSessionRotated(session: NewSessionInfo): void {
-        const wasHandling = this._isHandlingSessionChange
+    // Session notifications carry lifecycle markers. An ID adopted directly from
+    // storage needs the same restart, without inventing a change reason.
+    private _rotateEpoch(session?: NewSessionInfo): void {
+        if (this._isHandlingSessionChange) return
         this._isHandlingSessionChange = true
         try {
+            if (!session) {
+                this._restartRecording()
+                return
+            }
             const changeReason = toChangeReason(session.reason)
             const shouldLinkSessions =
                 !changeReason.noSessionId && (changeReason.activityTimeout || changeReason.sessionPastMaximumLength)
@@ -734,27 +742,9 @@ export class SessionRecorder {
                 })
             }
 
-            // Detect idle-on-wake when a tab sleeps past the idle threshold and wakes to an
-            // external capture rather than an rrweb event, so sessionIdle lands on the old
-            // session and the rotation-born epoch starts held.
-            const idleThreshold = this._host.options.sessionIdleThresholdMs ?? FIVE_MINUTES
-            const now = Date.now()
-            if (this._isIdle !== true && now - this._lastActivityTimestamp > idleThreshold) {
-                this._isIdle = true
-                clearInterval(this._fullSnapshotTimer)
-                this._addCustomEvent('sessionIdle', {
-                    eventTimestamp: now,
-                    lastActivityTimestamp: this._lastActivityTimestamp,
-                    threshold: idleThreshold,
-                    bufferLength: this._buffer.data.length,
-                    bufferSize: this._buffer.size,
-                    sessionId: oldSessionId,
-                    windowId: oldWindowId,
-                })
-                this._flushBuffer()
-            }
+            this._markIdleIfNeeded(Date.now(), changeReason.noSessionId)
 
-            this._rotateEpoch()
+            this._restartRecording()
 
             if (!this.isStarted) return
 
@@ -775,52 +765,28 @@ export class SessionRecorder {
                 })
             }
         } finally {
-            this._isHandlingSessionChange = wasHandling
+            this._isHandlingSessionChange = false
         }
     }
 
-    private _endEpochForRotation(): void {
+    private _restartRecording(): void {
+        if (this._isIdle === true) this._isIdle = 'unknown'
+        this._lastActivityTimestamp = Date.now()
         this._stopProducers()
+        // The outgoing hold still governs this flush. Discard any unsent data.
         this._flushBuffer()
         this._buffer = this._emptyBuffer()
         this._flushHold = { status: 'open' }
         this._teardownEpoch()
-    }
-
-    private _rotateEpoch(): void {
-        // a rotation born without interaction holds its epoch and starts it in the 'unknown' state
-        const holdNextEpoch = this._isIdle !== false
-        if (holdNextEpoch) {
-            this._isIdle = 'unknown'
+        this._throttledMutationsDropped = 0
+        this._strategy?.clearConditionalRecordingPersistence()
+        if (this._client.canCapture && !this._host.stoppedLocally()) {
+            this.start('session_id_changed')
         }
-        if (this._restarting) return
-        this._restarting = true
-        try {
-            this._lastActivityTimestamp = Date.now()
-            // a held epoch is discarded by this teardown: its flush is suppressed and the buffer cleared
-            this._endEpochForRotation()
-            this._throttledMutationsDropped = 0
-            this._strategy?.clearConditionalRecordingPersistence()
-            // as posthog-js checks disable_session_recording, a stop from a new-session listener cancels the restart
-            if (this._client.canCapture && !this._host.stoppedLocally()) {
-                this.start('session_id_changed')
-            }
-            if (!this.isStarted) {
-                this._flushHold = { status: 'open' }
-                this._teardown()
-                return
-            }
-        } finally {
-            this._restarting = false
+        if (!this.isStarted) {
+            this._flushHold = { status: 'open' }
+            this._teardown()
         }
-        const overflowedDuringStart = this._flushHold.status === 'held' && this._flushHold.overflowed
-        this._flushHold = holdNextEpoch
-            ? {
-                  status: 'held',
-                  reason: 'no_interaction_since_session_rotated',
-                  overflowed: overflowedDuringStart,
-              }
-            : { status: 'open' }
     }
 
     private get _isFlushHeld(): boolean {
@@ -1117,6 +1083,30 @@ export class SessionRecorder {
         }
     }
 
+    // A sleeping tab can wake to either a replay event or an external capture. Pin the
+    // backdated marker to the outgoing session before either path adopts the new IDs.
+    private _markIdleIfNeeded(eventTimestamp: number, afterReset = false) {
+        const threshold = this._host.options.sessionIdleThresholdMs ?? FIVE_MINUTES
+        const pastThreshold = eventTimestamp - this._lastActivityTimestamp > threshold
+        if (this._isIdle === true || !pastThreshold) return
+
+        this._isIdle = true
+        clearInterval(this._fullSnapshotTimer)
+        // After reset the previous identity has ended. Keep the new recording held,
+        // but never append a marker to the old session under the new identity.
+        if (afterReset) return
+        this._addCustomEvent('sessionIdle', {
+            eventTimestamp,
+            lastActivityTimestamp: this._lastActivityTimestamp,
+            threshold,
+            bufferLength: this._buffer.data.length,
+            bufferSize: this._buffer.size,
+            sessionId: this._sessionId,
+            windowId: this._windowId,
+        })
+        this._flushBuffer()
+    }
+
     /** Tracks idleness and session changes, restarting the recorder when the session rotates. */
     private _updateSessionAndIdle(event: eventWithTime): void {
         if (this._isHandlingSessionChange) return
@@ -1124,24 +1114,8 @@ export class SessionRecorder {
         const isUserInteraction =
             event.type === EventType.IncrementalSnapshot &&
             USER_INTERACTION_SOURCES.includes((event.data as { source: number }).source)
-        const idleThreshold = this._host.options.sessionIdleThresholdMs ?? FIVE_MINUTES
-
-        if (!isUserInteraction && this._isIdle !== true) {
-            if (event.timestamp - this._lastActivityTimestamp > idleThreshold) {
-                this._isIdle = true
-                clearInterval(this._fullSnapshotTimer)
-                this._addCustomEvent('sessionIdle', {
-                    eventTimestamp: event.timestamp,
-                    lastActivityTimestamp: this._lastActivityTimestamp,
-                    threshold: idleThreshold,
-                    bufferLength: this._buffer.data.length,
-                    bufferSize: this._buffer.size,
-                    // pin the marker to the session that went idle so a pending rotation cannot move it
-                    sessionId: this._sessionId,
-                    windowId: this._windowId,
-                })
-                this._flushBuffer()
-            }
+        if (!isUserInteraction) {
+            this._markIdleIfNeeded(event.timestamp)
         }
 
         // only user interaction extends the session; background DOM updates must not keep it alive
