@@ -15,6 +15,7 @@ export const LOAD_EXT_NOT_FOUND = 'PostHog loadExternalDependency extension not 
 
 export interface SurveysConfig {
     disableSurveys: boolean
+    disableSessionRecording?: boolean | undefined
     cookielessMode: boolean
     advancedEnableSurveys: boolean
     requestTimeoutMs: number

@@ -647,7 +647,7 @@ export class SurveyManager {
                 survey={translatedSurvey}
                 removeSurveyFromFocus={this._removeSurveyFromFocus}
                 isPopup={false}
-                isHosted={surface === 'hosted'}
+                isHosted={surface === 'hosted' && this._host.config.disableSessionRecording === true}
                 properties={properties}
                 isSurveyCompleted={isSurveyCompleted}
                 surveyLanguage={surveyLanguage}

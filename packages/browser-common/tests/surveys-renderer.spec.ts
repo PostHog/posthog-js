@@ -1378,7 +1378,7 @@ describe('SurveyManager', () => {
         })
 
         it.each(['https://example.com/review', 'mailto:feedback@example.com'])(
-            'only renders a native link for %s when the hosted template opts in',
+            'only renders a native link for %s with hosted opt-in and Replay explicitly disabled',
             (link) => {
                 const container = document.createElement('div')
                 const survey: Survey = {
@@ -1388,6 +1388,14 @@ describe('SurveyManager', () => {
                         { type: SurveyQuestionType.Link, question: 'Leave a review?', link, buttonText: 'Review' },
                     ],
                 }
+                surveyManager.renderSurvey(survey, container, {}, 'hosted')
+                expect(within(container).getByRole('button', { name: 'Review' })).not.toHaveAttribute('href')
+                expect(container.innerHTML).not.toContain(link)
+
+                surveyManager = createSurveyManager({
+                    ...host,
+                    config: { ...host.config, disableSessionRecording: true },
+                })
                 surveyManager.renderSurvey(survey, container, { surface: 'hosted', isHosted: true })
                 expect(within(container).getByRole('button', { name: 'Review' })).not.toHaveAttribute('href')
                 expect(container.innerHTML).not.toContain(link)

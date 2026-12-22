@@ -41,6 +41,11 @@ async function startHosted(page: Page, context: BrowserContext) {
         page,
         context
     )
+    await renderHosted(page)
+    return page.locator('#survey').getByText(linkQuestion.buttonText, { exact: true })
+}
+
+async function renderHosted(page: Page) {
     await page.evaluate(
         () =>
             new Promise<void>((resolve) => {
@@ -132,15 +137,24 @@ async function renderInline(page: Page, surveyId: string, selector: string) {
 }
 
 test.describe('surveys - link question', () => {
-    test('a final link question opens its destination isolated, then closes the survey', async ({ page, context }) => {
+    test('a final link question opens its destination isolated, then closes the survey', async ({
+        page,
+        context,
+        staticOverrides,
+    }) => {
         await serveSurveys(page, [surveyWith([linkQuestion])])
         const referers = await serveDestination(context)
-        await startHosted(page, context)
+        const link = await startHosted(page, context)
 
-        const link = page.locator('#survey').getByRole('link', { name: 'Leave a review' })
-        await expect(link).toHaveAttribute('href', destination)
-        await expect(link).toHaveAttribute('target', '_blank')
-        await expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+        // A cached core may omit the Replay setting from the renderer's config.
+        if (staticOverrides['array.js'] && (await link.evaluate((el) => el.tagName === 'BUTTON'))) {
+            expect(await page.locator('#survey').innerHTML()).not.toContain(destination)
+        } else {
+            await expect(link).toHaveRole('link')
+            await expect(link).toHaveAttribute('href', destination)
+            await expect(link).toHaveAttribute('target', '_blank')
+            await expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+        }
 
         const tab = await openDestination(context, () => link.click())
 
@@ -155,9 +169,8 @@ test.describe('surveys - link question', () => {
     test('a final link question opens its destination, then shows the thank-you message', async ({ page, context }) => {
         await serveSurveys(page, [surveyWith([linkQuestion], appearanceWithThanks)])
         const referers = await serveDestination(context)
-        await startHosted(page, context)
+        const link = await startHosted(page, context)
 
-        const link = page.locator('#survey').getByRole('link', { name: 'Leave a review' })
         const tab = await openDestination(context, () => link.click())
 
         await expectIsolated(tab, referers)
@@ -168,9 +181,8 @@ test.describe('surveys - link question', () => {
     test('pressing Enter on the link opens its destination isolated', async ({ page, context }) => {
         await serveSurveys(page, [surveyWith([linkQuestion])])
         const referers = await serveDestination(context)
-        await startHosted(page, context)
+        const link = await startHosted(page, context)
 
-        const link = page.locator('#survey').getByRole('link', { name: 'Leave a review' })
         await link.focus()
         const tab = await openDestination(context, () => page.keyboard.press('Enter'))
 
@@ -181,9 +193,8 @@ test.describe('surveys - link question', () => {
     test('right-clicking a link does not submit the survey', async ({ page, context }) => {
         await serveSurveys(page, [surveyWith([linkQuestion], appearanceWithThanks)])
         await serveDestination(context)
-        await startHosted(page, context)
+        const link = await startHosted(page, context)
 
-        const link = page.locator('#survey').getByRole('link', { name: 'Leave a review' })
         await link.click({ button: 'right' })
         await expect(link).toBeVisible()
         expect((await page.capturedEvents()).filter((event) => event.event === 'survey sent')).toHaveLength(0)
@@ -192,9 +203,8 @@ test.describe('surveys - link question', () => {
     test('middle-clicking a link submits once', async ({ page, context, browserName }) => {
         await serveSurveys(page, [surveyWith([linkQuestion], appearanceWithThanks)])
         const referers = await serveDestination(context)
-        await startHosted(page, context)
+        const link = await startHosted(page, context)
 
-        const link = page.locator('#survey').getByRole('link', { name: 'Leave a review' })
         const activate = () => link.click({ button: 'middle' })
         // Only Playwright's Chromium opens a background tab for a middle click.
         if (browserName === 'chromium') {
@@ -210,9 +220,8 @@ test.describe('surveys - link question', () => {
     test('a link question before another question advances the survey by one question', async ({ page, context }) => {
         await serveSurveys(page, [surveyWith([linkQuestion, openTextQuestion])])
         const referers = await serveDestination(context)
-        await startHosted(page, context)
+        const link = await startHosted(page, context)
 
-        const link = page.locator('#survey').getByRole('link', { name: 'Leave a review' })
         const tab = await openDestination(context, () => link.click())
 
         await expectIsolated(tab, referers)
@@ -252,8 +261,12 @@ test.describe('surveys - link question', () => {
         })
     }
 
-    for (const timing of ['before', 'after'] as const) {
-        test(`survey link stays out of Replay when recording starts ${timing} render`, async ({
+    for (const { timing, surface } of [
+        { timing: 'before', surface: 'inline' },
+        { timing: 'after', surface: 'inline' },
+        { timing: 'before', surface: 'hosted' },
+    ]) {
+        test(`survey link stays out of Replay when recording starts ${timing} ${surface} render`, async ({
             page,
             context,
             staticOverrides,
@@ -282,7 +295,11 @@ test.describe('surveys - link question', () => {
             }
             // A fresh bundle can replace the factory while an older recorder keeps running.
             await page.addScriptTag({ path: 'dist/lazy-recorder.js' })
-            await renderInline(page, '123', '#survey')
+            if (surface === 'hosted') {
+                await renderHosted(page)
+            } else {
+                await renderInline(page, '123', '#survey')
+            }
             if (timing === 'after') {
                 // The compat project loads a cached recorder after the survey is already visible.
                 if (staticOverrides['lazy-recorder.js']) {
