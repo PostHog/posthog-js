@@ -12,7 +12,7 @@ import type { APIPromise } from '@anthropic-ai/sdk'
 import type { Stream } from '@anthropic-ai/sdk/streaming'
 import { PostHog } from 'posthog-node'
 import { warnDeprecatedOnce } from '../deprecation'
-import { createForwarder, markInstrumented } from '../instrument'
+import { createForwarder, markInstrumented, posthogFromOptions } from '../instrument'
 import type { MonitoringParams } from '../utils'
 import type { InstrumentedMessages, RequestOptions } from './types'
 import { wrapAnthropic } from './wrap'
@@ -44,8 +44,11 @@ export class PostHogAnthropic extends AnthropicOriginal {
   }
 
   override withOptions(options: Partial<ClientOptions>): this {
-    // The SDK builds the clone with `new this.constructor(...)` from these options, so `posthog` reaches our constructor.
-    const withPosthog: Partial<ClientOptions> & { posthog: PostHog } = { ...options, posthog: this.#posthog }
+    // The caller's client wins, as on 8.25.3 where `withOptions` carried it; the SDK passes these options to our constructor.
+    const withPosthog: Partial<ClientOptions> & { posthog: PostHog } = {
+      ...options,
+      posthog: posthogFromOptions(options) ?? this.#posthog,
+    }
     return super.withOptions(withPosthog)
   }
 }

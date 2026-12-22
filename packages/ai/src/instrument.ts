@@ -1,3 +1,5 @@
+import type { PostHog } from 'posthog-node'
+
 export type Handler = (original: (...args: unknown[]) => unknown, target: object, args: unknown[]) => unknown
 export type InterceptorTable = Record<string, Handler> // key: dotted path, e.g. 'chat.completions.create'
 
@@ -68,6 +70,15 @@ export function isInstrumented(value: unknown): boolean {
 export function markInstrumented(target: object, key: unknown, raw: object = target, variant?: string): void {
   const marker: Instrumentation = { key, variant, raw }
   Object.defineProperty(target, INSTRUMENTED, { value: marker, configurable: true })
+}
+
+// Exists for src/{openai,anthropic}/legacy.ts; remove with them.
+const isPostHogClient = (value: unknown): value is PostHog =>
+  typeof value === 'object' && value !== null && 'capture' in value && typeof value.capture === 'function'
+
+/** Reads the `posthog` client a caller passed through `withOptions`, which the SDK's option types do not declare. */
+export function posthogFromOptions(options: object | undefined): PostHog | undefined {
+  return options !== undefined && 'posthog' in options && isPostHogClient(options.posthog) ? options.posthog : undefined
 }
 
 // Exists for src/{openai,anthropic,gemini}/legacy.ts; remove with them.

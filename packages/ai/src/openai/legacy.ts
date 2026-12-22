@@ -23,7 +23,7 @@ import type {
 import type { Stream } from 'openai/streaming'
 import type { PostHog } from 'posthog-node'
 import { warnDeprecatedOnce } from '../deprecation'
-import { createForwarder, markInstrumented } from '../instrument'
+import { createForwarder, markInstrumented, posthogFromOptions } from '../instrument'
 import type { MonitoringParams } from '../utils'
 import type {
   InstrumentedChatCompletions,
@@ -272,8 +272,11 @@ export class PostHogOpenAI extends OpenAIOriginal {
   }
 
   override withOptions(options: Partial<ClientOptions>): this {
-    // The SDK builds the clone with `new this.constructor(...)` from these options, so `posthog` reaches our constructor.
-    const withPosthog: Partial<ClientOptions> & { posthog: PostHog } = { ...options, posthog: this.#posthog }
+    // The caller's client wins, as on 8.25.3 where `withOptions` carried it; the SDK passes these options to our constructor.
+    const withPosthog: Partial<ClientOptions> & { posthog: PostHog } = {
+      ...options,
+      posthog: posthogFromOptions(options) ?? this.#posthog,
+    }
     return super.withOptions(withPosthog)
   }
 }
@@ -305,8 +308,11 @@ export class PostHogAzureOpenAI extends AzureOpenAI {
   }
 
   override withOptions(options: Partial<AzureClientOptions>): this {
-    // The SDK builds the clone with `new this.constructor(...)` from these options, so `posthog` reaches our constructor.
-    const withPosthog: Partial<AzureClientOptions> & { posthog: PostHog } = { ...options, posthog: this.#posthog }
+    // The caller's client wins, as on 8.25.3 where `withOptions` carried it; the SDK passes these options to our constructor.
+    const withPosthog: Partial<AzureClientOptions> & { posthog: PostHog } = {
+      ...options,
+      posthog: posthogFromOptions(options) ?? this.#posthog,
+    }
     return super.withOptions(withPosthog)
   }
 }

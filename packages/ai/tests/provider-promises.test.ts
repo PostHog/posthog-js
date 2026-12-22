@@ -81,6 +81,9 @@ const posthogClient = (): PostHog =>
     privacy_mode: false,
   }) as unknown as PostHog
 
+const privatePosthogClient = (): PostHog =>
+  ({ capture: vi.fn(), captureImmediate: vi.fn(), privacy_mode: true }) as unknown as PostHog
+
 const jsonResponse = (
   body: unknown,
   requestIDHeader = 'x-request-id',
@@ -530,6 +533,75 @@ describe.each(ENTRIES)('Anthropic provider promise compatibility with real SDK r
     expect((posthog.capture as vi.Mock).mock.calls[0][0]).toMatchObject({
       event: '$ai_generation',
       properties: { $ai_model: 'claude-sonnet-4-20250514', $ai_output_tokens: 1 },
+    })
+  })
+})
+
+describe('withOptions lets the caller pass its own posthog client', () => {
+  const completionParams = {
+    model: 'gpt-4o-mini',
+    messages: [{ role: 'user' as const, content: 'Hello secret' }],
+    posthogDistinctId: 'derived-user',
+  }
+  const messageParams = {
+    model: 'claude-sonnet-4-20250514',
+    messages: [{ role: 'user' as const, content: 'Hello secret' }],
+    max_tokens: 32,
+    posthogDistinctId: 'derived-user',
+  }
+
+  const cases = [
+    {
+      name: 'PostHogOpenAI',
+      run: async (override: (phA: PostHog) => { posthog?: PostHog } | undefined, phA: PostHog) => {
+        const fetch = vi.fn(async () => jsonResponse(chatCompletion))
+        const derived = new PostHogOpenAI({ apiKey: 'test', posthog: phA, fetch }).withOptions(
+          override(phA) as Partial<ClientOptions>
+        )
+        await derived.chat.completions.create(completionParams)
+      },
+    },
+    {
+      name: 'PostHogAzureOpenAI',
+      run: async (override: (phA: PostHog) => { posthog?: PostHog } | undefined, phA: PostHog) => {
+        const fetch = vi.fn(async () => jsonResponse(chatCompletion))
+        const derived = azureClient('class', phA, fetch).withOptions(override(phA) as Partial<ClientOptions>)
+        await derived.chat.completions.create(completionParams)
+      },
+    },
+    {
+      name: 'PostHogAnthropic',
+      run: async (override: (phA: PostHog) => { posthog?: PostHog } | undefined, phA: PostHog) => {
+        const fetch = vi.fn(async () => jsonResponse(anthropicMessage, 'request-id'))
+        const derived = new PostHogAnthropic({ apiKey: 'test', posthog: phA, fetch }).withOptions(
+          override(phA) as Partial<ClientOptions>
+        )
+        await derived.messages.create(messageParams)
+      },
+    },
+  ]
+
+  describe.each(cases)('$name', ({ run }) => {
+    test("captures to the caller's client, redacted by that client's privacy mode", async () => {
+      const phA = posthogClient()
+      const phB = privatePosthogClient()
+
+      await run(() => ({ posthog: phB }), phA)
+
+      expect(phA.capture).not.toHaveBeenCalled()
+      expect(phB.capture).toHaveBeenCalledTimes(1)
+      expect(JSON.stringify(vi.mocked(phB.capture).mock.calls[0][0].properties)).not.toContain('Hello secret')
+    })
+
+    test.each([
+      ['an explicit undefined posthog', () => ({ posthog: undefined })],
+      ['no posthog', () => ({})],
+    ])('falls back to the parent client with %s', async (_label, override) => {
+      const phA = posthogClient()
+
+      await run(override, phA)
+
+      expect(phA.capture).toHaveBeenCalledTimes(1)
     })
   })
 })
