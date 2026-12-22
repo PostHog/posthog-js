@@ -730,6 +730,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -753,9 +756,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -2589,6 +2589,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-11",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -2612,9 +2615,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -4319,6 +4319,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -4342,9 +4345,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -6932,6 +6932,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-18",
                                     "$initial_person_info": {
                                         "r": "$direct",
@@ -6953,9 +6956,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "distinct_id": "generated-id-13"
@@ -9218,6 +9218,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -9241,9 +9244,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -11686,6 +11686,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-15",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -11709,9 +11712,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$stored_person_properties": {
                                         "$survey_last_seen_date": "2024-01-01T00:00:00.000Z"
@@ -13741,6 +13741,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -13764,9 +13767,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -15364,6 +15364,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -15387,9 +15390,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -17706,6 +17706,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -17729,9 +17732,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$surveys": [
                                         {
@@ -19289,6 +19289,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -19312,9 +19315,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -21511,6 +21511,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": true,
                                     "$heatmaps_url_allowlist": null,
@@ -21535,9 +21538,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -24135,6 +24135,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -24158,9 +24161,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -25854,6 +25854,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -25877,9 +25880,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -28472,6 +28472,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -28495,9 +28498,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -31044,6 +31044,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -31076,9 +31079,6 @@
                                         },
                                         "recordCanvas": false,
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -34214,6 +34214,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -34242,9 +34245,6 @@
                                         },
                                         "recordCanvas": false,
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -36806,6 +36806,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -36838,9 +36841,6 @@
                                         },
                                         "recordCanvas": false,
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -39693,6 +39693,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -39732,9 +39735,6 @@
                                         "recordCanvas": false,
                                         "sampleRate": 0,
                                         "triggerMatchType": "any"
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -42943,6 +42943,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-13",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -42975,9 +42978,6 @@
                                         },
                                         "recordCanvas": false,
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -46751,6 +46751,10 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-replay-variant": "\"blue\"",
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-11",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -46787,10 +46791,6 @@
                                         },
                                         "recordCanvas": false,
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-replay-variant": "\"blue\"",
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -49615,6 +49615,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -49647,9 +49650,6 @@
                                         },
                                         "recordCanvas": false,
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -52496,6 +52496,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-10",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -52528,9 +52531,6 @@
                                         },
                                         "recordCanvas": false,
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -55789,6 +55789,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-18",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -55821,9 +55824,6 @@
                                         },
                                         "recordCanvas": false,
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -60212,6 +60212,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -60258,9 +60261,6 @@
                                         ]
                                     },
                                     "$session_recording_url_trigger_activated_session": "generated-id-2",
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
-                                    },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
                                     "compatibility_property": "retained",
@@ -64010,6 +64010,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -64033,9 +64036,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -66111,6 +66111,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-11",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -66134,9 +66137,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$stored_person_properties": {
                                         "$survey_last_seen_date": "2024-01-01T00:00:00.000Z",
@@ -68373,6 +68373,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-11",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -68396,9 +68399,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$stored_person_properties": {
                                         "$survey_last_seen_date": "2024-01-01T00:00:00.000Z",
@@ -70403,6 +70403,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -70426,9 +70429,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -72030,6 +72030,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -72053,9 +72056,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -73812,6 +73812,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-11",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -73835,9 +73838,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$stored_person_properties": {
                                         "$survey_last_seen_date": "2024-01-01T00:00:00.000Z"
@@ -75604,6 +75604,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -75633,9 +75636,6 @@
                                             }
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_allowed_metrics": [
@@ -77762,6 +77762,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-18",
                                     "$initial_person_info": {
                                         "r": "$direct",
@@ -77783,9 +77786,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "distinct_id": "generated-id-13"
@@ -80222,6 +80222,10 @@
                                         "timeout"
                                     ],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-timeout": "\"cached\"",
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$flag_call_reported": {
                                         "compat-timeout": [
@@ -80250,10 +80254,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-timeout": "\"cached\"",
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -82091,6 +82091,10 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-timeout": "\"fresh\"",
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-11",
                                     "$flag_call_reported": {
                                         "compat-timeout": [
@@ -82119,10 +82123,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-timeout": "\"fresh\"",
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -83842,6 +83842,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -83865,9 +83868,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -85701,6 +85701,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-11",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -85724,9 +85727,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -87431,6 +87431,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -87454,9 +87457,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -90044,6 +90044,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-18",
                                     "$initial_person_info": {
                                         "r": "$direct",
@@ -90065,9 +90068,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "distinct_id": "generated-id-13"
@@ -92330,6 +92330,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -92353,9 +92356,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -94798,6 +94798,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-15",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -94821,9 +94824,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$stored_person_properties": {
                                         "$survey_last_seen_date": "2024-01-01T00:00:00.000Z"
@@ -96853,6 +96853,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -96876,9 +96879,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -98484,6 +98484,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -98507,9 +98510,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -100890,6 +100890,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -100913,9 +100916,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$surveys": [
                                         {
@@ -102473,6 +102473,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -102496,9 +102499,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -104695,6 +104695,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": true,
                                     "$heatmaps_url_allowlist": null,
@@ -104719,9 +104722,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -107319,6 +107319,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -107342,9 +107345,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -109038,6 +109038,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -109061,9 +109064,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -111656,6 +111656,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -111679,9 +111682,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -114228,6 +114228,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -114260,9 +114263,6 @@
                                         },
                                         "recordCanvas": false,
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -117374,6 +117374,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -117402,9 +117405,6 @@
                                         },
                                         "recordCanvas": false,
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -119966,6 +119966,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -119998,9 +120001,6 @@
                                         },
                                         "recordCanvas": false,
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -122853,6 +122853,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -122892,9 +122895,6 @@
                                         "recordCanvas": false,
                                         "sampleRate": 0,
                                         "triggerMatchType": "any"
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -126103,6 +126103,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-13",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -126135,9 +126138,6 @@
                                         },
                                         "recordCanvas": false,
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -129911,6 +129911,10 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-replay-variant": "\"blue\"",
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-11",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -129947,10 +129951,6 @@
                                         },
                                         "recordCanvas": false,
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-replay-variant": "\"blue\"",
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -132775,6 +132775,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -132807,9 +132810,6 @@
                                         },
                                         "recordCanvas": false,
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -135656,6 +135656,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-10",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -135688,9 +135691,6 @@
                                         },
                                         "recordCanvas": false,
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -138949,6 +138949,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-18",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -138981,9 +138984,6 @@
                                         },
                                         "recordCanvas": false,
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -143372,6 +143372,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -143418,9 +143421,6 @@
                                         ]
                                     },
                                     "$session_recording_url_trigger_activated_session": "generated-id-2",
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
-                                    },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
                                     "compatibility_property": "retained",
@@ -147170,6 +147170,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -147193,9 +147196,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -149271,6 +149271,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-11",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -149294,9 +149297,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$stored_person_properties": {
                                         "$survey_last_seen_date": "2024-01-01T00:00:00.000Z",
@@ -151533,6 +151533,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-11",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -151556,9 +151559,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$stored_person_properties": {
                                         "$survey_last_seen_date": "2024-01-01T00:00:00.000Z",
@@ -153563,6 +153563,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -153586,9 +153589,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -155190,6 +155190,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -155213,9 +155216,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -156972,6 +156972,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-11",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -156995,9 +156998,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$stored_person_properties": {
                                         "$survey_last_seen_date": "2024-01-01T00:00:00.000Z"
@@ -158764,6 +158764,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -158793,9 +158796,6 @@
                                             }
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_allowed_metrics": [
@@ -160922,6 +160922,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-18",
                                     "$initial_person_info": {
                                         "r": "$direct",
@@ -160943,9 +160946,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "distinct_id": "generated-id-13"
@@ -163382,6 +163382,10 @@
                                         "timeout"
                                     ],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-timeout": "\"cached\"",
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$flag_call_reported": {
                                         "compat-timeout": [
@@ -163410,10 +163414,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-timeout": "\"cached\"",
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -165251,6 +165251,10 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-timeout": "\"fresh\"",
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-11",
                                     "$flag_call_reported": {
                                         "compat-timeout": [
@@ -165279,10 +165283,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-timeout": "\"fresh\"",
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -167002,6 +167002,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -167025,9 +167028,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -168861,6 +168861,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-11",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -168884,9 +168887,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -170591,6 +170591,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -170614,9 +170617,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -173204,6 +173204,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-18",
                                     "$initial_person_info": {
                                         "r": "$direct",
@@ -173225,9 +173228,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "distinct_id": "generated-id-13"
@@ -175490,6 +175490,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -175513,9 +175516,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -177958,6 +177958,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-15",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -177981,9 +177984,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$stored_person_properties": {
                                         "$survey_last_seen_date": "2024-01-01T00:00:00.000Z"
@@ -180013,6 +180013,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -180036,9 +180039,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -181636,6 +181636,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -181659,9 +181662,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -183978,6 +183978,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -184001,9 +184004,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$surveys": [
                                         {
@@ -185561,6 +185561,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -185584,9 +185587,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -187783,6 +187783,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": true,
                                     "$heatmaps_url_allowlist": null,
@@ -187807,9 +187810,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -190407,6 +190407,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -190430,9 +190433,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -192126,6 +192126,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -192149,9 +192152,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -194744,6 +194744,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -194767,9 +194770,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -197316,6 +197316,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -197348,9 +197351,6 @@
                                         },
                                         "recordCanvas": false,
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -200546,6 +200546,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -200574,9 +200577,6 @@
                                         },
                                         "recordCanvas": false,
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -203138,6 +203138,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -203170,9 +203173,6 @@
                                         },
                                         "recordCanvas": false,
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -206025,6 +206025,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -206064,9 +206067,6 @@
                                         "recordCanvas": false,
                                         "sampleRate": 0,
                                         "triggerMatchType": "any"
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -209275,6 +209275,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-13",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -209307,9 +209310,6 @@
                                         },
                                         "recordCanvas": false,
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -213083,6 +213083,10 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-replay-variant": "\"blue\"",
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-11",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -213119,10 +213123,6 @@
                                         },
                                         "recordCanvas": false,
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-replay-variant": "\"blue\"",
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -215947,6 +215947,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -215979,9 +215982,6 @@
                                         },
                                         "recordCanvas": false,
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -218828,6 +218828,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-10",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -218860,9 +218863,6 @@
                                         },
                                         "recordCanvas": false,
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -222121,6 +222121,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-18",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -222153,9 +222156,6 @@
                                         },
                                         "recordCanvas": false,
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -226544,6 +226544,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -226590,9 +226593,6 @@
                                         ]
                                     },
                                     "$session_recording_url_trigger_activated_session": "generated-id-2",
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
-                                    },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
                                     "compatibility_property": "retained",
@@ -230342,6 +230342,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -230365,9 +230368,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -232443,6 +232443,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-11",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -232466,9 +232469,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$stored_person_properties": {
                                         "$survey_last_seen_date": "2024-01-01T00:00:00.000Z",
@@ -234705,6 +234705,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-11",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -234728,9 +234731,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$stored_person_properties": {
                                         "$survey_last_seen_date": "2024-01-01T00:00:00.000Z",
@@ -236735,6 +236735,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -236758,9 +236761,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -238362,6 +238362,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -238385,9 +238388,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -240144,6 +240144,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-11",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -240167,9 +240170,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$stored_person_properties": {
                                         "$survey_last_seen_date": "2024-01-01T00:00:00.000Z"
@@ -241936,6 +241936,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
@@ -241965,9 +241968,6 @@
                                             }
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_allowed_metrics": [
@@ -244094,6 +244094,9 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-18",
                                     "$initial_person_info": {
                                         "r": "$direct",
@@ -244115,9 +244118,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "distinct_id": "generated-id-13"
@@ -246554,6 +246554,10 @@
                                         "timeout"
                                     ],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-timeout": "\"cached\"",
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$flag_call_reported": {
                                         "compat-timeout": [
@@ -246582,10 +246586,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-timeout": "\"cached\"",
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
@@ -248423,6 +248423,10 @@
                                     "$feature_flag_details": {},
                                     "$feature_flag_errors": [],
                                     "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payloads": {
+                                        "compat-timeout": "\"fresh\"",
+                                        "compat-variant": "\"blue\""
+                                    },
                                     "$feature_flag_request_id": "generated-id-11",
                                     "$flag_call_reported": {
                                         "compat-timeout": [
@@ -248451,10 +248455,6 @@
                                             "capturePerformance": false
                                         },
                                         "sampleRate": null
-                                    },
-                                    "$stored_feature_flag_payloads": {
-                                        "compat-timeout": "\"fresh\"",
-                                        "compat-variant": "\"blue\""
                                     },
                                     "$user_state": "anonymous",
                                     "$web_vitals_enabled_server_side": false,
