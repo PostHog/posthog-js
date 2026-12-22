@@ -121,6 +121,45 @@ describe('PostHogFeature component', () => {
         expect(posthog.capture).toHaveBeenCalledTimes(1)
     })
 
+    it('should track views and interactions again when the flag prop changes', () => {
+        // Reports the element as visible as soon as it is observed
+        const visibleObserver = vi.fn((callback) => ({
+            observe: () => callback([{ isIntersecting: true }]),
+            unobserve: () => null,
+            disconnect: () => null,
+        }))
+        vi.stubGlobal('IntersectionObserver', visibleObserver)
+        const feature = (flag: string) => (
+            <PostHogProvider client={posthog}>
+                <PostHogFeature flag={flag}>
+                    <div data-testid="helloDiv">Hello</div>
+                </PostHogFeature>
+            </PostHogProvider>
+        )
+        const captured = () =>
+            vi.mocked(posthog.capture).mock.calls.map(([event, properties]) => [event, properties?.feature_flag])
+
+        const { rerender } = render(feature('test'))
+        fireEvent.click(screen.getByTestId('helloDiv'))
+        rerender(feature('multivariate_feature'))
+        fireEvent.click(screen.getByTestId('helloDiv'))
+        // Rendering the same flag again must not send the events twice
+        rerender(feature('multivariate_feature'))
+        fireEvent.click(screen.getByTestId('helloDiv'))
+
+        expect(captured()).toEqual([
+            ['$feature_view', 'test'],
+            ['$feature_interaction', 'test'],
+            ['$feature_view', 'multivariate_feature'],
+            ['$feature_interaction', 'multivariate_feature'],
+        ])
+        expect(posthog.capture).toHaveBeenLastCalledWith('$feature_interaction', {
+            feature_flag: 'multivariate_feature',
+            feature_flag_variant: 'string-value',
+            $set: { '$feature_interaction/multivariate_feature': 'string-value' },
+        })
+    })
+
     it('should not fire events when interaction is disabled', () => {
         render(
             <PostHogProvider client={posthog}>
