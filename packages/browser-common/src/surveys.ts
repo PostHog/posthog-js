@@ -60,7 +60,11 @@ type ActiveMatchingSurveySubscription = {
     lastResult?: string
 }
 
-export class PostHogSurveys implements Extension {
+/**
+ * The surveys lifecycle without the event receiver, which is large. Hosts that load the receiver on
+ * demand extend this; it must not import the receiver itself.
+ */
+export abstract class PostHogSurveysBase implements Extension {
     readonly name: string = 'surveys'
     // this is set to undefined until the remote config is loaded
     // then it's set to true if there are surveys to load
@@ -306,9 +310,14 @@ export class PostHogSurveys implements Extension {
         this._notifySurveyCallbacks({ isLoaded: true })
     }
 
-    protected _createEventReceiver(client: Client, onActivationChanged?: () => void): SurveyEventReceiver {
-        return new SurveyEventReceiver(client, this, undefined, onActivationChanged)
-    }
+    /**
+     * Without a receiver, surveys that need an event or action trigger stay inactive and all other
+     * surveys work.
+     */
+    protected abstract _createEventReceiver(
+        client: Client,
+        onActivationChanged?: () => void
+    ): SurveysEventReceiver | null
 
     /** Helper to handle errors during survey loading */
     private _handleSurveyLoadError(message: string, error?: any): void {
@@ -788,5 +797,12 @@ export class PostHogSurveys implements Extension {
 
     handlePageUnload(): void {
         this._surveyManager?.handlePageUnload?.()
+    }
+}
+
+/** The surveys lifecycle with event and action triggers built in. */
+export class PostHogSurveys extends PostHogSurveysBase {
+    protected _createEventReceiver(client: Client, onActivationChanged?: () => void): SurveyEventReceiver {
+        return new SurveyEventReceiver(client, this, undefined, onActivationChanged)
     }
 }
