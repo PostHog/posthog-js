@@ -81,6 +81,12 @@ describe('package.json#exports routing', () => {
 
 describeIfBuilt('Built dist artifacts (skipped when dist/ missing)', () => {
     const expectedArtifacts = [
+        'index.js',
+        'index.d.ts',
+        'index.client.js',
+        'index.edge.js',
+        'app/ClientPostHogProvider.server.js',
+        'client/ClientPostHogProvider.js',
         'pages.client.js',
         'pages.client.d.ts',
         'pages.edge.js',
@@ -93,6 +99,16 @@ describeIfBuilt('Built dist artifacts (skipped when dist/ missing)', () => {
     it.each(expectedArtifacts)('emits dist/%s', async (artifact) => {
         const stat = await fs.stat(path.join(DIST_DIR, artifact))
         expect(stat.isFile()).toBe(true)
+    })
+
+    it("preserves the 'use client' directive at the top of dist/client/ClientPostHogProvider.js", async () => {
+        const source = await fs.readFile(path.join(DIST_DIR, 'client/ClientPostHogProvider.js'), 'utf8')
+        expect(source).toMatch(/^['"]use client['"]/)
+    })
+
+    it("keeps dist/app/ClientPostHogProvider.server.js free of 'use client' so RSC validation runs on the server", async () => {
+        const source = await fs.readFile(path.join(DIST_DIR, 'app/ClientPostHogProvider.server.js'), 'utf8')
+        expect(source).not.toMatch(/^['"]use client['"]/)
     })
 })
 
@@ -147,6 +163,7 @@ describeIfBuilt('Transitive import closure of each built barrel', () => {
             { 'server-only': false, 'posthog-node': true, 'posthog-node/edge': false, 'next/cache.js': false },
         ],
         ['index.js', { 'server-only': true, 'posthog-node': true, 'posthog-node/edge': false, 'next/cache.js': true }],
+        ['index.edge.js', { 'server-only': false, 'posthog-node': true, 'posthog-node/edge': false }],
         [
             'pages.edge.js',
             { 'server-only': false, 'posthog-node': false, 'posthog-node/edge': false, 'next/cache.js': false },
