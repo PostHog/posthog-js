@@ -1082,6 +1082,147 @@ describe('PostHogADKPlugin', () => {
 
       expect(client.capture).toHaveBeenCalledTimes(3)
     })
+
+    it('captures one error with its original timing when a stream fails after a partial finish', async () => {
+      vi.useFakeTimers({ now: 1_000_000 })
+      try {
+        const ctx = createContext()
+        const llmRequest = createRequest()
+        await plugin.beforeModelCallback({ callbackContext: ctx, llmRequest })
+        vi.advanceTimersByTime(1_000)
+        await plugin.afterModelCallback({
+          callbackContext: ctx,
+          llmResponse: createResponse({ partial: true, content: model(text) }),
+        })
+        vi.advanceTimersByTime(2_000)
+        await plugin.onModelErrorCallback({ callbackContext: ctx, llmRequest, error: new Error('ECONNRESET') })
+        expect(vi.getTimerCount()).toBe(0)
+      } finally {
+        vi.useRealTimers()
+      }
+
+      const events = capturedEvents(client)
+      expect(events).toHaveLength(1)
+      expect(events[0].properties?.$ai_is_error).toBe(true)
+      expect(events[0].properties?.$ai_latency).toBe(3)
+      expect(events[0].properties?.$ai_time_to_first_token).toBe(1)
+      expect(events[0]).not.toHaveProperty('timestamp')
+    })
+
+    it('captures an earlier finished call when the next call fails after a partial finish', async () => {
+      const next = createContext()
+      await plugin.beforeModelCallback({ callbackContext: next, llmRequest: createRequest() })
+      await stream([finished(functionCall)])
+      await plugin.afterModelCallback({
+        callbackContext: next,
+        llmResponse: { ...partial(text), finishReason: 'STOP' },
+      })
+      await plugin.onModelErrorCallback({
+        callbackContext: next,
+        llmRequest: createRequest(),
+        error: new Error('ECONNRESET'),
+      })
+
+      const isError = capturedEvents(client).map(({ properties }) => properties?.$ai_is_error)
+      expect(isError).toEqual([undefined, true])
+      expect(capturedEvent(client).properties.$ai_output_choices[0].content).toEqual([functionBlock])
+    })
+
+    it.each(['none', 'bidi'])('captures a finished function call at once when streamingMode is %s', async (mode) => {
+      const ctx = createContext({ invocationContext: { runConfig: { streamingMode: mode } } })
+      await stream([finished(functionCall)], ctx)
+
+      expect(client.capture).toHaveBeenCalledTimes(1)
+      expect(capturedEvent(client).properties.$ai_output_choices).toEqual([
+        { role: 'assistant', content: [functionBlock] },
+      ])
+    })
+
+    it.each([
+      ['an empty finish', [emptyFinish('MAX_TOKENS'), closed('MAX_TOKENS', text)], [textBlock]],
+      ['a function call', [flushed(text), finished(functionCall), closed('MAX_TOKENS')], [textBlock, functionBlock]],
+    ])('waits for close() when text with a finish reason is followed by %s', async (_name, responses, content) => {
+      const first = {
+        ...partial(text),
+        finishReason: 'MAX_TOKENS',
+        usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 },
+        modelVersion: undefined,
+      }
+      const early = responses.slice(0, -1).map((response) => ({ ...response, usageMetadata: undefined }))
+      await stream([first, ...early, ...responses.slice(-1)])
+
+      expect(client.capture).toHaveBeenCalledTimes(1)
+      const props = capturedEvent(client).properties
+      expect(props.$ai_output_choices).toEqual([{ role: 'assistant', content }])
+      expect(props.$ai_input_tokens).toBe(12)
+      expect(props.$ai_output_tokens).toBe(8)
+      expect(props.$ai_model).toBe('gemini-2.0-flash-001')
+    })
+
+    it.each([
+      ['a safety block', { text: '' }, closed('SAFETY')],
+      ['a function call', functionCall, closed('STOP', functionCall)],
+    ])('captures close() at once when %s was already streamed as a partial finish', async (_name, part, closing) => {
+      await stream([{ ...partial(part), finishReason: closing.finishReason }, closing])
+
+      expect(client.capture).toHaveBeenCalledTimes(1)
+    })
+
+    it('captures a finished call that is evicted for its age and stops its timer', async () => {
+      vi.useFakeTimers()
+      try {
+        const ctx = createContext({ invocationId: 'stale' })
+        await plugin.beforeModelCallback({ callbackContext: ctx, llmRequest: createRequest() })
+        vi.advanceTimersByTime(60 * 60 * 1000 + 1)
+        await plugin.afterModelCallback({ callbackContext: ctx, llmResponse: finished(functionCall) })
+        expect(vi.getTimerCount()).toBe(1)
+
+        await plugin.beforeRunCallback({ invocationContext: createInvocationContext({ invocationId: 'recent' }) })
+        expect(vi.getTimerCount()).toBe(0)
+      } finally {
+        vi.useRealTimers()
+      }
+
+      expect(client.capture).toHaveBeenCalledTimes(1)
+      expect(capturedEvent(client).properties.$ai_trace_id).toBe('stale')
+      expect(capturedEvent(client).properties.$ai_output_choices[0].content).toEqual([functionBlock])
+    })
+
+    it('captures a call that finishes while the run is ending and leaves no timer', async () => {
+      vi.useFakeTimers()
+      try {
+        plugin = new PostHogADKPlugin({ client, distinctId: 'user@example.com', captureImmediate: true })
+        const late = createContext({ invocationContext: { branch: 'late' } })
+        await plugin.beforeModelCallback({ callbackContext: late, llmRequest: createRequest() })
+        await stream([finished(functionCall)], createContext({ invocationContext: { branch: 'early' } }))
+        client.captureImmediate.mockImplementationOnce(async () => {
+          await plugin.afterModelCallback({ callbackContext: late, llmResponse: finished(image) })
+        })
+        await plugin.afterRunCallback({ invocationContext: createInvocationContext() })
+
+        expect(vi.getTimerCount()).toBe(0)
+      } finally {
+        vi.useRealTimers()
+      }
+
+      const contents = client.captureImmediate.mock.calls.map(([event]: any) => event.properties.$ai_output_choices[0])
+      expect(contents).toEqual([
+        { role: 'assistant', content: [functionBlock] },
+        { role: 'assistant', content: [imageBlock] },
+      ])
+    })
+
+    it('captures a call whose event actions are not an object', async () => {
+      const onError = vi.fn()
+      plugin = new PostHogADKPlugin({ client, distinctId: 'user@example.com', onError })
+      const contexts = ['ok', 'done'].map((eventActions) => createContext({ eventActions }))
+      await plugin.beforeModelCallback({ callbackContext: contexts[0], llmRequest: createRequest() })
+      await plugin.afterModelCallback({ callbackContext: contexts[1], llmResponse: createResponse() })
+
+      expect(client.capture).toHaveBeenCalledTimes(1)
+      expect(capturedEvent(client).properties.$ai_input).toHaveLength(2)
+      expect(onError).not.toHaveBeenCalled()
+    })
   })
 
   it('pairs out-of-order parallel responses with their own request', async () => {

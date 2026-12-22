@@ -5,7 +5,7 @@ type ModelFinish = Pick<LlmResponse, 'finishReason' | 'errorCode' | 'errorMessag
 
 export interface StreamedModelResponse {
   requestModel?: string
-  isStreaming: boolean
+  isStreaming?: boolean
   parts: Part[]
   partialText: Part[]
   repeatableText: Part[]
@@ -14,12 +14,14 @@ export interface StreamedModelResponse {
   finish?: ModelFinish
 }
 
-export function createStreamedModelResponse(isStreaming: boolean, requestModel?: string): StreamedModelResponse {
+export function createStreamedModelResponse(isStreaming?: boolean, requestModel?: string): StreamedModelResponse {
   return { isStreaming, requestModel, parts: [], partialText: [], repeatableText: [] }
 }
 
 export function recordModelMetadata(streamed: StreamedModelResponse, llmResponse: LlmResponse): void {
-  streamed.isStreaming ||= llmResponse.partial !== undefined
+  if (llmResponse.partial !== undefined) {
+    streamed.isStreaming ??= true
+  }
   streamed.usage = llmResponse.usageMetadata ?? streamed.usage
   streamed.modelVersion = llmResponse.modelVersion ?? streamed.modelVersion
 }
@@ -50,9 +52,10 @@ export function appendStreamedParts(streamed: StreamedModelResponse, llmResponse
 // Text with a finish reason only comes from ADK's close(), so nothing follows it; other finishes may precede close().
 export function expectsClosingResponse(streamed: StreamedModelResponse, llmResponse: LlmResponse): boolean {
   const parts = llmResponse.content?.parts ?? []
+  const hasStreamedParts = streamed.partialText.length > 0 || streamed.parts.length > 0
   return (
-    streamed.isStreaming &&
-    !streamed.finish &&
+    !!streamed.isStreaming &&
+    (!streamed.finish || (!!streamed.finish.partial && hasStreamedParts)) &&
     !!llmResponse.finishReason &&
     !llmResponse.turnComplete &&
     (parts.length > 0 || !!llmResponse.errorCode) &&
