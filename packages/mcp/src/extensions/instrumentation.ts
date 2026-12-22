@@ -57,6 +57,7 @@ import { buildCapturedMcpParameters } from './mcp-payloads'
 import { readRequestHandlerMethod } from './mcp-sdk-compat'
 import { getRequestHeaders } from './request-headers'
 import { runInRequestScope, type PendingCustomEvents } from './request-scope'
+import { toolResultBytes } from './response-size'
 import {
   beginToolCall,
   deriveSessionIdFromMCPSession,
@@ -752,6 +753,10 @@ function publishSuccessfulToolEvent(
     }
     if (capturesResponses(data)) {
       event.response = result
+    }
+    if (event.eventType === MCPAnalyticsEventType.mcpToolsCall) {
+      // Also with `captureResponses` off: the size is all that is sent of the result.
+      event.responseBytes = toolResultBytes(resultBeforeInstructions ?? result)
     }
     captureEvent(server, event, data.logger, requestAttribution)
   } catch (error) {
