@@ -375,7 +375,7 @@ Follow [RELEASING.md](./RELEASING.md) for changeset requirements and writing gui
 | `release.yml`       | Publishes browser assets and npm packages after approval | Push to main affecting `.changeset/**`; workflow dispatch |
 | `integration.yml`   | Playwright tests across browsers                         | PR                                                        |
 | `lint-pr.yml`       | Validates PR titles (Conventional Commits)               | PR events                                                 |
-| `es-check.yml`      | Validates ES5/ES6 bundle compatibility                   | PR + Push to main                                         |
+| `es-check.yml`      | Validates ES5/ES6/ES2020 bundle compatibility            | PR + Push to main                                         |
 | `bundled-size.yaml` | Monitors bundle size changes                             | PR                                                        |
 
 ### CI credentials and restricted PRs

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* oxlint-disable no-console, compat/compat -- This CLI runs in Node.js and reports its results. */
 
 import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
@@ -96,7 +97,7 @@ async function bundle(sourceRoot) {
                 },
             },
         ],
-        target: 'es2015',
+        target: 'es2020',
         write: false,
     })
 

@@ -35,6 +35,26 @@ describe('mangled property extraction', () => {
             fs.rmSync(directory, { recursive: true, force: true })
         }
     })
+
+    it.each([
+        ['a spread variable', '({...x})', {}],
+        ['an optional property', 'y?.x', { _options: ['x'] }],
+        ['a property', 'y.x', { _options: ['x'] }],
+    ])('classifies %s', (_, code, expected) => {
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'posthog-property-map-'))
+        const jsPath = path.join(directory, 'bundle.js')
+        const mapPath = `${jsPath}.map`
+        fs.writeFileSync(jsPath, code)
+        fs.writeFileSync(
+            mapPath,
+            JSON.stringify({ names: ['_options'], mappings: encode([[[code.indexOf('x'), 0, 0, 0, 0]]]) })
+        )
+        try {
+            expect(extractPropertyNames(jsPath, mapPath)).toEqual(expected)
+        } finally {
+            fs.rmSync(directory, { recursive: true, force: true })
+        }
+    })
 })
 
 describe('mangled property consistency classification', () => {

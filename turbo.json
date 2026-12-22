@@ -30,6 +30,7 @@
                 "$TURBO_ROOT$/tooling/release/src/release-utils.ts",
                 "scripts/check-mangled-property-consistency.js",
                 "scripts/check-sourcemap-ignore-list.js",
+                "scripts/check-optional-call-spread.js",
                 "terser-cross-bundle-properties.cjs",
                 "terser-mangled-names.json",
                 "tsdown.config.mts",

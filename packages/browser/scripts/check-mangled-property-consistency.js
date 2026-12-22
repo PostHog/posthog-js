@@ -50,7 +50,9 @@ function extractPropertyNames(jsFile, mapFile, includeDefinitions = false) {
 
             const previousCharacter = generatedColumn === 0 ? '' : line[generatedColumn - 1]
             const rest = line.substring(generatedColumn)
-            const isPropertyAccess = previousCharacter === '.'
+            // `{...name}` spreads a variable; only a single or optional-chaining dot accesses a property.
+            const isSpread = line.substring(generatedColumn - 3, generatedColumn) === '...'
+            const isPropertyAccess = previousCharacter === '.' && !isSpread
             const isMethodDeclaration = /[{},;]/.test(previousCharacter) && /^[a-zA-Z_$][a-zA-Z0-9_$]*\(/.test(rest)
             const isObjectKey = /[{,]/.test(previousCharacter) && /^[a-zA-Z_$][a-zA-Z0-9_$]*:/.test(rest)
 
