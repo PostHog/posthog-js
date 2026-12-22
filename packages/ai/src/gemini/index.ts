@@ -8,10 +8,10 @@ import type {
 } from '@google/genai'
 import type { PostHog } from 'posthog-node'
 import { warnDeprecatedOnce } from '../deprecation'
-import { markInstrumented } from '../instrument'
+import { createForwarder, markInstrumented } from '../instrument'
 import type { MonitoringParams } from '../utils'
 import type { InstrumentedInteractions, LegacyInstrumentedModels } from './types'
-import { instrumentGoogleGenAI } from './wrap'
+import { geminiKey, instrumentGoogleGenAI } from './wrap'
 
 interface MonitoringGeminiConfig extends GoogleGenAIOptions {
   posthog: PostHog
@@ -22,9 +22,11 @@ interface LegacyInstrumentedGoogleGenAI {
   interactions: InstrumentedInteractions
 }
 
+const modelsTargets = createForwarder<WrappedModels, LegacyInstrumentedModels>()
+
 /** @deprecated Use wrapGoogleGenAI(new GoogleGenAI(options), { posthog }). */
 export class PostHogGoogleGenAI {
-  declare models: LegacyInstrumentedModels
+  declare models: WrappedModels
   declare interactions: InstrumentedInteractions
 
   constructor(config: MonitoringGeminiConfig) {
@@ -36,14 +38,13 @@ export class PostHogGoogleGenAI {
       // records the failed call.
       Object.assign(client, { interactions: { create: requireInteractionsSdk } })
     }
-    const wrapped = instrumentGoogleGenAI<GoogleGenAI, LegacyInstrumentedGoogleGenAI>(
+    this.models = new WrappedModels(client, posthog)
+    this.interactions = instrumentGoogleGenAI<GoogleGenAI, Pick<LegacyInstrumentedGoogleGenAI, 'interactions'>>(
       client,
       { posthog },
       { streamShape: 'generator' }
-    )
-    this.models = wrapped.models
-    this.interactions = wrapped.interactions
-    markInstrumented(this, posthog, client)
+    ).interactions
+    markInstrumented(this, geminiKey(posthog, 'generator'), client)
   }
 }
 
@@ -53,33 +54,31 @@ async function requireInteractionsSdk(): Promise<never> {
 
 /** @deprecated Use wrapGoogleGenAI(client, { posthog }).models. */
 export class WrappedModels {
-  readonly #instrumented: LegacyInstrumentedModels
-
   constructor(client: GoogleGenAI, phClient: PostHog) {
-    this.#instrumented = instrumentGoogleGenAI<GoogleGenAI, Pick<LegacyInstrumentedGoogleGenAI, 'models'>>(
-      client,
-      { posthog: phClient },
-      { streamShape: 'generator' }
-    ).models
+    modelsTargets.register(
+      this,
+      instrumentGoogleGenAI<GoogleGenAI, Pick<LegacyInstrumentedGoogleGenAI, 'models'>>(
+        client,
+        { posthog: phClient },
+        { streamShape: 'generator' }
+      ).models
+    )
   }
 
   generateContent(params: GenerateContentParameters & MonitoringParams): Promise<GenerateContentResponse> {
-    return this.#instrumented.generateContent(params)
+    return modelsTargets.target(this).generateContent(params)
   }
 
   generateContentStream(
     params: GenerateContentParameters & MonitoringParams
   ): AsyncGenerator<GenerateContentResponse, void, unknown> {
-    return this.#instrumented.generateContentStream(params)
+    return modelsTargets.target(this).generateContentStream(params)
   }
 
   embedContent(params: EmbedContentParameters & MonitoringParams): Promise<EmbedContentResponse> {
-    return this.#instrumented.embedContent(params)
+    return modelsTargets.target(this).embedContent(params)
   }
 }
-
-/** @deprecated Use WrappedGoogleGenAI<GoogleGenAI>['interactions'] from wrapGoogleGenAI. */
-export type WrappedInteractions = InstrumentedInteractions
 
 export { wrapGoogleGenAI } from './wrap'
 export type { WrapOptions, WrappedGoogleGenAI, GoogleGenAILike } from './types'

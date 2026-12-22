@@ -50,6 +50,36 @@ export function markInstrumented(target: object, key: unknown, raw: object = tar
 }
 
 /**
+ * Keeps the instrumented resource each deprecated `Wrapped*` instance forwards to. A WeakMap rather than a `#private`
+ * field, so their declarations stay structural and the instrumented resources a wrapped client exposes still fit them.
+ */
+export interface Forwarder<Shim extends object, Resource extends object> {
+  register(shim: Shim, resource: Resource): void
+  target(shim: Shim): Resource
+}
+
+export function createForwarder<Shim extends object, Resource extends object>(): Forwarder<Shim, Resource> {
+  const targets = new WeakMap<Shim, Resource>()
+  return {
+    register(shim, resource) {
+      targets.set(shim, resource)
+      // Clients without the resource still build, as before. Instrumenting a client that holds the shim wraps the raw
+      // resource, so the shim's handlers never run as well.
+      const raw: unknown =
+        typeof resource === 'object' && resource !== null ? Reflect.get(resource, RAW_RESOURCE) : undefined
+      Object.defineProperty(shim, RAW_RESOURCE, { value: raw ?? resource })
+    },
+    target(shim) {
+      const resource = targets.get(shim)
+      if (resource === undefined) {
+        throw new TypeError('No instrumented resource for this instance')
+      }
+      return resource
+    },
+  }
+}
+
+/**
  * Wrapping an instrumented client again with the same `key` returns it unchanged. Another key instruments the raw
  * client afresh, so the earlier handlers never run.
  */
@@ -85,8 +115,8 @@ function createClientProxy<T extends object>(client: T, buildTable: (client: T) 
   const marker: Instrumentation = { key, raw: client }
 
   const resourceProxy = (node: Node, value: object): object => {
-    // A resource that is already one of our proxies (the deprecated classes keep theirs on the client) is wrapped by
-    // its raw object, so a second instrumentation never runs the first one's handlers.
+    // A resource that is already one of our proxies, or a deprecated `Wrapped*` instance forwarding to one, is wrapped
+    // by its raw object, so a second instrumentation never runs the first one's handlers.
     const resource: object = Reflect.get(value, RAW_RESOURCE) ?? value
     const memoised = node.proxies.get(resource)
     if (memoised) {

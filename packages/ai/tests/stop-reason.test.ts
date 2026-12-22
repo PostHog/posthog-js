@@ -111,6 +111,8 @@ vi.mock('@anthropic-ai/sdk', () => {
   return { __esModule: true, default: MockAnthropic }
 })
 
+const genai = vi.hoisted(() => ({ lastClient: undefined as any }))
+
 vi.mock('@google/genai', () => {
   class MockGoogleGenAI {
     models: any
@@ -119,6 +121,7 @@ vi.mock('@google/genai', () => {
         generateContent: vi.fn(),
         generateContentStream: vi.fn(),
       }
+      genai.lastClient = this
     }
   }
   return { GoogleGenAI: MockGoogleGenAI }
@@ -515,7 +518,7 @@ describe('$ai_stop_reason extraction', () => {
         },
       }
 
-      ;(client as any).models.generateContent = vi.fn().mockResolvedValue(mockResponse)
+      genai.lastClient.models.generateContent = vi.fn().mockResolvedValue(mockResponse)
 
       await client.models.generateContent({
         model: 'gemini-2.0-flash-001',
@@ -543,7 +546,7 @@ describe('$ai_stop_reason extraction', () => {
         },
       }
 
-      ;(client as any).models.generateContent = vi.fn().mockResolvedValue(mockResponse)
+      genai.lastClient.models.generateContent = vi.fn().mockResolvedValue(mockResponse)
 
       await client.models.generateContent({
         model: 'gemini-2.0-flash-001',
@@ -574,7 +577,7 @@ describe('$ai_stop_reason extraction', () => {
         },
       ]
 
-      ;(client as any).models.generateContentStream = vi.fn().mockImplementation(() => {
+      genai.lastClient.models.generateContentStream = vi.fn().mockImplementation(() => {
         return (async function* () {
           for (const chunk of streamChunks) {
             yield chunk

@@ -58,7 +58,7 @@ The SDK helpers `chat.completions.parse`, `chat.completions.stream`, `responses.
 
 `PostHogOpenAI`, `PostHogAzureOpenAI`, `PostHogAnthropic` and `PostHogGoogleGenAI`, and the `new OpenAI({ ..., posthog })` form, are deprecated. They now call the wrappers above and log a warning once per process.
 
-- `WrappedChat`, `WrappedCompletions`, `WrappedResponses`, `WrappedEmbeddings`, `WrappedAudio`, `WrappedTranscriptions`, `WrappedMessages` and `WrappedModels` are deprecated too. They still extend the same SDK classes as before, where they did, and capture through the wrappers. `WrappedInteractions` is a deprecated type.
+- `WrappedChat`, `WrappedCompletions`, `WrappedResponses`, `WrappedEmbeddings`, `WrappedAudio`, `WrappedTranscriptions`, `WrappedMessages` and `WrappedModels` are deprecated too. They still extend the same SDK classes as before, where they did, and capture through the wrappers.
 - The deprecated Gemini class still returns the stream generator directly from `models.generateContentStream`. `wrapGoogleGenAI` returns the SDK's `Promise` of it, so `await` the call.
 - Non-streaming Anthropic `messages.create` with `posthog*` fields is now typed as `APIPromise<Message>`, not a union.
 

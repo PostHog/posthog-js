@@ -5,12 +5,31 @@ import { interactionsCreate } from './interactions'
 import { modelsHandlers, type StreamShape } from './models'
 import type { GoogleGenAILike, WrappedGoogleGenAI } from './types'
 
+const instrumentationKeys = new WeakMap<object, Record<StreamShape, symbol>>()
+
+/**
+ * Gemini instrumentations differ by stream shape as well as PostHog client, so the deprecated generator shape and the
+ * SDK's promise shape never share a proxy.
+ */
+export function geminiKey(posthog: object, streamShape: StreamShape): symbol {
+  let keys = instrumentationKeys.get(posthog)
+  if (keys === undefined) {
+    keys = { sdk: Symbol('gemini sdk'), generator: Symbol('gemini generator') }
+    instrumentationKeys.set(posthog, keys)
+  }
+  return keys[streamShape]
+}
+
 export function instrumentGoogleGenAI<T extends GoogleGenAILike, Result = WrappedGoogleGenAI<T>>(
   client: T,
   options: WrapOptions,
   { streamShape }: { streamShape: StreamShape }
 ): Result {
-  return instrument<T, Result>(client, (target) => googleGenAITable(target, options, streamShape), options.posthog)
+  return instrument<T, Result>(
+    client,
+    (target) => googleGenAITable(target, options, streamShape),
+    geminiKey(options.posthog, streamShape)
+  )
 }
 
 function googleGenAITable(client: GoogleGenAILike, options: WrapOptions, streamShape: StreamShape): InterceptorTable {

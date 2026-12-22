@@ -3,9 +3,9 @@ import type { APIPromise } from '@anthropic-ai/sdk'
 import type { Stream } from '@anthropic-ai/sdk/streaming'
 import { PostHog } from 'posthog-node'
 import { warnDeprecatedOnce } from '../deprecation'
-import { markInstrumented } from '../instrument'
+import { createForwarder, markInstrumented } from '../instrument'
 import type { MonitoringParams } from '../utils'
-import type { InstrumentedMessages, RequestOptions, WrappedAnthropic } from './types'
+import type { InstrumentedMessages, RequestOptions } from './types'
 import { wrapAnthropic } from './wrap'
 
 type Message = AnthropicOriginal.Messages.Message
@@ -17,16 +17,19 @@ interface MonitoringAnthropicConfig extends ClientOptions {
   posthog: PostHog
 }
 
+const messagesTargets = createForwarder<WrappedMessages, InstrumentedMessages>()
+
 /** @deprecated Use wrapAnthropic(new Anthropic(options), { posthog }). */
 export class PostHogAnthropic extends AnthropicOriginal {
-  declare messages: WrappedAnthropic<AnthropicOriginal>['messages']
+  declare messages: WrappedMessages
   readonly #posthog: PostHog
 
   constructor(config: MonitoringAnthropicConfig) {
     const { posthog, ...anthropicConfig } = config
     super(anthropicConfig)
     warnDeprecatedOnce('PostHogAnthropic', 'wrapAnthropic(new Anthropic(options), { posthog })')
-    this.messages = wrapAnthropic(this, { posthog }).messages
+    // Built before the instance is marked, so it instruments the SDK resource it replaces.
+    this.messages = new WrappedMessages(this, posthog)
     markInstrumented(this, posthog)
     this.#posthog = posthog
   }
@@ -40,11 +43,9 @@ export class PostHogAnthropic extends AnthropicOriginal {
 
 /** @deprecated Use wrapAnthropic(client, { posthog }).messages. */
 export class WrappedMessages extends AnthropicOriginal.Messages {
-  readonly #instrumented: InstrumentedMessages
-
   constructor(parentClient: AnthropicOriginal, phClient: PostHog) {
     super(parentClient)
-    this.#instrumented = wrapAnthropic(parentClient, { posthog: phClient }).messages
+    messagesTargets.register(this, wrapAnthropic(parentClient, { posthog: phClient }).messages)
   }
 
   override create(
@@ -63,7 +64,7 @@ export class WrappedMessages extends AnthropicOriginal.Messages {
     body: MessageCreateParams & MonitoringParams,
     options?: RequestOptions
   ): APIPromise<Stream<RawMessageStreamEvent> | Message> {
-    return this.#instrumented.create(body, options)
+    return messagesTargets.target(this).create(body, options)
   }
 }
 

@@ -65,6 +65,7 @@ vi.mock('openai', () => {
 
   class MockAudio extends MockResource {
     transcriptions: any
+    static Transcriptions = MockTranscriptions
   }
 
   class MockAzureOpenAI {
@@ -87,11 +88,14 @@ vi.mock('openai', () => {
     static Chat = MockChat
     static Responses = MockResponses
     static Embeddings = MockEmbeddings
+    static Audio = MockAudio
   }
 
   return {
     __esModule: true,
     default: MockAzureOpenAI,
+    // The Wrapped* classes extend the resources of OpenAI, which AzureOpenAI extends in the real SDK.
+    OpenAI: MockAzureOpenAI,
     AzureOpenAI: MockAzureOpenAI,
     Chat: MockChat,
     Responses: MockResponses,

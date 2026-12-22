@@ -2081,13 +2081,30 @@ describe('PostHogGemini - deprecated class', () => {
     expect(Object.keys(generateContent.mock.calls[0][0]).filter((key) => key.startsWith('posthog'))).toEqual([])
   })
 
-  test('wrapGoogleGenAI returns the instance for its own posthog client and captures to another one only', async () => {
+  test('wrapGoogleGenAI returns an SDK-shaped proxy over the raw client for its own posthog client', async () => {
+    const posthog = new (PostHog as any)()
+    const client = new PostHogGemini({ apiKey: 'test-api-key', posthog })
+    const sdkClient = genai.lastClient
+    sdkClient.models.generateContent.mockResolvedValue(response)
+    sdkClient.models.generateContentStream.mockResolvedValue((async function* () {})())
+
+    const wrapped: any = wrapGoogleGenAI(client, { posthog })
+
+    expect(wrapped).not.toBe(client)
+    expect(wrapped.apiClient).toBe(sdkClient.apiClient)
+    expect(wrapGoogleGenAI(wrapped, { posthog })).toBe(wrapped)
+    expect(wrapped.models.generateContentStream(params)).toBeInstanceOf(Promise)
+    await wrapped.models.generateContent(params)
+    expect(sdkClient.models.generateContent).toHaveBeenCalledTimes(1)
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+  })
+
+  test('wrapGoogleGenAI captures to another posthog client only', async () => {
     const posthog = new (PostHog as any)()
     const other = new (PostHog as any)()
     const client = new PostHogGemini({ apiKey: 'test-api-key', posthog })
     genai.lastClient.models.generateContent.mockResolvedValue(response)
 
-    expect(wrapGoogleGenAI(client, { posthog })).toBe(client)
     await wrapGoogleGenAI(client, { posthog: other }).models.generateContent(params)
 
     expect(posthog.capture).not.toHaveBeenCalled()

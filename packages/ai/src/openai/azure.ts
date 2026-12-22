@@ -3,8 +3,7 @@ import type { AzureClientOptions } from 'openai/azure'
 import { PostHog } from 'posthog-node'
 import { warnDeprecatedOnce } from '../deprecation'
 import { markInstrumented } from '../instrument'
-import type { WrappedOpenAI } from './types'
-import { wrapOpenAI } from './wrap'
+import { WrappedChat, WrappedEmbeddings, WrappedResponses } from './wrapped'
 
 interface MonitoringOpenAIConfig extends AzureClientOptions {
   apiKey: string
@@ -13,19 +12,19 @@ interface MonitoringOpenAIConfig extends AzureClientOptions {
 
 /** @deprecated Use wrapOpenAI(new AzureOpenAI(options), { posthog }). */
 export class PostHogAzureOpenAI extends AzureOpenAI {
-  declare chat: WrappedOpenAI<AzureOpenAI>['chat']
-  declare responses: WrappedOpenAI<AzureOpenAI>['responses']
-  declare embeddings: WrappedOpenAI<AzureOpenAI>['embeddings']
+  declare chat: WrappedChat
+  declare responses: WrappedResponses
+  declare embeddings: WrappedEmbeddings
   readonly #posthog: PostHog
 
   constructor(config: MonitoringOpenAIConfig) {
     const { posthog, ...openAIConfig } = config
     super(openAIConfig)
     warnDeprecatedOnce('PostHogAzureOpenAI', 'wrapOpenAI(new AzureOpenAI(options), { posthog })')
-    const wrapped = wrapOpenAI(this, { posthog })
-    this.chat = wrapped.chat
-    this.responses = wrapped.responses
-    this.embeddings = wrapped.embeddings
+    // Built before the instance is marked, so each one instruments the SDK resource it replaces.
+    this.chat = new WrappedChat(this, posthog)
+    this.responses = new WrappedResponses(this, posthog)
+    this.embeddings = new WrappedEmbeddings(this, posthog)
     markInstrumented(this, posthog)
     this.#posthog = posthog
   }
