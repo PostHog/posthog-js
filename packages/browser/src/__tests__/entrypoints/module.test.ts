@@ -22,6 +22,7 @@ const moduleFullNoExternalJs = fs.readFileSync(
 )
 const moduleSlimJs = fs.readFileSync(path.join(__dirname, '../../../dist/module.slim.js'), 'utf-8')
 const moduleSlimDts = fs.readFileSync(path.join(__dirname, '../../../dist/module.slim.d.ts'), 'utf-8')
+const extensionBundlesJs = fs.readFileSync(path.join(__dirname, '../../../dist/extension-bundles.js'), 'utf-8')
 const extensionBundlesDts = fs.readFileSync(path.join(__dirname, '../../../dist/extension-bundles.d.ts'), 'utf-8')
 const webVitalsSoftNavsJs = fs.readFileSync(path.join(__dirname, '../../../dist/web-vitals-soft-navs.js'), 'utf-8')
 const webVitalsJs = fs.readFileSync(path.join(__dirname, '../../../dist/web-vitals.js'), 'utf-8')
@@ -144,6 +145,17 @@ describe('Module entrypoint', () => {
             ['--input-type=module', '--eval', `await import(${JSON.stringify(pathToFileURL(modulePath).href)})`],
             { stdio: 'pipe' }
         )
+    })
+})
+
+describe('Core persisted property enum', () => {
+    it.each([
+        ['array.js', arrayJs],
+        ['module.js', moduleJs],
+        ['extension-bundles.js', extensionBundlesJs],
+    ])('is not bundled into %s', (_, code) => {
+        expect(code).not.toContain('installed_app_build')
+        expect(code).not.toContain('session_replay_trigger_groups_activation')
     })
 })
 
