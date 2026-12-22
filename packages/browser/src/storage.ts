@@ -1,4 +1,5 @@
 import { extend } from '@posthog/browser-common/utils/general-utils'
+import { parseCookieValue } from '@posthog/browser-common/utils/cookie-utils'
 import { PersistentStore, Properties } from './types'
 import {
     DEVICE_ID,
@@ -24,7 +25,7 @@ import {
     USER_STATE_IDENTIFIED,
 } from './constants'
 
-import { isArray, isNull, isObject, isUndefined } from '@posthog/core'
+import { isArray, isNull, isObject, isString, isUndefined } from '@posthog/core'
 import { logger } from '@posthog/browser-common/utils/logger'
 import { window, document } from '@posthog/browser-common/utils/globals'
 import { uuidv7 } from '@posthog/browser-common/utils/uuidv7'
@@ -45,6 +46,26 @@ export const withRawCookieCache = <T>(fn: () => T): T => {
         return fn()
     } finally {
         activeRawCookieCache = previous
+    }
+}
+
+export const suspendRawCookieCache = (): RawCookieCacheFrame | undefined => {
+    const previous = activeRawCookieCache
+    activeRawCookieCache = undefined
+    return previous
+}
+
+export const resumeRawCookieCache = (previous: RawCookieCacheFrame | undefined): void => {
+    cookieWriteEpoch++
+    activeRawCookieCache = previous
+}
+
+export const withoutRawCookieCache = <T>(fn: () => T): T => {
+    const previous = suspendRawCookieCache()
+    try {
+        return fn()
+    } finally {
+        resumeRawCookieCache(previous)
     }
 }
 
@@ -74,36 +95,35 @@ export const readRawDocumentCookie = (bypassCache = false): string | null | unde
     return rawCookie
 }
 
-export const parseCookieValue = (rawCookie: string | null | undefined, name: string): string | null | undefined => {
-    if (isUndefined(rawCookie)) {
-        return undefined
-    }
-    if (!rawCookie) {
-        return null
-    }
-    const nameEQ = name + '='
-    if (rawCookie.indexOf(nameEQ) === -1) {
-        return null
-    }
-    const cookies = rawCookie.split(';')
-    for (let i = 0; i < cookies.length; i++) {
-        let cookie = cookies[i]
-        while (cookie.charAt(0) === ' ') {
-            cookie = cookie.substring(1, cookie.length)
-        }
-        if (cookie.indexOf(nameEQ) === 0) {
-            try {
-                return decodeURIComponent(cookie.substring(nameEQ.length, cookie.length))
-            } catch {
-                return null
-            }
-        }
-    }
-    return null
-}
+export { parseCookieValue }
 
 const getCookieValueFromDocument = (name: string): string | null | undefined =>
     parseCookieValue(readRawDocumentCookie(), name)
+
+export interface StorageReadContext {
+    name: string
+    rawValue: string | null | undefined
+    hasValue: boolean
+}
+
+let activeStorageRead: StorageReadContext | undefined
+
+const recordStorageRead = (name: string, rawValue: unknown): void => {
+    if (activeStorageRead && activeStorageRead.name === name) {
+        activeStorageRead.rawValue = isString(rawValue) || isNull(rawValue) ? rawValue : undefined
+        activeStorageRead.hasValue = true
+    }
+}
+
+export const withStorageReadContext = <T>(context: StorageReadContext, fn: () => T): T => {
+    const previous = activeStorageRead
+    activeStorageRead = context
+    try {
+        return fn()
+    } finally {
+        activeStorageRead = previous
+    }
+}
 
 export interface StorageWriteContext {
     value: unknown
@@ -251,7 +271,9 @@ export const cookieStore: PersistentStore = {
     _parse: function (name) {
         let cookie
         try {
-            cookie = JSON.parse(cookieStore._get(name)) || {}
+            const raw = cookieStore._get(name)
+            recordStorageRead(name, raw)
+            cookie = JSON.parse(raw) || {}
         } catch {
             // noop
         }
@@ -674,6 +696,10 @@ export const createLocalPlusCookieStore = (
                         activeStorageWrite.observedCookieValue === serializedCookie &&
                         (!preferCookieOnConflict ||
                             activeStorageWrite.observedCookieMetadataValue === lastWrittenCookie?.serializedMetadata)
+                    // Skipping an identical write also skips refreshing the cookie's `Expires`
+                    // attribute. During active sessions `$sesid` updates its activity timestamp
+                    // in the cookie and still triggers writes, so expiry refresh relies on `$sesid`
+                    // remaining in `COOKIE_PERSISTED_PROPERTIES` rather than local-only saves.
                     if (cookieVerifiedUnchanged) {
                         return stored
                     }
@@ -775,7 +801,9 @@ export const memoryStore: PersistentStore = {
     },
 
     _parse: function (name) {
-        return name in memoryStorage ? memoryStorage[name] : null
+        const value = name in memoryStorage ? memoryStorage[name] : null
+        recordStorageRead(name, value)
+        return value
     },
 
     _set: function (name, value) {
@@ -846,7 +874,9 @@ export const sessionStore: PersistentStore = {
 
     _parse: function (name) {
         try {
-            return JSON.parse(sessionStore._get(name)) || null
+            const raw = sessionStore._get(name)
+            recordStorageRead(name, raw)
+            return JSON.parse(raw) || null
         } catch {
             // noop
         }

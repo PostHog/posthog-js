@@ -15,7 +15,9 @@ import {
     parseCookieValue,
     readRawDocumentCookie,
     sessionStore,
+    StorageReadContext,
     StorageWriteContext,
+    withStorageReadContext,
     withStorageWriteContext,
 } from './storage'
 import { PersistentStore, PostHogConfig, Properties } from './types'
@@ -1271,7 +1273,13 @@ export class PostHogPersistence {
                 })
             } catch {}
         }
-        const entry = this._storage._parse(this._name)
+        const readContext: StorageReadContext | undefined =
+            !this._disabled && !this._splitStorageEligible
+                ? { name: this._name, rawValue: undefined, hasValue: false }
+                : undefined
+        const entry = readContext
+            ? withStorageReadContext(readContext, () => this._storage._parse(this._name))
+            : this._storage._parse(this._name)
 
         if (entry) {
             this.props = extend({}, entry)
@@ -1353,8 +1361,14 @@ export class PostHogPersistence {
             this._cookieIdentityChangePending = true
         }
 
-        if (!this._disabled && !this._splitStorageEligible) {
-            this._rememberMetaIdentifierStorageSnapshot()
+        if (readContext) {
+            const propsMatchLoadedSnapshot =
+                !!entry || META_IDENTIFIER_PERSISTENCE_KEYS.every((key) => !(key in this.props))
+            if (propsMatchLoadedSnapshot && readContext.hasValue && !isUndefined(readContext.rawValue)) {
+                this._rememberMetaIdentifierStorageSnapshot(readContext.rawValue)
+            } else {
+                this._metaIdentifierStorageSnapshot = undefined
+            }
         }
 
         // `_parse()` may have read a different cookie than a reread here if a

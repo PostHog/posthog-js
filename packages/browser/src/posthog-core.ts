@@ -65,6 +65,7 @@ import {
     parseCookieValue,
     readRawDocumentCookie,
     sessionStore,
+    withoutRawCookieCache,
     withRawCookieCache,
 } from './storage'
 import {
@@ -1460,7 +1461,9 @@ export class PostHog implements PostHogInterface {
         if (isFunction(this.featureFlags.onReloading) && isFunction(this.featureFlags.setup)) {
             if (!this._featureFlagsReloadingUnsubscribe) {
                 this._featureFlagsReloadingUnsubscribe = this.featureFlags.onReloading(() => {
-                    this._internalEventEmitter.emit('featureFlagsReloading', true)
+                    withoutRawCookieCache(() => {
+                        this._internalEventEmitter.emit('featureFlagsReloading', true)
+                    })
                 })
                 const featureFlags = this.featureFlags
                 void (async () => {
@@ -2588,7 +2591,7 @@ export class PostHog implements PostHogInterface {
         const sanitize_properties = this.config.sanitize_properties
         if (sanitize_properties) {
             logger.error(SANITIZE_DEPRECATED)
-            properties = sanitize_properties(properties, eventName)
+            properties = withoutRawCookieCache(() => sanitize_properties(properties, eventName))
         }
 
         // add person processing flag as very last step, so it cannot be overridden

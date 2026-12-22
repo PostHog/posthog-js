@@ -13,7 +13,9 @@ import {
     resetLocalStorageSupported,
     resetCookieStorageSupported,
     memoryStore,
+    withoutRawCookieCache,
     withRawCookieCache,
+    withStorageReadContext,
 } from '../storage'
 
 describe('sessionStore', () => {
@@ -407,5 +409,76 @@ describe('withRawCookieCache', () => {
             expect(parseCookieValue(readRawDocumentCookie(), 'ph_cache_test')).toBe('{"v":2}')
             expect(getter).toHaveBeenCalledTimes(2)
         })
+    })
+
+    it('suspends and invalidates outer cache frames across withoutRawCookieCache, even on throw', () => {
+        cookieStore._set('ph_cache_test', { v: 1 })
+        const getter = vi.spyOn(document, 'cookie', 'get')
+
+        withRawCookieCache(() => {
+            expect(parseCookieValue(readRawDocumentCookie(), 'ph_cache_test')).toBe('{"v":1}')
+            expect(getter).toHaveBeenCalledTimes(1)
+
+            withoutRawCookieCache(() => {
+                document.cookie = `ph_cache_test=${encodeURIComponent('{"v":2}')}; path=/`
+                expect(parseCookieValue(readRawDocumentCookie(), 'ph_cache_test')).toBe('{"v":2}')
+                expect(getter).toHaveBeenCalledTimes(2)
+            })
+
+            // Outer frame refreshes once after withoutRawCookieCache and caches subsequent reads.
+            expect(parseCookieValue(readRawDocumentCookie(), 'ph_cache_test')).toBe('{"v":2}')
+            expect(getter).toHaveBeenCalledTimes(3)
+            expect(parseCookieValue(readRawDocumentCookie(), 'ph_cache_test')).toBe('{"v":2}')
+            expect(getter).toHaveBeenCalledTimes(3)
+
+            expect(() =>
+                withoutRawCookieCache(() => {
+                    document.cookie = `ph_cache_test=${encodeURIComponent('{"v":3}')}; path=/`
+                    throw new Error('hook failed')
+                })
+            ).toThrow('hook failed')
+
+            expect(parseCookieValue(readRawDocumentCookie(), 'ph_cache_test')).toBe('{"v":3}')
+            expect(getter).toHaveBeenCalledTimes(4)
+        })
+    })
+})
+
+describe('withStorageReadContext', () => {
+    afterEach(() => {
+        cookieStore._remove('ph_read_ctx_test', false)
+        sessionStore._remove('ph_read_ctx_test')
+        vi.restoreAllMocks()
+    })
+
+    it('captures the exact raw string parsed by cookieStore._parse and sessionStore._parse', () => {
+        cookieStore._set('ph_read_ctx_test', { v: 1 })
+        const cookieCtx = {
+            name: 'ph_read_ctx_test',
+            rawValue: undefined as string | null | undefined,
+            hasValue: false,
+        }
+        const parsedCookie = withStorageReadContext(cookieCtx, () => cookieStore._parse('ph_read_ctx_test'))
+        expect(parsedCookie).toEqual({ v: 1 })
+        expect(cookieCtx).toEqual({ name: 'ph_read_ctx_test', rawValue: '{"v":1}', hasValue: true })
+
+        sessionStore._set('ph_read_ctx_test', { v: 2 })
+        const sessionCtx = {
+            name: 'ph_read_ctx_test',
+            rawValue: undefined as string | null | undefined,
+            hasValue: false,
+        }
+        const parsedSession = withStorageReadContext(sessionCtx, () => sessionStore._parse('ph_read_ctx_test'))
+        expect(parsedSession).toEqual({ v: 2 })
+        expect(sessionCtx).toEqual({ name: 'ph_read_ctx_test', rawValue: '{"v":2}', hasValue: true })
+
+        sessionStore._remove('ph_read_ctx_test')
+        const missingCtx = {
+            name: 'ph_read_ctx_test',
+            rawValue: undefined as string | null | undefined,
+            hasValue: false,
+        }
+        expect(withStorageReadContext(missingCtx, () => sessionStore._parse('ph_read_ctx_test'))).toBeNull()
+        expect(missingCtx).toEqual({ name: 'ph_read_ctx_test', rawValue: null, hasValue: true })
     })
 })

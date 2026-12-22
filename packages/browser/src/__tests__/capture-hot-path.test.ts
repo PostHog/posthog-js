@@ -3,7 +3,7 @@ import * as eventUtils from '@posthog/browser-common/utils/event-utils'
 import { defaultPostHog } from './helpers/posthog-instance'
 import { INITIAL_PERSON_INFO, PERSISTENCE_FACEBOOK_BROWSER_ID, PERSISTENCE_FACEBOOK_CLICK_ID } from '../constants'
 import { PostHogPersistence } from '../posthog-persistence'
-import { cookieStore, resetLocalStorageSupported } from '../storage'
+import { cookieStore, resetLocalStorageSupported, withRawCookieCache } from '../storage'
 import type { CaptureResult, PostHogConfig } from '../types'
 
 // capture() runs inside click handlers, so its work adds directly to Interaction to Next Paint.
@@ -854,5 +854,185 @@ describe('capture() hot path', () => {
             expect(cookieStore._parse(storageKey).distinct_id).toBe('user-3')
             expect(lastEvent().properties.distinct_id).toBe('user-3')
         })
+
+        it('observes _fbc and _fbp written by sanitize_properties when cookieWinsOnConflict and debounce are enabled', () => {
+            vi.useFakeTimers()
+            try {
+                document.cookie = '_fbc=fb.1.1699999000000.old; path=/'
+                document.cookie = '_fbp=fb.1.1699999000000.1111111111; path=/'
+
+                let shouldWriteUpdatedCookies = false
+                const { posthog, lastEvent } = setupMetaCapture({
+                    persistence: 'localStorage+cookie',
+                    cookieWinsOnConflict: true,
+                    persistence_save_debounce_ms: 250,
+                    capture_pageview: false,
+                    sanitize_properties: (props) => {
+                        if (shouldWriteUpdatedCookies) {
+                            document.cookie = '_fbc=fb.1.1700000000000.fromhook; path=/'
+                            document.cookie = '_fbp=fb.1.1700000000000.2222222222; path=/'
+                        }
+                        return props
+                    },
+                })
+                posthog.capture('warm up')
+                posthog.persistence!.flush()
+
+                shouldWriteUpdatedCookies = true
+                posthog.capture('purchase')
+
+                expect(lastEvent().$set?.$fbc).toBe('fb.1.1700000000000.fromhook')
+                expect(lastEvent().$set?.$fbp).toBe('fb.1.1700000000000.2222222222')
+            } finally {
+                vi.runOnlyPendingTimers()
+                vi.useRealTimers()
+            }
+        })
+
+        it('observes _fbc written by an onSessionId callback when cookieWinsOnConflict and debounce are enabled', () => {
+            vi.useFakeTimers()
+            try {
+                document.cookie = '_fbc=fb.1.1699999000000.old; path=/'
+                const { posthog, lastEvent } = setupMetaCapture({
+                    persistence: 'localStorage+cookie',
+                    cookieWinsOnConflict: true,
+                    persistence_save_debounce_ms: 250,
+                    capture_pageview: false,
+                })
+                posthog.onSessionId(() => {
+                    document.cookie = '_fbc=fb.1.1700000000000.onsession; path=/'
+                })
+
+                posthog.capture('first_session_event')
+
+                expect(lastEvent().$set?.$fbc).toBe('fb.1.1700000000000.onsession')
+            } finally {
+                vi.runOnlyPendingTimers()
+                vi.useRealTimers()
+            }
+        })
+
+        it('bypasses the raw cookie cache for cookie-backed consent reads so a mid-capture opt-out blocks Meta cookies', () => {
+            vi.useFakeTimers()
+            const token = uuidv7()
+            const consentCookieName = `__ph_opt_in_out_${token}`
+            try {
+                document.cookie = `${consentCookieName}=1; path=/`
+                let rejectDuringHook = false
+                const { posthog, lastEvent } = setupMetaCapture(
+                    {
+                        persistence: 'localStorage+cookie',
+                        cookieWinsOnConflict: true,
+                        cookieless_mode: 'on_reject',
+                        opt_out_capturing_persistence_type: 'cookie',
+                        persistence_save_debounce_ms: 250,
+                        capture_pageview: false,
+                        sanitize_properties: (props) => {
+                            if (rejectDuringHook) {
+                                document.cookie = `${consentCookieName}=0; path=/`
+                            }
+                            return props
+                        },
+                    },
+                    token,
+                    token
+                )
+                posthog.capture('warm up')
+                posthog.persistence!.flush()
+
+                // Even without a hook invalidating the cache, ConsentManager must read live document.cookie.
+                withRawCookieCache(() => {
+                    expect(posthog.consent.isOptedIn()).toBe(true)
+                    document.cookie = `${consentCookieName}=0; path=/`
+                    expect(posthog.consent.isExplicitlyOptedOut()).toBe(true)
+                    document.cookie = `${consentCookieName}=1; path=/`
+                    expect(posthog.consent.isOptedIn()).toBe(true)
+                })
+
+                document.cookie = '_fbc=fb.1.1700000000000.afterreject; path=/'
+                rejectDuringHook = true
+                posthog.capture('purchase')
+
+                expect(lastEvent().$set?.$fbc).toBeUndefined()
+            } finally {
+                document.cookie = `${consentCookieName}=; max-age=0; path=/`
+                vi.runOnlyPendingTimers()
+                vi.useRealTimers()
+            }
+        })
+
+        it.each<PostHogConfig['persistence']>(['cookie', 'sessionStorage'])(
+            'seeds the Meta snapshot from the value actually parsed during load() so a concurrent sibling write is adopted (persistence: %s)',
+            (persistence) => {
+                vi.useFakeTimers()
+                const token = uuidv7()
+                const storageKey = `ph_${token}_posthog`
+                const oldEntry = {
+                    distinct_id: 'user-1',
+                    [PERSISTENCE_FACEBOOK_CLICK_ID]: { value: 'fb.1.1699999000000.old', delivered: true },
+                }
+                const newEntry = {
+                    distinct_id: 'user-1',
+                    [PERSISTENCE_FACEBOOK_CLICK_ID]: { value: 'fb.1.1700000000000.sibling', delivered: false },
+                }
+                const oldSerialized = JSON.stringify(oldEntry)
+                const newSerialized = JSON.stringify(newEntry)
+
+                const writeStorage = (raw: string) => {
+                    if (persistence === 'cookie') {
+                        document.cookie = `${storageKey}=${encodeURIComponent(raw)}; path=/`
+                    } else {
+                        sessionStorage.setItem(storageKey, raw)
+                    }
+                }
+
+                try {
+                    const { posthog, lastEvent } = setupMetaCapture(
+                        {
+                            persistence,
+                            persistence_save_debounce_ms: 250,
+                            capture_pageview: false,
+                            ...(persistence === 'sessionStorage' ? { bootstrap: { distinctID: 'user-1' } } : {}),
+                        },
+                        token,
+                        token
+                    )
+                    posthog.persistence!.flush()
+
+                    writeStorage(oldSerialized)
+                    const realJsonParse = JSON.parse
+                    let injectedSiblingWrite = false
+                    const parseSpy = vi.spyOn(JSON, 'parse').mockImplementation((text, reviver) => {
+                        const result = realJsonParse(text, reviver)
+                        if (!injectedSiblingWrite && text === oldSerialized) {
+                            injectedSiblingWrite = true
+                            // Sibling writes newer attribution after load()'s _parse() read oldSerialized,
+                            // before load() finishes seeding _metaIdentifierStorageSnapshot.
+                            writeStorage(newSerialized)
+                        }
+                        return result
+                    })
+
+                    try {
+                        posthog.persistence!.load()
+                    } finally {
+                        parseSpy.mockRestore()
+                    }
+
+                    expect(injectedSiblingWrite).toBe(true)
+                    expect(posthog.persistence!['_metaIdentifierStorageSnapshot']).toBe(oldSerialized)
+
+                    posthog.capture('purchase')
+
+                    expect(lastEvent().$set?.$fbc).toBe('fb.1.1700000000000.sibling')
+                } finally {
+                    cookieStore._remove(storageKey, false)
+                    cookieStore._remove(storageKey, true)
+                    sessionStorage.removeItem(storageKey)
+                    vi.runOnlyPendingTimers()
+                    vi.useRealTimers()
+                }
+            }
+        )
     })
 })
