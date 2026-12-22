@@ -6655,7 +6655,6 @@ describe('Lazy SessionRecording', () => {
             expect(lazy['_flushHold']).toMatchObject({
                 status: 'held',
                 reason: 'no_interaction_since_session_rotated',
-                shipsOnUnload: false,
             })
         })
 

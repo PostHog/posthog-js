@@ -339,15 +339,19 @@ describe('LazyLoadedSessionRecording compression paths', () => {
     })
 
     it.each([
-        ['ships a fresh-start hold', true, [{ content: 'held during deferred stop' }]],
-        ['keeps a rotation-born hold', false, []],
-    ])('a clean unload during a deferred stop %s', async (_, shipsOnUnload, expected) => {
+        [
+            'ships a fresh-start hold',
+            'no_interaction_since_recording_started',
+            [{ content: 'held during deferred stop' }],
+        ],
+        ['keeps a rotation-born hold', 'no_interaction_since_session_rotated', []],
+    ] as const)('a clean unload during a deferred stop %s', async (_, reason, expected) => {
         const gzipCompress = vi.fn(() => new Promise<Blob>(() => {}))
         const { emit, posthog, lazyLoadedSessionRecording } = await setupLazyLoadedSessionRecording({
             gzipSupported: true,
             gzipCompress,
         })
-        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_recording_started', { shipsOnUnload })
+        lazyLoadedSessionRecording['_setFlushHold'](reason)
 
         emit(createFullSnapshot({ content: 'held during deferred stop' }))
         lazyLoadedSessionRecording.stop()
@@ -429,7 +433,7 @@ describe('LazyLoadedSessionRecording compression paths', () => {
             gzipSupported: true,
             gzipCompress,
         })
-        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_session_rotated', { shipsOnUnload: false })
+        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_session_rotated')
 
         emit(createFullSnapshot({ content: 'rotation held' }))
         lazyLoadedSessionRecording.stop()
@@ -446,7 +450,6 @@ describe('LazyLoadedSessionRecording compression paths', () => {
         expect(lazyLoadedSessionRecording['_flushHold']).toEqual({
             status: 'held',
             reason: 'no_interaction_since_session_rotated',
-            shipsOnUnload: false,
             overflowed: false,
         })
     })
@@ -490,10 +493,7 @@ describe('LazyLoadedSessionRecording compression paths', () => {
             gzipSupported: true,
             gzipCompress,
         })
-        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_recording_started', {
-            shipsOnUnload: false,
-            overflowed: true,
-        })
+        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_recording_started', { overflowed: true })
         emit(createFullSnapshot({ content: 'dropped at the cap' }))
 
         let attempts = 0
@@ -523,7 +523,7 @@ describe('LazyLoadedSessionRecording compression paths', () => {
         })
         const { RECORDING_MAX_EVENT_SIZE } =
             await import('../../../extensions/replay/external/lazy-loaded-session-recorder')
-        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_recording_started', { shipsOnUnload: true })
+        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_recording_started')
         lazyLoadedSessionRecording['_buffer'] = {
             ...lazyLoadedSessionRecording['_buffer'],
             data: [createFullSnapshot({ content: 'already buffered' }) as any],
