@@ -47,3 +47,6 @@ export const MISSING_CONFIG = 'missing_config'
 export const RRWEB_ERROR = 'rrweb_error'
 
 export const FULL_SNAPSHOT_EVENT_TYPE = 2
+
+/** Why a recorder holds its flush, reported as `$sdk_debug_replay_flush_hold_reason`. */
+export type FlushHoldReason = 'no_interaction_since_recording_started' | 'no_interaction_since_session_rotated'

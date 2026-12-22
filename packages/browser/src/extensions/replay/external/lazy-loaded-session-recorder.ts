@@ -33,6 +33,7 @@ import {
 } from '@posthog/browser-common/replay/sessionrecording-utils'
 export { SEVEN_MEGABYTES, splitBuffer } from '@posthog/browser-common/replay/sessionrecording-utils'
 import { getReplayPendingBufferKey } from '@posthog/browser-common/replay/replay-constants'
+import type { FlushHoldReason } from '@posthog/browser-common/replay/replay-constants'
 import { strFromU8 } from 'fflate'
 import {
     buildCompressedFullSnapshotEvent,
@@ -143,8 +144,6 @@ const SLOW_FULL_SNAPSHOT_THRESHOLD_MS = 500
 
 // why a flush is held. `status` still reads "active" for a held epoch, so the reason is
 // reported on captured events and logged, or a held recording looks like a shipping one.
-type FlushHoldReason = 'no_interaction_since_recording_started' | 'no_interaction_since_session_rotated'
-
 type FlushHoldState =
     | { status: 'open' }
     | {

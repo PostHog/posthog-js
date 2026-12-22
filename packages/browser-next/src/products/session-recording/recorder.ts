@@ -20,6 +20,7 @@ import {
     SESSION_RECORDING_START_REASON,
     SESSION_RECORDING_URL_TRIGGER_ACTIVATED_SESSION,
 } from '@posthog/browser-common/replay/replay-constants'
+import type { FlushHoldReason } from '@posthog/browser-common/replay/replay-constants'
 import {
     decodeSamplingDecision,
     V1RecordingStrategy,
@@ -149,23 +150,20 @@ const touchSession = (analytics: Analytics, now?: number): SessionContext | unde
     return session
 }
 
-/**
- * Runs rrweb for the current session and delivers its events as `$snapshot` batches. It follows
- * posthog-js's recorder: idle detection, session rotation, the interaction hold for epochs nobody
- * interacted with, minimum duration, URL blocklist pauses, and the shared trigger and sampling strategies.
- */
-type FlushHoldReason = 'no_interaction_since_recording_started' | 'no_interaction_since_session_rotated'
-
 type FlushHoldState =
     | { status: 'open' }
     | {
           status: 'held'
           reason: FlushHoldReason
-          shipsOnUnload: boolean
           overflowed: boolean
       }
     | { status: 'suppressing' }
 
+/**
+ * Runs rrweb for the current session and delivers its events as `$snapshot` batches. It follows
+ * posthog-js's recorder: idle detection, session rotation, the interaction hold for epochs nobody
+ * interacted with, minimum duration, URL blocklist pauses, and the shared trigger and sampling strategies.
+ */
 export class SessionRecorder {
     private readonly _client: IPostHog
     private readonly _analytics: Analytics | undefined
@@ -301,7 +299,6 @@ export class SessionRecorder {
                 ? {
                       status: 'held',
                       reason: 'no_interaction_since_recording_started',
-                      shipsOnUnload: true,
                       overflowed: false,
                   }
                 : { status: 'open' }
@@ -684,6 +681,12 @@ export class SessionRecorder {
     }
 
     private _teardown(): void {
+        this._teardownEpoch()
+        for (const subscription of this._subscriptions.splice(0)) subscription.dispose()
+    }
+
+    // the session-scoped part of _teardown(), which a rotation also ends
+    private _teardownEpoch(): void {
         this._clearFlushTimer()
         this._mutationThrottler?.stop()
         clearInterval(this._fullSnapshotTimer)
@@ -695,7 +698,6 @@ export class SessionRecorder {
         this._pagehideSubscription = undefined
         this._sessionSubscription?.dispose()
         this._sessionSubscription = undefined
-        for (const subscription of this._subscriptions.splice(0)) subscription.dispose()
     }
 
     private _stopProducers(): void {
@@ -752,11 +754,7 @@ export class SessionRecorder {
                 this._flushBuffer()
             }
 
-            const holdNextEpoch = this._isIdle !== false
-            if (holdNextEpoch) {
-                this._isIdle = 'unknown'
-            }
-            this._rotateEpoch(holdNextEpoch)
+            this._rotateEpoch()
 
             if (!this.isStarted) return
 
@@ -786,20 +784,15 @@ export class SessionRecorder {
         this._flushBuffer()
         this._buffer = this._emptyBuffer()
         this._flushHold = { status: 'open' }
-        this._clearFlushTimer()
-        this._mutationThrottler?.stop()
-        clearInterval(this._fullSnapshotTimer)
-        this._fullSnapshotTimer = undefined
-        this._removeEventTriggerListener?.()
-        this._removeEventTriggerListener = undefined
-        this._strategy?.stop()
-        this._pagehideSubscription?.dispose()
-        this._pagehideSubscription = undefined
-        this._sessionSubscription?.dispose()
-        this._sessionSubscription = undefined
+        this._teardownEpoch()
     }
 
-    private _rotateEpoch(holdNextEpoch: boolean): void {
+    private _rotateEpoch(): void {
+        // a rotation born without interaction holds its epoch and starts it in the 'unknown' state
+        const holdNextEpoch = this._isIdle !== false
+        if (holdNextEpoch) {
+            this._isIdle = 'unknown'
+        }
         if (this._restarting) return
         this._restarting = true
         try {
@@ -825,7 +818,6 @@ export class SessionRecorder {
             ? {
                   status: 'held',
                   reason: 'no_interaction_since_session_rotated',
-                  shipsOnUnload: false,
                   overflowed: overflowedDuringStart,
               }
             : { status: 'open' }
@@ -857,7 +849,7 @@ export class SessionRecorder {
         // a rotation-born hold does not
         if (
             this._flushHold.status === 'held' &&
-            this._flushHold.shipsOnUnload &&
+            this._flushHold.reason === 'no_interaction_since_recording_started' &&
             this._host.documentWasEverVisible() &&
             Date.now() - this._sessionStartTimestamp <= MAX_SESSION_LENGTH
         ) {
@@ -1162,14 +1154,11 @@ export class SessionRecorder {
             (touch ? this._touchSession(event.timestamp) : this._client.session) ?? this._touchSession(event.timestamp)
 
         if (session && session.sessionId !== this._sessionId) {
-            const holdNextEpoch = !isUserInteraction && this._isIdle !== false
             if (isUserInteraction) {
                 this._lastActivityTimestamp = event.timestamp
                 this._isIdle = false
-            } else if (holdNextEpoch) {
-                this._isIdle = 'unknown'
             }
-            this._rotateEpoch(holdNextEpoch)
+            this._rotateEpoch()
             return
         }
 
