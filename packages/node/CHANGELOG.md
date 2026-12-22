@@ -1,5 +1,12 @@
 # posthog-node
 
+## 6.13.3
+
+### Patch Changes
+
+- [#6234](https://github.com/PostHog/posthog-js/pull/6234) [`6e16e13`](https://github.com/PostHog/posthog-js/commit/6e16e1326fe8c6a2c364d2e72a67f586414ccc44) Thanks [@marandaneto](https://github.com/marandaneto)! - Stop a flag definition cache provider call that never settles from halting flag polling, local evaluation or shutdown, and report malformed cached definitions instead of loading them.
+  (2026-12-22)
+
 ## 6.13.2
 
 ### Patch Changes
