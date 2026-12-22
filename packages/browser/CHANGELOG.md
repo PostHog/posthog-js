@@ -1,5 +1,12 @@
 # posthog-js
 
+## 1.467.4
+
+### Patch Changes
+
+- [#6245](https://github.com/PostHog/posthog-js/pull/6245) [`fbe673e`](https://github.com/PostHog/posthog-js/commit/fbe673ea23083ed3c9be35aa5d650346973e2ab0) Thanks [@ruangustavo](https://github.com/ruangustavo)! - Session replay no longer re-encodes data URI images that are blocked.
+  (2026-12-22)
+
 ## 1.467.3
 
 ### Patch Changes
