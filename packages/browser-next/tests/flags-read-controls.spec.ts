@@ -639,3 +639,23 @@ it('leaves bootstrapped payloads and the flag list off flag calls', async () => 
         }
     }
 })
+
+it('reads the payloads an earlier version cached while offline', async () => {
+    const storage = new MemoryStorage()
+    const earlier = await create({ storage, flags: { featureFlagEvaluation: false } })
+    // An earlier version caches the flag values and payloads under these names.
+    earlier.kv.set({
+        $enabled_feature_flags: { checkout: 'blue' },
+        $feature_flag_payloads: { checkout: '{"cta":"Try now"}' },
+    })
+    await earlier.dispose()
+
+    const client = await create({ storage, flags: { featureFlagEvaluation: false } })
+    const flags = requireInstalled(client.featureFlags)
+    expect(flags.getFeatureFlag('checkout', { sendFeatureFlagEvent: false })).toEqual({
+        key: 'checkout',
+        enabled: true,
+        variant: 'blue',
+        payload: { cta: 'Try now' },
+    })
+})

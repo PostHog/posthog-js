@@ -8,7 +8,7 @@ import {
     ENABLED_FEATURE_FLAGS,
     FLAG_CALL_REPORTED,
     INITIAL_PERSON_INFO,
-    LEGACY_SDK_KEYS_CALLER_OWNED,
+    LEGACY_ACTIVE_FEATURE_FLAGS,
     PERSISTENCE_FEATURE_FLAG_DETAILS,
     PERSISTENCE_FEATURE_FLAG_EVALUATED_AT,
     PERSISTENCE_FEATURE_FLAG_PAYLOADS,
@@ -17,6 +17,8 @@ import {
     PERSISTENCE_MINIMAL_FLAG_CALLED_EVENTS,
     PERSISTENCE_OVERRIDE_FEATURE_FLAGS,
     PERSISTENCE_OVERRIDE_FEATURE_FLAG_PAYLOADS,
+    PRODUCT_TOURS,
+    PRODUCT_TOURS_ACTIVATED,
     SESSION_ID,
     SESSION_RECORDING_IS_SAMPLED,
     SESSION_RECORDING_REMOTE_CONFIG,
@@ -66,6 +68,8 @@ const LEGACY_RESERVED_PERSISTENCE_KEYS = new Set([
     '$logs_capture_enabled_server_side',
     '$sesid',
     '$enabled_feature_flags',
+    '$active_feature_flags',
+    '$feature_flag_payloads',
     '$feature_flag_request_id',
     '$override_feature_flags',
     '$error_tracking_suppression_rules',
@@ -89,9 +93,12 @@ const LEGACY_RESERVED_PERSISTENCE_KEYS = new Set([
     '$initial_referrer_info',
     '$epp',
     '$initial_person_info',
+    'ph_product_tours',
+    '$product_tours_activated',
     '$surveys_activated_session',
     '$surveys_activated_timestamps',
     '$product_tours_activated_session',
+    '$product_tours_enabled_server_side',
     '$session_recording_remote_config',
     '$override_feature_flag_payloads',
     '$sess_rec_flush_size',
@@ -110,27 +117,13 @@ const REPLAY_DEBUG_SESSION_KEYS = new Set([
     '$sdk_debug_replay_url_trigger_status',
 ])
 
-// SDK state that earlier versions stored under event property names, which events no longer carry.
-const RENAMED_SDK_STATE_KEYS = new Set([
-    '$stored_feature_flag_payloads',
-    '$surveys_activated_ids',
-    '$legacy_sdk_keys_caller_owned',
-])
-
-// Earlier versions stored their state under these names and hid them from events. They are the caller's now.
-const RELEASED_SDK_STATE_NAMES = [
-    '$active_feature_flags',
-    '$feature_flag_payloads',
-    '$surveys_activated',
-    'ph_product_tours',
-    '$product_tours_activated',
-    '$product_tours_enabled_server_side',
-]
+// were event-visible before; now hidden because PostHog does not store the event property of that name
+const SDK_STATE_EVENT_PROPERTY_KEYS = new Set(['$surveys_activated'])
 
 const LEGACY_HIDDEN_SDK_PERSISTENCE_KEYS = [
     ...LEGACY_RESERVED_PERSISTENCE_KEYS,
     ...REPLAY_DEBUG_SESSION_KEYS,
-    ...RENAMED_SDK_STATE_KEYS,
+    ...SDK_STATE_EVENT_PROPERTY_KEYS,
 ].filter((key) => key !== ENABLED_FEATURE_FLAGS)
 
 const LEGACY_EVENT_VISIBLE_SDK_PERSISTENCE_KEYS = Object.keys(PERSISTENCE_KEY_POLICY).filter(
@@ -138,7 +131,7 @@ const LEGACY_EVENT_VISIBLE_SDK_PERSISTENCE_KEYS = Object.keys(PERSISTENCE_KEY_PO
         key !== ENABLED_FEATURE_FLAGS &&
         !LEGACY_RESERVED_PERSISTENCE_KEYS.has(key) &&
         !REPLAY_DEBUG_SESSION_KEYS.has(key) &&
-        !RENAMED_SDK_STATE_KEYS.has(key)
+        !SDK_STATE_EVENT_PROPERTY_KEYS.has(key)
 )
 
 function makePostHogConfig(name: string, persistenceMode: string): PostHogConfig {
@@ -417,6 +410,8 @@ describe('persistence', () => {
         })
 
         it.each([
+            [PRODUCT_TOURS, [{ id: 1, name: 'tour' }]],
+            [PRODUCT_TOURS_ACTIVATED, ['tour-1']],
             [SURVEYS_ACTIVATED, ['survey-1']],
             [PERSISTENCE_FEATURE_FLAG_PAYLOADS, { 'flag-a': '{"key":"value"}' }],
             [SESSION_RECORDING_REMOTE_CONFIG, { endpoint: '/s/' }],
@@ -425,11 +420,6 @@ describe('persistence', () => {
             library.register({ [key]: value })
             expect(library.props[key]).toEqual(value)
             expect(library.properties()).toEqual({})
-        })
-
-        it.each(RELEASED_SDK_STATE_NAMES)('sends a caller-registered %s in event properties', (key) => {
-            library.register({ [key]: ['caller-value'] })
-            expect(library.properties()).toEqual({ [key]: ['caller-value'] })
         })
 
         it.each(LEGACY_EVENT_VISIBLE_SDK_PERSISTENCE_KEYS)(
@@ -2049,96 +2039,6 @@ describe('persistence', () => {
     })
 })
 
-describe('SDK state stored under event property names by earlier versions', () => {
-    const MAIN = 'ph__posthog'
-    const parse = (key: string): any => JSON.parse(localStorage.getItem(key) || 'null')
-    const LEGACY_STATE = {
-        distinct_id: 'd',
-        $active_feature_flags: ['beta'],
-        $feature_flag_payloads: { beta: '{"cta":"Try now"}' },
-        $surveys_activated: ['survey-1'],
-        ph_product_tours: [{ id: 'tour-1' }],
-        $product_tours_activated: ['tour-1'],
-        $product_tours_enabled_server_side: true,
-        $product_tours_activated_session: 'session-1',
-    }
-
-    it('moves the state to internal keys and keeps the names off events', () => {
-        localStorage.setItem(MAIN, JSON.stringify(LEGACY_STATE))
-        localStorage.setItem('ph_product_tour_shown_tour-1', 'true')
-        sessionStorage.setItem('ph_active_product_tour', 'tour-1')
-
-        const persistence = new PostHogPersistence(makePostHogConfig('', 'localStorage'))
-
-        expect(persistence.props).toEqual({
-            distinct_id: 'd',
-            [PERSISTENCE_FEATURE_FLAG_PAYLOADS]: { beta: '{"cta":"Try now"}' },
-            [SURVEYS_ACTIVATED]: ['survey-1'],
-        })
-        expect(persistence.properties()).toEqual({ distinct_id: 'd' })
-        expect(parse(MAIN)).toEqual(persistence.props)
-        expect(localStorage.getItem('ph_product_tour_shown_tour-1')).toBeNull()
-        expect(sessionStorage.getItem('ph_active_product_tour')).toBeNull()
-    })
-
-    it('prefers the earlier version state over an internal key it carried along', () => {
-        localStorage.setItem(
-            MAIN,
-            JSON.stringify({
-                $feature_flag_payloads: { beta: 'fresh' },
-                [PERSISTENCE_FEATURE_FLAG_PAYLOADS]: { beta: 'stale' },
-            })
-        )
-
-        const persistence = new PostHogPersistence(makePostHogConfig('', 'localStorage'))
-
-        expect(persistence.props[PERSISTENCE_FEATURE_FLAG_PAYLOADS]).toEqual({ beta: 'fresh' })
-        expect(persistence.props).not.toHaveProperty('$feature_flag_payloads')
-    })
-
-    it.each(['localStorage', 'localStorage+cookie', 'cookie'])(
-        'sends a value the caller registers under those names after a reload (%s)',
-        (persistenceMode) => {
-            const callerValues = {
-                $active_feature_flags: ['custom'],
-                $feature_flag_payloads: { custom: true },
-                $surveys_activated: ['custom-survey'],
-                ph_product_tours: ['custom-tour'],
-            }
-            new PostHogPersistence(makePostHogConfig('', persistenceMode)).register(callerValues)
-            localStorage.setItem('ph_product_tour_shown_tour-1', 'true')
-
-            const reloaded = new PostHogPersistence(makePostHogConfig('', persistenceMode))
-
-            expect(reloaded.props[LEGACY_SDK_KEYS_CALLER_OWNED]).toBe(true)
-            expect(reloaded.properties()).toEqual(callerValues)
-            expect(reloaded.props).not.toHaveProperty(PERSISTENCE_FEATURE_FLAG_PAYLOADS)
-            expect(reloaded.props).not.toHaveProperty(SURVEYS_ACTIVATED)
-            expect(localStorage.getItem('ph_product_tour_shown_tour-1')).toBe('true')
-        }
-    )
-
-    it('keeps a caller value registered after a reset', () => {
-        const persistence = new PostHogPersistence(makePostHogConfig('', 'localStorage'))
-        persistence.clear()
-        persistence.register({ $active_feature_flags: ['custom'] })
-
-        expect(new PostHogPersistence(makePostHogConfig('', 'localStorage')).properties()).toEqual({
-            $active_feature_flags: ['custom'],
-        })
-    })
-
-    it('does not touch storage while persistence is disabled', () => {
-        localStorage.setItem(MAIN, JSON.stringify(LEGACY_STATE))
-        localStorage.setItem('ph_product_tour_shown_tour-1', 'true')
-
-        const persistence = new PostHogPersistence(makePostHogConfig('', 'localStorage'), true, true, true)
-
-        expect(persistence.properties()).toEqual({ distinct_id: 'd' })
-        expect(localStorage.getItem('ph_product_tour_shown_tour-1')).toBe('true')
-    })
-})
-
 describe('flag and survey storage split', () => {
     const MAIN = 'ph__posthog'
     const FLAGS = 'ph__posthog__flags'
@@ -2146,6 +2046,7 @@ describe('flag and survey storage split', () => {
 
     const FLAG_CLUSTER: Record<string, any> = {
         [ENABLED_FEATURE_FLAGS]: { beta: true, exp: 'control' },
+        [LEGACY_ACTIVE_FEATURE_FLAGS]: ['beta', 'exp'],
         [PERSISTENCE_FEATURE_FLAG_DETAILS]: { flags: { beta: { enabled: true } } },
         [PERSISTENCE_FEATURE_FLAG_PAYLOADS]: { beta: { k: 'v' } },
         [PERSISTENCE_FEATURE_FLAG_REQUEST_ID]: 'req-123',
@@ -2481,41 +2382,6 @@ describe('flag and survey storage split', () => {
 
             const lib = new PostHogPersistence(makeConfig())
             expect(lib.props[PERSISTENCE_FEATURE_FLAG_REQUEST_ID]).toBe('fresh-group')
-        })
-    })
-
-    describe('SDK state stored under event property names in the flags entry', () => {
-        it('moves it out of the flags entry', () => {
-            localStorage.setItem(MAIN, JSON.stringify({ distinct_id: 'd' }))
-            localStorage.setItem(
-                FLAGS,
-                JSON.stringify({
-                    [ENABLED_FEATURE_FLAGS]: { beta: true },
-                    $active_feature_flags: ['beta'],
-                    $feature_flag_payloads: { beta: '{"k":"v"}' },
-                })
-            )
-
-            const lib = new PostHogPersistence(makeConfig())
-
-            expect(lib.props[PERSISTENCE_FEATURE_FLAG_PAYLOADS]).toEqual({ beta: '{"k":"v"}' })
-            expect(lib.properties()).toEqual({ distinct_id: 'd' })
-            expect(parse(FLAGS)).toEqual({
-                [ENABLED_FEATURE_FLAGS]: { beta: true },
-                [PERSISTENCE_FEATURE_FLAG_PAYLOADS]: { beta: '{"k":"v"}' },
-            })
-            expect(parse(MAIN)).toEqual({ distinct_id: 'd' })
-        })
-
-        it('does not let it replace a value the caller registered under the same name', () => {
-            new PostHogPersistence(makeConfig()).register({ distinct_id: 'd', $active_feature_flags: ['custom'] })
-            const flagsEntry = { [ENABLED_FEATURE_FLAGS]: { beta: true }, $active_feature_flags: ['beta'] }
-            localStorage.setItem(FLAGS, JSON.stringify(flagsEntry))
-
-            const lib = new PostHogPersistence(makeConfig())
-
-            expect(lib.properties()).toEqual({ distinct_id: 'd', $active_feature_flags: ['custom'] })
-            expect(parse(FLAGS)).toEqual({ [ENABLED_FEATURE_FLAGS]: { beta: true } })
         })
     })
 

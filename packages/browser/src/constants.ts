@@ -28,6 +28,7 @@ export const HEATMAPS_ENABLED_SERVER_SIDE = '$heatmaps_enabled_server_side'
 export const HEATMAPS_URL_ALLOWLIST = '$heatmaps_url_allowlist'
 export { WEB_VITALS_ENABLED_SERVER_SIDE, WEB_VITALS_ALLOWED_METRICS } from '@posthog/browser-common/constants'
 export const DEAD_CLICKS_ENABLED_SERVER_SIDE = '$dead_clicks_enabled_server_side'
+export const PRODUCT_TOURS_ENABLED_SERVER_SIDE = '$product_tours_enabled_server_side'
 export const LOGS_CAPTURE_ENABLED_SERVER_SIDE = '$logs_capture_enabled_server_side'
 // @deprecated can be removed along with eager loaded replay
 export const SESSION_RECORDING_ENABLED_SERVER_SIDE = '$session_recording_enabled_server_side'
@@ -49,16 +50,9 @@ export const SESSION_RECORDING_FLUSHED_SIZE = '$sess_rec_flush_size'
 // replay custom event tag for activity the host app reports via markUserActivity; ingestion counts it as active time
 export const USER_ACTIVITY_EVENT_TAG = '$user_activity'
 export const GROUPS = '$groups'
-// Earlier versions stored their own state under these event property names. A caller can register them now.
-export const LEGACY_ACTIVE_FEATURE_FLAGS = '$active_feature_flags'
-export const LEGACY_FEATURE_FLAG_PAYLOADS = '$feature_flag_payloads'
-export const LEGACY_SURVEYS_ACTIVATED = '$surveys_activated'
-export const LEGACY_PRODUCT_TOURS = 'ph_product_tours'
-export const LEGACY_PRODUCT_TOURS_ACTIVATED = '$product_tours_activated'
-export const LEGACY_PRODUCT_TOURS_ENABLED_SERVER_SIDE = '$product_tours_enabled_server_side'
-export const LEGACY_PRODUCT_TOURS_ACTIVATED_SESSION = '$product_tours_activated_session'
-// Set when a value is stored under a legacy name, so persistence reads those names as the caller's, not as old SDK state.
-export const LEGACY_SDK_KEYS_CALLER_OWNED = '$legacy_sdk_keys_caller_owned'
+export const PRODUCT_TOURS = 'ph_product_tours'
+export const PRODUCT_TOURS_ACTIVATED = '$product_tours_activated'
+export const PRODUCT_TOURS_ACTIVATED_SESSION = '$product_tours_activated_session'
 export const CONVERSATIONS = '$conversations'
 export const CONVERSATIONS_LEGACY_WIDGET_SESSION_ID = '$conversations_widget_session_id'
 export const CONVERSATIONS_LEGACY_TICKET_ID = '$conversations_ticket_id'
@@ -153,6 +147,7 @@ export const Z_INDEX_SURVEYS = 2147483645
 
 export {
     PERSISTENCE_EARLY_ACCESS_FEATURES,
+    LEGACY_ACTIVE_FEATURE_FLAGS,
     PERSISTENCE_FEATURE_FLAG_DETAILS,
     PERSISTENCE_FEATURE_FLAG_ERRORS,
     PERSISTENCE_FEATURE_FLAG_EVALUATED_AT,

@@ -62,6 +62,6 @@ export interface SurveysConfigSource {
     onMatchingConditionsChanged?(callback: () => void): () => void
 }
 
-export const SURVEYS_ACTIVATED = '$surveys_activated_ids'
+export const SURVEYS_ACTIVATED = '$surveys_activated'
 export const SURVEYS_ACTIVATED_SESSION = '$surveys_activated_session'
 export const SURVEYS_ACTIVATED_TIMESTAMPS = '$surveys_activated_timestamps'

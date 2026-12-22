@@ -855,6 +855,31 @@ describe('cross-tab persistence interactions', () => {
             tabB.destroy()
         })
 
+        it('adopts the payloads that a tab of an earlier version writes with its flags', () => {
+            const config = makeConfig(0)
+            const tab = new PostHogPersistence(config)
+            tab.register({
+                [ENABLED_FEATURE_FLAGS]: { 'my-flag': false },
+                [PERSISTENCE_FEATURE_FLAG_PAYLOADS]: { 'my-flag': { version: 'old' } },
+            })
+            const oldValue = window.localStorage.getItem(STORAGE_KEY)
+
+            // An earlier version keeps the keys it does not know and stores its flag state under the names it uses.
+            const siblingValue = JSON.stringify({
+                ...JSON.parse(oldValue!),
+                $enabled_feature_flags: { 'my-flag': true },
+                $active_feature_flags: ['my-flag'],
+                $feature_flag_payloads: { 'my-flag': { version: 'new' } },
+            })
+            window.localStorage.setItem(STORAGE_KEY, siblingValue)
+            dispatchStorageChange(STORAGE_KEY, oldValue, siblingValue)
+
+            expect(tab.get_property(ENABLED_FEATURE_FLAGS)).toEqual({ 'my-flag': true })
+            expect(tab.get_property(PERSISTENCE_FEATURE_FLAG_PAYLOADS)).toEqual({ 'my-flag': { version: 'new' } })
+            expect(tab.properties()).toEqual({})
+            tab.destroy()
+        })
+
         it('does not treat a removed storage entry as an empty flag evaluation', () => {
             const config = makeConfig(0)
             const tab = new PostHogPersistence(config)

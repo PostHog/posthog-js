@@ -58,9 +58,12 @@ const LEGACY_RESERVED_PERSISTENCE_KEYS = new Set<string>([
     constants.INITIAL_REFERRER_INFO,
     constants.ENABLE_PERSON_PROCESSING,
     constants.INITIAL_PERSON_INFO,
+    constants.PRODUCT_TOURS,
+    constants.PRODUCT_TOURS_ACTIVATED,
     constants.SURVEYS_ACTIVATED_SESSION,
     constants.SURVEYS_ACTIVATED_TIMESTAMPS,
-    constants.LEGACY_PRODUCT_TOURS_ACTIVATED_SESSION,
+    constants.PRODUCT_TOURS_ACTIVATED_SESSION,
+    constants.PRODUCT_TOURS_ENABLED_SERVER_SIDE,
     constants.SESSION_RECORDING_REMOTE_CONFIG,
     constants.PERSISTENCE_OVERRIDE_FEATURE_FLAG_PAYLOADS,
     constants.SESSION_RECORDING_FLUSHED_SIZE,
@@ -138,6 +141,15 @@ const isIdentifierNamed = (expression: ts.Expression | undefined, name: string):
 const hasPropertyName = (expression: ts.Expression | undefined, names: string[]): boolean => {
     return !!expression && isPropertyAccessLike(expression) && names.includes(expression.name.text)
 }
+
+// A caller-supplied property name or properties, keyed by `callerPropertyKey` or `callerPropertyKeys`.
+const isCallerPropertyKeyCall = (expression: ts.Expression, helper: string): boolean =>
+    ts.isCallExpression(expression) &&
+    ts.isIdentifier(expression.expression) &&
+    expression.expression.text === helper &&
+    expression.arguments.length === 1 &&
+    ts.isIdentifier(expression.arguments[0]) &&
+    ['property', 'properties'].includes(expression.arguments[0].text)
 
 const isPersistenceReceiver = (expression: ts.Expression | undefined): boolean => {
     return isIdentifierNamed(expression, 'persistence') || hasPropertyName(expression, ['persistence', '_persistence'])
@@ -471,8 +483,8 @@ const collectPersistenceKeyIdentifiers = (sources: SourceInput[] = productionSou
             if (
                 !enforceResolvedKey &&
                 expression &&
-                ts.isIdentifier(expression) &&
-                ['property', 'prop'].includes(expression.text)
+                (isCallerPropertyKeyCall(expression, 'callerPropertyKey') ||
+                    (ts.isIdentifier(expression) && ['property', 'prop'].includes(expression.text)))
             ) {
                 return
             }
@@ -551,7 +563,10 @@ const collectPersistenceKeyIdentifiers = (sources: SourceInput[] = productionSou
                 return
             }
 
-            if (ts.isIdentifier(argument) && argument.text === 'properties') {
+            if (
+                (ts.isIdentifier(argument) && argument.text === 'properties') ||
+                isCallerPropertyKeyCall(argument, 'callerPropertyKeys')
+            ) {
                 return
             }
 
@@ -818,7 +833,6 @@ const collectPostHogPersistenceMutationBoundaryIssues = (): string[] => {
         '_mergeMetaIdentifierProperties',
         '_adoptMetaIdentifiersFromCookie',
         '_truncateExistingPersonInfoForCookie',
-        '_migrateLegacySdkKeys',
         'register',
         'register_once',
         'unregister',
@@ -891,12 +905,12 @@ describe('persistence key policy', () => {
     it('matches legacy exact-key event visibility from before the policy migration', () => {
         const extensionOwnedFeatureFlagKeys = new Set([
             constants.ENABLED_FEATURE_FLAGS,
+            constants.LEGACY_ACTIVE_FEATURE_FLAGS,
             constants.PERSISTENCE_FEATURE_FLAG_PAYLOADS,
             constants.PERSISTENCE_FEATURE_FLAG_REQUEST_ID,
             constants.PERSISTENCE_OVERRIDE_FEATURE_FLAGS,
-            // SDK state that earlier versions stored under event property names, which events no longer carry.
+            // Event-visible before; hidden now because PostHog does not store the event property of that name.
             constants.SURVEYS_ACTIVATED,
-            constants.LEGACY_SDK_KEYS_CALLER_OWNED,
         ])
         const compatibilitySnapshot = Object.entries(PERSISTENCE_KEY_POLICY)
             .map(([key, policy]) => [
@@ -1237,6 +1251,7 @@ describe('persistence key policy', () => {
             expect(keysInGroup('flags')).toEqual(
                 [
                     constants.ENABLED_FEATURE_FLAGS,
+                    constants.LEGACY_ACTIVE_FEATURE_FLAGS,
                     constants.PERSISTENCE_FEATURE_FLAG_DETAILS,
                     constants.PERSISTENCE_FEATURE_FLAG_PAYLOADS,
                     constants.PERSISTENCE_FEATURE_FLAG_REQUEST_ID,

@@ -60,10 +60,10 @@ exports[`PostHogFeatureFlags extension lifecycle > snapshots feature flag persis
     },
   },
   "$feature_flag_evaluated_at": 1700000000000,
-  "$feature_flag_request_id": "flags-request-id",
-  "$minimal_flag_called_events": true,
-  "$stored_feature_flag_payloads": {
+  "$feature_flag_payloads": {
     "variant-flag": "{"layout":"compact"}",
   },
+  "$feature_flag_request_id": "flags-request-id",
+  "$minimal_flag_called_events": true,
 }
 `;

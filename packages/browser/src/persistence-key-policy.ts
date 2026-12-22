@@ -24,13 +24,6 @@ import {
     INITIAL_PERSON_INFO,
     INITIAL_REFERRER_INFO,
     LEGACY_ACTIVE_FEATURE_FLAGS,
-    LEGACY_FEATURE_FLAG_PAYLOADS,
-    LEGACY_PRODUCT_TOURS,
-    LEGACY_PRODUCT_TOURS_ACTIVATED,
-    LEGACY_PRODUCT_TOURS_ACTIVATED_SESSION,
-    LEGACY_PRODUCT_TOURS_ENABLED_SERVER_SIDE,
-    LEGACY_SDK_KEYS_CALLER_OWNED,
-    LEGACY_SURVEYS_ACTIVATED,
     LOGS_CAPTURE_ENABLED_SERVER_SIDE,
     PEOPLE_DISTINCT_ID_KEY,
     PERSISTENCE_EARLY_ACCESS_FEATURES,
@@ -44,6 +37,10 @@ import {
     PERSISTENCE_MINIMAL_FLAG_CALLED_EVENTS,
     PERSISTENCE_OVERRIDE_FEATURE_FLAGS,
     PERSISTENCE_OVERRIDE_FEATURE_FLAG_PAYLOADS,
+    PRODUCT_TOURS,
+    PRODUCT_TOURS_ACTIVATED,
+    PRODUCT_TOURS_ACTIVATED_SESSION,
+    PRODUCT_TOURS_ENABLED_SERVER_SIDE,
     SDK_DEBUG_EXTENSIONS_INIT_METHOD,
     SDK_DEBUG_EXTENSIONS_INIT_TIME_MS,
     SDK_DEBUG_RECORDING_SCRIPT_NOT_LOADED,
@@ -85,7 +82,7 @@ import {
     WEB_VITALS_ALLOWED_METRICS,
     WEB_VITALS_ENABLED_SERVER_SIDE,
 } from './constants'
-import type { Property } from './types'
+import type { Properties, Property } from './types'
 import { isNull } from '@posthog/core'
 
 /**
@@ -163,6 +160,7 @@ const RUNTIME_PERSISTENCE_KEY_POLICY: Record<string, PersistenceKeyPolicyEntry> 
                     HEATMAPS_URL_ALLOWLIST,
                     LOGS_CAPTURE_ENABLED_SERVER_SIDE,
                     ERROR_TRACKING_SUPPRESSION_RULES,
+                    PRODUCT_TOURS_ENABLED_SERVER_SIDE,
                     SESSION_RECORDING_REMOTE_CONFIG,
                     SESSION_RECORDING_ENABLED_SERVER_SIDE,
                     SESSION_ID,
@@ -172,11 +170,12 @@ const RUNTIME_PERSISTENCE_KEY_POLICY: Record<string, PersistenceKeyPolicyEntry> 
                     PERSISTENCE_OVERRIDE_FEATURE_FLAG_PAYLOADS,
                     STORED_PERSON_PROPERTIES_KEY,
                     STORED_GROUP_PROPERTIES_KEY,
+                    SURVEYS_ACTIVATED,
                     SURVEYS_ACTIVATED_SESSION,
                     SURVEYS_ACTIVATED_TIMESTAMPS,
-                    SURVEYS_ACTIVATED,
-                    LEGACY_PRODUCT_TOURS_ACTIVATED_SESSION,
-                    LEGACY_SDK_KEYS_CALLER_OWNED,
+                    PRODUCT_TOURS,
+                    PRODUCT_TOURS_ACTIVATED,
+                    PRODUCT_TOURS_ACTIVATED_SESSION,
                     FLAG_CALL_REPORTED,
                     FLAG_CALL_REPORTED_SESSION_ID,
                     PERSISTENCE_FEATURE_FLAG_ERRORS,
@@ -203,6 +202,7 @@ const RUNTIME_PERSISTENCE_KEY_POLICY: Record<string, PersistenceKeyPolicyEntry> 
                 FLAGS_GROUP_POLICY,
                 [
                     ENABLED_FEATURE_FLAGS,
+                    LEGACY_ACTIVE_FEATURE_FLAGS,
                     PERSISTENCE_FEATURE_FLAG_DETAILS,
                     PERSISTENCE_FEATURE_FLAG_PAYLOADS,
                     // Server gate for minimal $feature_flag_called events — internal state that must never
@@ -253,13 +253,6 @@ export const PERSISTENCE_KEY_POLICY: Record<string, PersistenceKeyPolicyEntry> =
                     SDK_DEBUG_EXTENSIONS_INIT_METHOD,
                     SDK_DEBUG_EXTENSIONS_INIT_TIME_MS,
                     SESSION_RECORDING_START_REASON,
-                    // Earlier versions stored SDK state under these names. A value under them is the caller's.
-                    LEGACY_ACTIVE_FEATURE_FLAGS,
-                    LEGACY_FEATURE_FLAG_PAYLOADS,
-                    LEGACY_SURVEYS_ACTIVATED,
-                    LEGACY_PRODUCT_TOURS,
-                    LEGACY_PRODUCT_TOURS_ACTIVATED,
-                    LEGACY_PRODUCT_TOURS_ENABLED_SERVER_SIDE,
                 ],
             ],
         ],
@@ -283,3 +276,37 @@ export const getRuntimePersistenceKeyPolicy = (key: string): PersistenceKeyPolic
 
 export const getPersistenceKeyPolicy = (key: string): PersistenceKeyPolicyEntry | undefined =>
     lookupPersistenceKeyPolicy(PERSISTENCE_KEY_POLICY, key)
+
+// This and earlier versions store SDK state under these event property names, which PostHog does not store, and keep
+// them off events. A value the caller registers under one of them is stored under CALLER_PROPERTY_KEY_PREFIX and
+// the name, so that no version mistakes it for SDK state or SDK state for it, and is sent under the name.
+const SDK_STATE_EVENT_PROPERTY_NAMES: readonly string[] = [
+    LEGACY_ACTIVE_FEATURE_FLAGS,
+    PERSISTENCE_FEATURE_FLAG_PAYLOADS,
+    SURVEYS_ACTIVATED,
+    PRODUCT_TOURS,
+    PRODUCT_TOURS_ACTIVATED,
+    PRODUCT_TOURS_ENABLED_SERVER_SIDE,
+]
+const CALLER_PROPERTY_KEY_PREFIX = '$caller_property/'
+
+/** The persistence key of a property the caller registers. */
+export const callerPropertyKey = (name: string): string =>
+    SDK_STATE_EVENT_PROPERTY_NAMES.indexOf(name) !== -1 ? CALLER_PROPERTY_KEY_PREFIX + name : name
+
+/** The properties the caller registers, keyed by their persistence keys. */
+export const callerPropertyKeys = (properties: Properties): Properties => {
+    const keyed: Properties = {}
+    Object.keys(properties).forEach((name) => {
+        keyed[callerPropertyKey(name)] = properties[name]
+    })
+    return keyed
+}
+
+/** The event property name of a persistence key. */
+export const eventPropertyName = (key: string): string => {
+    const name = key.slice(CALLER_PROPERTY_KEY_PREFIX.length)
+    return key.indexOf(CALLER_PROPERTY_KEY_PREFIX) === 0 && SDK_STATE_EVENT_PROPERTY_NAMES.indexOf(name) !== -1
+        ? name
+        : key
+}

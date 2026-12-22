@@ -621,7 +621,6 @@
         "_metaIdentifierStorageSnapshot",
         "_metricsUrl",
         "_migrateFromLegacyPersistence",
-        "_migrateLegacySdkKeys",
         "_minimumDuration",
         "_mouseMoveCapturing",
         "_mouseMoveTimeout",

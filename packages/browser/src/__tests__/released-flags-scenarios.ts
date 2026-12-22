@@ -297,7 +297,7 @@ function flagProperties(event: string, properties: Record<string, unknown>): Rec
 }
 
 const FLAG_STATE_KEY =
-    /^\$(feature_flag|enabled_feature_flags|active_feature_flags|stored_feature_flag_payloads|flag_call|minimal_flag|override_feature)/
+    /^\$(feature_flag|enabled_feature_flags|active_feature_flags|flag_call|minimal_flag|override_feature)/
 
 type FlagsRequest = { url: string; body: Record<string, unknown> }
 type FlagsResponse = { statusCode: number; json?: unknown; error?: unknown }

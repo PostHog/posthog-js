@@ -213,7 +213,7 @@ describe('featureflags', () => {
         vi.spyOn(window.console, 'warn').mockImplementation(() => {})
 
         instance.persistence.register({
-            $stored_feature_flag_payloads: {
+            $feature_flag_payloads: {
                 'beta-feature': {
                     some: 'payload',
                 },

@@ -999,7 +999,7 @@ describe('$experiment_exposure', () => {
             const harness = await setup()
             harness.client.kv.set({
                 $enabled_feature_flags: { [FLAG]: 'annual' },
-                $stored_feature_flag_payloads: { [FLAG]: null },
+                $feature_flag_payloads: { [FLAG]: null },
                 $feature_flag_details: { [FLAG]: olderRecord() },
             })
 
@@ -1242,7 +1242,7 @@ describe('$experiment_exposure', () => {
                     Object.fromEntries(
                         [
                             '$enabled_feature_flags',
-                            '$stored_feature_flag_payloads',
+                            '$feature_flag_payloads',
                             '$feature_flag_details',
                             '$feature_flag_request_id',
                             '$feature_flag_evaluated_at',

@@ -25,13 +25,6 @@ import {
     INITIAL_PERSON_INFO,
     INITIAL_REFERRER_INFO,
     LEGACY_ACTIVE_FEATURE_FLAGS,
-    LEGACY_FEATURE_FLAG_PAYLOADS,
-    LEGACY_PRODUCT_TOURS,
-    LEGACY_PRODUCT_TOURS_ACTIVATED,
-    LEGACY_PRODUCT_TOURS_ACTIVATED_SESSION,
-    LEGACY_PRODUCT_TOURS_ENABLED_SERVER_SIDE,
-    LEGACY_SDK_KEYS_CALLER_OWNED,
-    LEGACY_SURVEYS_ACTIVATED,
     PERSISTENCE_FEATURE_FLAG_DETAILS,
     PERSISTENCE_FEATURE_FLAG_ERRORS,
     PERSISTENCE_FEATURE_FLAG_EVALUATED_AT,
@@ -42,13 +35,14 @@ import {
     PERSISTENCE_MINIMAL_FLAG_CALLED_EVENTS,
     STORED_GROUP_PROPERTIES_KEY,
     STORED_PERSON_PROPERTIES_KEY,
-    SURVEYS_ACTIVATED,
     SURVEYS_LOADED_AT,
     USER_STATE,
     USER_STATE_ANONYMOUS,
     USER_STATE_IDENTIFIED,
 } from './constants'
 import {
+    callerPropertyKey,
+    eventPropertyName,
     getRuntimePersistenceKeyPolicy,
     PERSISTENCE_STORAGE_GROUPS,
     PersistenceStorageGroup,
@@ -138,51 +132,9 @@ const CROSS_TAB_FEATURE_FLAG_KEYS = [
     STORED_PERSON_PROPERTIES_KEY,
 ] as const
 
-// Earlier versions stored their own state under event property names and kept those names off events, which
-// also hid a caller's value under them. This version keeps its state under internal keys and sets
-// LEGACY_SDK_KEYS_CALLER_OWNED when it stores a value under one of these names, which only a caller does. Without
-// the marker, a value under these names is an earlier version's state: it moves to the internal key or is removed.
-const LEGACY_PRODUCT_TOUR_KEYS = [
-    LEGACY_PRODUCT_TOURS,
-    LEGACY_PRODUCT_TOURS_ACTIVATED,
-    LEGACY_PRODUCT_TOURS_ENABLED_SERVER_SIDE,
-    LEGACY_PRODUCT_TOURS_ACTIVATED_SESSION,
-] as const
-const LEGACY_SDK_KEYS = [
-    LEGACY_ACTIVE_FEATURE_FLAGS,
-    LEGACY_FEATURE_FLAG_PAYLOADS,
-    LEGACY_SURVEYS_ACTIVATED,
-    LEGACY_PRODUCT_TOURS,
-    LEGACY_PRODUCT_TOURS_ACTIVATED,
-    LEGACY_PRODUCT_TOURS_ENABLED_SERVER_SIDE,
-    LEGACY_PRODUCT_TOURS_ACTIVATED_SESSION,
-] as const
-const LEGACY_PRODUCT_TOUR_LOCAL_STORAGE_PREFIXES = [
-    'ph_product_tour_shown_',
-    'ph_product_tour_completed_',
-    'ph_product_tour_dismissed_',
-    'ph_last_seen_tour_date_',
-]
-const LEGACY_PRODUCT_TOUR_SESSION_STORAGE_KEY = 'ph_active_product_tour'
-
-const removeLegacyProductTourStorage = (): void => {
-    try {
-        const localStorage = window?.localStorage
-        if (localStorage) {
-            const keys: string[] = []
-            for (let i = 0; i < localStorage.length; i++) {
-                const key = localStorage.key(i)
-                if (key && LEGACY_PRODUCT_TOUR_LOCAL_STORAGE_PREFIXES.some((prefix) => key.startsWith(prefix))) {
-                    keys.push(key)
-                }
-            }
-            keys.forEach((key) => localStorage.removeItem(key))
-        }
-        window?.sessionStorage?.removeItem(LEGACY_PRODUCT_TOUR_SESSION_STORAGE_KEY)
-    } catch {
-        // Storage access can throw when blocked; the leftover keys are never read.
-    }
-}
+// The persistence keys of the properties the caller lists in `cookie_persisted_properties`.
+const customCookiePersistedKeys = (config: PostHogConfig): string[] =>
+    (config.cookie_persisted_properties || []).map(callerPropertyKey)
 
 const isCrossTabFeatureFlagKey = (key: string): boolean =>
     (CROSS_TAB_FEATURE_FLAG_KEYS as readonly string[]).indexOf(key) !== -1
@@ -567,7 +519,7 @@ export class PostHogPersistence {
     private _mergeMetaIdentifierProperties(nextEntry: Properties): void {
         const cookieOwnedKeys =
             this._storesIdentityInCookie && this._config.cookieWinsOnConflict
-                ? [...COOKIE_PERSISTED_PROPERTIES, ...(this._config.cookie_persisted_properties || [])]
+                ? [...COOKIE_PERSISTED_PROPERTIES, ...customCookiePersistedKeys(this._config)]
                 : []
         META_IDENTIFIER_PERSISTENCE_KEYS.forEach((prop) => {
             if (this._metaIdentifierChangePending.has(prop) || cookieOwnedKeys.indexOf(prop) !== -1) {
@@ -623,7 +575,7 @@ export class PostHogPersistence {
             return
         }
         try {
-            const cookieProperties = getCookiePersistedProperties(props, this._config.cookie_persisted_properties || [])
+            const cookieProperties = getCookiePersistedProperties(props, customCookiePersistedKeys(this._config))
             // The store writes no cookie for an empty set, so there is nothing of ours to read back.
             if (isEmptyObject(cookieProperties)) {
                 return
@@ -861,11 +813,8 @@ export class PostHogPersistence {
             // shared cookie. A sibling can update the cookie immediately after our
             // write; recording that later value here would hide an unseen update.
             try {
-                const cookieProperties = getCookiePersistedProperties(
-                    props,
-                    this._config.cookie_persisted_properties || []
-                )
-                const customCookieProperties = this._config.cookie_persisted_properties || []
+                const cookieProperties = getCookiePersistedProperties(props, customCookiePersistedKeys(this._config))
+                const customCookieProperties = customCookiePersistedKeys(this._config)
                 const metadata = getCookiePersistedPropertiesMetadata(cookieProperties, customCookieProperties)
                 const expectedFingerprint = JSON.stringify(cookieProperties) + '|' + JSON.stringify(metadata)
                 // `localStorage+cookie._set` reports localStorage success even if
@@ -965,10 +914,7 @@ export class PostHogPersistence {
         const previousDistinctId = previousProps[DISTINCT_ID]
         const previousUserState = previousProps[USER_STATE]
         const nextProps = extend({}, previousProps)
-        const cookiePersistedProperties = [
-            ...COOKIE_PERSISTED_PROPERTIES,
-            ...(config.cookie_persisted_properties || []),
-        ]
+        const cookiePersistedProperties = [...COOKIE_PERSISTED_PROPERTIES, ...customCookiePersistedKeys(config)]
         cookiePersistedProperties.forEach((key) => {
             if (
                 authoritativeCookieProperties.indexOf(key) !== -1 &&
@@ -1011,6 +957,7 @@ export class PostHogPersistence {
             this._cookieIdentityChangePending = true
             sessionStore._set(getCookieIdentityChangePendingName(this._name), true)
             this._deleteProp(STORED_PERSON_PROPERTIES_KEY)
+            this._deleteProp(LEGACY_ACTIVE_FEATURE_FLAGS)
             this._deleteProp(ENABLED_FEATURE_FLAGS)
             this._deleteProp(PERSISTENCE_FEATURE_FLAG_DETAILS)
             this._deleteProp(PERSISTENCE_FEATURE_FLAG_PAYLOADS)
@@ -1123,7 +1070,7 @@ export class PostHogPersistence {
         // Creating it inside each individual condition below is too complicated and will break backwards compatibility
         // so create it once for this specific config and use it if necessary
         const localPlusCookieStore = createLocalPlusCookieStore(
-            config['cookie_persisted_properties'] || [],
+            customCookiePersistedKeys(config),
             config.cookieWinsOnConflict,
             () => !!this._disabled
         )
@@ -1200,7 +1147,7 @@ export class PostHogPersistence {
                 }
 
                 // Unknown keys are treated as user-defined super properties and remain event-visible.
-                p[k] = v
+                p[eventPropertyName(k)] = v
             }
         })
         return p
@@ -1240,7 +1187,6 @@ export class PostHogPersistence {
         if (this._splitStorage) {
             this._loadGroupEntries()
         }
-        this._migrateLegacySdkKeys()
 
         if (reconcileCookieIdentity && entry) {
             const previousDistinctId = localEntryBeforeMerge?.[DISTINCT_ID]
@@ -1320,30 +1266,6 @@ export class PostHogPersistence {
         // arbitrary later snapshot as observed.
     }
 
-    private _migrateLegacySdkKeys(): void {
-        if (this.props[LEGACY_SDK_KEYS_CALLER_OWNED]) {
-            return
-        }
-        if (LEGACY_FEATURE_FLAG_PAYLOADS in this.props) {
-            this._setProp(PERSISTENCE_FEATURE_FLAG_PAYLOADS, this.props[LEGACY_FEATURE_FLAG_PAYLOADS], false)
-            this._markGroupDirty(PERSISTENCE_FEATURE_FLAG_PAYLOADS)
-        }
-        if (LEGACY_SURVEYS_ACTIVATED in this.props) {
-            this._setProp(SURVEYS_ACTIVATED, this.props[LEGACY_SURVEYS_ACTIVATED], false)
-        }
-        const hadProductTourState = LEGACY_PRODUCT_TOUR_KEYS.some((key) => key in this.props)
-        this._deleteProp(LEGACY_ACTIVE_FEATURE_FLAGS, false)
-        this._deleteProp(LEGACY_FEATURE_FLAG_PAYLOADS, false)
-        this._deleteProp(LEGACY_SURVEYS_ACTIVATED, false)
-        this._deleteProp(LEGACY_PRODUCT_TOURS, false)
-        this._deleteProp(LEGACY_PRODUCT_TOURS_ACTIVATED, false)
-        this._deleteProp(LEGACY_PRODUCT_TOURS_ENABLED_SERVER_SIDE, false)
-        this._deleteProp(LEGACY_PRODUCT_TOURS_ACTIVATED_SESSION, false)
-        if (hadProductTourState && !this._disabled) {
-            removeLegacyProductTourStorage()
-        }
-    }
-
     // Merge each group entry over `props`, which already holds the main blob.
     // On a first upgrade the main blob may still carry the old flag
     // values; a present group entry wins, so we resolve
@@ -1358,12 +1280,6 @@ export class PostHogPersistence {
             // must not be tracked, or `_writeNowSplit` would re-create it as `{}`.
             const groupEntry = localStore._parse(this._groupEntryName(group))
             if (groupEntry && !isEmptyObject(groupEntry)) {
-                // A caller's value never lands in a group entry, so a legacy name there is always SDK state. Without
-                // the marker it merges in to be moved; with it, it must not replace the caller's value.
-                const carriesLegacySdkKeys = LEGACY_SDK_KEYS.some((key) => key in groupEntry)
-                if (this.props[LEGACY_SDK_KEYS_CALLER_OWNED]) {
-                    LEGACY_SDK_KEYS.forEach((key) => delete groupEntry[key])
-                }
                 const state = this._slotWriteState(group)
                 state.persisted = true
                 // Seed the no-op fingerprint with the snapshot we just read, so the
@@ -1379,7 +1295,7 @@ export class PostHogPersistence {
                 // `_writeEntry` group fast-path skips on `!dirty && fingerprint set`,
                 // which would otherwise short-circuit that write before the
                 // fingerprint is even compared.
-                if (!this._mainCarriesGroupKey(group) && !carriesLegacySdkKeys) {
+                if (!this._mainCarriesGroupKey(group)) {
                     state.fingerprint = this._entryFingerprint(groupEntry, group)
                 }
                 // The group entry is normally the migrated-forward home and wins
@@ -2028,8 +1944,8 @@ export class PostHogPersistence {
     update_config(config: PostHogConfig, oldConfig: PostHogConfig, isDisabled?: boolean): void {
         const persistenceModeChanged = config.persistence !== oldConfig.persistence
         const cookiePersistedPropertiesChanged = !isArrayContentsEqual(
-            config.cookie_persisted_properties || [],
-            oldConfig.cookie_persisted_properties || []
+            customCookiePersistedKeys(config),
+            customCookiePersistedKeys(oldConfig)
         )
         const persistenceChanged = persistenceModeChanged || cookiePersistedPropertiesChanged
         const cookiePrecedenceChanged = config.cookieWinsOnConflict !== oldConfig.cookieWinsOnConflict
@@ -2189,9 +2105,6 @@ export class PostHogPersistence {
     private _setProp(prop: string, to: any, trackLocalChange: boolean = true): void {
         const previousValue = this.props[prop]
         this.props[prop] = to
-        if ((LEGACY_SDK_KEYS as readonly string[]).indexOf(prop) !== -1) {
-            this.props[LEGACY_SDK_KEYS_CALLER_OWNED] = true
-        }
         if (!trackLocalChange) {
             return
         }

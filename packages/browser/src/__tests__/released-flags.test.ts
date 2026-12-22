@@ -28,9 +28,8 @@ const DROPPED_EVENT_PROPERTIES = [
 const RECORDED_EVENT_LISTS = ['events', 'firstPageEvents', 'eventsBeforeLoad']
 
 /**
- * The recording without the event properties that this source no longer sends. 1.453.3 stored the
- * payloads under `$feature_flag_payloads` and the enabled flag keys under `$active_feature_flags`;
- * this source stores the payloads under an internal key and no longer stores the keys.
+ * The recording without the event properties that this source no longer sends, and without the enabled
+ * flag keys that 1.453.3 stored under `$active_feature_flags` and this source no longer stores.
  */
 const withoutDroppedProperties = (results: Results): Results =>
     Object.fromEntries(
@@ -45,15 +44,8 @@ const withoutDroppedProperties = (results: Results): Results =>
                         ),
                     ])
                 } else if (name.startsWith('stored')) {
-                    const { $active_feature_flags: _active, $feature_flag_payloads, ...stored } = changed[name]
-                    if ($feature_flag_payloads) {
-                        stored.$stored_feature_flag_payloads = $feature_flag_payloads
-                    }
-                    changed[name] = Object.fromEntries(
-                        Object.keys(stored)
-                            .sort()
-                            .map((key) => [key, stored[key]])
-                    )
+                    const { $active_feature_flags: _active, ...stored } = changed[name]
+                    changed[name] = stored
                 }
             }
             return [scenario, changed]
@@ -381,9 +373,9 @@ describe.skipIf(recordVersion || !existsSync(RECORDING)).each<Shape>(['v2', 'v4'
             )
         })
 
-        it('stores no property that 1.453.3 does not store, except the payloads under their internal key', () => {
-            // A released version adds every stored property it does not know to each event it sends. After a rollback
-            // to such a version, events carry `$stored_feature_flag_payloads` until the next reset.
+        it('stores no property that 1.453.3 does not store', () => {
+            // A released version adds every stored property it does not know to each event it sends, so a rollback
+            // to it would send anything else this source stored.
             for (const scenario of Object.keys(released)) {
                 expect(Object.keys(results[scenario].stored)).toEqual(Object.keys(released[scenario].stored))
             }
@@ -502,9 +494,8 @@ describe.skipIf(recordVersion || !existsSync(RECORDING))('flag state that 1.453.
                 ])
         )
         const stored = client.stored()
-        expect(stored).not.toHaveProperty('$active_feature_flags')
-        expect(stored).not.toHaveProperty('$feature_flag_payloads')
-        expect(stored.$stored_feature_flag_payloads).toEqual(storedFlags.$feature_flag_payloads)
+        // The payloads stay where 1.453.3 reads them. The events above carry neither them nor its flag list.
+        expect(stored.$feature_flag_payloads).toEqual(storedFlags.$feature_flag_payloads)
         const details = stored.$feature_flag_details as Record<string, any>
         expect(Object.keys(details)).toEqual(Object.keys(recorded.stored.$feature_flag_details))
         expect(Object.values(details).map((detail) => typedFlagDetailOf(detail))).toEqual(

@@ -37,6 +37,7 @@ import {
     COOKIELESS_ALWAYS,
     USER_ACTIVITY_EVENT_TAG,
 } from './constants'
+import { callerPropertyKey, callerPropertyKeys } from './persistence-key-policy'
 import { DEFAULT_CONTENT_IGNORELIST_WITH_STEPPERS } from '@posthog/browser-common/utils/autocapture-utils'
 import { getCookieValue } from '@posthog/browser-common/utils/cookie-utils'
 import { isDeadClicksEnabledForAutocapture } from './extensions/dead-clicks-autocapture'
@@ -2661,7 +2662,7 @@ export class PostHog implements PostHogInterface {
      * @param {Number} [days] How many days since the user's last visit to store the super properties
      */
     register(properties: Properties, days?: number): void {
-        this.persistence?.register(properties, days)
+        this.persistence?.register(callerPropertyKeys(properties), days)
     }
 
     /**
@@ -2698,7 +2699,7 @@ export class PostHog implements PostHogInterface {
      * @param {Number} [days] How many days since the users last visit to store the super properties
      */
     register_once(properties: Properties, default_value?: Property, days?: number): void {
-        this.persistence?.register_once(properties, default_value, days)
+        this.persistence?.register_once(callerPropertyKeys(properties), default_value, days)
     }
 
     /**
@@ -2736,9 +2737,9 @@ export class PostHog implements PostHogInterface {
     register_for_session(properties: Properties): void {
         this.persistence?.syncCookieProperties()
         this._processCookieIdentityChange()
-        const propsSaved = this.sessionPersistence?.register(properties)
+        const propsSaved = this.sessionPersistence?.register(callerPropertyKeys(properties))
         const trackedKeyCount = this._sessionRegisteredPropKeys.size
-        Object.keys(properties).forEach((key) => this._sessionRegisteredPropKeys.add(key))
+        Object.keys(properties).forEach((property) => this._sessionRegisteredPropKeys.add(callerPropertyKey(property)))
         // rewritten with every props save or after a failed write, so a lost key list is restored, and skipped otherwise
         if (
             propsSaved ||
@@ -2769,7 +2770,7 @@ export class PostHog implements PostHogInterface {
      * @param {String} property The name of the super property to remove
      */
     unregister(property: string): void {
-        this.persistence?.unregister(property)
+        this.persistence?.unregister(callerPropertyKey(property))
     }
 
     /**
@@ -2792,8 +2793,8 @@ export class PostHog implements PostHogInterface {
      * @param {String} property The name of the session super property to remove
      */
     unregister_for_session(property: string): void {
-        this.sessionPersistence?.unregister(property)
-        this._sessionRegisteredPropKeys.delete(property)
+        this.sessionPersistence?.unregister(callerPropertyKey(property))
+        this._sessionRegisteredPropKeys.delete(callerPropertyKey(property))
         this._persistSessionRegisteredPropKeys()
     }
 
