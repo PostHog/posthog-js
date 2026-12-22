@@ -1566,11 +1566,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             // deterministic restart regardless of idle state, blocked URLs, or stopped state,
             // while preserving the exact event sequence:
             // old:$session_ending -> new:Meta -> new:FullSnapshot -> new:config -> new:$session_id_change -> new:$session_starting.
-            const holdNextEpoch = oldSessionId !== sessionId && this._isIdle !== false
-            if (holdNextEpoch || this._isIdle === true) {
-                this._isIdle = 'unknown'
-            }
-            this._restartForSessionIdChange(holdNextEpoch)
+            this._restartForSessionIdChange(oldSessionId !== sessionId)
 
             if (!this.isStarted) {
                 this._sessionId = sessionId
@@ -2023,7 +2019,14 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     // otherwise clobber it); no flush can run synchronously in between
     private _isRestartingForSessionIdChange = false
 
-    private _restartForSessionIdChange(holdNextEpoch: boolean) {
+    private _restartForSessionIdChange(sessionIdChanged: boolean) {
+        // a rotation born without interaction holds its epoch and starts it in the 'unknown'
+        // state; an epoch never restarts confirmed idle (the emit path can adopt a rotation
+        // with _isIdle === true, since confirmed-idle emits still run the 24-hour cap check)
+        const holdNextEpoch = sessionIdChanged && this._isIdle !== false
+        if (holdNextEpoch || this._isIdle === true) {
+            this._isIdle = 'unknown'
+        }
         const previousHandoff = this._styleRuleSourceHandoff
         const wasRestarting = this._isRestartingForSessionIdChange
         this._isRestartingForSessionIdChange = true
@@ -3383,15 +3386,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._sessionId = sessionId
 
         if (sessionIdChanged || windowIdChanged) {
-            const holdNextEpoch = sessionIdChanged && this._isIdle !== false
-            if (holdNextEpoch) {
-                // same idle bookkeeping as the session-manager callback path: a rotation born
-                // without interaction starts its epoch in the 'unknown' state (this path can
-                // adopt a rotation with _isIdle === true now that confirmed-idle emits still
-                // run the session check for the 24-hour cap)
-                this._isIdle = 'unknown'
-            }
-            this._restartForSessionIdChange(holdNextEpoch)
+            this._restartForSessionIdChange(sessionIdChanged)
         } else {
             if (isUserInteraction) {
                 // first interaction within a held session ships the buffer, playable from t=0

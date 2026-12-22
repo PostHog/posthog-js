@@ -1293,6 +1293,26 @@ describe('Lazy SessionRecording', () => {
                 })
             })
 
+            it.each([
+                [
+                    'the session-id callback',
+                    (lazy: any) => lazy['_onSessionIdCallback'](sessionId, 'other-window', { noSessionId: false }),
+                ],
+                ['an rrweb emit', () => sessionRecording.onRRwebEmit(createPluginSnapshot({}) as eventWithTime)],
+            ])('a window-only restart from %s does not keep the epoch idle', (_, restart) => {
+                const lazy = sessionRecording['_lazyLoadedSessionRecording']
+                lazy['_isIdle'] = true
+                vi.spyOn(sessionManager, 'checkAndGetSessionAndWindowId').mockReturnValue({
+                    ...sessionManager.checkAndGetSessionAndWindowId(true),
+                    windowId: 'other-window',
+                })
+
+                restart(lazy)
+
+                expect(lazy['_windowId']).toEqual('other-window')
+                expect(lazy['_isIdle']).toEqual('unknown')
+            })
+
             it('active incremental events return from idle', () => {
                 const emptyBuffer = {
                     ...EMPTY_BUFFER,
