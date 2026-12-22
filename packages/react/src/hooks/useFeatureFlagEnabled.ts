@@ -1,6 +1,9 @@
-import { useContext, useEffect, useState } from 'react'
-import { PostHogContext } from '../context'
+import { useContext } from 'react'
+import { PostHog, PostHogContext } from '../context'
 import { isUndefined } from '../utils/type-utils'
+import { useFlagValue } from './useFlagValue'
+
+const readEnabled = (client: PostHog, flag: string): boolean | undefined => client.isFeatureEnabled(flag)
 
 /**
  * Check whether a feature flag is enabled for the current user.
@@ -25,13 +28,7 @@ export function useFeatureFlagEnabled(flag: string, defaultValue: boolean): bool
 export function useFeatureFlagEnabled(flag: string, defaultValue?: boolean): boolean | undefined {
     const { client, bootstrap } = useContext(PostHogContext)
 
-    const [featureEnabled, setFeatureEnabled] = useState<boolean | undefined>(() => client.isFeatureEnabled(flag))
-
-    useEffect(() => {
-        return client.onFeatureFlags(() => {
-            setFeatureEnabled(client.isFeatureEnabled(flag))
-        })
-    }, [client, flag])
+    const featureEnabled = useFlagValue(flag, readEnabled)
 
     const bootstrapped = bootstrap?.featureFlags?.[flag]
 

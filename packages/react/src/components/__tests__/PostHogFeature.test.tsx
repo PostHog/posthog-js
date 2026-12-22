@@ -189,6 +189,51 @@ describe('PostHogFeature component', () => {
         ])
     })
 
+    it('should not track again when Activity hides and shows the same flag', () => {
+        let notifyVisible: ((entries: Array<{ isIntersecting: boolean }>) => void) | null = null
+        vi.stubGlobal(
+            'IntersectionObserver',
+            vi.fn((callback) => ({
+                observe: () => {
+                    notifyVisible = callback
+                },
+                unobserve: () => null,
+                disconnect: () => {
+                    if (notifyVisible === callback) notifyVisible = null
+                },
+            }))
+        )
+        const activityTree = (mode: 'visible' | 'hidden') => (
+            <React.Activity mode={mode}>{featureTree('test')}</React.Activity>
+        )
+
+        const { rerender } = render(activityTree('visible'))
+        notifyVisible!([{ isIntersecting: true }])
+        fireEvent.click(screen.getByTestId('helloDiv'))
+        rerender(activityTree('hidden'))
+        expect(notifyVisible).toBeNull()
+        rerender(activityTree('visible'))
+        notifyVisible!([{ isIntersecting: true }])
+        fireEvent.click(screen.getByTestId('helloDiv'))
+
+        expect(captured()).toEqual([
+            ['$feature_view', 'test'],
+            ['$feature_interaction', 'test'],
+        ])
+    })
+
+    it('should track each flag once in StrictMode', () => {
+        stubVisibleObserver()
+
+        const { rerender } = render(<React.StrictMode>{featureTree('test')}</React.StrictMode>)
+        rerender(<React.StrictMode>{featureTree('multivariate_feature')}</React.StrictMode>)
+
+        expect(captured()).toEqual([
+            ['$feature_view', 'test'],
+            ['$feature_view', 'multivariate_feature'],
+        ])
+    })
+
     it('should show the fallback and track nothing when the flag prop changes to a disabled flag', () => {
         stubVisibleObserver()
         const fallback = <div data-testid="fallback">Nope</div>

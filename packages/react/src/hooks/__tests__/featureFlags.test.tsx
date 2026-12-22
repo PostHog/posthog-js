@@ -1,6 +1,6 @@
 import * as React from 'react'
 import type { Mock } from 'vitest'
-import { renderHook, act } from '@testing-library/react'
+import { render, renderHook, act } from '@testing-library/react'
 import { PostHogProvider, PostHog } from '../../context'
 import { isUndefined } from '../../utils/type-utils'
 import {
@@ -146,6 +146,100 @@ describe('feature flag hooks', () => {
             wrapper: renderProvider,
         })
         expect(result.current).toEqual(expected)
+    })
+
+    describe('when the flag or the client changes', () => {
+        type FlagValues = Record<string, { value: string | boolean; payload?: any }>
+
+        // Never calls back, like a client that is still waiting for flags, so only a read during render
+        // can return the new value
+        const createClient = (flags: FlagValues) =>
+            ({
+                isFeatureEnabled: (flag: string) => (flags[flag] ? !!flags[flag].value : undefined),
+                getFeatureFlag: (flag: string) => flags[flag]?.value,
+                getFeatureFlagResult: (flag: string) =>
+                    flags[flag] && {
+                        key: flag,
+                        enabled: !!flags[flag].value,
+                        variant: typeof flags[flag].value === 'string' ? flags[flag].value : undefined,
+                        payload: flags[flag].payload,
+                    },
+                onFeatureFlags: () => () => {},
+                featureFlags: { hasLoadedFlags: true },
+            }) as unknown as PostHog
+
+        const clientA = createClient({
+            flag_a: { value: 'variant-a', payload: { name: 'A' } },
+            flag_b: { value: false },
+        })
+        const clientB = createClient({ flag_a: { value: false } })
+
+        const hooks: [string, (flag: string) => unknown, { a: unknown; b: unknown; missing: unknown }][] = [
+            ['useFeatureFlagEnabled', (flag) => useFeatureFlagEnabled(flag), { a: true, b: false, missing: undefined }],
+            [
+                'useFeatureFlagEnabled with a default',
+                (flag) => useFeatureFlagEnabled(flag, true),
+                { a: true, b: false, missing: true },
+            ],
+            ['useFeatureFlagVariantKey', useFeatureFlagVariantKey, { a: 'variant-a', b: false, missing: undefined }],
+            ['useFeatureFlagPayload', useFeatureFlagPayload, { a: { name: 'A' }, b: undefined, missing: undefined }],
+            [
+                'useFeatureFlagResult',
+                (flag) => {
+                    const result = useFeatureFlagResult(flag)
+                    return result && [result.key, result.enabled, result.variant, result.payload]
+                },
+                {
+                    a: ['flag_a', true, 'variant-a', { name: 'A' }],
+                    b: ['flag_b', false, undefined, undefined],
+                    missing: undefined,
+                },
+            ],
+        ]
+
+        // Records the value of every render, not only the last one
+        const renderRecorded = (useValue: (flag: string) => unknown) => {
+            const seen: unknown[] = []
+            const Reader = ({ flag }: { flag: string }) => {
+                seen.push(useValue(flag))
+                return null
+            }
+            const tree = (client: PostHog, flag: string) => (
+                <PostHogProvider client={client}>
+                    <Reader flag={flag} />
+                </PostHogProvider>
+            )
+            const { rerender } = render(tree(clientA, 'flag_a'))
+            return (client: PostHog, flag: string) => {
+                seen.length = 0
+                rerender(tree(client, flag))
+                return seen
+            }
+        }
+
+        const expectOnly = (seen: unknown[], expected: unknown) => {
+            expect(seen.length).toBeGreaterThan(0)
+            seen.forEach((value) => expect(value).toEqual(expected))
+        }
+
+        it.each(hooks)('%s returns the value of the new flag right away', (_name, useValue, expected) => {
+            const change = renderRecorded(useValue)
+            expectOnly([...change(clientA, 'flag_b')], expected.b)
+            expectOnly([...change(clientA, 'missing')], expected.missing)
+            expectOnly([...change(clientA, 'flag_a')], expected.a)
+        })
+
+        it.each(hooks)('%s returns the value of the new client right away', (_name, useValue, expected) => {
+            const change = renderRecorded(useValue)
+            expectOnly([...change(clientB, 'flag_b')], expected.missing)
+            expectOnly([...change(clientA, 'flag_b')], expected.b)
+        })
+
+        it('never pairs the enabled state of one flag with the payload of another', () => {
+            const change = renderRecorded((flag) => [useFeatureFlagEnabled(flag), useFeatureFlagPayload(flag)])
+            expectOnly([...change(clientA, 'flag_b')], [false, undefined])
+            expectOnly([...change(clientA, 'flag_a')], [true, { name: 'A' }])
+        })
     })
 
     describe('useFeatureFlagEnabled defaultValue', () => {

@@ -1,33 +1,20 @@
 import type { JsonType } from 'posthog-js'
-import { useContext, useEffect, useState } from 'react'
-import { PostHogContext } from '../context'
+import { useContext } from 'react'
+import { PostHog, PostHogContext } from '../context'
+import { useFlagValue } from './useFlagValue'
+
+const readPayload = (client: PostHog, flag: string): JsonType =>
+    client.getFeatureFlagResult(flag, { send_event: false })?.payload
 
 export function useFeatureFlagPayload(flag: string): JsonType {
     const { client, bootstrap } = useContext(PostHogContext)
 
-    const [featureFlagPayload, setFeatureFlagPayload] = useState<JsonType>(
-        () => client.getFeatureFlagResult(flag, { send_event: false })?.payload
-    )
-
-    // Read a new flag in the same render, so callers never get the previous flag's payload
-    const [source, setSource] = useState({ client, flag })
-    let currentPayload = featureFlagPayload
-    if (source.client !== client || source.flag !== flag) {
-        currentPayload = client.getFeatureFlagResult(flag, { send_event: false })?.payload
-        setSource({ client, flag })
-        setFeatureFlagPayload(currentPayload)
-    }
-
-    useEffect(() => {
-        return client.onFeatureFlags(() => {
-            setFeatureFlagPayload(client.getFeatureFlagResult(flag, { send_event: false })?.payload)
-        })
-    }, [client, flag])
+    const featureFlagPayload = useFlagValue(flag, readPayload)
 
     // if the client is not loaded yet, use the bootstrapped value
     if (!client?.featureFlags?.hasLoadedFlags && bootstrap?.featureFlagPayloads) {
         return bootstrap.featureFlagPayloads[flag]
     }
 
-    return currentPayload
+    return featureFlagPayload
 }

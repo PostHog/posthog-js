@@ -1,4 +1,4 @@
-import React, { Children, ReactElement, ReactNode, useCallback, useEffect, useRef } from 'react'
+import React, { Children, ReactElement, ReactNode, useCallback, useRef, useState } from 'react'
 import { VisibilityAndClickTracker } from './VisibilityAndClickTracker'
 
 /**
@@ -25,30 +25,29 @@ export function VisibilityAndClickTrackers({
     onInteract?: () => void
     onView?: () => void
 }): ReactElement<any, any> {
-    const clickTrackedRef = useRef(false)
-    const visibilityTrackedRef = useRef(false)
+    // A new object every time `flag` changes. The refs hold the one they last tracked, so a new flag gets
+    // its own view and interaction, while effects that re-run for the same flag (StrictMode, Activity) don't.
+    const [flagInstance, setFlagInstance] = useState(() => ({ flag: props.flag }))
+    let currentFlagInstance = flagInstance
+    if (flagInstance.flag !== props.flag) {
+        currentFlagInstance = { flag: props.flag }
+        setFlagInstance(currentFlagInstance)
+    }
 
-    // A new flag needs its own view and interaction. This runs as a cleanup because React runs those
-    // before the effects of the children, which start observing for the new flag.
-    useEffect(
-        () => () => {
-            clickTrackedRef.current = false
-            visibilityTrackedRef.current = false
-        },
-        [props.flag]
-    )
+    const clickTrackedForRef = useRef<{ flag: string } | null>(null)
+    const visibilityTrackedForRef = useRef<{ flag: string } | null>(null)
 
     const cachedOnClick = useCallback(() => {
-        if (!clickTrackedRef.current && trackInteraction && onInteract) {
+        if (clickTrackedForRef.current !== currentFlagInstance && trackInteraction && onInteract) {
             onInteract()
-            clickTrackedRef.current = true
+            clickTrackedForRef.current = currentFlagInstance
         }
-    }, [trackInteraction, onInteract])
+    }, [currentFlagInstance, trackInteraction, onInteract])
 
     const onIntersect = (entry: IntersectionObserverEntry) => {
-        if (!visibilityTrackedRef.current && entry.isIntersecting && onView) {
+        if (visibilityTrackedForRef.current !== currentFlagInstance && entry.isIntersecting && onView) {
             onView()
-            visibilityTrackedRef.current = true
+            visibilityTrackedForRef.current = currentFlagInstance
         }
     }
 
