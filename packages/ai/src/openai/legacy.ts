@@ -7,7 +7,7 @@
  * - `createForwarder` and the `RAW_RESOURCE` unwrap, in src/instrument.ts
  * - the `variant` argument of `instrument`, in src/instrument.ts (shared with src/gemini/legacy.ts)
  * - the `responses.parse` reentrancy flag (`PARSE_STARTING` and its helpers), in src/openai/handlers/responses.ts
- * - the `{ provider, audio }` overrides of `instrumentOpenAI`, in src/openai/wrap.ts
+ * - the `{ provider, audio }` overrides of `instrumentOpenAI` and `overridesVariant`, in src/openai/wrap.ts
  * - `warnDeprecatedOnce`, in src/deprecation.ts (shared with src/anthropic/legacy.ts and src/gemini/legacy.ts)
  */
 import { AzureOpenAI, OpenAI as OpenAIOriginal, type ClientOptions } from 'openai'

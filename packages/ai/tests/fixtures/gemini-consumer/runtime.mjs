@@ -170,6 +170,16 @@ try {
     assert.equal(original.events.length, 0)
     assertRedacted(current.events[0])
   }
+  {
+    const { events, posthog } = collector()
+    const legacy = new cjs.PostHogGoogleGenAI({ ...options, posthog })
+    const client = esm.wrapGoogleGenAI(legacy, { posthog })
+    assert.notEqual(client, legacy)
+    const pending = client.models.generateContentStream({ model: 'gemini-synthetic', contents: 'Hello' })
+    assert.ok(pending instanceof Promise)
+    for await (const chunk of await pending) assert.equal(chunk.text, 'Hello')
+    await waitForEvents(events, 1)
+  }
 
   process.stdout.write(
     `SDK ${process.argv[2]} ESM/CJS class, wrapGoogleGenAI and cross-build installed consumer passed (${requests.length} local requests)\n`

@@ -6,10 +6,9 @@ import { interactionsCreate } from './interactions'
 import { modelsHandlers, type StreamShape } from './models'
 import type { GoogleGenAILike, WrappedGoogleGenAI } from './types'
 
-// Exists for src/gemini/legacy.ts; remove the `streamShape` option with it.
 /**
  * The stream shape is the instrumentation's variant, so the deprecated generator shape and the SDK's promise shape
- * never share a proxy.
+ * never share a proxy. The `streamShape` option exists for src/gemini/legacy.ts; remove it with it.
  */
 export function instrumentGoogleGenAI<T extends GoogleGenAILike, Result = WrappedGoogleGenAI<T>>(
   client: T,

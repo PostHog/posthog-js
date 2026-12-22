@@ -3131,6 +3131,34 @@ describe('wrapOpenAI - OpenAILike clients', () => {
     expect(typeof wrapped.responses.create).toBe('function')
     expect(typeof wrapped.responses.parse).toBe('undefined')
   })
+
+  it('keeps withOptions clones on the posthog client given at wrap time', async () => {
+    const completion = {
+      id: 'chatcmpl_snapshot',
+      object: 'chat.completion',
+      created: 0,
+      model: 'gpt-4',
+      choices: [{ index: 0, message: { role: 'assistant', content: 'hi' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    }
+    class Compatible {
+      baseURL = 'https://compatible.example/v1'
+      chat = { completions: { create: () => Promise.resolve(completion) } }
+      withOptions() {
+        return new Compatible()
+      }
+    }
+    const original = new (PostHog as any)()
+    const replacement = new (PostHog as any)()
+    const options = { posthog: original }
+    const wrapped = wrapOpenAI(new Compatible(), options)
+    options.posthog = replacement
+
+    await wrapped.withOptions().chat.completions.create(chatParams)
+
+    expect(original.capture).toHaveBeenCalledTimes(1)
+    expect(replacement.capture).not.toHaveBeenCalled()
+  })
 })
 
 describe('OpenAI Wrapped* deprecated resource classes', () => {

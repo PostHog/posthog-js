@@ -204,6 +204,21 @@ describe('instrument', () => {
     expect(instrument(variant, wrapTable(), KEY, 'shim')).toBe(variant)
   })
 
+  it.each([
+    ['a null marker', null],
+    ['a marker without raw', { key: KEY }],
+  ])('treats a client carrying %s as not instrumented', (_name, marker) => {
+    const client = new Client()
+    Object.defineProperty(client, Symbol.for('@posthog/ai.instrumented'), { value: marker })
+    const calls: unknown[][] = []
+    const wrapped = instrument(client, wrapTable(calls), KEY)
+
+    expect(isInstrumented(client)).toBe(false)
+    expect(wrapped).not.toBe(client)
+    wrapped.chat.completions.create({ a: 1 })
+    expect(calls).toEqual([[{ a: 1 }]])
+  })
+
   it('treats a marked object as instrumented with its key', () => {
     const calls: unknown[][] = []
     const client = new Client()

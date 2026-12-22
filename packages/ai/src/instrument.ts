@@ -14,7 +14,8 @@ interface Instrumentation {
 }
 
 // Registered symbols, because the CJS and ESM builds each load their own copy of this module and an app can load both:
-// a client one build instrumented must be recognised by the other.
+// a client one build instrumented must be recognised by the other. Every `@posthog/ai` copy in the process reads them,
+// other versions included, so changing the marker's `{ key, variant, raw }` shape or meaning means renaming the symbol.
 const INSTRUMENTED = Symbol.for('@posthog/ai.instrumented')
 // Exists for src/{openai,anthropic,gemini}/legacy.ts; remove with them.
 const RAW_RESOURCE = Symbol.for('@posthog/ai.rawResource')
@@ -36,8 +37,23 @@ function buildTree(table: InterceptorTable): Node {
   return root
 }
 
+function isObject(value: unknown): value is object {
+  return typeof value === 'object' && value !== null
+}
+
 function instrumentation(value: unknown): Instrumentation | undefined {
-  return typeof value === 'object' && value !== null ? Reflect.get(value, INSTRUMENTED) : undefined
+  const marker: unknown = isObject(value) ? Reflect.get(value, INSTRUMENTED) : undefined
+  if (!isObject(marker) || !('key' in marker) || !('raw' in marker) || !isObject(marker.raw)) {
+    return undefined
+  }
+  const variant = 'variant' in marker && typeof marker.variant === 'string' ? marker.variant : undefined
+  return { key: marker.key, variant, raw: marker.raw }
+}
+
+// Exists for src/{openai,anthropic,gemini}/legacy.ts; remove with them.
+function rawResource(value: object): object {
+  const raw: unknown = Reflect.get(value, RAW_RESOURCE)
+  return isObject(raw) ? raw : value
 }
 
 export function isInstrumented(value: unknown): boolean {
@@ -71,9 +87,7 @@ export function createForwarder<Shim extends object, Resource extends object>():
       targets.set(shim, resource)
       // Clients without the resource still build, as before. Instrumenting a client that holds the shim wraps the raw
       // resource, so the shim's handlers never run as well.
-      const raw: unknown =
-        typeof resource === 'object' && resource !== null ? Reflect.get(resource, RAW_RESOURCE) : undefined
-      Object.defineProperty(shim, RAW_RESOURCE, { value: raw ?? resource })
+      Object.defineProperty(shim, RAW_RESOURCE, { value: isObject(resource) ? rawResource(resource) : resource })
     },
     target(shim) {
       const resource = targets.get(shim)
@@ -107,11 +121,15 @@ export function instrument<T extends object, Result = T>(
 }
 
 function rawClient<T extends object>(client: T): T {
-  const target: object = client
+  const marker = instrumentation(client)
+  if (marker === undefined) {
+    return client
+  }
   // The marker is untyped. Its raw object is the one `client` proxies, `client` itself, or the SDK client a deprecated
   // class instruments; the tables only read the members the wrapper's `*Like` type names, which all of them have.
-  const marker: { raw: T } | undefined = Reflect.get(target, INSTRUMENTED)
-  return marker?.raw ?? client
+  const untyped: object = marker
+  const raw: T = Reflect.get(untyped, 'raw')
+  return raw
 }
 
 export function typedHandler<Params extends unknown[], Result, Args extends unknown[]>(
@@ -134,7 +152,7 @@ function createClientProxy<T extends object>(
     // A resource that is already one of our proxies, or a deprecated `Wrapped*` instance forwarding to one, is wrapped
     // by its raw object, so a second instrumentation never runs the first one's handlers.
     // The RAW_RESOURCE unwrap exists for src/{openai,anthropic,gemini}/legacy.ts; remove with them.
-    const resource: object = Reflect.get(value, RAW_RESOURCE) ?? value
+    const resource = rawResource(value)
     const memoised = node.proxies.get(resource)
     if (memoised) {
       return memoised

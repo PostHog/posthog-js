@@ -41,6 +41,7 @@ interface BackgroundResponseState {
 // The SDK's `parse` calls `this._client.responses.create` before it returns. On a deprecated client class that create
 // is instrumented too, so it passes through while a parse is starting, or the parse would capture twice. Global rather
 // than module level, so a parse through a second wrap of that client is covered as well, even from the other build.
+// Every `@posthog/ai` copy in the process reads it, other versions included, so changing its meaning means renaming it.
 // Exists for src/openai/legacy.ts; remove with it.
 const PARSE_STARTING = Symbol.for('@posthog/ai.responsesParseStarting')
 
@@ -356,12 +357,13 @@ export function responsesHandlers(
       const { providerParams: openAIParams, posthogParams } = extractPosthogParams(body)
       const startTime = Date.now()
 
+      const wasParseStarting = isParseStarting()
       setParseStarting(true)
       let parentPromise: APIPromise<ParsedResponse<unknown>>
       try {
         parentPromise = original.apply(target, [openAIParams, options])
       } finally {
-        setParseStarting(false)
+        setParseStarting(wasParseStarting)
       }
 
       const wrappedPromise = parentPromise.then(
