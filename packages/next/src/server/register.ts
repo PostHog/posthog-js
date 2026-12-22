@@ -17,8 +17,8 @@ export type { RegisterOptions } from './register.types.js'
  *
  * Pass shared `posthog-node` options (`secretKey`, `beforeSend`, `fetch`,
  * `privacyMode`, `flushAt`, `host`, etc.) once here and omit them from
- * downstream callers (`createPostHog`, `PostHogProvider`, `createOnRequestError`,
- * `createPostHogSpanContext`). Conflicting options across callers for the same
+ * downstream callers (`createPostHog`, `getServerPostHog`, `PostHogProvider`,
+ * `createOnRequestError`, `createPostHogSpanContext`). Conflicting options across callers for the same
  * `projectToken` are unsupported: downstream options are ignored and logged via
  * `console.error`.
  *

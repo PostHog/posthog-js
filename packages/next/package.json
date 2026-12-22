@@ -58,6 +58,16 @@
             "node": "./dist/instrumentation.js",
             "default": "./dist/instrumentation.js"
         },
+        "./server": {
+            "types": "./dist/server-entry.d.ts",
+            "edge-light": "./dist/server-entry.edge.js",
+            "edge": "./dist/server-entry.edge.js",
+            "worker": "./dist/server-entry.edge.js",
+            "browser": "./dist/server-entry.browser.js",
+            "react-server": "./dist/server-entry.js",
+            "node": "./dist/server-entry.js",
+            "default": "./dist/server-entry.js"
+        },
         "./otel": {
             "types": "./dist/otel.d.ts",
             "edge-light": "./dist/otel.unsupported.js",
@@ -78,11 +88,12 @@
     "scripts": {
         "check-types": "tsc --noEmit --project tsconfig.build.json",
         "clean": "rimraf dist",
-        "build": "tsc -p tsconfig.build.json && pnpm check:esm-specifiers && pnpm check:pages-router-ssr && pnpm check:instrumentation-node",
+        "build": "tsc -p tsconfig.build.json && pnpm check:esm-specifiers && pnpm check:pages-router-ssr && pnpm check:instrumentation-node && pnpm check:server-node",
         "dev": "tsc -p tsconfig.build.json --watch",
         "check:esm-specifiers": "node ./scripts/check-relative-esm-specifiers.mjs",
         "check:pages-router-ssr": "node ./scripts/check-pages-router-ssr.mjs",
         "check:instrumentation-node": "node ./scripts/check-instrumentation-node.mjs",
+        "check:server-node": "node ./scripts/check-server-node.mjs && node --conditions=edge ./scripts/check-server-node.mjs",
         "test:unit": "vitest run",
         "test": "pnpm test:unit",
         "lint": "oxlint --report-unused-disable-directives-severity error src",

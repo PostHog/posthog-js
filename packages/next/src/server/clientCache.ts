@@ -1,4 +1,4 @@
-import { isArray, isNull, isObject, isString, isUndefined } from '@posthog/core'
+import { isArray, isFunction, isNull, isObject, isString, isUndefined } from '@posthog/core'
 import { normalizeConfigValue, resolveHostOrDefault, resolveProjectToken } from '../shared/config.js'
 
 type WaitUntil = (promise: Promise<unknown>) => void
@@ -25,6 +25,7 @@ type CacheMeta = {
     initializerNames: Map<string, string>
     warnedSignatures: Map<string, Set<string>>
     registeredOptions: Map<string, Record<string, unknown>>
+    inFlightShutdowns?: Set<Promise<void>>
 }
 
 export type ClientCacheOptions = {
@@ -54,6 +55,7 @@ function getCacheMeta(cache: object): CacheMeta {
             initializerNames: new Map<string, string>(),
             warnedSignatures: new Map<string, Set<string>>(),
             registeredOptions: new Map<string, Record<string, unknown>>(),
+            inFlightShutdowns: new Set<Promise<void>>(),
         }
         cacheMetaMap.set(cache, meta)
     }
@@ -376,6 +378,85 @@ export async function getOrCreatePostHogClient<TClient, TOptions extends Cacheab
         }
         throw error
     }
+}
+
+type ShutdownablePostHogClient = {
+    shutdown?: (shutdownTimeoutMs?: number) => Promise<void>
+}
+
+/**
+ * Shuts down and evicts all cached PostHog clients (including any in-flight
+ * cold-start initializations). Registered startup options are retained so
+ * subsequent lookups after shutdown reconstruct clients with the same startup
+ * configuration. Safe to call repeatedly or concurrently; teardown errors are
+ * logged rather than thrown.
+ */
+export async function shutdownCachedPostHogClients<TClient extends ShutdownablePostHogClient>(
+    cache: Map<string, Promise<TClient> | TClient>,
+    shutdownTimeoutMs?: number
+): Promise<void> {
+    const meta = getCacheMeta(cache)
+    const inFlightShutdowns = (meta.inFlightShutdowns ??= new Set<Promise<void>>())
+    const priorShutdowns = Array.from(inFlightShutdowns)
+    const entries = Array.from(cache.entries())
+
+    for (const [key, entry] of entries) {
+        if (cache.get(key) === entry) {
+            cache.delete(key)
+            meta.initialOptions.delete(key)
+            meta.initializerNames.delete(key)
+            meta.warnedSignatures.delete(key)
+        }
+    }
+
+    if (entries.length > 0) {
+        const currentShutdown = Promise.allSettled(
+            entries.map(async ([, entry]) => {
+                let client: TClient
+                try {
+                    client = await entry
+                } catch {
+                    return
+                }
+
+                if (isFunction(client?.shutdown)) {
+                    try {
+                        await client.shutdown(shutdownTimeoutMs)
+                    } catch (error) {
+                        // oxlint-disable-next-line no-console
+                        console.warn('[PostHog Next.js] Failed to shut down PostHog client:', error)
+                    }
+                }
+            })
+        ).then(() => undefined)
+
+        inFlightShutdowns.add(currentShutdown)
+        const trackedShutdown = currentShutdown.finally(() => {
+            inFlightShutdowns.delete(currentShutdown)
+        })
+        await Promise.all([...priorShutdowns, trackedShutdown])
+        return
+    }
+
+    if (priorShutdowns.length > 0) {
+        await Promise.all(priorShutdowns)
+    }
+}
+
+/**
+ * Internal test helper: shuts down cached clients and clears all cache metadata
+ * (including registered startup options) so subsequent tests start fresh.
+ */
+export async function resetCachedPostHogClients<TClient extends ShutdownablePostHogClient>(
+    cache: Map<string, Promise<TClient> | TClient>,
+    shutdownTimeoutMs?: number
+): Promise<void> {
+    await shutdownCachedPostHogClients(cache, shutdownTimeoutMs)
+    const meta = getCacheMeta(cache)
+    meta.initialOptions.clear()
+    meta.initializerNames.clear()
+    meta.warnedSignatures.clear()
+    meta.registeredOptions.clear()
 }
 
 /**

@@ -7,7 +7,9 @@ import {
     getRegisteredCachedHost,
     registerPostHogClientOptions,
     reportCachedClientErrorOnce,
+    resetCachedPostHogClients,
     resolveCachedProjectToken,
+    shutdownCachedPostHogClients,
 } from './clientCache.js'
 import type { ClientCacheOptions } from './clientCache.js'
 
@@ -53,6 +55,14 @@ export async function getOrCreateNodeClient(
         initializerHint: NODE_INITIALIZER_HINT,
         ignoredMismatchKeys: cacheOptions?.ignoredMismatchKeys,
     })
+}
+
+export async function shutdownNodeClients(shutdownTimeoutMs?: number): Promise<void> {
+    await shutdownCachedPostHogClients(cache, shutdownTimeoutMs)
+}
+
+export async function resetNodeClientCache(shutdownTimeoutMs?: number): Promise<void> {
+    await resetCachedPostHogClients(cache, shutdownTimeoutMs)
 }
 
 export function clearNodeClientCache(): void {
