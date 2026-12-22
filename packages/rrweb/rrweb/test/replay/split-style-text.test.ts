@@ -10,6 +10,7 @@ import {
   type addedNodeMutation,
   type eventWithTime,
   type mutationData,
+  type serializedNodeWithId,
 } from '@posthog/rrweb-types';
 import { Replayer } from '../../src/replay';
 
@@ -84,6 +85,13 @@ describe.each([false, true])(
           cache: { stylesWithHoverClass: Map<string, string> };
         }
       ).cache.stylesWithHoverClass.size;
+
+    const styleTexts = () =>
+      (
+        replayer as unknown as {
+          cache: { styleTexts?: Map<number, unknown> };
+        }
+      ).cache.styleTexts ?? new Map();
 
     const text = (id: number, textContent: string): addedNodeMutation => ({
       parentId: styleId,
@@ -184,6 +192,22 @@ describe.each([false, true])(
       expect(texts()).toEqual([pieces.join('')]);
     });
 
+    it('keeps the text of emptied pieces when the cache is reset', () => {
+      addStyle(...inMedia);
+      replayer.resetCache();
+      apply({ removes: [{ id: styleId + 1, parentId: styleId }] });
+
+      expect(texts().join('')).toContain('.c{color:red}');
+    });
+
+    it('forgets the pieces of a style that is removed', () => {
+      addStyle(...inMedia);
+      apply({ adds: [text(styleId + 3, '.d{top:0}')] });
+      apply({ removes: [{ id: styleId, parentId: headId }] });
+
+      expect(styleTexts().size).toBe(0);
+    });
+
     it('drops the text of a piece that a mutation empties', () => {
       addStyle(...inMedia);
       apply({ texts: [{ id: styleId + 2, value: '' }] });
@@ -266,3 +290,135 @@ describe.each([false, true])(
     });
   },
 );
+
+describe('a style read across two full snapshots', () => {
+  const fullSnapshot = (
+    timestamp: number,
+    head: serializedNodeWithId[],
+    body: serializedNodeWithId[],
+  ): eventWithTime => ({
+    type: EventType.FullSnapshot,
+    timestamp,
+    data: {
+      initialOffset: { top: 0, left: 0 },
+      node: {
+        type: NodeType.Document,
+        id: 1,
+        childNodes: [
+          {
+            type: NodeType.Element,
+            tagName: 'html',
+            attributes: {},
+            id: 2,
+            childNodes: [
+              {
+                type: NodeType.Element,
+                tagName: 'head',
+                attributes: {},
+                id: 3,
+                childNodes: head,
+              },
+              {
+                type: NodeType.Element,
+                tagName: 'body',
+                attributes: {},
+                id: 4,
+                childNodes: body,
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+  const meta = (timestamp: number, href: string): eventWithTime => ({
+    type: EventType.Meta,
+    data: { href, width: 800, height: 600 },
+    timestamp,
+  });
+
+  // A navigation starts the node ids again, so the text of an SVG `<style>`
+  // on the next page can have the ids of an HTML `<style>` on the first.
+  it('does not give a later style the text of one that had its ids', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const events: eventWithTime[] = [
+      meta(1000, 'http://a'),
+      fullSnapshot(
+        1001,
+        [
+          {
+            type: NodeType.Element,
+            tagName: 'style',
+            attributes: {},
+            id: 10,
+            childNodes: [
+              {
+                type: NodeType.Text,
+                id: 11,
+                isStyle: true,
+                textContent: '@media (min-width: 1600px){.a:hover{color:red}',
+              },
+              { type: NodeType.Text, id: 12, isStyle: true, textContent: '}' },
+            ],
+          },
+        ],
+        [],
+      ),
+      meta(2000, 'http://b'),
+      fullSnapshot(
+        2001,
+        [],
+        [
+          {
+            type: NodeType.Element,
+            tagName: 'svg',
+            isSVG: true,
+            attributes: {},
+            id: 9,
+            childNodes: [
+              {
+                type: NodeType.Element,
+                tagName: 'style',
+                isSVG: true,
+                attributes: {},
+                id: 10,
+                childNodes: [
+                  // the recorder does not mark the text of an SVG `<style>`
+                  {
+                    type: NodeType.Text,
+                    id: 11,
+                    textContent: '.icon{fill:green}',
+                  },
+                  {
+                    type: NodeType.Text,
+                    id: 12,
+                    textContent: '.badge{fill:blue}',
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      ),
+      {
+        type: EventType.IncrementalSnapshot,
+        data: { source: IncrementalSource.MouseMove, positions: [] },
+        timestamp: 3000,
+      },
+    ];
+
+    const replayer = new Replayer(events, { useVirtualDom: false });
+    try {
+      replayer.pause(500);
+      replayer.pause(1500);
+      const svgStyle =
+        replayer.iframe.contentDocument!.querySelector('svg style')!;
+      expect(Array.from(svgStyle.childNodes).map((n) => n.textContent)).toEqual(
+        ['.icon{fill:green}', '.badge{fill:blue}'],
+      );
+    } finally {
+      replayer.destroy();
+      vi.restoreAllMocks();
+    }
+  });
+});

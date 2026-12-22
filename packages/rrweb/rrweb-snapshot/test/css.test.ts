@@ -151,6 +151,12 @@ li[attr="has,comma"] a.\\:hover {background: red;}`,
       ['at the end of an open block', 'a{|', false],
       ['at the end of an open comment', 'a{}/* x|', false],
       ['at the end of an open string', 'a{}"x|', false],
+      [
+        'after a string a newline ends',
+        '.bad{content:"unclosed\n}.ok{color:red}|.next{color:blue}',
+        true,
+      ],
+      ['inside a string an escaped newline goes on', 'a{b:"x\\\n}|"}', false],
     ])('%s: %s', (_name, marked, expected) => {
       expect(cut(marked)).toEqual([expected]);
     });

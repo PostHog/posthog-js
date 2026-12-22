@@ -6,6 +6,7 @@ import * as path from 'path';
 import { beforeEach, describe, expect as _expect, it, vi } from 'vitest';
 import rebuild, {
   adaptCssForReplay,
+  adaptStyleTextNodes,
   buildNodeWithSN,
   createCache,
 } from '../src/rebuild';
@@ -1128,6 +1129,60 @@ ul li.specified c.\\:hover img {
 
       it('leaves the recorded text alone when css is not adapted', () => {
         expect(texts(build(inMedia, false))).toEqual(inMedia);
+      });
+
+      it('parses each run of text nodes once', () => {
+        build(['.z:hover{color:blue}', ...inMedia]);
+
+        // the first node alone and the run of the other two, not each piece
+        expect(Array.from(cache.stylesWithHoverClass.keys())).toEqual([
+          '.z:hover{color:blue}',
+          inMedia.join(''),
+        ]);
+      });
+
+      it('forgets what it knew of a node id that comes back as a text it does not adapt', () => {
+        build(inMedia);
+        // a later snapshot gives the same ids to the text of an SVG `<style>`
+        const svgStyle = buildNodeWithSN(
+          {
+            type: NodeType.Element,
+            tagName: 'style',
+            isSVG: true,
+            attributes: {},
+            childNodes: [
+              { type: NodeType.Text, textContent: '.i{fill:red}', id: 201 },
+              { type: NodeType.Text, textContent: '.j{fill:blue}', id: 202 },
+            ],
+            id: 200,
+          },
+          { doc: document, mirror, hackCss: true, cache },
+        )!;
+
+        expect(texts(svgStyle)).toEqual(['.i{fill:red}', '.j{fill:blue}']);
+      });
+
+      it('keeps no record for a text node outside the mirror', () => {
+        const piece = (id: number, textContent: string) =>
+          buildNodeWithSN(
+            { type: NodeType.Text, id, isStyle: true, textContent },
+            { doc: document, mirror, hackCss: true, cache },
+          )!;
+        const styleA = document.createElement('style');
+        styleA.append(
+          piece(10, '@media (min-width: 1px){.a:hover{color:red}'),
+          document.createTextNode('}'),
+        );
+        adaptStyleTextNodes(styleA, mirror, cache);
+
+        const styleB = document.createElement('style');
+        const unmirrored = document.createTextNode('.keep{color:blue}');
+        styleB.append(unmirrored, piece(20, '.other{top:0}'));
+        adaptStyleTextNodes(styleB, mirror, cache);
+
+        // neither is emptied, nor takes the other's text
+        expect(styleA.lastChild!.textContent).toBe('}');
+        expect(unmirrored.textContent).toBe('.keep{color:blue}');
       });
     });
   });

@@ -67,7 +67,8 @@ export function scanCss(css: string, from: CssScanState): CssScanState {
       pending = '\\';
       if (!inside && depth === 0) inPrelude = true;
     } else if (inside) {
-      if (char === inside) inside = '';
+      // an unescaped newline ends a string as a bad string (CSS Syntax 4.3.5)
+      if (char === inside || '\n\r\f'.includes(char)) inside = '';
     } else if (before === '/' && char === '*') {
       inside = '/*';
     } else {

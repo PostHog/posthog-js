@@ -105,6 +105,9 @@ type StylePiece = { node: StyleText; raw: string; record?: StyleTextRecord };
 
 const TEXT_NODE = 3;
 
+/** What a mirror gives for a node it does not hold. */
+const UNMIRRORED = -1;
+
 /**
  * How many times a text node's text is parsed joined to its neighbours'. A
  * run that changes with every mutation is parsed again each time, so without
@@ -170,18 +173,22 @@ function scanPiece(piece: StylePiece, from: CssScanState): CssScanState {
  *
  * Call this once the text nodes of a `<style>` are built, added, removed or
  * changed. `style` can be an element of the DOM or of rrdom, with its mirror.
+ * `built` says the text nodes were just built holding their recorded text,
+ * not yet adapted, so that each piece is parsed once, alone or joined.
  */
 export function adaptStyleTextNodes<TNode extends StyleText>(
   style: { childNodes: ArrayLike<TNode> },
   mirror: { getId(node: TNode): number },
   cache: BuildCache,
+  built = false,
 ): void {
   const records = styleTextRecords(cache);
   const pieces = Array.from(style.childNodes)
     .filter((node) => node.nodeType === TEXT_NODE)
     .map((node) => {
       const id = mirror.getId(node);
-      const record = records.get(id);
+      // A node outside the mirror has no id of its own to keep a record by.
+      const record = id === UNMIRRORED ? undefined : records.get(id);
       // a node with no record holds the text it was recorded with
       return { node, id, record, raw: record?.raw ?? (node.textContent || '') };
     });
@@ -196,12 +203,21 @@ export function adaptStyleTextNodes<TNode extends StyleText>(
     start = index + 1;
     state = cssScanStart;
     // The usual case: a stylesheet of its own, which holds its own text.
-    if (first === index && !piece.record?.joined) return;
+    if (first === index && !piece.record?.joined) {
+      if (built && piece.record?.adapted) {
+        piece.node.textContent = adaptCssForReplay(piece.raw, cache);
+      }
+      return;
+    }
 
     const run = pieces.slice(first, index + 1);
-    const joined = run.length > 1 && run.some((p) => p.record?.adapted);
-    // Leave alone every text that is the node's own.
-    if (!joined && !run.some((p) => p.record?.joined)) return;
+    // Emptied, a node outside the mirror would lose its text for good.
+    const joined =
+      run.length > 1 &&
+      run.some((p) => p.record?.adapted) &&
+      run.every((p) => p.id !== UNMIRRORED);
+    // Leave alone every text that is the node's own and already adapted.
+    if (!joined && !built && !run.some((p) => p.record?.joined)) return;
 
     let texts: string[];
     if (!joined) {
@@ -298,13 +314,17 @@ function safeDocNode(
     }
   }
 
+  const records = styleTextRecords(options.cache);
   if (adapted) {
-    styleTextRecords(options.cache).set(n.id, {
+    records.set(n.id, {
       raw: n.textContent,
       adapted: true,
       joined: false,
       joins: 0,
     });
+  } else {
+    // the record of a node that had this id before, in an earlier snapshot
+    records.delete(n.id);
   }
   return options.doc.createTextNode(stringContent);
 }
@@ -712,6 +732,13 @@ export function buildNodeWithSN(
     (n.type === NodeType.Document || n.type === NodeType.Element) &&
     !skipChild
   ) {
+    // The text nodes of a `<style>` that has several are built as recorded
+    // and adapted once, together, below.
+    const joinsStyleText =
+      hackCss &&
+      n.type === NodeType.Element &&
+      n.tagName === 'style' &&
+      n.childNodes.length > 1;
     for (const childN of n.childNodes) {
       if (
         childN.isShadow &&
@@ -728,13 +755,26 @@ export function buildNodeWithSN(
         doc,
         mirror,
         skipChild: false,
-        hackCss,
+        hackCss: hackCss && !joinsStyleText,
         afterAppend,
         cache,
       });
       if (!childNode) {
         console.warn('Failed to rebuild', childN);
         continue;
+      }
+      if (
+        joinsStyleText &&
+        childN.type === NodeType.Text &&
+        childN.isStyle &&
+        childN.textContent !== SCRIPT_PLACEHOLDER
+      ) {
+        styleTextRecords(cache).set(childN.id, {
+          raw: childN.textContent,
+          adapted: true,
+          joined: false,
+          joins: 0,
+        });
       }
 
       if (childN.isShadow && isElement(node) && node.shadowRoot) {
@@ -796,13 +836,8 @@ export function buildNodeWithSN(
         afterAppend(childNode, childN.id);
       }
     }
-    if (
-      hackCss &&
-      n.type === NodeType.Element &&
-      n.tagName === 'style' &&
-      n.childNodes.length > 1
-    ) {
-      adaptStyleTextNodes<ChildNode>(node, mirror, cache);
+    if (joinsStyleText) {
+      adaptStyleTextNodes<ChildNode>(node, mirror, cache, true);
     }
   }
 
