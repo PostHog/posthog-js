@@ -7,7 +7,9 @@ import {
     DEVICE_ID,
     ENABLED_FEATURE_FLAGS,
     FLAG_CALL_REPORTED,
+    INITIAL_CAMPAIGN_PARAMS,
     INITIAL_PERSON_INFO,
+    INITIAL_REFERRER_INFO,
     PERSISTENCE_ACTIVE_FEATURE_FLAGS,
     PERSISTENCE_FEATURE_FLAG_DETAILS,
     PERSISTENCE_FEATURE_FLAG_EVALUATED_AT,
@@ -34,6 +36,7 @@ import { PERSISTENCE_KEY_POLICY } from '../persistence-key-policy'
 import { PostHogConfig } from '../types'
 import { PostHog } from '../posthog-core'
 import * as globals from '@posthog/browser-common/utils/globals'
+import * as eventUtils from '@posthog/browser-common/utils/event-utils'
 import { uuidv7 } from '@posthog/browser-common/utils/uuidv7'
 import {
     cookieStore,
@@ -811,6 +814,194 @@ describe('persistence', () => {
             expect(library.props[INITIAL_PERSON_INFO].u).toHaveLength(1000)
         }
     )
+
+    describe('set_initial_person_info', () => {
+        const referenceTruncateForCookie = (value: string): string => {
+            let result = ''
+            let encodedLength = 0
+            for (const character of value) {
+                const encodedCharacterLength = encodeURIComponent(JSON.stringify(character).slice(1, -1)).length
+                if (encodedLength + encodedCharacterLength > 1000) {
+                    break
+                }
+                result += character
+                encodedLength += encodedCharacterLength
+            }
+            return result
+        }
+
+        it('skips redundant getPersonInfo and JSON.stringify work once $initial_person_info is set, and re-populates after clear()', () => {
+            const firstUrl = 'https://app.example.com/landing?utm_source=first'
+            const secondUrl = 'https://app.example.com/after-clear?utm_source=second'
+            const locationSpy = vi.spyOn(globals, 'location', 'get').mockReturnValue({ href: firstUrl } as Location)
+            referrer = 'https://referrer.example.com/first'
+
+            library = new PostHogPersistence(makePostHogConfig('test', 'localStorage+cookie'))
+            const getPersonInfoSpy = vi.spyOn(eventUtils, 'getPersonInfo')
+            const stringifySpy = vi.spyOn(JSON, 'stringify')
+
+            library.set_initial_person_info()
+            expect(getPersonInfoSpy).toHaveBeenCalledTimes(1)
+            expect(library.props[INITIAL_PERSON_INFO]).toEqual({
+                r: 'https://referrer.example.com/first',
+                u: firstUrl,
+            })
+
+            getPersonInfoSpy.mockClear()
+            stringifySpy.mockClear()
+            locationSpy.mockReturnValue({ href: secondUrl } as Location)
+            referrer = 'https://referrer.example.com/second'
+
+            library.set_initial_person_info()
+            library.set_initial_person_info()
+
+            expect(getPersonInfoSpy).not.toHaveBeenCalled()
+            expect(stringifySpy).not.toHaveBeenCalled()
+            expect(library.props[INITIAL_PERSON_INFO]).toEqual({
+                r: 'https://referrer.example.com/first',
+                u: firstUrl,
+            })
+
+            library.clear()
+            getPersonInfoSpy.mockClear()
+
+            library.set_initial_person_info()
+            expect(getPersonInfoSpy).toHaveBeenCalledTimes(1)
+            expect(library.props[INITIAL_PERSON_INFO]).toEqual({
+                r: 'https://referrer.example.com/second',
+                u: secondUrl,
+            })
+        })
+
+        it('overwrites the default "None" sentinel for $initial_person_info', () => {
+            const url = 'https://app.example.com/from-none'
+            vi.spyOn(globals, 'location', 'get').mockReturnValue({ href: url } as Location)
+            referrer = 'https://referrer.example.com/'
+
+            library = new PostHogPersistence(makePostHogConfig('test', 'localStorage+cookie'))
+            library.register({ [INITIAL_PERSON_INFO]: 'None' })
+
+            library.set_initial_person_info()
+
+            expect(library.props[INITIAL_PERSON_INFO]).toEqual({
+                r: 'https://referrer.example.com/',
+                u: url,
+            })
+        })
+
+        it.each([INITIAL_CAMPAIGN_PARAMS, INITIAL_REFERRER_INFO])(
+            'skips work when legacy %s is present',
+            (legacyKey) => {
+                library = new PostHogPersistence(makePostHogConfig('test', 'localStorage+cookie'))
+                library.props[legacyKey] = { $referrer: 'https://legacy.example.com/' }
+
+                const getPersonInfoSpy = vi.spyOn(eventUtils, 'getPersonInfo')
+                library.set_initial_person_info()
+
+                expect(getPersonInfoSpy).not.toHaveBeenCalled()
+                expect(library.props[INITIAL_PERSON_INFO]).toBeUndefined()
+            }
+        )
+
+        it('adopts a sibling cookie reset before short-circuiting when cookieWinsOnConflict is enabled', () => {
+            const firstUrl = 'https://app.example.com/first'
+            const secondUrl = 'https://app.example.com/after-sibling-reset'
+            const locationSpy = vi.spyOn(globals, 'location', 'get').mockReturnValue({ href: firstUrl } as Location)
+            referrer = 'https://referrer.example.com/first'
+
+            const config = {
+                ...makePostHogConfig('test', 'localStorage+cookie'),
+                cookieWinsOnConflict: true,
+            }
+            library = new PostHogPersistence(config)
+            library.register({ distinct_id: 'user-1', [USER_STATE]: 'identified' })
+            library.set_initial_person_info()
+            expect(library.props[INITIAL_PERSON_INFO]).toEqual({
+                r: 'https://referrer.example.com/first',
+                u: firstUrl,
+            })
+
+            // Simulate a sibling subdomain reset: new anonymous distinct_id, no $initial_person_info in cookie.
+            const resetCookieProps = {
+                distinct_id: 'anon-2',
+                [USER_STATE]: 'anonymous',
+            }
+            const resetCookieMetadata = getCookiePersistedPropertiesMetadata(resetCookieProps, [])
+            cookieStore._set('ph__posthog', resetCookieProps)
+            cookieStore._set(getCookiePersistedPropertiesMetadataName('ph__posthog'), resetCookieMetadata)
+
+            locationSpy.mockReturnValue({ href: secondUrl } as Location)
+            referrer = 'https://referrer.example.com/second'
+
+            library.set_initial_person_info()
+
+            expect(library.props[INITIAL_PERSON_INFO]).toEqual({
+                r: 'https://referrer.example.com/second',
+                u: secondUrl,
+            })
+        })
+
+        it('adopts a sibling cookie $initial_person_info instead of computing a new one when cookieWinsOnConflict is enabled', () => {
+            const config = {
+                ...makePostHogConfig('test', 'localStorage+cookie'),
+                cookieWinsOnConflict: true,
+            }
+            library = new PostHogPersistence(config)
+            library.register({ distinct_id: 'user-1' })
+
+            const siblingInitialPersonInfo = {
+                r: 'https://sibling-referrer.example.com/',
+                u: 'https://sibling.example.com/entry',
+            }
+            const siblingCookieProps = {
+                distinct_id: 'user-1',
+                [INITIAL_PERSON_INFO]: siblingInitialPersonInfo,
+            }
+            const siblingCookieMetadata = getCookiePersistedPropertiesMetadata(siblingCookieProps, [])
+            cookieStore._set('ph__posthog', siblingCookieProps)
+            cookieStore._set(getCookiePersistedPropertiesMetadataName('ph__posthog'), siblingCookieMetadata)
+
+            const getPersonInfoSpy = vi.spyOn(eventUtils, 'getPersonInfo')
+            library.set_initial_person_info()
+
+            expect(getPersonInfoSpy).not.toHaveBeenCalled()
+            expect(library.props[INITIAL_PERSON_INFO]).toEqual(siblingInitialPersonInfo)
+        })
+
+        it.each([
+            ['empty string', ''],
+            ['short ASCII', 'https://app.example.com/path?a=1&b=2'],
+            ['exact 1000-byte ASCII boundary', 'a'.repeat(1000)],
+            ['1001-byte ASCII boundary', 'a'.repeat(1001)],
+            ['long ASCII above limit', 'https://www.example.com/' + 'a'.repeat(1500)],
+            ['special characters below limit', 'https://example.com/?q="a\\b\nc\t%20&x=1"'],
+            ['special characters above limit', 'https://example.com/?' + '"\\\n%&'.repeat(200)],
+            ['multi-byte BMP below limit', 'https://example.com/' + 'é中'.repeat(30)],
+            ['multi-byte BMP above limit', 'https://example.com/' + 'é中'.repeat(200)],
+            ['astral Unicode / surrogate pairs below limit', 'https://example.com/' + '🚀👨‍👩‍👧‍👦'.repeat(10)],
+            ['astral Unicode / surrogate pairs above limit', 'https://example.com/' + '🚀'.repeat(150)],
+            ['surrogate pair straddling 1000-byte boundary', 'a'.repeat(995) + '🚀' + 'b'.repeat(20)],
+        ])('truncateForCookie matches per-character reference and is O(1) below limit (%s)', (_label, value) => {
+            library = new PostHogPersistence(makePostHogConfig('test', 'localStorage+cookie'))
+            library.props[INITIAL_PERSON_INFO] = { r: value, u: undefined }
+
+            const expected = referenceTruncateForCookie(value)
+            const encodedLength = encodeURIComponent(JSON.stringify(value).slice(1, -1)).length
+
+            const stringifySpy = vi.spyOn(JSON, 'stringify')
+            ;(library as any)._truncateExistingPersonInfoForCookie()
+
+            const actual: string = library.props[INITIAL_PERSON_INFO].r
+            expect(actual).toBe(expected)
+            if (encodedLength <= 1000) {
+                expect(actual).toBe(value)
+                expect(stringifySpy).toHaveBeenCalledTimes(1)
+            } else if (value.length > 1000) {
+                expect(stringifySpy).not.toHaveBeenCalledWith(value)
+            }
+            expect(encodeURIComponent(JSON.stringify(actual).slice(1, -1)).length).toBeLessThanOrEqual(1000)
+        })
+    })
 
     describe('localStorage+cookie', () => {
         const encode = (props: any) => encodeURIComponent(JSON.stringify(props))
