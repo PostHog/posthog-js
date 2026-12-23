@@ -1,5 +1,12 @@
 # posthog-js
 
+## 1.467.12
+
+### Patch Changes
+
+- [#6332](https://github.com/PostHog/posthog-js/pull/6332) [`0bb7d5a`](https://github.com/PostHog/posthog-js/commit/0bb7d5a490c08afbe44a47d73f65447612f3405c) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Respect the page's referrer policy, such as `no-referrer`, on Fetch requests while still omitting page paths and query strings from referrers. On `no-referrer` pages using a same-origin reverse proxy, session replay turns off if authorized domains are set, and the Support widget turns off if its Allowed domains are set, unless the proxy adds an `Origin` header with the site's origin.
+  (2026-12-23)
+
 ## 1.467.11
 
 ### Patch Changes
