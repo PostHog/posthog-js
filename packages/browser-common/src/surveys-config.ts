@@ -11,6 +11,9 @@ export const SURVEYS_CACHE_TTL_MS = 5 * 60 * 1000 // 5 minutes
 // After a failed background refresh we back off for the same window as the cache TTL before
 // trying again. Aliased to make the shared duration intentional rather than coincidental.
 export const SURVEYS_REFRESH_BACKOFF_MS = SURVEYS_CACHE_TTL_MS
+// When a load fails with nothing cached there are no surveys to show, so we retry after this long and double the wait
+// each time up to SURVEYS_REFRESH_BACKOFF_MS.
+export const SURVEYS_LOAD_BACKOFF_MS = 5 * 1000 // 5 seconds
 export const LOAD_EXT_NOT_FOUND = 'PostHog loadExternalDependency extension not found.'
 
 export interface SurveysConfig {
