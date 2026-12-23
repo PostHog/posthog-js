@@ -96,11 +96,13 @@ export function removeCreditCardNumbers(text: string): string {
 }
 
 /**
- * Whether a value is shaped like a card number as a whole, or holds one in its digit groups.
+ * Whether a value is a Luhn-valid card number as a whole, or holds one in its digit groups.
  * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
  */
-export const containsAnyCreditCardNumber = (value: string): boolean =>
-  anchoredCCRegex.test(value.replace(/[- ]/g, '')) || removeCreditCardNumbers(value) !== value
+export const containsAnyCreditCardNumber = (value: string): boolean => {
+  const compact = value.replace(/[- ]/g, '')
+  return (anchoredCCRegex.test(compact) && passesLuhnCheck(compact)) || removeCreditCardNumbers(value) !== value
+}
 
 const networkCCLengths = [19, 16, 15, 14, 13]
 

@@ -57,6 +57,7 @@ describe('sensitive-values', () => {
       const badLuhn = '2223003122003221'
       expect(anchoredCCRegex.test(badLuhn)).toBe(true)
       expect(passesLuhnCheck(badLuhn)).toBe(false)
+      expect(containsAnyCreditCardNumber(badLuhn)).toBe(false)
       expect(containsCreditCardNumberInText(`{"pan":"${badLuhn}"}`)).toBe(false)
       expect(removeCreditCardNumbers(`Ref ${badLuhn} ok`)).toBe(`Ref ${badLuhn} ok`)
     })
@@ -80,6 +81,7 @@ describe('sensitive-values', () => {
       const badLuhn = '4479667352342682673'
       expect(anchoredCCRegex.test(badLuhn)).toBe(true)
       expect(passesLuhnCheck(badLuhn)).toBe(false)
+      expect(containsAnyCreditCardNumber(badLuhn)).toBe(false)
       expect(containsCreditCardNumberInText(`{"pan":"${badLuhn}"}`)).toBe(false)
       expect(removeCreditCardNumbers(`Ref ${badLuhn} ok`)).toBe(`Ref ${badLuhn} ok`)
     })
@@ -87,6 +89,37 @@ describe('sensitive-values', () => {
     it('still excludes UUIDs after widening maxCCLength to 19', () => {
       const uuidPath = '/projects/586aea1f-baa4-4111-8111-1118abcdefab/settings'
       expect(removeCreditCardNumbers(uuidPath)).toBe(uuidPath)
+    })
+  })
+
+  describe('containsAnyCreditCardNumber', () => {
+    it.each([
+      ['19-digit Visa', '4479667352342682673'],
+      ['hyphenated 19-digit Visa', '4479-6673-5234-2682-673'],
+      ['spaced 19-digit Visa', '4479 6673 5234 2682 673'],
+      ['Mastercard 2-series', '2223003122003221'],
+      ['hyphenated Mastercard 2-series', '2223-0031-2200-3221'],
+      ['hyphenated 16-digit Visa', '4111-1111-1111-1112'],
+      ['compact 16-digit Visa', '4111111111111112'],
+      ['>5-group 16-digit Visa', '41-11-11-11-11-11-11-12'],
+      ['empty value', ''],
+    ])('returns false for Luhn-invalid or non-card values (%s)', (_label, value) => {
+      expect(containsAnyCreditCardNumber(value)).toBe(false)
+    })
+
+    it.each([
+      ['>5-group 16-digit Visa', '41-11-11-11-11-11-11-11'],
+      ['compact 19-digit Visa', '4479667352342682672'],
+      ['hyphenated 19-digit Visa', '4479-6673-5234-2682-672'],
+      ['embedded 19-digit Visa in text', 'Order 4479-6673-5234-2682-672'],
+    ])('returns true for Luhn-valid card numbers across groupings (%s)', (_label, value) => {
+      expect(containsAnyCreditCardNumber(value)).toBe(true)
+    })
+
+    it('still catches Luhn-valid cards split into more than 5 groups that removeCreditCardNumbers skips', () => {
+      const manyGroups = '41-11-11-11-11-11-11-11'
+      expect(removeCreditCardNumbers(manyGroups)).toBe(manyGroups)
+      expect(containsAnyCreditCardNumber(manyGroups)).toBe(true)
     })
   })
 
