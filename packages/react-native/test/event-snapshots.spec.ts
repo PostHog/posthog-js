@@ -213,8 +213,7 @@ describe('PostHog React Native event and request snapshots', () => {
     expect(typeof request.body.$anon_distinct_id).toBe('string')
     expect(request.body.$anon_distinct_id).not.toBe('')
     expect(request.body.$anon_distinct_id).not.toBe(request.body.distinct_id)
-    // The device ID of a new install starts as its anonymous ID.
-    expect(request.body.$device_id).toBe(request.body.$anon_distinct_id)
+    expect(request.body.$device_id).toMatch(/^[0-9a-f-]{36}$/)
     request.body.$anon_distinct_id = '<anonymous-id>'
     request.body.$device_id = '<device-id>'
     request.body.person_properties.$lib_version = normalizeSdkVersion(request.body.person_properties.$lib_version)

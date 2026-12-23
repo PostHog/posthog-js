@@ -1996,6 +1996,42 @@ describe('PostHog React Native', () => {
       expect([afterIdentify, afterReset]).toEqual([deviceId, deviceId])
     })
 
+    // identify() keeps the previous distinct ID as the anonymous ID, so that one can belong to someone else.
+    it.each([
+      ['an earlier user', 'alice', 'identified'],
+      ['an earlier user, with no person mode stored', 'alice', undefined],
+      ['a placeholder used before login', 'guest', 'identified'],
+    ])(
+      'should send a new $device_id after an upgrade if the anonymous ID is %s',
+      async (_, anonymousId, personMode) => {
+        const content = {
+          [PostHogPersistedProperty.AnonymousId]: anonymousId,
+          [PostHogPersistedProperty.DistinctId]: 'bob',
+          [PostHogPersistedProperty.PersonMode]: personMode,
+        }
+        cache['.posthog-rn-test-token.json'] = JSON.stringify({ version: 'v1', content })
+
+        posthog = new PostHog('test-token', { customStorage: mockStorage, captureAppLifecycleEvents: false })
+        await waitForExpect(200, () => expect(sentDeviceIds()).toHaveLength(1))
+        posthog.reset()
+        await waitForExpect(200, () => expect(sentDeviceIds()).toHaveLength(2))
+
+        const [deviceId, afterReset] = sentDeviceIds()
+        expect(deviceId).toMatch(/^[0-9a-f-]{36}$/)
+        expect(afterReset).toEqual(deviceId)
+      }
+    )
+
+    it('should send a new $device_id if a new install identifies a placeholder and then a user', async () => {
+      posthog = new PostHog('test-token', { customStorage: mockStorage, captureAppLifecycleEvents: false })
+      posthog.identify('guest')
+      posthog.identify('user-123')
+      await waitForExpect(200, () => expect(sentDeviceIds()).not.toHaveLength(0))
+
+      expect(sentDeviceIds()[0]).toMatch(/^[0-9a-f-]{36}$/)
+      expect(posthog.getDeviceId()).toEqual(sentDeviceIds()[0])
+    })
+
     it('should send a new $device_id after reset() with explicit propertiesToKeep omitting DeviceId', async () => {
       posthog = new PostHog('test-token', { customStorage: mockStorage, captureAppLifecycleEvents: false })
       await waitForExpect(200, () => expect(sentDeviceIds()).toHaveLength(1))

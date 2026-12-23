@@ -29,6 +29,7 @@ import {
   PostHogFeatureFlagDetails,
   type PostHogFetchBodyBytes,
   type SendBatchOutcome,
+  uuidv7,
   withoutNullMembers,
 } from '@posthog/core'
 import {
@@ -3166,11 +3167,11 @@ export class PostHog extends PostHogCoreBase {
   getDeviceId(): string {
     const deviceId = this.getPersistedProperty<string>(PostHogPersistedProperty.DeviceId)
     if (!deviceId) {
-      // Starts as the anonymous ID, and then stays the same when identify() or reset() changes that one.
-      const anonId = this.getAnonymousId()
-      if (anonId) {
-        this.setPersistedProperty(PostHogPersistedProperty.DeviceId, anonId)
-        return anonId
+      // Starts as the anonymous ID, but after identify() that one can be an earlier user's ID.
+      const newId = this._isIdentified() ? uuidv7() : this.getAnonymousId()
+      if (newId) {
+        this.setPersistedProperty(PostHogPersistedProperty.DeviceId, newId)
+        return newId
       }
       return ''
     }
