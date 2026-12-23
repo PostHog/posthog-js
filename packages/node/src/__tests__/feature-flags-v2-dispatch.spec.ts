@@ -1715,6 +1715,13 @@ const libraryBody = (flags: PostHogFeatureFlag[], fields: Json = {}): Json =>
 // `LIBRARY_SPLIT` gives this group `date`, and would give the person `title`.
 const ELM_STREET = { groups: { library: 'elm-street' }, groupProperties: { library: { plan: 'pro' } } }
 
+// An ID object of a database driver, which JSON writes as text.
+const DATABASE_ID = new (class ObjectId {
+  toJSON(): string {
+    return '65f0c0ffee'
+  }
+})()
+
 const FROM_REMOTE = { value: 'from-remote', reason: { code: 'targeting_match', condition_index: 0 } }
 
 // The event properties that say where and when a flag was evaluated.
@@ -1995,22 +2002,40 @@ describe('a group flag', () => {
     ])
   })
 
-  it('puts its local value on a captured event', async () => {
-    const { client, events, remoteCalls } = setUp({ definitions: libraryBody([LIBRARY_STRING]) })
-    await client.reloadFeatureFlags()
+  it.each([
+    ['text', 'elm-street', 'green', true],
+    ['an integer', 42, 'green', true],
+    ['a fraction', 7.5, false, true],
+    ['a database ID', DATABASE_ID, undefined, false],
+  ])(
+    'gives a captured event the value of a local read when its key is %s',
+    async (_name, library, value, legacyValue) => {
+      // A version 1 filter on `$group_key` cannot compare an integer, so the event passes its text.
+      const legacy = v1Definition(
+        'legacy-library',
+        {},
+        {
+          aggregation_group_type_index: 0,
+          groups: [{ properties: [group('$group_key', 'is_not', ['oak-street'])], rollout_percentage: 100 }],
+        }
+      )
+      const { client, events, remoteCalls } = setUp({ definitions: libraryBody([LIBRARY_STRING, legacy]) })
+      await client.reloadFeatureFlags()
+      const groups = { library } as any
+      const local = { groupProperties: ELM_STREET.groupProperties, onlyEvaluateLocally: true }
 
-    client.capture({
-      distinctId: DISTINCT_ID,
-      event: 'book opened',
-      groups: { library: 'elm-street' },
-      sendFeatureFlags: { groupProperties: { library: { plan: 'pro' } } },
-    })
-    await client.shutdown()
+      expect(await client.getFeatureFlag('shelf-colour', DISTINCT_ID, { groups, ...local })).toBe(value)
+      for (const sendFeatureFlags of [{ groupProperties: ELM_STREET.groupProperties }, local]) {
+        client.capture({ distinctId: DISTINCT_ID, event: 'book opened', groups, sendFeatureFlags })
+      }
+      await client.shutdown()
 
-    const [opened] = events.filter(({ event }) => event === 'book opened')
-    expect(opened.properties['$feature/shelf-colour']).toBe('green')
-    expect(remoteCalls()).toBe(0)
-  })
+      const opened = events.filter(({ event }) => event === 'book opened').map(({ properties }) => properties)
+      expect(opened.map((properties) => properties['$feature/shelf-colour'])).toEqual([value, value])
+      expect(opened.map((properties) => properties['$feature/legacy-library'])).toEqual([legacyValue, legacyValue])
+      expect(remoteCalls()).toBe(0)
+    }
+  )
 })
 
 // Without `group_type_mapping` in the definitions, the group types are unknown, so no group flag

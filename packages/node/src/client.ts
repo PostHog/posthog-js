@@ -89,7 +89,6 @@ import {
   type FeatureFlagEvaluationContext,
   FeatureFlagsPoller,
   InconclusiveMatchError,
-  isUsableGroupKey,
   RequiresServerEvaluation,
 } from './extensions/feature-flags/feature-flags'
 import ErrorTracking from './extensions/error-tracking'
@@ -4505,6 +4504,11 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       personPropertyKeysKnownAbsent,
       groupPropertyKeysKnownAbsent,
     })
+    // An integer group key becomes its text, which version 1 filters on `$group_key` need. Any other
+    // value stays as the caller passed it, as in a flag read.
+    const flagGroups = Object.fromEntries(
+      Object.entries(groups || {}).map(([type, key]) => [type, Number.isSafeInteger(key) ? String(key) : key])
+    ) as Record<string, string>
 
     // Check if we should only evaluate locally
     const onlyEvaluateLocally =
@@ -4513,15 +4517,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     // If onlyEvaluateLocally is true, only use local evaluation
     if (onlyEvaluateLocally) {
       if ((this.featureFlagsPoller?.featureFlags?.length || 0) > 0) {
-        const groupsWithStringValues: Record<string, string> = {}
-        for (const [key, value] of Object.entries(groups || {})) {
-          if (isUsableGroupKey(value)) {
-            groupsWithStringValues[key] = String(value)
-          }
-        }
-
         return await this.getAllFlags(distinctId, {
-          groups: groupsWithStringValues,
+          groups: flagGroups,
           personProperties: finalPersonProperties,
           groupProperties: finalGroupProperties,
           personPropertyKeysKnownAbsent,
@@ -4538,15 +4535,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
 
     // Prefer local evaluation if available (default behavior; I'd rather not penalize users who haven't updated to the new API but still want to use local evaluation)
     if ((this.featureFlagsPoller?.featureFlags?.length || 0) > 0) {
-      const groupsWithStringValues: Record<string, string> = {}
-      for (const [key, value] of Object.entries(groups || {})) {
-        if (isUsableGroupKey(value)) {
-          groupsWithStringValues[key] = String(value)
-        }
-      }
-
       return await this.getAllFlags(distinctId, {
-        groups: groupsWithStringValues,
+        groups: flagGroups,
         personProperties: finalPersonProperties,
         groupProperties: finalGroupProperties,
         personPropertyKeysKnownAbsent,
