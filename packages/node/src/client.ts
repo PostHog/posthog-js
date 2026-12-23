@@ -88,7 +88,7 @@ import {
 import {
   type FeatureFlagEvaluationContext,
   FeatureFlagsPoller,
-  groupKeyInRequest,
+  groupsInRequest,
   InconclusiveMatchError,
   isUsableGroupKey,
   RequiresServerEvaluation,
@@ -2542,7 +2542,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       }
     }
 
-    const { groups, disableGeoip } = options
+    const { disableGeoip } = options
+    const groups = groupsInRequest(options.groups)
     let { onlyEvaluateLocally, personProperties, groupProperties } = options
 
     const adjustedProperties = this.addLocalPersonAndGroupProperties(
@@ -3244,7 +3245,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       return { featureFlags: {}, featureFlagPayloads: {} }
     }
 
-    const { groups, disableGeoip, flagKeys } = resolvedOptions || {}
+    const { disableGeoip, flagKeys } = resolvedOptions || {}
+    const groups = groupsInRequest(resolvedOptions?.groups)
     let { onlyEvaluateLocally, personProperties, groupProperties } = resolvedOptions || {}
     const knownAbsentPropertyKeys = readKnownAbsentPropertyKeys(resolvedOptions || {})
 
@@ -3429,7 +3431,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       })
     }
 
-    const { groups, disableGeoip } = resolvedOptions || {}
+    const { disableGeoip } = resolvedOptions || {}
+    const groups = groupsInRequest(resolvedOptions?.groups)
     const flagKeys = resolvedOptions?.flagKeys ?? undefined
     const knownAbsentPropertyKeys = readKnownAbsentPropertyKeys(resolvedOptions || {})
 
@@ -4515,10 +4518,9 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     if (onlyEvaluateLocally) {
       if ((this.featureFlagsPoller?.featureFlags?.length || 0) > 0) {
         const groupsWithStringValues: Record<string, string> = {}
-        for (const [key, value] of Object.entries(groups || {})) {
-          const groupKey = groupKeyInRequest(value)
-          if (isUsableGroupKey(groupKey)) {
-            groupsWithStringValues[key] = String(groupKey)
+        for (const [key, value] of Object.entries(groupsInRequest(groups) || {})) {
+          if (isUsableGroupKey(value)) {
+            groupsWithStringValues[key] = String(value)
           }
         }
 
@@ -4541,10 +4543,9 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     // Prefer local evaluation if available (default behavior; I'd rather not penalize users who haven't updated to the new API but still want to use local evaluation)
     if ((this.featureFlagsPoller?.featureFlags?.length || 0) > 0) {
       const groupsWithStringValues: Record<string, string> = {}
-      for (const [key, value] of Object.entries(groups || {})) {
-        const groupKey = groupKeyInRequest(value)
-        if (isUsableGroupKey(groupKey)) {
-          groupsWithStringValues[key] = String(groupKey)
+      for (const [key, value] of Object.entries(groupsInRequest(groups) || {})) {
+        if (isUsableGroupKey(value)) {
+          groupsWithStringValues[key] = String(value)
         }
       }
 
@@ -4593,7 +4594,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     if (groups) {
       for (const groupName of Object.keys(groups)) {
         allGroupProperties[groupName] = {
-          $group_key: groupKeyInRequest(groups[groupName]),
+          $group_key: groups[groupName],
           ...(groupProperties?.[groupName] || {}),
         }
       }

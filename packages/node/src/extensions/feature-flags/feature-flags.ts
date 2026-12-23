@@ -1842,21 +1842,31 @@ export function isUsableGroupKey(groupKey: unknown): groupKey is string | number
 }
 
 /**
- * The group key as the /flags request carries it. The request is JSON, so a value with a `toJSON`
- * method, such as a MongoDB `ObjectId`, counts as what that method returns, if that is a usable key.
+ * The group key as the /flags request carries it under `name`. The request is JSON, so an object such as a
+ * MongoDB `ObjectId` counts as its JSON value. A `BigInt`, which JSON refuses, counts as its text.
  */
-export function groupKeyInRequest(groupKey: any): unknown {
+function groupKeyInRequest(name: string, groupKey: unknown): unknown {
+  if (typeof groupKey === 'bigint') {
+    return String(groupKey)
+  }
+  if (typeof groupKey !== 'object') {
+    return groupKey
+  }
   try {
-    const sentKey = groupKey?.toJSON?.()
-    return isUsableGroupKey(sentKey) ? sentKey : groupKey
+    return JSON.parse(JSON.stringify({ [name]: groupKey }))[name]
   } catch {
     return groupKey
   }
 }
 
+/** The groups as the /flags request carries them. A flag read resolves them once, so that all its parts use the same key. */
+export function groupsInRequest(groups: Record<string, any> | undefined): Record<string, any> | undefined {
+  return groups && Object.fromEntries(Object.entries(groups).map(([name, key]) => [name, groupKeyInRequest(name, key)]))
+}
+
 /** The key of the group type, or undefined when it is omitted or unusable and so counts as no group key. */
 function usableGroupKey(groups: Record<string, unknown>, groupName: string): string | undefined {
-  const groupKey = groupKeyInRequest(groups[groupName])
+  const groupKey = groups[groupName]
   return isUsableGroupKey(groupKey) ? String(groupKey) : undefined
 }
 
@@ -2046,7 +2056,7 @@ function hasGroupContext(
   groupProperties: Record<string, Record<string, any>>
 ): boolean {
   return (
-    Object.values(groups).some((groupKey) => isUsableGroupKey(groupKeyInRequest(groupKey))) ||
+    Object.values(groups).some(isUsableGroupKey) ||
     Object.values(groupProperties).some((properties) =>
       Object.entries(properties || {}).some(
         // The /flags request is JSON, which leaves out these values, so they give no context there either.
@@ -2054,7 +2064,7 @@ function hasGroupContext(
           value !== undefined &&
           typeof value !== 'function' &&
           typeof value !== 'symbol' &&
-          (key !== '$group_key' || isUsableGroupKey(groupKeyInRequest(value)))
+          (key !== '$group_key' || isUsableGroupKey(groupKeyInRequest(key, value)))
       )
     )
   )
