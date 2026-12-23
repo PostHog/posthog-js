@@ -140,6 +140,23 @@ describe('flags', () => {
         })
     })
 
+    it.each([
+        ['by default', {}, 1, 'remote'],
+        ['not when evaluation is off', { featureFlagEvaluation: false }, 0, 'bootstrap'],
+    ] as const)('loads bootstrapped flags on setup: %s', async (_, options, requests, variant) => {
+        vi.useFakeTimers()
+        const fetch = vi.fn(async () => new Response(JSON.stringify({ featureFlags: { test: 'remote' } })))
+        const client = await create({
+            fetch,
+            flags: { ...options, bootstrap: { featureFlags: { test: 'bootstrap' } } },
+        })
+        const extension = requireInstalledExtension(client.featureFlags)
+        expect(extension.getFeatureFlag('test')?.variant).toBe('bootstrap')
+        await vi.advanceTimersByTimeAsync(5)
+        expect(fetch).toHaveBeenCalledTimes(requests)
+        expect(extension.getFeatureFlag('test')?.variant).toBe(variant)
+    })
+
     it('awaits explicit reloads before returning fresh synchronous reads', async () => {
         vi.useFakeTimers()
         const fetch = vi.fn(async () => new Response(JSON.stringify({ featureFlags: { test: 'remote' } })))

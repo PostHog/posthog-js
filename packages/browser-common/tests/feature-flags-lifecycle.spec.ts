@@ -468,6 +468,7 @@ describe('PostHogFeatureFlags extension lifecycle', () => {
             [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: ['persisted-flag'],
             [ENABLED_FEATURE_FLAGS]: { 'persisted-flag': true },
             [PERSISTENCE_FEATURE_FLAG_PAYLOADS]: { 'persisted-flag': { source: 'persistence' } },
+            [PERSISTENCE_FEATURE_FLAG_REQUEST_ID]: 'earlier-request',
         })
         const config = createConfig()
         config.bootstrap = {

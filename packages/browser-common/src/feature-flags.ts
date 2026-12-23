@@ -433,6 +433,7 @@ export class PostHogFeatureFlags implements Extension {
     private _activeReloads = new Set<ReloadCompletion>()
     private _hasLoadedFlags: boolean = false
     private _requestInFlight: boolean = false
+    private _hasRequestedFlags: boolean = false
     private _requestGeneration: number = 0
     private _reloadingDisabled: boolean = false
     private _additionalReloadRequested: boolean = false
@@ -692,7 +693,8 @@ export class PostHogFeatureFlags implements Extension {
     }
 
     private _fallBackToPersistedFlags(): boolean {
-        if (isUndefined(this._client?.kv.get(ENABLED_FEATURE_FLAGS))) {
+        // Only a response stores a request ID. Without one, an earlier page's bootstrap stored the flags.
+        if (isUndefined(this._client?.kv.get(PERSISTENCE_FEATURE_FLAG_REQUEST_ID))) {
             return false
         }
         return this._clearBootstrapState()
@@ -1179,8 +1181,8 @@ export class PostHogFeatureFlags implements Extension {
     }
 
     ensureFlagsLoaded(): void {
-        if (this._hasLoadedFlags || this._requestInFlight || this._reloadDebouncer) {
-            // If we are or have already loaded the flags then we don't want to do anything
+        // Not `_hasLoadedFlags`: bootstrapped and injected flags set it without a request.
+        if (this._hasRequestedFlags || this._requestInFlight || this._reloadDebouncer) {
             return
         }
 
@@ -1297,6 +1299,7 @@ export class PostHogFeatureFlags implements Extension {
         this._pendingReloads = new Set()
         this._activeReloads = completions
         this._requestInFlight = true
+        this._hasRequestedFlags = true
 
         const requestAdditionalReload = (): void => {
             if (this._additionalReloadRequested) {
@@ -2511,6 +2514,7 @@ export class PostHogFeatureFlags implements Extension {
         this._eventPropertiesWithFlagValues = {}
         this._bootstrapState = undefined
         this._hasLoadedFlags = false
+        this._hasRequestedFlags = false
         this._reloadingDisabled = false
         this._flagsLoadedFromRemote = false
         this.$anon_distinct_id = undefined

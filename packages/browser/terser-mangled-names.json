@@ -411,6 +411,7 @@
         "_hasProvisionalSample",
         "_hasQueuedRecords",
         "_hasReceivedConfigResponse",
+        "_hasRequestedFlags",
         "_hasSomethingToPoll",
         "_hasStableInitialDistinctId",
         "_hasStatusZeroCircuitBreakerTripped",

@@ -94,6 +94,25 @@ describe('PostHogFeatureFlags with a shared Client', () => {
         flags.dispose()
     })
 
+    it('loads bootstrapped flags once, and again after a reset', async () => {
+        const client = createTestClient({ requestResponse: { statusCode: 200, json: { flags: {} } } })
+        const config = createConfig({ bootstrap: { featureFlags: { flag: 'bootstrap' } } })
+        const flags = new PostHogFeatureFlags({ get: () => config })
+        await flags.setup(client)
+        const load = (): Promise<unknown> => {
+            flags.ensureFlagsLoaded()
+            return vi.advanceTimersByTimeAsync(5)
+        }
+
+        await load()
+        await load()
+        expect(client.sentRequests).toHaveLength(1)
+        flags.reset()
+        await load()
+        expect(client.sentRequests).toHaveLength(2)
+        flags.dispose()
+    })
+
     it('reads configuration changes from the supplied source and disables requests', async () => {
         const client = createTestClient()
         let config = createConfig()
