@@ -196,6 +196,21 @@ describe('cross-tab persistence interactions', () => {
                 return { tabA, tabB, freshActivityAt }
             }
 
+            it('closing a tab with a pending click preserves the later activity saved by its sibling', () => {
+                const closing = makeTab({ sessionId: 'S1' })
+                closing.manager.checkAndGetSessionAndWindowId(false, T0)
+                closing.persistence.flush()
+                // A click within the five-second write throttle stays in memory.
+                closing.manager.checkAndGetSessionAndWindowId(false, T0 + 1000)
+                const sibling = makeTab()
+                sibling.manager.checkAndGetSessionAndWindowId(false, T0 + 10_000)
+                sibling.persistence.flush()
+
+                closing.manager.destroy()
+
+                expect(storageSessionId()).toEqual([T0 + 10_000, 'S1', T0])
+            })
+
             it('ACCEPT — tab B keeps the session alive', () => {
                 const { tabB, freshActivityAt } = setupAliveSibling()
 
@@ -355,6 +370,29 @@ describe('cross-tab persistence interactions', () => {
         })
 
         describe('session past maximum length', () => {
+            it('a sleeping tab adopts the session another tab started after the 24-hour limit', () => {
+                const first = makeTab({ sessionId: 'S1' })
+                first.manager.checkAndGetSessionAndWindowId(false, T0)
+                first.persistence.flush()
+                const sleeping = makeTab({ sessionId: 'S3' })
+                const { windowId } = sleeping.manager.checkAndGetSessionAndWindowId(false, T0 + 100)
+                sleeping.persistence.flush()
+
+                const tomorrow = T0 + 24 * 60 * 60_000
+                const awake = makeTab({ sessionId: 'S2' })
+                awake.manager.checkAndGetSessionAndWindowId(false, tomorrow + 60_000)
+                awake.persistence.flush()
+                const listener = vi.fn()
+                sleeping.manager.onSessionId(listener)
+                listener.mockClear()
+
+                const wake = sleeping.manager.checkAndGetSessionAndWindowId(false, tomorrow + 120_000)
+                expect(wake).toMatchObject({ sessionId: 'S2', windowId, changeReason: { crossTabAdoption: true } })
+                expect(listener).toHaveBeenCalledTimes(1)
+                sleeping.persistence.flush()
+                expect(storageSessionId()[1]).toBe('S2')
+            })
+
             // SESSION_LENGTH_LIMIT_MILLISECONDS is 24 hours. Past this, the
             // session must rotate regardless of sibling activity.
             it('REJECT — tab B rotates a 24h+ session even when sibling is keeping it alive', () => {
