@@ -1,14 +1,22 @@
 // @vitest-environment jsdom
+import '../helpers/surveys-setup'
+import { createSurveyRenderContext } from '../helpers/survey-render-context'
+import { cleanup, renderHook } from '@testing-library/preact'
+import { SurveyManager, usePopupVisibility } from '../../src/surveys-renderer'
 import { PostHogSurveys } from '../../src/surveys'
 import type { SurveysConfigSource } from '../../src/surveys-config'
 import {
     clearInProgressSurveyState,
+    dismissedSurveyEvent,
     getInProgressSurveyState,
     getSurveySeen,
     hasWaitPeriodPassed,
+    sendSurveyAbandonedEvent,
+    sendSurveyEvent,
     setInProgressSurveyState,
 } from '../../src/surveys/surveys-extension-utils'
 import type { Survey } from '../../src/types/surveys'
+import { getSurveyStorage } from '../../src/utils/survey-storage'
 
 const survey = { id: 'survey', current_iteration: null, conditions: null } as unknown as Survey
 const state = { surveySubmissionId: 'submission', lastQuestionIndex: 0, responses: {} }
@@ -93,5 +101,107 @@ describe('survey storage follows persistence', () => {
             expect(hasWaitPeriodPassed(1, mode)).toBe(true)
             expect(getInProgressSurveyState(survey, mode)).toBeNull()
         }
+    })
+})
+
+describe.each(['memory', 'cookie'])('survey events and renderer with %s persistence', (persistence) => {
+    const popover = {
+        id: 'survey',
+        type: 'popover',
+        start_date: '2020-01-01T00:00:00.000Z',
+        current_iteration: null,
+        conditions: null,
+        questions: [],
+    } as unknown as Survey
+
+    const createHost = (cachedSurveys: Survey[] = []) => {
+        const host = createSurveyRenderContext({ getCachedSurveys: () => cachedSurveys })
+        Object.assign(host.config, { persistence })
+        return host
+    }
+
+    beforeEach(() => {
+        localStorage.clear()
+        createSurveys(persistence).reset()
+        // reset() keeps abandoned markers, so drop the one left by the previous case.
+        getSurveyStorage(persistence).removeItem('abandonedSurvey_survey')
+    })
+
+    afterEach(cleanup)
+
+    it('records a sent survey in memory', () => {
+        setInProgressSurveyState(popover, state, persistence)
+
+        sendSurveyEvent({
+            survey: popover,
+            responses: {},
+            surveySubmissionId: 'submission',
+            isSurveyCompleted: true,
+            posthog: createHost(),
+        })
+
+        expect(localStorage.length).toBe(0)
+        expect(getInProgressSurveyState(popover, persistence)).toBeNull()
+        expect(getSurveySeen(popover, persistence)).toBe(true)
+    })
+
+    it('records a dismissed survey in memory', () => {
+        const host = createHost()
+        setInProgressSurveyState(popover, state, persistence)
+
+        dismissedSurveyEvent(popover, host)
+
+        expect(host.capture).toHaveBeenCalledWith(
+            'survey dismissed',
+            expect.objectContaining({ $survey_submission_id: 'submission' })
+        )
+        expect(localStorage.length).toBe(0)
+        expect(getInProgressSurveyState(popover, persistence)).toBeNull()
+        expect(getSurveySeen(popover, persistence)).toBe(true)
+    })
+
+    it('captures an abandoned survey once', () => {
+        const host = createHost()
+        setInProgressSurveyState(popover, state, persistence)
+
+        sendSurveyAbandonedEvent(popover, host)
+        sendSurveyAbandonedEvent(popover, host)
+
+        expect(host.capture).toHaveBeenCalledTimes(1)
+        expect(localStorage.length).toBe(0)
+    })
+
+    it('finds the survey in progress on page unload', () => {
+        const host = createHost([popover])
+        setInProgressSurveyState(popover, state, persistence)
+
+        new SurveyManager(host).handlePageUnload()
+
+        expect(host.capture).toHaveBeenCalledWith('survey abandoned', expect.anything(), { delivery: 'unload' })
+        expect(localStorage.length).toBe(0)
+    })
+
+    it('keeps the last shown date in memory', () => {
+        renderHook(() => usePopupVisibility(popover, createHost(), 0, false, vi.fn(), false))
+
+        expect(localStorage.length).toBe(0)
+        expect(hasWaitPeriodPassed(1, persistence)).toBe(false)
+    })
+
+    it('checks the wait period and the seen flag in memory', () => {
+        const manager = new SurveyManager(createHost())
+        createSurveys(persistence).markSurveyAsSeen(popover.id)
+
+        const waiting = { ...popover, conditions: { seenSurveyWaitPeriodInDays: 1 } } as Survey
+        expect(manager.checkSurveyEligibility(waiting).reason).toBe('Survey wait period has not passed')
+        expect(manager.checkSurveyEligibility(popover).eligible).toBe(false)
+        expect(localStorage.length).toBe(0)
+    })
+
+    it('keeps a survey in progress eligible past the internal targeting flag', () => {
+        const targeted = { ...popover, internal_targeting_flag_key: 'internal-flag' }
+        setInProgressSurveyState(targeted, state, persistence)
+
+        expect(new SurveyManager(createHost()).checkSurveyEligibility(targeted).eligible).toBe(true)
     })
 })

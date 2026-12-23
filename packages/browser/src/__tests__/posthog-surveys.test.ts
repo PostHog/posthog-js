@@ -118,6 +118,22 @@ describe('posthog-surveys', () => {
             localStorage.clear()
         })
 
+        it.each(['memory', 'cookie'] as const)(
+            'passes %s persistence to the survey state and renderer',
+            (persistence) => {
+                mockPostHog.config.persistence = persistence
+                flagsResponse.featureFlags[survey.targeting_flag_key] = true
+                flagsResponse.featureFlags[survey.internal_targeting_flag_key] = true
+
+                surveys.markSurveyAsSeen(survey.id)
+                const manager = new SurveyManager(getSurveyRenderContext(mockPostHog as PostHog)!)
+
+                expect(localStorage.getItem(`${SURVEY_SEEN_PREFIX}${survey.id}`)).toBeNull()
+                expect(localStorage.getItem('lastSeenSurveyDate')).toBeNull()
+                expect(manager.checkSurveyEligibility(survey).reason).toContain('already been seen')
+            }
+        )
+
         describe('displaySurvey', () => {
             let surveyManager: SurveyManager
 

@@ -65,14 +65,15 @@ export const DEFAULT_DISPLAY_SURVEY_OPTIONS: DisplaySurveyOptions = {
     displayType: DisplaySurveyType.Popover,
 }
 
-const getSurveyKeys = (storage: SurveyStorage): string[] => {
+const getSurveyKeys = (storage: SurveyStorage, includeAbandoned?: boolean): string[] => {
     const keys = []
     for (let i = 0; i < storage.length; i++) {
         const key = storage.key(i)
         if (
             key === 'lastSeenSurveyDate' ||
             key?.indexOf(SURVEY_SEEN_PREFIX) === 0 ||
-            key?.indexOf(SURVEY_IN_PROGRESS_PREFIX) === 0
+            key?.indexOf(SURVEY_IN_PROGRESS_PREFIX) === 0 ||
+            (includeAbandoned && key?.indexOf(SURVEY_ABANDONED_PREFIX) === 0)
         ) {
             keys.push(key)
         }
@@ -100,7 +101,7 @@ export const migrateSurveyStorage = (from?: string, to?: string): void => {
         if (source === target) {
             return
         }
-        getSurveyKeys(source).forEach((key) => {
+        getSurveyKeys(source, true).forEach((key) => {
             target.setItem(key, source.getItem(key) as string)
             source.removeItem(key)
         })
