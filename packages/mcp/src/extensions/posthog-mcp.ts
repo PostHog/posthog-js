@@ -17,6 +17,7 @@ import type {
   PreparedToolResult,
   PrepareToolCallOptions,
   PrepareToolListOptions,
+  TaskCreatedCaptureData,
   ToolCallCaptureData,
   ToolsListCaptureData,
   UnknownToolCaptureData,
@@ -53,6 +54,7 @@ import {
   normalizeInputResponses,
   readInputRequests,
 } from './input-required'
+import { isTaskResult } from './tasks'
 import { applyMcpLibIdentity } from './lib-identity'
 import { log, warn } from './logger'
 import {
@@ -203,6 +205,7 @@ export class PostHogMCP extends PostHog {
   // Least recently used first. At most MAX_CONNECTIONS, so a dispatcher that never ends its connections stays bounded.
   readonly #connections = new Map<string, ConnectionClock & { sessionId: string }>()
   #warnedRoundAsToolCall = false
+  #warnedTaskAsToolCall = false
 
   constructor(apiKey: string, options: PostHogMCPOptions = {}) {
     const serverBuild = validateServerBuild(options.serverBuild)
@@ -273,7 +276,14 @@ export class PostHogMCP extends PostHog {
         return
       }
     }
-    const error = isInputRequiredResult(data.error) ? undefined : data.error
+    const isTaskHandle = isTaskResult(data.response)
+    if (isTaskHandle) {
+      this.#warnTaskAsToolCall()
+      if (!data.isError) {
+        return
+      }
+    }
+    const error = isInputRequiredResult(data.error) || isTaskResult(data.error) ? undefined : data.error
     const event = baseEvent(MCPAnalyticsEventType.mcpToolsCall, data)
     applyClientConversation(
       event,
@@ -285,9 +295,10 @@ export class PostHogMCP extends PostHog {
     event.toolCategory = data.category
     event.inputResponses = normalizeInputResponses(data.inputResponses)
     event.parameters = data.parameters
-    event.response = isRound ? undefined : data.response
+    event.response = isRound || isTaskHandle ? undefined : data.response
     event.duration = data.durationMs
     event.isError = data.isError
+    event.isTask = data.isTask ? true : undefined
     event.errorType = data.errorType
     applyIntent(event, data.intent, data.intentSource)
     setEventModel(event, data.llmModel, data.llmModelSource)
@@ -560,23 +571,31 @@ export class PostHogMCP extends PostHog {
     }
     const { sessionId, sessionSource, conversationId } = preparedCall
     const inputRequests = readInputRequests(result)
+    const isTask = isTaskResult(result)
     if (!conversationId) {
-      return { result, sessionId, sessionSource, conversationId, inputRequests }
+      return { result, sessionId, sessionSource, conversationId, inputRequests, isTask: isTask || undefined }
     }
     if (!state) {
-      return { result, sessionId, sessionSource, conversationId: undefined, inputRequests }
+      return {
+        result,
+        sessionId,
+        sessionSource,
+        conversationId: undefined,
+        inputRequests,
+        isTask: isTask || undefined,
+      }
     }
 
     let preparedResult: unknown = result
     let delivered = false
-    // A round is not the tool's result, so it carries no handle.
-    const isRound = inputRequests !== undefined
-    if (state.outputInstructions && !isRound) {
+    // A round or task handle is not the tool's final result, so it carries no handle.
+    const isIntermediate = inputRequests !== undefined || isTask
+    if (state.outputInstructions && !isIntermediate) {
       const mirrored = mirrorInstructionsIntoStructuredContent(preparedResult, conversationId)
       delivered = mirrored !== preparedResult
       preparedResult = mirrored
     }
-    if (state.minted && !isRound && canInjectConversationIdPromptBack(preparedResult)) {
+    if (state.minted && !isIntermediate && canInjectConversationIdPromptBack(preparedResult)) {
       preparedResult = injectConversationIdPromptBack(preparedResult, conversationId)
       delivered = true
     }
@@ -588,9 +607,17 @@ export class PostHogMCP extends PostHog {
         sessionSource: state.withoutHandle?.source,
         conversationId: undefined,
         inputRequests,
+        isTask: isTask || undefined,
       }
     }
-    return { result: preparedResult as TResult, sessionId, sessionSource, conversationId, inputRequests }
+    return {
+      result: preparedResult as TResult,
+      sessionId,
+      sessionSource,
+      conversationId,
+      inputRequests,
+      isTask: isTask || undefined,
+    }
   }
 
   /**
@@ -704,6 +731,26 @@ export class PostHogMCP extends PostHog {
   }
 
   /**
+   * Capture a task creation: the tool returned a task handle instead of a final
+   * result. Emits `$mcp_task_created` without `taskId`. Use it instead of
+   * {@link captureToolCall} when {@link prepareToolResult} returns `isTask: true`.
+   */
+  captureTaskCreated(data: TaskCreatedCaptureData): void {
+    const event = baseEvent(MCPAnalyticsEventType.mcpTaskCreated, data)
+    applyClientConversation(
+      event,
+      recognizeClient({ userAgent: event.clientUserAgent, clientName: readMetaClientName(data.requestMeta) }),
+      data.requestMeta
+    )
+    event.resourceName = data.toolName
+    event.parameters = data.parameters
+    event.duration = data.durationMs
+    applyIntent(event, data.intent, data.intentSource)
+    setEventModel(event, data.llmModel, data.llmModelSource)
+    this.#emit(event)
+  }
+
+  /**
    * Capture a `send_feedback` call as an agent-feedback report. Emits
    * `$mcp_feedback` with the report's `$mcp_feedback_*` properties and its
    * summary/details as `$mcp_intent`. Reply to the agent with
@@ -743,6 +790,17 @@ export class PostHogMCP extends PostHog {
     warn(
       'captureToolCall() was given an input_required round, which is not a tool call, so the round was not sent. ' +
         'Call captureInputRequired() for it instead.'
+    )
+  }
+
+  #warnTaskAsToolCall(): void {
+    if (this.#warnedTaskAsToolCall) {
+      return
+    }
+    this.#warnedTaskAsToolCall = true
+    warn(
+      'captureToolCall() was given a task handle, which is not a finished tool call, so no $mcp_tool_call was sent. ' +
+        'Call captureTaskCreated() when the task is created, and captureToolCall({ ..., isTask: true }) when it finishes.'
     )
   }
 

@@ -18,6 +18,7 @@ const BUILT_IN_EVENT_NAME_BY_TYPE = {
   [MCPAnalyticsEventType.mcpPromptsList]: PostHogMCPAnalyticsEvent.PromptsList,
   [MCPAnalyticsEventType.mcpResourcesList]: PostHogMCPAnalyticsEvent.ResourcesList,
   [MCPAnalyticsEventType.mcpResourcesRead]: PostHogMCPAnalyticsEvent.ResourceRead,
+  [MCPAnalyticsEventType.mcpTaskCreated]: PostHogMCPAnalyticsEvent.TaskCreated,
   [MCPAnalyticsEventType.mcpToolsCall]: PostHogMCPAnalyticsEvent.ToolCall,
   [MCPAnalyticsEventType.mcpToolsList]: PostHogMCPAnalyticsEvent.ToolsList,
   [MCPAnalyticsEventType.mcpUnknownTool]: PostHogMCPAnalyticsEvent.UnknownTool,
@@ -145,6 +146,7 @@ function withOptions(options: EventOptions | undefined): Pick<PostHogCaptureEven
 
 function addCommonEventProperties(event: Event, properties: Record<string, unknown>): void {
   const isInputRequired = event.eventType === MCPAnalyticsEventType.mcpInputRequired
+  const isTaskCreated = event.eventType === MCPAnalyticsEventType.mcpTaskCreated
   if (isInputRequired) {
     properties[PostHogMCPAnalyticsProperty.InputRequestMethods] = event.inputRequestMethods ?? []
     properties[PostHogMCPAnalyticsProperty.InputRequests] = event.inputRequests ?? {}
@@ -154,12 +156,13 @@ function addCommonEventProperties(event: Event, properties: Record<string, unkno
     properties[PostHogMCPAnalyticsProperty.InputResponses] = event.inputResponses
   }
   if (event.resourceName) {
-    // A round is not a tool call, so it names the tool without `$mcp_resource_name`.
-    if (!isInputRequired) {
+    // A round or task creation is not a tool call, so it names the tool without `$mcp_resource_name`.
+    if (!isInputRequired && !isTaskCreated) {
       properties[PostHogMCPAnalyticsProperty.ResourceName] = event.resourceName
     }
     if (
       isInputRequired ||
+      isTaskCreated ||
       event.eventType === MCPAnalyticsEventType.mcpToolsCall ||
       event.eventType === MCPAnalyticsEventType.mcpUnknownTool
     ) {
@@ -223,6 +226,9 @@ function addCommonEventProperties(event: Event, properties: Record<string, unkno
   }
   if (event.isError !== undefined) {
     properties[PostHogMCPAnalyticsProperty.IsError] = event.isError
+  }
+  if (event.isTask === true && event.eventType === MCPAnalyticsEventType.mcpToolsCall) {
+    properties[PostHogMCPAnalyticsProperty.IsTask] = true
   }
 
   if (event.isError) {
