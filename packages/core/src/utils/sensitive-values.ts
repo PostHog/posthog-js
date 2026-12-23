@@ -104,13 +104,39 @@ export function removeCreditCardNumbers(text: string): string {
 export const containsAnyCreditCardNumber = (value: string): boolean =>
   anchoredCCRegex.test(value.replace(/[- ]/g, '')) || removeCreditCardNumbers(value) !== value
 
-// Network bodies are free-form strings, so only inspect complete, delimited number-like runs.
-const networkCCCandidateRegex = /(^|[^0-9A-Za-z_])([0-9][0-9 -]*[0-9])(?=$|[^0-9A-Za-z_])/g
 const networkCCLengths = [16, 15, 14, 13]
+const minNetworkCCLength = 13
 
 // Network bodies exclude invalid SSN/ITIN groups and candidates within longer digit runs.
 const networkSSNCandidateRegex = /(^|[^0-9])((?!000|666)[0-9]{3}-?(?!00)[0-9]{2}-?(?!0000)[0-9]{4})(?=$|([^0-9]))/g
 const identifierCharacterRegex = /[0-9A-Za-z_]/
+
+const isAsciiDigitCode = (code: number): boolean => code >= 48 && code <= 57
+
+const isIdentifierCharCode = (code: number): boolean =>
+  isAsciiDigitCode(code) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95
+
+const isNetworkCCCandidateCharCode = (code: number): boolean => isAsciiDigitCode(code) || code === 32 || code === 45
+
+function hasValidCreditCardNumber(digits: string): boolean {
+  if (digits.length < minNetworkCCLength) {
+    return false
+  }
+
+  for (let start = 0; start <= digits.length - minNetworkCCLength; start++) {
+    for (const length of networkCCLengths) {
+      const end = start + length
+      if (end <= digits.length) {
+        const possibleCardNumber = digits.slice(start, end)
+        if (anchoredCCRegex.test(possibleCardNumber) && passesLuhnCheck(possibleCardNumber)) {
+          return true
+        }
+      }
+    }
+  }
+
+  return false
+}
 
 /**
  * Checks whether free-form text (such as a captured network body) contains a Luhn-valid payment
@@ -118,27 +144,49 @@ const identifierCharacterRegex = /[0-9A-Za-z_]/
  * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
  */
 export function containsCreditCardNumberInText(value: string): boolean {
-  networkCCCandidateRegex.lastIndex = 0
-  let match: RegExpExecArray | null
+  const valueLength = value.length
+  let i = 0
 
-  while ((match = networkCCCandidateRegex.exec(value))) {
-    const matchedCandidate = match[2]
-    if (!matchedCandidate) {
+  // Scan maximal [0-9 -] runs linearly so repeated " 0" inputs cannot trigger polynomial regex backtracking.
+  while (i < valueLength) {
+    if (!isNetworkCCCandidateCharCode(value.charCodeAt(i))) {
+      i++
       continue
     }
 
-    const candidate = matchedCandidate.replace(/[- ]/g, '')
+    const runStart = i
+    while (i < valueLength && isNetworkCCCandidateCharCode(value.charCodeAt(i))) {
+      i++
+    }
+    const runEnd = i
 
-    for (let start = 0; start < candidate.length; start++) {
-      for (const length of networkCCLengths) {
-        const end = start + length
-        if (end <= candidate.length) {
-          const possibleCardNumber = candidate.slice(start, end)
-          if (anchoredCCRegex.test(possibleCardNumber) && passesLuhnCheck(possibleCardNumber)) {
-            return true
-          }
-        }
+    let start = runStart
+    if (runStart > 0 && isIdentifierCharCode(value.charCodeAt(runStart - 1))) {
+      while (start < runEnd && isAsciiDigitCode(value.charCodeAt(start))) {
+        start++
       }
+    }
+    while (start < runEnd && !isAsciiDigitCode(value.charCodeAt(start))) {
+      start++
+    }
+
+    let end = runEnd - 1
+    if (runEnd < valueLength && isIdentifierCharCode(value.charCodeAt(runEnd))) {
+      while (end >= start && isAsciiDigitCode(value.charCodeAt(end))) {
+        end--
+      }
+    }
+    while (end >= start && !isAsciiDigitCode(value.charCodeAt(end))) {
+      end--
+    }
+
+    if (end - start + 1 < minNetworkCCLength) {
+      continue
+    }
+
+    const candidate = value.slice(start, end + 1).replace(/[- ]/g, '')
+    if (hasValidCreditCardNumber(candidate)) {
+      return true
     }
   }
 

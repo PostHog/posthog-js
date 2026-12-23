@@ -70,6 +70,12 @@ describe('sensitive-values', () => {
       ['Amex 15-digit', '{"card":"3782 822463 10005"}'],
       ['Discover 16-digit', '{"card":"6011 1111 1111 1117"}'],
       ['next to numeric metadata', '{"note":"card1 4242 4242 4242 4242 3rd floor"}'],
+      ['standalone card spanning full string', '4242 4242 4242 4242'],
+      ['inner run between identifier-attached digit groups', 'abc123 4242-4242-4242-4242-99abc'],
+      ['hyphen-delimited inner run between identifier-attached digits', 'a1-4242-4242-4242-4242-1a'],
+      ['hyphen-delimited run directly next to letters', 'a-4242-4242-4242-4242-b'],
+      ['underscore-bounded outer digits with delimited inner card', '_1 4242 4242 4242 4242 1_'],
+      ['punctuation-delimited runs', '12,4242 4242 4242 4242,34'],
     ])('detects %s in body text', (_label, body) => {
       expect(containsCreditCardNumberInText(body)).toBe(true)
     })
@@ -77,10 +83,24 @@ describe('sensitive-values', () => {
     it.each([
       ['invalid Luhn', '{"id":"4242 4242 4242 4241"}'],
       ['identifier-attached digits', '{"id":"prefix4242424242424242suffix"}'],
+      ['identifier prefix without separator', 'abc4242424242424242'],
+      ['identifier suffix without separator', '4242424242424242xyz'],
+      ['underscore prefix without separator', '_4242424242424242'],
+      ['underscore suffix without separator', '4242424242424242_'],
+      ['leading card group attached to identifier', 'abc4242 4242 4242 4242'],
+      ['trailing card group attached to identifier', '4242 4242 4242 4242xyz'],
       ['timestamp', '{"createdAt":1760000000008}'],
       ['UUID', '{"optionId":"a2086e30-2564-40d2-b260-074641cd3b89"}'],
     ])('does not flag %s', (_label, body) => {
       expect(containsCreditCardNumberInText(body)).toBe(false)
+    })
+
+    it('handles long repeated " 0" inputs in linear time without regex backtracking', () => {
+      const repeatedRun = '0' + ' 0'.repeat(50_000)
+
+      expect(containsCreditCardNumberInText(repeatedRun + 'a')).toBe(false)
+      expect(containsCreditCardNumberInText(repeatedRun + '!')).toBe(false)
+      expect(containsCreditCardNumberInText(repeatedRun + ' 4242 4242 4242 4242')).toBe(true)
     })
   })
 
