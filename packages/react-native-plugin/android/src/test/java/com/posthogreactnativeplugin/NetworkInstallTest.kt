@@ -227,7 +227,7 @@ class NetworkInstallTest {
   }
 
   @Test
-  fun `installClientBuilderHookOnce re-wraps when customClientBuilder is overwritten after package registration`() {
+  fun `module initialize re-wraps when customClientBuilder is overwritten after package registration`() {
     val builderField = NetworkingModule::class.java.staticField("customClientBuilder")
     val previousBuilder = builderField.get(null)
     try {
@@ -247,8 +247,8 @@ class NetworkInstallTest {
         }
       NetworkingModule.setCustomClientBuilder(laterBuilder)
 
-      // Simulates initialize() running after an app or later package overwrote customClientBuilder.
-      installClientBuilderHookOnce()
+      val module = PosthogReactNativePluginModule(BridgeReactContext(ContextWrapper(null)))
+      module.initialize()
       val wrapperB = builderField.get(null) as? CustomClientBuilder
       assertNotNull(wrapperB)
       assertNotSame(wrapperA, wrapperB)
@@ -258,8 +258,8 @@ class NetworkInstallTest {
       assertTrue(laterBuilderRan)
       assertEquals(listOf(marker, PosthogReactNativePlugin.networkInterceptor()), client.interceptors)
 
-      // Calling again without an overwrite keeps the exact same wrapper reference.
-      installClientBuilderHookOnce()
+      // Calling initialize() again without an overwrite keeps the exact same wrapper reference.
+      module.initialize()
       assertSame(wrapperB, builderField.get(null))
     } finally {
       builderField.set(null, previousBuilder)
