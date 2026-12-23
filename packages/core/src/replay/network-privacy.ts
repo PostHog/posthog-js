@@ -1,6 +1,5 @@
 import { containsCreditCardNumberInText, containsSSNInText } from '../utils/sensitive-values'
 import { isNullish } from '../utils/type-utils'
-import { utf8Length } from '../utils/utf8'
 
 const SESSION_RECORDING_PREFIX = '[SessionRecording]'
 const HOST_DENY_LIST_MARKER_SUFFIX = ' is in deny list'
@@ -39,13 +38,6 @@ export function bodyTooLargeMarker(limitBytes: number = MAX_PAYLOAD_SIZE_BYTES):
 export function isBodyTooLargeMarker(value: string): boolean {
   return value === BODY_TOO_LARGE_MARKER
 }
-
-/**
- * UTF-8 byte length of `value`. Works across Hermes, JSC, Node, and browser runtimes without
- * relying on `Blob`.
- * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
- */
-export const utf8ByteLength: (value: string) => number = utf8Length
 
 /**
  * Default exact header names redacted from browser network replay payloads.

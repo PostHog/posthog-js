@@ -27,7 +27,6 @@ import {
   scrubPayload,
   stripUrlCredentials,
   stripUrlCredentialsAndFragment,
-  utf8ByteLength,
 } from './network-privacy'
 
 describe('replay/network-privacy', () => {
@@ -379,7 +378,7 @@ describe('replay/network-privacy', () => {
     })
   })
 
-  describe('size cap and utf8ByteLength', () => {
+  describe('size cap and markers', () => {
     it('exports the canonical size limit and markers', () => {
       expect(MAX_PAYLOAD_SIZE_BYTES).toBe(1_000_000)
       expect(BODY_TOO_LARGE_MARKER).toBe('[SessionReplay] Body too large to record (> 1000000 bytes)')
@@ -387,25 +386,6 @@ describe('replay/network-privacy', () => {
       expect(bodyTooLargeMarker(500)).toBe('[SessionReplay] Body too large to record (> 500 bytes)')
       expect(isBodyTooLargeMarker(BODY_TOO_LARGE_MARKER)).toBe(true)
       expect(isBodyTooLargeMarker('other')).toBe(false)
-    })
-
-    it.each([
-      ['empty', '', 0],
-      ['ASCII', 'hello world', 11],
-      ['2-byte UTF-8', 'café', 5],
-      ['3-byte UTF-8', '€100', 6],
-      ['4-byte surrogate pair', '🦔', 4],
-      ['multiple surrogate pairs', 'a🦔b🎉c', 11],
-      ['lone high surrogate', 'a\uD800b', 5],
-      ['lone low surrogate', '\uDC00', 3],
-      ['high surrogate followed by non-low', '\uD800x', 4],
-    ])('computes exact UTF-8 byte length for %s with and without TextEncoder', async (_label, input, expected) => {
-      expect(utf8ByteLength(input)).toBe(expected)
-
-      vi.stubGlobal('TextEncoder', undefined)
-      vi.resetModules()
-      const mod = await import('./network-privacy')
-      expect(mod.utf8ByteLength(input)).toBe(expected)
     })
   })
 
