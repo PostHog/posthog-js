@@ -62,6 +62,34 @@ describe('sensitive-values', () => {
     })
   })
 
+  describe('19-digit Visa PANs', () => {
+    it.each([
+      ['compact', '4479667352342682672'],
+      ['spaced', '4479 6673 5234 2682 672'],
+      ['hyphenated', '4479-6673-5234-2682-672'],
+    ])('detects and removes valid Luhn 19-digit Visa PAN (%s)', (_label, formatted) => {
+      const compact = formatted.replace(/[- ]/g, '')
+      expect(passesLuhnCheck(compact)).toBe(true)
+      expect(anchoredCCRegex.test(compact)).toBe(true)
+      expect(containsAnyCreditCardNumber(formatted)).toBe(true)
+      expect(containsCreditCardNumberInText(`{"pan":"${formatted}"}`)).toBe(true)
+      expect(removeCreditCardNumbers(`Card ${formatted} ok`)).toBe('Card  ok')
+    })
+
+    it('preserves Luhn-invalid 19-digit Visa-prefixed number', () => {
+      const badLuhn = '4479667352342682673'
+      expect(anchoredCCRegex.test(badLuhn)).toBe(true)
+      expect(passesLuhnCheck(badLuhn)).toBe(false)
+      expect(containsCreditCardNumberInText(`{"pan":"${badLuhn}"}`)).toBe(false)
+      expect(removeCreditCardNumbers(`Ref ${badLuhn} ok`)).toBe(`Ref ${badLuhn} ok`)
+    })
+
+    it('still excludes UUIDs after widening maxCCLength to 19', () => {
+      const uuidPath = '/projects/586aea1f-baa4-4111-8111-1118abcdefab/settings'
+      expect(removeCreditCardNumbers(uuidPath)).toBe(uuidPath)
+    })
+  })
+
   describe('containsCreditCardNumberInText', () => {
     it.each([
       ['Visa 16-digit', '{"card":"4242 4242 4242 4242"}'],

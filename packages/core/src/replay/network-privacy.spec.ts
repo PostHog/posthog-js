@@ -514,11 +514,19 @@ describe('replay/network-privacy', () => {
       )
     })
 
-    it('redacts Visa, Mastercard 2-series (compact and spaced), and US SSNs', () => {
+    it('redacts Visa (including 19-digit PANs), Mastercard 2-series (compact and spaced), and US SSNs', () => {
       expect(scrubPayload('{"pan":"2223003122003222"}', 'Request')).toBe('[SessionRecording] Request body redacted')
       expect(scrubPayload('{"pan":"2223 0031 2200 3222"}', 'Response')).toBe(
         '[SessionRecording] Response body redacted'
       )
+      expect(scrubPayload('{"pan":"4479667352342682672"}', 'Request')).toBe('[SessionRecording] Request body redacted')
+      expect(scrubPayload('{"pan":"4479 6673 5234 2682 672"}', 'Response')).toBe(
+        '[SessionRecording] Response body redacted'
+      )
+      expect(scrubPayload('{"pan":"4479-6673-5234-2682-672"}', 'Request')).toBe(
+        '[SessionRecording] Request body redacted'
+      )
+      expect(scrubPayload('{"pan":"4479667352342682673"}', 'Request')).toBe('{"pan":"4479667352342682673"}')
       expect(scrubPayload('{"note":"card1 4242 4242 4242 4242 3rd floor"}', 'Request')).toBe(
         '[SessionRecording] Request body redacted'
       )

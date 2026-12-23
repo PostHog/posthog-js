@@ -6,4 +6,4 @@
 'posthog-react-native': patch
 ---
 
-Extend credit card redaction to Mastercard 2-series prefixes (2221-2720)
+Extend credit card redaction to Mastercard 2-series prefixes (2221-2720) and 19-digit Visa PANs
