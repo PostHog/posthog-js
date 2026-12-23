@@ -3,6 +3,7 @@ import type {
   SlimDOMOptions,
   MaskTextFn,
   MaskInputFn,
+  IgnoreInputFn,
   SelectMaskingFn,
   MaskAttributeFn,
   KeepIframeSrcFn,
@@ -715,6 +716,7 @@ function serializeNode(
     maskTextFn: MaskTextFn | undefined;
     maskInputFn: MaskInputFn | undefined;
     selectMaskingFn?: SelectMaskingFn;
+    ignoreInputFn?: IgnoreInputFn;
     maskAllElementAttributes: boolean;
     maskAttributeFn: MaskAttributeFn | undefined;
     dataURLOptions?: DataURLOptions;
@@ -740,6 +742,7 @@ function serializeNode(
     maskTextFn,
     maskInputFn,
     selectMaskingFn,
+    ignoreInputFn,
     maskAllElementAttributes = false,
     maskAttributeFn,
     dataURLOptions = {},
@@ -784,6 +787,7 @@ function serializeNode(
           maskInputOptions,
           maskInputFn,
           selectMaskingFn,
+          ignoreInputFn,
           maskAllElementAttributes,
           maskAttributeFn,
           dataURLOptions,
@@ -929,6 +933,7 @@ function serializeElementNode(
     maskInputOptions: MaskInputOptions;
     maskInputFn: MaskInputFn | undefined;
     selectMaskingFn?: SelectMaskingFn;
+    ignoreInputFn?: IgnoreInputFn;
     maskAllElementAttributes: boolean;
     maskAttributeFn: MaskAttributeFn | undefined;
     dataURLOptions?: DataURLOptions;
@@ -952,6 +957,7 @@ function serializeElementNode(
     maskInputOptions = {},
     maskInputFn,
     selectMaskingFn,
+    ignoreInputFn,
     maskAllElementAttributes = false,
     maskAttributeFn,
     dataURLOptions = {},
@@ -1105,6 +1111,7 @@ function serializeElementNode(
             value,
             maskInputOptions: inputMaskOptions,
             maskInputFn,
+            ignored: tagName !== 'select' && !!ignoreInputFn?.(n),
           })
         : '';
     } else if (checked) {
@@ -1504,6 +1511,7 @@ export function serializeNodeWithId(
     maskTextFn: MaskTextFn | undefined;
     maskInputFn: MaskInputFn | undefined;
     selectMaskingFn?: SelectMaskingFn;
+    ignoreInputFn?: IgnoreInputFn;
     maskAllElementAttributes?: boolean;
     maskAttributeFn?: MaskAttributeFn;
     slimDOMOptions: SlimDOMOptions;
@@ -1548,6 +1556,7 @@ export function serializeNodeWithId(
     maskTextFn,
     maskInputFn,
     selectMaskingFn,
+    ignoreInputFn,
     maskAllElementAttributes = false,
     maskAttributeFn,
     slimDOMOptions,
@@ -1624,6 +1633,7 @@ export function serializeNodeWithId(
       maskTextFn,
       maskInputFn,
       selectMaskingFn,
+      ignoreInputFn,
       maskAllElementAttributes,
       maskAttributeFn,
       dataURLOptions,
@@ -1705,6 +1715,7 @@ export function serializeNodeWithId(
       maskTextFn,
       maskInputFn,
       selectMaskingFn,
+      ignoreInputFn,
       maskAllElementAttributes,
       maskAttributeFn,
       slimDOMOptions,
@@ -1792,6 +1803,7 @@ export function serializeNodeWithId(
             maskTextFn,
             maskInputFn,
             selectMaskingFn,
+            ignoreInputFn,
             maskAllElementAttributes,
             maskAttributeFn,
             slimDOMOptions,
@@ -1852,6 +1864,7 @@ export function serializeNodeWithId(
             maskTextFn,
             maskInputFn,
             selectMaskingFn,
+            ignoreInputFn,
             maskAllElementAttributes,
             maskAttributeFn,
             slimDOMOptions,
@@ -1923,6 +1936,7 @@ function snapshot(
     maskTextFn?: MaskTextFn;
     maskInputFn?: MaskInputFn;
     selectMaskingFn?: SelectMaskingFn;
+    ignoreInputFn?: IgnoreInputFn;
     maskAllElementAttributes?: boolean;
     maskAttributeFn?: MaskAttributeFn;
     slimDOM?: 'all' | boolean | SlimDOMOptions;
@@ -1972,6 +1986,7 @@ function snapshot(
     maskTextFn,
     maskInputFn,
     selectMaskingFn,
+    ignoreInputFn,
     maskAllElementAttributes = false,
     maskAttributeFn,
     slimDOM = false,
@@ -2029,6 +2044,7 @@ function snapshot(
       maskTextFn,
       maskInputFn,
       selectMaskingFn,
+      ignoreInputFn,
       maskAllElementAttributes,
       maskAttributeFn,
       slimDOMOptions,

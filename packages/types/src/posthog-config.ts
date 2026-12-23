@@ -671,6 +671,9 @@ export interface SessionRecordingOptions {
     blockSelector?: string | null
 
     /**
+     * Keeps the value of a matching input or textarea out of the recording. Snapshots show asterisks in its place,
+     * and typing is not recorded. Put the class on the input itself, not on a wrapper.
+     *
      * Derived from `rrweb.record` options
      * @see https://github.com/rrweb-io/rrweb/blob/master/guide.md
      * @default 'ph-ignore-input'

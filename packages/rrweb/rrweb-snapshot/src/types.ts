@@ -151,6 +151,8 @@ export type MaskInputFn = (text: string, element: HTMLElement) => string;
  * Controls selection metadata, not the text returned by maskInputFn.
  * Returning original text from maskInputFn still records it for masked selects.
  */
+export type IgnoreInputFn = (element: Element) => boolean;
+
 export type SelectMaskingFn = (
   element: HTMLSelectElement,
 ) => 'masked' | 'unmasked';

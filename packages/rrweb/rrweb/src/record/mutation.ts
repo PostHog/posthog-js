@@ -139,6 +139,7 @@ export default class MutationBuffer {
   private maskTextFn: observerParam['maskTextFn'];
   private maskInputFn: observerParam['maskInputFn'];
   private selectMaskingFn: observerParam['selectMaskingFn'];
+  private ignoreInputFn: observerParam['ignoreInputFn'];
   private maskAllElementAttributes: observerParam['maskAllElementAttributes'];
   private maskAttributeFn: observerParam['maskAttributeFn'];
   private keepIframeSrcFn: observerParam['keepIframeSrcFn'];
@@ -171,6 +172,7 @@ export default class MutationBuffer {
         'maskTextFn',
         'maskInputFn',
         'selectMaskingFn',
+        'ignoreInputFn',
         'maskAllElementAttributes',
         'maskAttributeFn',
         'keepIframeSrcFn',
@@ -729,6 +731,7 @@ export default class MutationBuffer {
       maskTextFn: this.maskTextFn,
       maskInputFn: this.maskInputFn,
       selectMaskingFn: this.selectMaskingFn,
+      ignoreInputFn: this.ignoreInputFn,
       maskAllElementAttributes: this.maskAllElementAttributes,
       maskAttributeFn: this.maskAttributeFn,
       slimDOMOptions: this.slimDOMOptions,
@@ -803,6 +806,7 @@ export default class MutationBuffer {
       type: getInputType(textarea),
       value,
       maskInputFn: this.maskInputFn,
+      ignored: this.ignoreInputFn(textarea),
     });
   };
 
@@ -897,6 +901,7 @@ export default class MutationBuffer {
             type,
             value,
             maskInputFn: this.maskInputFn,
+            ignored: tagNameLower === 'input' && this.ignoreInputFn(htmlTarget),
           });
         }
         if (

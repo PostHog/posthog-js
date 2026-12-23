@@ -1,5 +1,6 @@
 import type {
   idNodeMap,
+  IgnoreInputFn,
   MaskAttributeFn,
   MaskInputFn,
   MaskInputOptions,
@@ -912,6 +913,18 @@ export function restoreSelectState(node: Node | null, mirror: Mirror): void {
   }
 }
 
+/**
+ * Builds the check for inputs whose value must stay out of the recording.
+ */
+export function createIgnoreInputFn(
+  ignoreClass: string,
+  ignoreSelector: string | null,
+): IgnoreInputFn {
+  return (element) =>
+    element.classList.contains(ignoreClass) ||
+    (!!ignoreSelector && element.matches(ignoreSelector));
+}
+
 export function maskInputValue({
   element,
   maskInputOptions,
@@ -919,6 +932,7 @@ export function maskInputValue({
   type,
   value,
   maskInputFn,
+  ignored = false,
 }: {
   element: HTMLElement;
   maskInputOptions: MaskInputOptions;
@@ -926,8 +940,11 @@ export function maskInputValue({
   type: string | null;
   value: string | null;
   maskInputFn?: MaskInputFn;
+  ignored?: boolean;
 }): string {
   let text = value || '';
+  // maskInputFn can return the value unchanged, so it does not apply to an ignored input.
+  if (ignored) return '*'.repeat(text.length);
   const actualType = type && toLowerCase(type);
 
   if (
@@ -1067,18 +1084,23 @@ export function isNodeMetaEqual(a: serializedNode, b: serializedNode): boolean {
   return false;
 }
 
+const CREDENTIAL_AUTOCOMPLETE =
+  /(?:^|\s)(?:current-password|new-password|one-time-code)(?:\s|$)/i;
+
 /**
  * Get the type of an input element.
  * This takes care of the case where a password input is changed to a text input.
  * In this case, we continue to consider this of type password, in order to avoid leaking sensitive data
  * where passwords should be masked.
+ * An input whose `autocomplete` names a password or a one-time code counts as a password too, whatever its type.
  */
 export function getInputType(element: HTMLElement): Lowercase<string> | null {
   try {
     // when omitting the type of input element(e.g. <input />), the type is treated as text
     const type = (element as HTMLInputElement).type;
 
-    return element.hasAttribute('data-rr-is-password')
+    return element.hasAttribute('data-rr-is-password') ||
+      CREDENTIAL_AUTOCOMPLETE.test(element.getAttribute('autocomplete') || '')
       ? 'password'
       : type
       ?
