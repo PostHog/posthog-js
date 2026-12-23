@@ -17,6 +17,7 @@ import type { ApiResponse, Client } from './client'
 import type { DeepReadonly } from './client'
 import type { Disposable } from './disposable'
 import type { Extension } from './extension'
+import { FailureBackoff } from './utils/failure-backoff'
 import { continueWith } from './utils/promise-utils'
 import { isBoolean, isNullish, isUndefined, isNumber } from '@posthog/core'
 
@@ -25,6 +26,7 @@ import {
     SURVEYS,
     SURVEYS_CACHE_TTL_MS,
     SURVEYS_LOADED_AT,
+    SURVEYS_LOAD_BACKOFF_MS,
     SURVEYS_REFRESH_BACKOFF_MS,
 } from './surveys-config'
 import type { SurveysManager, SurveysEventReceiver } from './surveys-config'
@@ -48,9 +50,11 @@ import {
 const SURVEY_NOT_LOADED = 'SDK is not enabled or survey functionality is not yet loaded'
 const SURVEY_DISABLED = 'Disabled. Not loading surveys.'
 
+type SurveyLoadContext = { isLoaded: boolean; error?: string }
+
 export type SurveyFetchResult = {
     surveys: Survey[]
-    context?: { isLoaded: boolean; error?: string }
+    context?: SurveyLoadContext
 }
 
 type ActiveMatchingSurveySubscription = {
@@ -58,6 +62,7 @@ type ActiveMatchingSurveySubscription = {
     active: boolean
     revision: number
     lastResult?: string
+    earlierFailure: SurveyLoadContext | undefined
 }
 
 export class PostHogSurveys implements Extension {
@@ -76,9 +81,12 @@ export class PostHogSurveys implements Extension {
     private _activeMatchingSurveyConditionsUnsubscribe: (() => void) | undefined
     // Promise for in-flight survey fetch - allows multiple callers to await the same request
     private _getSurveysInFlightPromise: Promise<SurveyFetchResult> | null = null
-    // Backs off the stale-cache refresh for one TTL after a failure, so a surveys-API outage can't
-    // turn the ~1s display poll into a per-poll request storm.
-    private _lastSurveyRefreshFailedAt: number | null = null
+    // Automatic display checks for surveys every second, so without this a surveys outage would mean a request every
+    // second. The wait doubles from 5 seconds to 5 minutes, or is always 5 minutes if we have cached surveys.
+    private _loadBackoff = new FailureBackoff<SurveyLoadContext>(SURVEYS_LOAD_BACKOFF_MS, SURVEYS_REFRESH_BACKOFF_MS)
+    // @posthog/browser blocks requests while the visitor is opted out, which looks like a failed load.
+    // We remember that here, so if nothing is cached, opting in loads surveys right away instead of waiting.
+    private _optedOutAtLastLoad = false
     private _client: Client | undefined
     private _initializingClient: Client | undefined
     private _remoteConfigSubscription: Disposable | undefined
@@ -374,8 +382,16 @@ export class PostHogSurveys implements Extension {
             return
         }
 
-        if (this._getSurveysInFlightPromise) {
-            void this._getSurveysInFlightPromise
+        const recentFailure = forceReload ? undefined : this._getRecentSurveyLoadFailure()
+        const pendingResult = recentFailure
+            ? // oxlint-disable-next-line compat/compat
+              new Promise<SurveyFetchResult>((resolve) => {
+                  // Without the timeout, a callback that keeps retrying until surveys load would freeze the page.
+                  setTimeout(() => resolve({ surveys: [], context: recentFailure }), 0)
+              })
+            : this._getSurveysInFlightPromise
+        if (pendingResult) {
+            void pendingResult
                 .then(({ surveys, context }) => {
                     if (!this._disposed) {
                         callback(surveys, context)
@@ -383,6 +399,11 @@ export class PostHogSurveys implements Extension {
                 })
                 .catch((error) => logger.error('Error in survey callback', error))
             return
+        }
+
+        if (client.isOptedOut !== this._optedOutAtLastLoad) {
+            this._optedOutAtLastLoad = client.isOptedOut
+            this._loadBackoff.reset()
         }
 
         const request = client
@@ -437,11 +458,12 @@ export class PostHogSurveys implements Extension {
             } else if (!response.error) {
                 logger.warn(error)
             }
-            this._lastSurveyRefreshFailedAt = Date.now()
-            return { surveys: [], context: { isLoaded: false, error } }
+            const context = { isLoaded: false, error }
+            this._loadBackoff.fail(context)
+            return { surveys: [], context }
         }
 
-        this._lastSurveyRefreshFailedAt = null
+        this._loadBackoff.reset()
         const surveys = (response.json as { surveys?: Survey[] }).surveys || []
 
         // Stamp when these definitions were fetched so the split-storage loader can tell a fresher
@@ -470,7 +492,11 @@ export class PostHogSurveys implements Extension {
      * fetch is already in flight, and we're not backing off after a recent failure.
      */
     private _shouldBackgroundRefreshSurveys(): boolean {
-        return this._isSurveyCacheStale() && !this._getSurveysInFlightPromise && !this._isSurveyRefreshBackingOff()
+        return (
+            this._isSurveyCacheStale() &&
+            !this._getSurveysInFlightPromise &&
+            !this._loadBackoff.isWaiting(SURVEYS_REFRESH_BACKOFF_MS)
+        )
     }
 
     /**
@@ -482,11 +508,21 @@ export class PostHogSurveys implements Extension {
         return isNumber(surveysLoadedAt) && Date.now() - surveysLoadedAt > SURVEYS_CACHE_TTL_MS
     }
 
-    private _isSurveyRefreshBackingOff(): boolean {
-        return (
-            isNumber(this._lastSurveyRefreshFailedAt) &&
-            Date.now() - this._lastSurveyRefreshFailedAt < SURVEYS_REFRESH_BACKOFF_MS
-        )
+    /**
+     * Returns the last failure to report instead of loading again, when nothing is cached, no fetch is in flight and
+     * the last load failed too recently. A change in opt-out lets a load go ahead, because the last one may have been
+     * blocked by it.
+     */
+    private _getRecentSurveyLoadFailure(): SurveyLoadContext | undefined {
+        if (
+            !this._loadBackoff.isWaiting() ||
+            this._getSurveysInFlightPromise ||
+            this._client?.isOptedOut !== this._optedOutAtLastLoad ||
+            this._client?.kv.get(SURVEYS)
+        ) {
+            return undefined
+        }
+        return this._loadBackoff.lastFailure
     }
 
     /**
@@ -515,7 +551,7 @@ export class PostHogSurveys implements Extension {
     }
 
     /** Helper method to notify all registered callbacks */
-    private _notifySurveyCallbacks(context: { isLoaded: boolean; error?: string }): void {
+    private _notifySurveyCallbacks(context: SurveyLoadContext): void {
         for (const callback of this._surveyCallbacks) {
             if (this._disposed) return
             try {
@@ -542,14 +578,19 @@ export class PostHogSurveys implements Extension {
         if (this._disposed) {
             return () => {}
         }
-        const subscription: ActiveMatchingSurveySubscription = { callback, active: true, revision: 0 }
+        const subscription: ActiveMatchingSurveySubscription = {
+            callback,
+            active: true,
+            revision: 0,
+            earlierFailure: this._loadBackoff.lastFailure,
+        }
         this._activeMatchingSurveyCallbacks.push(subscription)
         this._startActiveMatchingSurveyConditions()
         const cached = this._client?.kv.get<Survey[]>(SURVEYS)
         const unavailable =
             this._config.disableSurveys ||
             (!this._surveyManager && this._surveyInitializationFailed && !this._isInitializingSurveys) ||
-            (!cached && !isNullish(this._lastSurveyRefreshFailedAt) && !this._getSurveysInFlightPromise)
+            (!cached && !isUndefined(this._loadBackoff.lastFailure) && !this._getSurveysInFlightPromise)
         if (unavailable) {
             // Report current availability, not an error that happened before registration.
             this._notifyActiveMatchingSurveyCallback(subscription, { isLoaded: false })
@@ -578,10 +619,16 @@ export class PostHogSurveys implements Extension {
 
     private _notifyActiveMatchingSurveyCallback(
         subscription: ActiveMatchingSurveySubscription,
-        context?: { isLoaded: boolean; error?: string }
+        context?: SurveyLoadContext
     ): void {
         if (this._disposed || !subscription.active) {
             return
+        }
+        // Nothing fetches while a failed load backs off, so report the failure here or an empty result would be
+        // delivered as loaded.
+        const recentFailure = context ? undefined : this._getRecentSurveyLoadFailure()
+        if (recentFailure) {
+            context = recentFailure === subscription.earlierFailure ? { isLoaded: false } : recentFailure
         }
         const revision = ++subscription.revision
         const deliver: SurveyCallback = (surveys) => {
@@ -616,7 +663,7 @@ export class PostHogSurveys implements Extension {
         }
     }
 
-    private _notifyActiveMatchingSurveyCallbacks = (context?: { isLoaded: boolean; error?: string }): void => {
+    private _notifyActiveMatchingSurveyCallbacks = (context?: SurveyLoadContext): void => {
         this._activeMatchingSurveyCallbacks
             .slice()
             .forEach((subscription) => this._notifyActiveMatchingSurveyCallback(subscription, context))
