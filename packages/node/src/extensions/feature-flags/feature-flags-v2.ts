@@ -306,8 +306,10 @@ export type ConfigV2Context = {
  * - `typeNames`: the names of the project's group types, by index.
  * - `keys`: the key of each group, as the caller passed it. This and the maps below are by group
  *   type name.
- * - `properties`, `propertiesComplete` and `knownAbsentKeys`: as for a person. A group type without
- *   an entry in `properties` has no properties to read, whatever `propertiesComplete` says.
+ * - `properties` and `propertiesComplete`: as for a person. A group type without an entry in
+ *   `properties` has no properties to read, whatever `propertiesComplete` says.
+ * - `knownAbsentKeys`: keys the groups are known not to have. Unlike for a person, a filter on one is
+ *   inconclusive: the request carries the list, so the server decides.
  */
 export type ConfigV2Groups = {
   readonly typeNames: Readonly<Record<string, string>>
@@ -838,16 +840,19 @@ function groupContext(groupTypeIndex: number, context: ConfigV2Context): ConfigV
   if (groupKey === undefined) {
     return undefined
   }
-  // `$group_key` is always the key itself, whatever the caller passed or listed for it.
   const supplied = groups.properties?.[groupType]
-  const absent = new Set(groups.knownAbsentKeys?.[groupType])
-  absent.delete('$group_key')
+  const properties: Record<string, unknown> = { ...supplied }
+  for (const key of groups.knownAbsentKeys?.[groupType] ?? []) {
+    delete properties[key]
+  }
+  // Always the key itself, whatever the caller passed or listed for it.
+  properties.$group_key = groupKey
   return {
     ...context,
     identifier: groupKey,
-    properties: { ...supplied, $group_key: groupKey },
+    properties,
     propertiesComplete: groups.propertiesComplete === true && supplied !== undefined,
-    knownAbsentKeys: absent,
+    knownAbsentKeys: undefined,
   }
 }
 

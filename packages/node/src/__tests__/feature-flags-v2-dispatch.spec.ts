@@ -1874,17 +1874,23 @@ describe('a group flag', () => {
     expect(await read('elm-street', { groupPropertyKeysKnownAbsent: { library: ['$group_key'] } })).toBe(true)
   })
 
-  it('reads the keys listed for its group type as absent', async () => {
+  it('leaves a property listed as absent for its group type to the server', async () => {
     const flag = definition('reading-mode', byLibrary(filters([targeted(true, [group('plan', 'is_not_set', null)])])))
-    const { client } = setUp({ definitions: libraryBody([flag]) })
-    const read = (options: Json): Promise<unknown> =>
-      client.getFeatureFlag('reading-mode', DISTINCT_ID, { ...ELM_STREET, onlyEvaluateLocally: true, ...options })
+    const remote = remoteResponse({ 'reading-mode': FROM_REMOTE })
+    const { client, fetch, remoteCalls } = setUp({ definitions: libraryBody([flag]), remote })
+    const listed = { ...ELM_STREET, groupPropertyKeysKnownAbsent: { library: ['plan'] } }
 
-    expect(await read({ groupPropertyKeysKnownAbsent: { library: ['plan'] } })).toBe(true)
+    // Reading the passed plan would give false, and reading the list true.
+    const snapshot = await client.evaluateFlags(DISTINCT_ID, { ...listed, onlyEvaluateLocally: true })
+    expect(snapshot.unresolvedFlags).toEqual({ 'reading-mode': 'missing_context' })
+    expect(await client.getFeatureFlag('reading-mode', DISTINCT_ID, listed)).toBe('from-remote')
+    const [, request] = fetch.mock.calls.find(([url]) => url.includes('/flags/?'))!
+    expect(JSON.parse(request.body).group_property_keys_known_absent).toEqual({ library: ['plan'] })
+
     // A key listed for the person or for another group type says nothing about this group.
     const others = { personPropertyKeysKnownAbsent: ['plan'], groupPropertyKeysKnownAbsent: { branch: ['plan'] } }
-    expect(await read(others)).toBe(false)
-    expect(await read({ ...others, groupProperties: {} })).toBeUndefined()
+    expect(await client.getFeatureFlag('reading-mode', DISTINCT_ID, { ...ELM_STREET, ...others })).toBe(false)
+    expect(remoteCalls()).toBe(1)
   })
 
   it('leaves a group key that is not a JSON value to the server', async () => {
