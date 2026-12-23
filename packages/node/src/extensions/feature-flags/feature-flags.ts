@@ -86,6 +86,8 @@ function malformedCacheDataReason(flagData: unknown): string | undefined {
 /**
  * What local evaluation reads from cache data, as JSON with sorted object members, so data that a
  * cache provider stores in another member order, or under one of the two spellings, is the same.
+ * So is data without a group type mapping and data with an empty one: a provider that stores only
+ * the old spelling cannot tell them apart, and would otherwise lose the ETag on every read.
  */
 function definitionsFingerprint(flagData: FlagDefinitionCacheInput): string {
   return JSON.stringify(
