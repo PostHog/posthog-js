@@ -208,6 +208,24 @@ function makeEvent(overrides: Partial<Event> = {}): LooseEvent {
 }
 
 describe('truncateEvent - field-level string limits', () => {
+  describe.each(['toolDescription', 'toolCategory'] as const)('%s', (field) => {
+    it.each(['', 'Search the docs', 'x'.repeat(2048)])('preserves a value within the limit (case %#)', (value) => {
+      expect(truncateEvent(makeEvent({ [field]: value }))[field]).toBe(value)
+    })
+
+    it.each([2049, 3000])('truncates %i characters to 2048 including the suffix', (length) => {
+      const value = '文'.repeat(length)
+      const event = makeEvent({ [field]: value })
+
+      expect(truncateEvent(event)[field]).toBe(value.slice(0, 2045) + '...')
+      expect(event[field]).toBe(value)
+    })
+
+    it('leaves an absent value undefined', () => {
+      expect(truncateEvent(makeEvent())[field]).toBeUndefined()
+    })
+  })
+
   it('should truncate userIntent exceeding 2048 chars', () => {
     const event = makeEvent({ userIntent: 'x'.repeat(3000) })
     const result = truncateEvent(event)
