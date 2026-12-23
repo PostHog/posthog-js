@@ -912,7 +912,7 @@ export function restoreSelectState(node: Node | null, mirror: Mirror): void {
   }
 }
 
-// Attributes that show the value or the choice of an ignored field.
+// Attributes that show the value or the choice of a hidden field.
 export const IGNORED_STATE_ATTRIBUTES: string[] = [
   'checked',
   'selected',
@@ -983,7 +983,9 @@ export function maskInputValue({
   const text = value || '';
   // maskInputFn can return the value unchanged, so it does not apply to an ignored input.
   // A site can use it to hide the length of a value, so use a fixed length then.
-  const hidden = '*'.repeat(maskInputFn && text ? 5 : text.length);
+  // The options of a select are recorded, so the length can reveal the choice.
+  const fixedLength = maskInputFn || toLowerCase(tagName) === 'select';
+  const hidden = '*'.repeat(fixedLength && text ? 5 : text.length);
   if (ignored) return hidden;
 
   if (shouldMaskInputValue(element, maskInputOptions, tagName, type)) {

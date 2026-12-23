@@ -13,6 +13,7 @@ function createProbe(blockClass: string | RegExp = 'ph-no-capture') {
   const buffer = new MutationBuffer() as unknown as BlockingProbe;
   buffer.blockClass = blockClass;
   buffer.blockSelector = null;
+  Object.assign(buffer, { maskInputOptions: {} });
   return buffer;
 }
 

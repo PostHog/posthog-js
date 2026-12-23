@@ -218,6 +218,87 @@ describe('ignored input masking in a browser', () => {
     expect(recorded).not.toContain('marker');
   });
 
+  it('masks text typed into an empty prefixed textarea with a text mask', async () => {
+    await page.goto(
+      'data:application/xhtml+xml,' +
+        encodeURIComponent(
+          '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:h="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body><h:textarea class="rr-mask"></h:textarea><div class="rr-mask"></div></body></html>',
+        ),
+    );
+    await page.evaluate(() => {
+      document.querySelector('textarea')!.value = 'marker-typed';
+    });
+    const recorded = await recordedWhile(() => {
+      const added = document.querySelector('textarea')!.cloneNode();
+      (added as HTMLTextAreaElement).value = 'marker-added';
+      document.querySelector('div')!.append(added);
+      const typed = document.querySelector('textarea')!;
+      typed.value = 'marker-changed';
+      typed.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(recorded).toContain('************');
+    expect(recorded).not.toContain('marker');
+  });
+
+  it('leaves copies of the value out of masked fields', async () => {
+    await page.setContent(`
+      <input type="number" value="1" aria-valuenow="1" aria-valuetext="marker-one">
+      <select aria-activedescendant="marker-id">
+        <button><selectedcontent>marker-copy</selectedcontent></button>
+        <option value="a">Alpha</option>
+        <option value="four" aria-selected="true" selected>Beta</option>
+      </select>`);
+    // Browsers without customizable selects drop the button, so add the copy by hand.
+    await page.evaluate(() => {
+      const select = document.querySelector('select')!;
+      if (select.querySelector('selectedcontent')) return;
+      const copy = document.createElement('selectedcontent');
+      copy.textContent = 'marker-copy';
+      select.prepend(copy);
+    });
+    const recorded = await recordedWhile(
+      () => {
+        const number = document.querySelector('input')!;
+        number.setAttribute('aria-valuenow', '2');
+        number.setAttribute('aria-valuetext', 'marker-two');
+        const [first, second] = Array.from(document.querySelectorAll('option'));
+        first.setAttribute('aria-selected', 'true');
+        second.removeAttribute('aria-selected');
+        document
+          .querySelector('selectedcontent')!
+          .replaceChildren('marker-changed');
+      },
+      { maskInputOptions: { number: true, select: true } },
+    );
+    expect(recorded).toContain('Beta');
+    expect(recorded).toContain('"value":"*****"');
+    expect(recorded).not.toContain('"value":"****"');
+    expect(recorded).not.toContain('aria-');
+    expect(recorded).not.toContain('marker');
+  });
+
+  it.each([
+    ['iframe', 'src'],
+    ['object', 'data'],
+    ['embed', 'src'],
+  ])('keeps markup in a data: URL out of the recording (%s)', async (tag, attribute) => {
+    await page.setContent(
+      `<${tag} ${attribute}=" data:text/html,<input value='marker-initial'>"></${tag}>`,
+    );
+    await page.evaluate(
+      (names) => Object.assign(window, { names }),
+      [tag, attribute],
+    );
+    const recorded = await recordedWhile(() => {
+      const [tag, attribute] = (window as unknown as { names: string[] }).names;
+      document
+        .querySelector(tag)!
+        .setAttribute(attribute, "data:text/html,<input value='marker-changed'>");
+    });
+    expect(recorded).toContain(`"tagName":"${tag}"`);
+    expect(recorded).not.toContain('marker');
+  });
+
   it('runs maskInputFn on the live value only', async () => {
     await page.setContent('<textarea>initial</textarea><input type="email">');
     const recorded = await recordedWhile(

@@ -11,6 +11,7 @@ import {
   getHtmlTagName,
   getOptionOwner,
   isIgnoredSelectedContent,
+  shouldMaskInputValue,
   isMaskedSelectedContent,
   maskAttributeValue,
   Mirror,
@@ -327,6 +328,7 @@ export default class MutationBuffer {
         isIgnoredSelectedContent(
           closestElementOfNode(dom.parentNode(node)),
           this.ignoreInputFn,
+          this.hidesAllSelects(),
         )) ||
       (!!this.selectMaskingFn &&
         !!node &&
@@ -336,6 +338,15 @@ export default class MutationBuffer {
           this.selectMaskingFn,
           cache,
         ))
+    );
+  }
+
+  // A legacy maskInputFn can keep a choice readable, so it does not hide its copies.
+  private hidesAllSelects(): boolean {
+    return (
+      !!this.maskInputOptions.select &&
+      !this.selectMaskingFn &&
+      !this.maskInputFn
     );
   }
 
@@ -382,6 +393,7 @@ export default class MutationBuffer {
         isIgnoredSelectedContent(
           closestElementOfNode(parent),
           this.ignoreInputFn,
+          this.hidesAllSelects(),
         )
       )
         return true;
@@ -900,6 +912,25 @@ export default class MutationBuffer {
             tagNameLower === 'option') &&
           !!control &&
           this.ignoreInputFn(control);
+        const hidesAria =
+          attributeName.startsWith('aria-') &&
+          IGNORED_STATE_ATTRIBUTES.includes(attributeName) &&
+          !!control &&
+          (tagNameLower === 'input' ||
+            tagNameLower === 'textarea' ||
+            tagNameLower === 'select' ||
+            tagNameLower === 'option') &&
+          shouldMaskInputValue(
+            control,
+            getInputMaskOptions(
+              control,
+              this.maskInputOptions,
+              this.selectMaskingFn,
+            ),
+            tagNameLower === 'option' ? 'select' : tagNameLower,
+            getInputType(control as HTMLElement),
+          );
+        if (hidesAria) return;
         // Even the length of a masked value can reveal the choice in a select.
         if (
           ignored &&

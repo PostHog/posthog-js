@@ -57,9 +57,10 @@ export function getInputMaskOptions(
 export function isIgnoredSelectedContent(
   element: Element | null,
   ignoreInputFn?: IgnoreInputFn,
+  hidesAllSelects = false,
 ): boolean {
   const select = element?.closest('selectedcontent')?.closest('select');
-  return !!select && !!ignoreInputFn?.(select);
+  return !!select && (hidesAllSelects || !!ignoreInputFn?.(select));
 }
 
 export function isMaskedSelectedContent(

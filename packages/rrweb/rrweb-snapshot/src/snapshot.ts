@@ -293,17 +293,32 @@ export function transformAttribute(
   return value;
 }
 
+function isDataURL(value: unknown, type = ''): boolean {
+  // The URL parser drops leading control characters and spaces, and every tab and newline.
+  const url = String(value)
+    .slice(0, 100)
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u0020]/g, '');
+  return toLowerCase(url).startsWith(`data:${type}`);
+}
+
 export function ignoreAttribute(
   tagName: Lowercase<string>,
   name: string,
-  _value: unknown,
+  value: unknown,
 ): boolean {
   const attributeName = toLowerCase(name);
   return (
     ((tagName === 'video' || tagName === 'audio') &&
       attributeName === 'autoplay') ||
     // Raw markup skips every masking rule. The frame's own document is recorded separately.
-    (tagName === 'iframe' && attributeName === 'srcdoc')
+    (tagName === 'iframe' && attributeName === 'srcdoc') ||
+    (tagName === 'iframe' && attributeName === 'src' && isDataURL(value)) ||
+    // An object or embed can also show an image, which holds no fields.
+    (((tagName === 'object' && attributeName === 'data') ||
+      (tagName === 'embed' && attributeName === 'src')) &&
+      isDataURL(value) &&
+      !isDataURL(value, 'image/'))
   );
 }
 
@@ -432,7 +447,9 @@ export function needMaskingText(
       !dom.childNodes(el).length &&
       !dom.shadowRoot(el) &&
       el.tagName !== 'IFRAME' &&
-      getHtmlTagName(el) !== 'iframe'
+      getHtmlTagName(el) !== 'iframe' &&
+      // typed text changes the value and adds no child node
+      getHtmlTagName(el) !== 'textarea'
     ) {
       // optimisation: we can avoid any of the below checks on leaf elements
       // as masking is applied to child text nodes only
@@ -1182,8 +1199,22 @@ function serializeElementNode(
     }
   }
 
-  if (ignored) {
-    for (const name of IGNORED_STATE_ATTRIBUTES) delete attributes[name];
+  const hidden =
+    ignored ||
+    (tagName === 'option'
+      ? !!inputMaskOptions.select
+      : (tagName === 'input' ||
+          tagName === 'textarea' ||
+          tagName === 'select') &&
+        shouldMaskInputValue(
+          n,
+          inputMaskOptions,
+          tagName,
+          getInputType(n as HTMLElement),
+        ));
+  if (hidden) {
+    for (const name of IGNORED_STATE_ATTRIBUTES)
+      if (ignored || name.startsWith('aria-')) delete attributes[name];
   }
 
   if (tagName === 'dialog' && (n as HTMLDialogElement).open) {
@@ -1735,7 +1766,11 @@ export function serializeNodeWithId(
       !serializedNode.needBlock &&
       !(
         serializedNode.tagName === 'selectedcontent' &&
-        isIgnoredSelectedContent(n as Element, ignoreInputFn)
+        isIgnoredSelectedContent(
+          n as Element,
+          ignoreInputFn,
+          !!maskInputOptions.select && !selectMaskingFn && !maskInputFn,
+        )
       );
     // this property was not needed in replay side
     delete serializedNode.needBlock;
