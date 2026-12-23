@@ -8,7 +8,7 @@ import {
   StringCoercer,
   PrimitiveCoercer,
 } from './coercers'
-import { StackFrame } from './types'
+import { StackFrame, StackLineParser } from './types'
 import { ErrorPropertiesBuilder } from './error-properties-builder'
 import { chromeStackLineParser, createStackParser, nodeStackLineParser } from './parsers'
 
@@ -27,12 +27,18 @@ describe('ErrorPropertiesBuilder AggregateError children', () => {
   )
 
   it('retains children and siblings when a member stack cannot be parsed', () => {
+    const throwingLineParser: StackLineParser = (line, platform) => {
+      if (line.includes('unparseable.js')) {
+        throw new Error('parser failure')
+      }
+      return nodeStackLineParser(line, platform)
+    }
     const nodeBuilder = new ErrorPropertiesBuilder(
       [new ErrorCoercer()],
-      createStackParser('node:javascript', nodeStackLineParser)
+      createStackParser('node:javascript', throwingLineParser)
     )
     const child = new AggregateError([new Error('grandchild')], 'malformed stack')
-    child.stack = 'Error: malformed stack\n    at run (/tmp/%E0%A4%A.js:1:1)'
+    child.stack = 'Error: malformed stack\n    at run (/tmp/unparseable.js:1:1)'
     const entries = nodeBuilder.buildFromUnknown(
       new AggregateError([child, new Error('sibling')], 'root')
     ).$exception_list

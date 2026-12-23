@@ -36,6 +36,19 @@ describe('error conversion', () => {
     expect(exception.stacktrace?.frames?.[0]).toMatchObject({ module: '50%' })
   })
 
+  it('keeps the stack trace when a plain file path has a bare percent sign', async () => {
+    const error = new Error('boom')
+    error.stack = 'Error: boom\n    at run (/srv/100%/50%.js:3:5)'
+    const [exception] = await getExceptionList(error)
+    expect(exception.stacktrace?.frames?.[0]).toMatchObject({
+      function: 'run',
+      module: '50%',
+      lineno: 3,
+      colno: 5,
+    })
+    expect(exception.stacktrace?.frames?.[0]?.filename).toMatch(/100%\/50%\.js$/)
+  })
+
   it('should create an exception list from a string', async () => {
     const exceptionList = await getExceptionList('My string error')
     expect(exceptionList.length).toEqual(1)
