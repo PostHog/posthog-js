@@ -321,7 +321,7 @@ export interface MCPAnalyticsOptions {
    * Capture results as `$mcp_response`, and what an `input_required` round asks for as
    * `$mcp_input_requests`. On by default; `false` sends `$mcp_response` on no event but a
    * `tools/list`, which keeps only its result envelope, and never builds the rest. A round keeps only the `method` of each request and, for an elicitation, its
-   * `mode`.
+   * `mode`. The size of a tool result is still sent, as the number `$mcp_response_bytes`.
    */
   captureResponses?: boolean
   /**
@@ -544,6 +544,8 @@ export interface Event {
   protocolVersion?: string
   resourceName?: string
   response?: unknown
+  /** Size of the tool's own result → `$mcp_response_bytes`. Set whether or not `response` is. */
+  responseBytes?: number
   sdkLanguage?: string
   sdkVersion?: string
   serverBuild?: string
@@ -841,7 +843,11 @@ export interface ToolCallCaptureData extends McpCaptureCommon {
    * Not the whole `params` of a retry, which holds what the user typed.
    */
   parameters?: unknown
-  /** Captured tool result → `$mcp_response` (sanitized + truncated). */
+  /**
+   * Captured tool result → `$mcp_response` (sanitized + truncated), and its size →
+   * `$mcp_response_bytes`. Pass the tool's own result, not the one `prepareToolResult`
+   * returns, so the size leaves out the conversation handle.
+   */
   response?: unknown
   /**
    * On a retry that answers an `input_required` round, the request's

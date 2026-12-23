@@ -507,9 +507,16 @@ instrument(server, posthog, {
 | `captureResponses`     | No event carries `$mcp_response`: tool results, resource listings, and the `initialize` result. A `tools/list` event keeps its result envelope (`nextCursor`, `_meta`), never the tools. Each request in `$mcp_input_requests` keeps only its `method` and, for an elicitation, its `mode`. |
 | `captureErrorMessages` | `$mcp_error_message` and the `$exception` value are `Tool <name> returned an error`, or `tools/list returned an error` for a failed listing. The failure, `$mcp_error_type` and `$mcp_error_status` are still captured.                                                                     |
 
-An option that is off skips the work, not only the property: the SDK does not serialize, sanitize
-or truncate that payload, so a large result adds nothing to the call. `beforeSend` runs after that
-work, so use it to edit a payload you still want and these options to leave one out.
+An option that is off skips the work, not only the property: the SDK does not build, sanitize or
+truncate that payload. `beforeSend` runs after that work, so use it to edit a payload you still want
+and these options to leave one out.
+
+`$mcp_response_bytes` on `$mcp_tool_call` shows which tools return enough to fill an agent's context.
+It is the UTF-8 size, as JSON, of the `content` and `structuredContent` the tool returned, before
+redaction and truncation and without the conversation handle. It is only a number, so it is sent
+with `captureResponses: false` too, which takes one `JSON.stringify` of the result: about 1 ms for
+1 MB. Bytes are a proxy for tokens, and images and other base64 data count in full. To leave it out,
+delete it in `beforeSend`.
 
 A tool error often repeats its arguments, and an `isError` result's content is part of
 `$mcp_response`. To keep argument values out of failures, turn all three off.

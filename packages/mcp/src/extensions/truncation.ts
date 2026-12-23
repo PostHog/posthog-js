@@ -320,7 +320,7 @@ function truncateResponseContent(response: unknown): unknown {
  */
 const textEncoder = new TextEncoder()
 
-function jsonByteSize(value: unknown): number {
+export function jsonByteSize(value: unknown): number {
   return textEncoder.encode(JSON.stringify(value)).length
 }
 
