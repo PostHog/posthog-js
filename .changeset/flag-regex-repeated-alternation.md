@@ -1,7 +1,6 @@
 ---
 '@posthog/core': patch
 'posthog-node': patch
-'@posthog/convex': patch
 ---
 
-Local flag evaluation leaves regex filters that repeat a group with alternatives, such as `(?:a|a)*b`, to the flags service instead of matching them locally, where they could block the event loop.
+Local flag evaluation no longer matches regex filters that repeat a group with alternatives, such as `(?:a|a)*b` or `^(?:ab|cd)+$`, because some of them block the event loop for seconds. A flag whose value depends on such a filter falls back to a remote request, or has no value with `onlyEvaluateLocally`.
