@@ -5,6 +5,8 @@ import {
     anchoredCCRegex,
     anchoredSSNRegex,
     containsAnyCreditCardNumber,
+    containsCreditCardNumberInText,
+    containsSSNInText,
     includes,
     isArray,
     isBoolean,
@@ -838,46 +840,10 @@ function isSensitiveFormField(el: Element): boolean {
     )
 }
 
-// Network bodies are free-form strings, so only inspect complete, delimited number-like runs.
-const networkCCCandidateRegex = /(^|[^0-9A-Za-z_])([0-9][0-9 -]*[0-9])(?=$|[^0-9A-Za-z_])/g
-const networkCCLengths = [16, 15, 14, 13]
 const maxSplitCCCheckLength = 100000
 const maxSplitCCCheckNodes = 10000
 const maxUrlDecodeRounds = 4
 const maxRepeatedlyDecodedLength = 4096
-
-// Network bodies exclude invalid SSN/ITIN groups and candidates within longer digit runs.
-const networkSSNPattern = `(?!000|666)[0-9]{3}-?(?!00)[0-9]{2}-?(?!0000)[0-9]{4}`
-const networkSSNCandidateRegex = new RegExp(`(^|[^0-9])(${networkSSNPattern})(?=$|([^0-9]))`, 'g')
-const identifierCharacterRegex = /[0-9A-Za-z_]/
-
-function containsCreditCardNumber(value: string): boolean {
-    networkCCCandidateRegex.lastIndex = 0
-    let match: RegExpExecArray | null
-
-    while ((match = networkCCCandidateRegex.exec(value))) {
-        const matchedCandidate = match[2]
-        if (!matchedCandidate) {
-            continue
-        }
-
-        const candidate = matchedCandidate.replace(/[- ]/g, '')
-
-        for (let start = 0; start < candidate.length; start++) {
-            for (const length of networkCCLengths) {
-                const end = start + length
-                if (end <= candidate.length) {
-                    const possibleCardNumber = candidate.slice(start, end)
-                    if (anchoredCCRegex.test(possibleCardNumber) && passesLuhnCheck(possibleCardNumber)) {
-                        return true
-                    }
-                }
-            }
-        }
-    }
-
-    return false
-}
 
 // Shared by every check made for one text extraction, so nested elements do not multiply the work.
 interface SplitCCCheckBudget {
@@ -1092,30 +1058,6 @@ function containsEncodedCreditCardNumber(value: string): boolean {
     }
 }
 
-function containsSSN(value: string): boolean {
-    networkSSNCandidateRegex.lastIndex = 0
-    let match: RegExpExecArray | null
-
-    while ((match = networkSSNCandidateRegex.exec(value))) {
-        const characterBefore = match[1]
-        const characterAfter = match[3]
-
-        // UUID fragments and similar identifiers have identifier characters on both sides.
-        if (
-            characterBefore &&
-            characterAfter &&
-            identifierCharacterRegex.test(characterBefore) &&
-            identifierCharacterRegex.test(characterAfter)
-        ) {
-            continue
-        }
-
-        return true
-    }
-
-    return false
-}
-
 /*
  * Check whether a string value should be "captured" or if it may contain sensitive data
  * using a variety of heuristics.
@@ -1141,14 +1083,14 @@ export function shouldCaptureValue(value: string, anchorRegexes = true): boolean
         if (anchorRegexes) {
             containsCreditCard = containsAnyCreditCardNumber(value) || containsEncodedCreditCardNumber(value)
         } else {
-            containsCreditCard = containsCreditCardNumber(value)
+            containsCreditCard = containsCreditCardNumberInText(value)
         }
         if (containsCreditCard) {
             return false
         }
 
         // check to see if input value looks like a social security number
-        const containsSocialSecurityNumber = anchorRegexes ? anchoredSSNRegex.test(value) : containsSSN(value)
+        const containsSocialSecurityNumber = anchorRegexes ? anchoredSSNRegex.test(value) : containsSSNInText(value)
         if (containsSocialSecurityNumber) {
             return false
         }
