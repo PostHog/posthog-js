@@ -60,6 +60,10 @@ type Client = {
     posthog: PostHog
     /** Every event that reached `before_send`, as it was then. */
     events: CaptureResult[]
+    /** The bodies of the `/flags` requests. */
+    requests: unknown[]
+    /** Answers the next `/flags` requests with `body`. */
+    answer(body: Record<string, unknown>): void
     load(body: Record<string, unknown>): Promise<void>
     reported(): Record<string, string[]>
 }
@@ -69,6 +73,7 @@ async function startClient(
     beforeSend: (event: CaptureResult) => CaptureResult | null = (event) => event
 ): Promise<Client> {
     const events: CaptureResult[] = []
+    const requests: unknown[] = []
     let nextBody: Record<string, unknown> = {}
     const posthog = await createPosthogInstance(uuidv7(), {
         advanced_disable_feature_flags_on_first_load: true,
@@ -86,12 +91,17 @@ async function startClient(
     })
     posthog._send_request = (options): void => {
         if (options.url.includes('/flags/')) {
+            requests.push(options.data)
             options.callback?.({ statusCode: 200, json: JSON.parse(JSON.stringify(nextBody)) })
         }
     }
     return {
         posthog,
         events,
+        requests,
+        answer(body): void {
+            nextBody = body
+        },
         async load(body): Promise<void> {
             nextBody = body
             posthog.reloadFeatureFlags()
@@ -494,6 +504,149 @@ describe('config version 2 flag events in posthog-js', () => {
                 expect(identity(exposures[0]!)).not.toEqual(identity(named(client.events, FLAG_CALLED)[0]!))
             }
         )
+    })
+
+    describe('a bootstrapped flag that is read once, before a response has its record', () => {
+        // Read after the change that must stop `FLAG` from being reported.
+        const CONTROL = 'checkout-copy'
+        const bootstrap = { featureFlags: { [FLAG]: 'annual', [CONTROL]: 'annual' } }
+        const BOTH = [FLAG_CALLED, EXPOSURE]
+
+        it.each<[string, (posthog: PostHog) => unknown]>([
+            ['reloadFeatureFlags()', (posthog) => posthog.reloadFeatureFlags()],
+            ['identify() with a person property', (posthog) => posthog.identify('visitor-42', { plan: 'annual' })],
+            ['the periodic refresh', () => vi.advanceTimersByTimeAsync(5 * 60 * 1000)],
+        ])('is reported by the request of %s, as the visitor who read it', async (_, request) => {
+            const client = await startClient({
+                advanced_disable_feature_flags_on_first_load: false,
+                bootstrap: { ...bootstrap, distinctID: 'visitor-42', isIdentifiedID: true },
+                loaded: (posthog) => posthog.getFeatureFlag(FLAG),
+            })
+            client.answer(response([split()]))
+            expect(flagEventNames(client.events)).toEqual([FLAG_CALLED])
+
+            await request(client.posthog)
+            await vi.advanceTimersByTimeAsync(10)
+
+            expect(client.requests).toHaveLength(1)
+            expect(flagEventNames(client.events)).toEqual([FLAG_CALLED, ...BOTH])
+            const [read, called] = named(client.events, FLAG_CALLED) as [CaptureResult, CaptureResult]
+            const exposure = named(client.events, EXPOSURE)[0]!
+            expect(read.properties).toMatchObject({ $feature_flag_response: 'annual', $used_bootstrap_value: true })
+            expect(read.properties).not.toHaveProperty('$feature_flag_config_version')
+            expect(called.properties).toMatchObject({ $feature_flag_response: 'annual', ...ATTRIBUTION })
+            expect(exposure.properties).toMatchObject({
+                $feature_flag_response: 'annual',
+                $feature_flag_variant_key: 'annual-first',
+                $feature_flag_rule_id: RULE,
+                distinct_id: 'visitor-42',
+                '$feature/pricing-page': 'annual',
+            })
+            for (const name of ['distinct_id', '$session_id', '$window_id', '$process_person_profile']) {
+                expect([name, exposure.properties[name]]).toEqual([name, read.properties[name]])
+            }
+        })
+
+        it('is not reported while the page requests no flags, and is reported by a later request', async () => {
+            const client = await startClient({ bootstrap, advanced_disable_feature_flags_on_first_load: true })
+            client.answer(response([split()]))
+            client.posthog.getFeatureFlag(FLAG)
+
+            await vi.advanceTimersByTimeAsync(60 * 1000)
+            expect(client.requests).toEqual([])
+            expect(flagEventNames(client.events)).toEqual([FLAG_CALLED])
+
+            client.posthog.reloadFeatureFlags()
+            await vi.advanceTimersByTimeAsync(10)
+            expect(flagEventNames(client.events)).toEqual([FLAG_CALLED, ...BOTH])
+        })
+
+        it('is not reported again on the next page', async () => {
+            const config = { bootstrap, persistence_name: `exposure-${uuidv7()}` }
+            const client = await startClient(config)
+            client.posthog.getFeatureFlag(FLAG)
+            await client.load(response([split()]))
+            expect(flagEventNames(client.events)).toEqual([FLAG_CALLED, ...BOTH])
+
+            const nextPage = await startClient(config)
+            nextPage.posthog.getFeatureFlag(FLAG)
+            await nextPage.load(response([split()]))
+            expect(flagEventNames(nextPage.events)).toEqual([])
+        })
+
+        it.each<[string, (posthog: PostHog) => void]>([
+            ['identify()', (posthog) => posthog.identify('visitor-42')],
+            ['group()', (posthog) => posthog.group('company', 'acme')],
+            ['reset()', (posthog) => posthog.reset({ bootstrap })],
+        ])('is not reported after %s', async (_, change) => {
+            const client = await startClient({ bootstrap })
+            client.posthog.getFeatureFlag(FLAG)
+            change(client.posthog)
+            client.posthog.getFeatureFlag(CONTROL)
+            client.events.length = 0
+
+            await client.load(response([split(), split({ key: CONTROL })]))
+
+            expect(flagEventNames(client.events)).toEqual(BOTH)
+            expect(client.events.map((event) => event.properties.$feature_flag)).toEqual([CONTROL, CONTROL])
+        })
+
+        it.each<[string, (posthog: PostHog) => void, (posthog: PostHog) => void]>([
+            [
+                'the visitor opted out',
+                (posthog) => posthog.opt_out_capturing(),
+                (posthog) => posthog.opt_in_capturing({ captureEventName: false }),
+            ],
+            [
+                'the client rate limit is on',
+                (posthog) => {
+                    while (!posthog.rateLimiter.isClientRateLimited) {
+                        posthog.capture('another-event')
+                    }
+                },
+                (posthog) => {
+                    vi.advanceTimersByTime(10 * 1000)
+                    posthog.capture('another-event')
+                },
+            ],
+        ])('waits when the response arrives while %s', async (_, stop, resume) => {
+            const client = await startClient({ bootstrap })
+            client.posthog.getFeatureFlag(FLAG)
+            stop(client.posthog)
+            client.events.length = 0
+
+            await client.load(response([split()]))
+            expect(flagEventNames(client.events)).toEqual([])
+
+            resume(client.posthog)
+            expect(flagEventNames(client.events)).toEqual(BOTH)
+        })
+
+        it('is reported once when a hook discards its call', async () => {
+            const client = await startClient({ bootstrap }, (event) => (event.event === FLAG_CALLED ? null : event))
+            client.posthog.getFeatureFlag(FLAG)
+
+            await client.load(response([split()]))
+            expect(flagEventNames(client.events)).toEqual([FLAG_CALLED, ...BOTH])
+
+            client.posthog.getFeatureFlag(FLAG)
+            expect(flagEventNames(client.events)).toEqual([FLAG_CALLED, ...BOTH])
+        })
+
+        it('is reported in the session its call started, with per-session dedupe', async () => {
+            const client = await startClient({ bootstrap, advanced_feature_flags_dedup_per_session: true })
+            client.posthog.capture('before-idle')
+            const idleSession = client.posthog.get_session_id()
+            await vi.advanceTimersByTimeAsync(31 * 60 * 1000)
+
+            client.posthog.getFeatureFlag(FLAG)
+            const session = client.posthog.get_session_id()
+            expect(session).not.toBe(idleSession)
+            await client.load(response([split()]))
+
+            expect(flagEventNames(client.events)).toEqual([FLAG_CALLED, ...BOTH])
+            expect(named(client.events, EXPOSURE)[0]!.properties.$session_id).toBe(session)
+        })
     })
 
     it('sends nothing when flags are disabled', async () => {

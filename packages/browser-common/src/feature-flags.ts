@@ -404,13 +404,24 @@ type PendingFlagCall = {
     context: FlagCallContext
 }
 
-const haveSameGroups = (a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>): boolean => {
+/** A flag read that returned a bootstrapped value, which has no record to report. */
+type BootstrappedFlagCall = {
+    value: string | boolean | undefined
+    payload: JsonType
+    context: FlagCallContext
+}
+
+/** Whether two JSON values are equal. The members of an object can come in any order. */
+const isSameJson = (a: any, b: any): boolean => {
+    if (a !== Object(a) || b !== Object(b) || isArray(a) !== isArray(b)) {
+        return a === b
+    }
     const keys = Object.keys(a)
-    return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key])
+    return keys.length === Object.keys(b).length && keys.every((key) => isSameJson(a[key], b[key]))
 }
 
 const isSameFlagCallContext = (a: FlagCallContext, b: FlagCallContext): boolean =>
-    a.distinctId === b.distinctId && a.sessionId === b.sessionId && haveSameGroups(a.groups, b.groups)
+    a.distinctId === b.distinctId && a.sessionId === b.sessionId && isSameJson(a.groups, b.groups)
 
 export class PostHogFeatureFlags implements Extension {
     readonly name: string = 'featureFlags'
@@ -441,6 +452,8 @@ export class PostHogFeatureFlags implements Extension {
     // Flags read while capture was off or the client rate limit was on
     private _flagCallsPendingCapture = new Map<string, PendingFlagCall>()
     private _sendingFlagCallsPendingCapture: boolean = false
+    // Flags read with a bootstrapped value, until a response brings their record
+    private _flagCallsPendingRecord = new Map<string, BootstrappedFlagCall>()
     private _flagsLoadedFromRemote: boolean = false
     private _staleCacheRefreshTriggered: boolean = false
     private _consecutiveStatusZeroFailures: number = 0
@@ -1198,6 +1211,7 @@ export class PostHogFeatureFlags implements Extension {
     resetFlagCallReported(): void {
         this._remove(FLAG_CALL_REPORTED)
         this._flagCallsPendingCapture = new Map()
+        this._flagCallsPendingRecord = new Map()
         this._flagEventCaptureThrows = new Map()
     }
 
@@ -1249,6 +1263,32 @@ export class PostHogFeatureFlags implements Extension {
         }
     }
 
+    /**
+     * Sends the config version 2 flag events of the reads that returned a bootstrapped value, when the response has a
+     * record that supplies the same value. The application may not read the flag again.
+     */
+    private _sendFlagCallsPendingRecord(): void {
+        this._flagCallsPendingRecord.forEach(({ value, payload, context }, key) => {
+            // A response that is merged into the loaded flags can leave the bootstrapped value in place.
+            if (
+                !this._prop(PERSISTENCE_FEATURE_FLAG_DETAILS)?.[key] &&
+                this._prop(ENABLED_FEATURE_FLAGS)?.[key] === value
+            ) {
+                return
+            }
+            this._flagCallsPendingRecord.delete(key)
+            const calledKey = this._configVersion2FlagEvents(key, value)?.calledKey
+            if (
+                calledKey &&
+                // Every number and object value reads as `true`. The payload tells them apart.
+                isSameJson(parsePayload(payload) ?? null, parsePayload(this.getFlagPayloads()[key]) ?? null)
+            ) {
+                this._flagCallsPendingCapture.set(key, { value: String(value), calledKey, context })
+                this.sendFlagCallsPendingCapture()
+            }
+        })
+    }
+
     _callFlagsEndpoint(options?: { disableFlags?: boolean }): void {
         this._clearDebouncer()
         const client = this._client
@@ -1290,6 +1330,7 @@ export class PostHogFeatureFlags implements Extension {
             data.flag_keys = flagKeys
         }
 
+        const requestContext = this._flagCallContext()
         const isPartialFlagsResponse = this._config.onlyEvaluateSurveyFeatureFlags
         const path = `/flags/?v=${this._responseFormat.version}${isPartialFlagsResponse ? '&only_evaluate_survey_feature_flags=true' : ''}`
         const requestGeneration = this._requestGeneration
@@ -1349,6 +1390,10 @@ export class PostHogFeatureFlags implements Extension {
                 )
             } else if (!data.disable_flags) {
                 this._receivedFeatureFlags(json, errorsLoading, { partialResponse: isPartialFlagsResponse })
+                // A response for an earlier identity has no record for the reads of this one.
+                if (!errorsLoading && isSameFlagCallContext(requestContext, this._flagCallContext())) {
+                    this._sendFlagCallsPendingRecord()
+                }
             }
             this._settleReloads(
                 completions,
@@ -1580,7 +1625,8 @@ export class PostHogFeatureFlags implements Extension {
             return undefined
         }
 
-        const failed = this._prop(PERSISTENCE_FEATURE_FLAG_DETAILS)?.[key]?.failed
+        const record = this._prop(PERSISTENCE_FEATURE_FLAG_DETAILS)?.[key]
+        const failed = record?.failed
         const storedFlags = failed ? undefined : this._prop(ENABLED_FEATURE_FLAGS)
         const storedPayloads = failed ? undefined : this._prop(PERSISTENCE_FEATURE_FLAG_PAYLOADS)
         const overriddenFlags = this._prop(PERSISTENCE_OVERRIDE_FEATURE_FLAGS)
@@ -1685,6 +1731,10 @@ export class PostHogFeatureFlags implements Extension {
                     [FLAG_CALL_REPORTED]: flagCallReported,
                     [FLAG_CALL_REPORTED_SESSION_ID]: sessionIdToPersist,
                 })
+            }
+            // A bootstrapped value has no record. Held after the call, because capturing it can start a new session.
+            if (this._responseFormat.flagEvents && flagExists && !hasOverride && !record) {
+                this._flagCallsPendingRecord.set(key, { value: flagValue, payload, context: this._flagCallContext() })
             }
         } else if (sessionIdToPersist) {
             this._set({
@@ -2519,6 +2569,7 @@ export class PostHogFeatureFlags implements Extension {
         this._consecutiveStatusZeroFailures = 0
         this._staleCacheRefreshTriggered = false
         this._flagCallsPendingCapture = new Map()
+        this._flagCallsPendingRecord = new Map()
         this._flagEventCaptureThrows = new Map()
     }
 }
