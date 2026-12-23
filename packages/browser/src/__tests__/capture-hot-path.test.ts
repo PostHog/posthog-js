@@ -3,7 +3,7 @@ import * as eventUtils from '@posthog/browser-common/utils/event-utils'
 import { defaultPostHog } from './helpers/posthog-instance'
 import { INITIAL_PERSON_INFO, PERSISTENCE_FACEBOOK_BROWSER_ID, PERSISTENCE_FACEBOOK_CLICK_ID } from '../constants'
 import { PostHogPersistence } from '../posthog-persistence'
-import { cookieStore, resetLocalStorageSupported, withRawCookieCache } from '../storage'
+import { cookieStore, resetLocalStorageSupported, sessionStore, withRawCookieCache } from '../storage'
 import type { CaptureResult, PostHogConfig } from '../types'
 
 // capture() runs inside click handlers, so its work adds directly to Interaction to Next Paint.
@@ -1034,5 +1034,280 @@ describe('capture() hot path', () => {
                 }
             }
         )
+
+        it.each<[PostHogConfig['persistence'], boolean]>([
+            ['localStorage+cookie', false],
+            ['localStorage+cookie', true],
+            ['localStorage', false],
+            ['localStorage', true],
+            ['cookie', false],
+            ['cookie', true],
+        ])(
+            'matches non-debounced events and stored state across opt-out, reset, identify, and reload (persistence: %s, opt_out_persistence_by_default: %s)',
+            (persistence, optOutPersistenceByDefault) => {
+                vi.useFakeTimers()
+                // Extension init time is persisted, so real timings would differ between runs.
+                vi.spyOn(performance, 'now').mockReturnValue(0)
+                try {
+                    const runSequence = (debounceMs: number, flushBetweenSteps: boolean) => {
+                        vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'))
+                        const token = uuidv7()
+                        const storageKey = `ph_${token}_posthog`
+                        const config: Partial<PostHogConfig> = {
+                            persistence,
+                            cookieWinsOnConflict: false,
+                            persistence_save_debounce_ms: debounceMs,
+                            opt_out_persistence_by_default: optOutPersistenceByDefault,
+                            capture_pageview: false,
+                        }
+                        const events: CaptureResult[] = []
+                        const initClient = (instanceName: string) => {
+                            const client = defaultPostHog().init(
+                                token,
+                                {
+                                    person_profiles: 'always',
+                                    request_batching: false,
+                                    rate_limiting: META_RATE_LIMITING,
+                                    before_send: (event) => {
+                                        if (event) {
+                                            events.push(event)
+                                        }
+                                        return event
+                                    },
+                                    ...config,
+                                },
+                                instanceName
+                            )!
+                            vi.spyOn(client, '_send_retriable_request').mockImplementation((options) => {
+                                options.callback?.({ statusCode: 200 })
+                            })
+                            return client
+                        }
+                        const maybeAdvanceDebounce = () => {
+                            if (flushBetweenSteps && debounceMs > 0) {
+                                vi.advanceTimersByTime(debounceMs)
+                            }
+                        }
+                        const readStoredMain = () =>
+                            persistence === 'cookie'
+                                ? cookieStore._parse(storageKey)
+                                : JSON.parse(localStorage.getItem(storageKey) || 'null')
+                        const readStoredCookie = () =>
+                            persistence === 'localStorage+cookie' ? cookieStore._parse(storageKey) : null
+
+                        const isStorageEmpty = () =>
+                            persistence === 'cookie'
+                                ? !cookieStore._get(storageKey)
+                                : !localStorage.getItem(storageKey) &&
+                                  (persistence !== 'localStorage+cookie' || !cookieStore._get(storageKey))
+
+                        let first: ReturnType<typeof initClient> | undefined
+                        let reloaded: ReturnType<typeof initClient> | undefined
+                        try {
+                            first = initClient(`${token}-before`)
+                            first.register({ plan: 'pro', tier: 1 })
+                            first.capture('before_opt_out')
+                            first.opt_out_capturing()
+                            maybeAdvanceDebounce()
+                            const optOutStorageEmpty = isStorageEmpty()
+                            first.capture('while_opted_out')
+                            first.opt_in_capturing()
+                            maybeAdvanceDebounce()
+                            first.capture('after_opt_in')
+                            first.reset()
+                            maybeAdvanceDebounce()
+                            first.capture('after_reset')
+                            first.identify('user-123', { role: 'admin' })
+                            first.capture('after_identify')
+                            first.reset(true)
+                            maybeAdvanceDebounce()
+                            first.capture('after_reset_device')
+                            first.sessionManager?.resetSessionId()
+                            first.capture('after_reset_session')
+
+                            // Simulate page reload: pagehide flushes any pending debounced persistence writes
+                            // before the previous page's listeners tear down.
+                            window.dispatchEvent(new Event('pagehide'))
+                            first.persistence?.destroy()
+                            first.sessionPersistence?.destroy()
+
+                            reloaded = initClient(`${token}-after`)
+                            reloaded.capture('after_reload')
+                            reloaded.persistence?.flush()
+                            reloaded.sessionPersistence?.flush()
+
+                            const storedMain = readStoredMain()
+                            const storedCookie = readStoredCookie()
+                            const storedSession = sessionStore._parse(storageKey)
+
+                            const normalizeDynamic = (obj: Record<string, unknown> | null) => {
+                                if (!obj) {
+                                    return obj
+                                }
+                                const copy = { ...obj }
+                                for (const key of ['distinct_id', '$device_id', '$sesid', '$last_posthog_reset']) {
+                                    if (key in copy) {
+                                        copy[key] = `<${key}>`
+                                    }
+                                }
+                                if (
+                                    copy.$client_session_props &&
+                                    typeof copy.$client_session_props === 'object' &&
+                                    'sessionId' in copy.$client_session_props
+                                ) {
+                                    copy.$client_session_props = {
+                                        ...(copy.$client_session_props as Record<string, unknown>),
+                                        sessionId: '<sessionId>',
+                                    }
+                                }
+                                if (copy.$capture_rate_limit && typeof copy.$capture_rate_limit === 'object') {
+                                    copy.$capture_rate_limit = {
+                                        ...(copy.$capture_rate_limit as Record<string, unknown>),
+                                        last: '<last>',
+                                    }
+                                }
+                                if ('$initialization_time' in copy) {
+                                    copy.$initialization_time = '<$initialization_time>'
+                                }
+                                return copy
+                            }
+
+                            const byName = (name: string) => events.find((e) => e.event === name)
+                            const beforeResetDevice = byName('after_opt_in')?.properties.$device_id
+                            const afterResetDevice = byName('after_reset')?.properties.$device_id
+                            const afterResetTrueDevice = byName('after_reset_device')?.properties.$device_id
+                            const sessionBeforeReset = byName('after_reset_device')?.properties.$session_id
+                            const sessionAfterReset = byName('after_reset_session')?.properties.$session_id
+                            const sessionAfterReload = byName('after_reload')?.properties.$session_id
+
+                            return {
+                                eventsSummary: events.map((e) => ({
+                                    event: e.event,
+                                    plan: e.properties.plan,
+                                    isIdentified: e.properties.distinct_id === 'user-123',
+                                    hasSessionId: typeof e.properties.$session_id === 'string',
+                                })),
+                                optOutStorageEmpty: optOutPersistenceByDefault ? optOutStorageEmpty : null,
+                                deviceIdPreservedOnReset:
+                                    typeof beforeResetDevice === 'string' && beforeResetDevice === afterResetDevice,
+                                deviceIdRotatedOnResetTrue:
+                                    typeof afterResetTrueDevice === 'string' &&
+                                    afterResetTrueDevice !== afterResetDevice,
+                                sessionIdRotatedOnResetSessionId:
+                                    typeof sessionAfterReset === 'string' && sessionAfterReset !== sessionBeforeReset,
+                                sessionIdPreservedAcrossReload:
+                                    typeof sessionAfterReload === 'string' && sessionAfterReload === sessionAfterReset,
+                                finalUserState: reloaded.persistence?.props.$user_state,
+                                finalHasPlanProp: 'plan' in (reloaded.persistence?.props || {}),
+                                finalOptedOut: reloaded.has_opted_out_capturing(),
+                                storedMain: normalizeDynamic(storedMain),
+                                storedCookie: normalizeDynamic(storedCookie),
+                                storedSession,
+                            }
+                        } finally {
+                            vi.clearAllTimers()
+                            first?.persistence?.clear()
+                            first?.persistence?.destroy()
+                            first?.sessionPersistence?.clear()
+                            first?.sessionPersistence?.destroy()
+                            reloaded?.persistence?.clear()
+                            reloaded?.persistence?.destroy()
+                            reloaded?.sessionPersistence?.clear()
+                            reloaded?.sessionPersistence?.destroy()
+                            cookieStore._remove(storageKey, false)
+                            cookieStore._remove(storageKey, true)
+                            localStorage.clear()
+                            sessionStorage.clear()
+                        }
+                    }
+
+                    const immediate = runSequence(0, false)
+                    const debouncedUnloadOnly = runSequence(250, false)
+                    const debouncedWithIntermediateFlushes = runSequence(250, true)
+
+                    expect(debouncedUnloadOnly).toEqual(immediate)
+                    expect(debouncedWithIntermediateFlushes).toEqual(immediate)
+                    expect(debouncedUnloadOnly.eventsSummary.map((e) => e.event)).not.toContain('while_opted_out')
+                    expect(debouncedUnloadOnly.eventsSummary.map((e) => e.event)).toContain('$opt_in')
+                    expect(debouncedUnloadOnly.eventsSummary[0]).toMatchObject({ event: 'before_opt_out', plan: 'pro' })
+                    expect(
+                        debouncedUnloadOnly.eventsSummary.find((e) => e.event === 'after_reset')?.plan
+                    ).toBeUndefined()
+                    expect(
+                        debouncedUnloadOnly.eventsSummary.find((e) => e.event === 'after_identify')?.isIdentified
+                    ).toBe(true)
+                    if (optOutPersistenceByDefault) {
+                        expect(debouncedUnloadOnly.optOutStorageEmpty).toBe(true)
+                        expect(debouncedWithIntermediateFlushes.optOutStorageEmpty).toBe(true)
+                    }
+                    expect(debouncedUnloadOnly.deviceIdPreservedOnReset).toBe(true)
+                    expect(debouncedUnloadOnly.deviceIdRotatedOnResetTrue).toBe(true)
+                    expect(debouncedUnloadOnly.sessionIdRotatedOnResetSessionId).toBe(true)
+                    expect(debouncedUnloadOnly.sessionIdPreservedAcrossReload).toBe(true)
+                    expect(debouncedUnloadOnly.finalHasPlanProp).toBe(false)
+                    expect(debouncedUnloadOnly.finalOptedOut).toBe(false)
+                } finally {
+                    vi.runOnlyPendingTimers()
+                    vi.useRealTimers()
+                }
+            }
+        )
+
+        it('skips sessionStorage reads in consumeCookieIdentityChange during capture bursts when cookieWinsOnConflict is disabled', () => {
+            const { posthog } = setupMetaCapture({
+                persistence: 'localStorage+cookie',
+                persistence_save_debounce_ms: 0,
+                capture_pageview: false,
+            })
+            posthog.capture('warm_up')
+
+            const ssGetSpy = vi.spyOn(sessionStore, '_get')
+            for (let i = 0; i < 10; i++) {
+                posthog.capture(`event_${i}`)
+            }
+
+            expect(ssGetSpy).not.toHaveBeenCalled()
+        })
+
+        it('reuses serialized cookie payloads on write and avoids sessionStorage read-backs on sessionStore writes', () => {
+            const mainPersistence = new PostHogPersistence({
+                persistence_name: uuidv7(),
+                persistence: 'localStorage+cookie',
+                cookie_persisted_properties: ['custom_cookie_prop'],
+            } as unknown as PostHogConfig)
+            try {
+                mainPersistence.register({ distinct_id: 'user-a', custom_cookie_prop: 'v1', local_only_prop: 'local' })
+
+                const stringifySpy = vi.spyOn(JSON, 'stringify')
+                mainPersistence.register({ custom_cookie_prop: 'v2' })
+                const cookieSubsetStringifies = stringifySpy.mock.calls.filter(
+                    ([arg]) =>
+                        Boolean(arg) &&
+                        typeof arg === 'object' &&
+                        'custom_cookie_prop' in arg &&
+                        !('local_only_prop' in arg)
+                )
+                // One stringify in localPlusCookieStore._set; _rememberMetaIdentifierCookieValue reuses it.
+                expect(cookieSubsetStringifies).toHaveLength(1)
+                stringifySpy.mockRestore()
+            } finally {
+                mainPersistence.clear()
+                mainPersistence.destroy()
+            }
+
+            const sessionPersistence = new PostHogPersistence(
+                { persistence_name: uuidv7(), persistence: 'sessionStorage' } as PostHogConfig,
+                false,
+                false
+            )
+            try {
+                const ssGetSpy = vi.spyOn(sessionStore, '_get')
+                sessionPersistence.register({ session_only_prop: 'hello' })
+                expect(ssGetSpy).not.toHaveBeenCalled()
+            } finally {
+                sessionPersistence.clear()
+                sessionPersistence.destroy()
+            }
+        })
     })
 })
