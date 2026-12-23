@@ -1,9 +1,9 @@
 // Card number and SSN detection shared by browser/React Native autocapture and session replay body scrubbing.
 
-// Define the core pattern for matching credit card numbers (Visa 13/16/19, Mastercard 51-55 & 2221-2720, Discover, Amex, Diners, JCB)
-const coreCCPattern = `(4[0-9]{12}(?:[0-9]{3}){0,2})|(5[1-5][0-9]{14})|(2(?:22[1-9]|2[3-9][0-9]|[3-6][0-9]{2}|7[01][0-9]|720)[0-9]{12})|(6(?:011|5[0-9]{2})[0-9]{12})|(3[47][0-9]{13})|(3(?:0[0-5]|[68][0-9])[0-9]{11})|((?:2131|1800|35[0-9]{3})[0-9]{11})`
+// Matches credit card numbers (Visa 13/16/19, Mastercard 51-55 & 2221-2720, Discover, Amex, Diners, JCB)
 /** @internal Exposed for cross-package use within this SDK; not part of the stable public API. */
-export const anchoredCCRegex = new RegExp(`^(?:${coreCCPattern})$`)
+export const anchoredCCRegex =
+  /^(?:(4[0-9]{12}(?:[0-9]{3}){0,2})|(5[1-5][0-9]{14})|(2(?:22[1-9]|2[3-9][0-9]|[3-6][0-9]{2}|7[01][0-9]|720)[0-9]{12})|(6(?:011|5[0-9]{2})[0-9]{12})|(3[47][0-9]{13})|(3(?:0[0-5]|[68][0-9])[0-9]{11})|((?:2131|1800|35[0-9]{3})[0-9]{11}))$/
 // Visible text can group a card number with any whitespace, such as a non-breaking space.
 const groupedDigitsRegex = /[0-9][0-9\s-]*[0-9]/g
 const digitGroupSeparatorRegex = /([\s-]+)/
@@ -19,10 +19,9 @@ const uuidLength = 36
  */
 export const maxCheckedElementValueLength = 100000
 
-// Define the core pattern for matching SSNs with optional dashes
-const coreSSNPattern = `\\d{3}-?\\d{2}-?\\d{4}`
+// Matches US SSNs with optional dashes
 /** @internal Exposed for cross-package use within this SDK; not part of the stable public API. */
-export const anchoredSSNRegex = new RegExp(`^(${coreSSNPattern})$`)
+export const anchoredSSNRegex = /^(\d{3}-?\d{2}-?\d{4})$/
 
 /** @internal Exposed for cross-package use within this SDK; not part of the stable public API. */
 export function passesLuhnCheck(value: string): boolean {
