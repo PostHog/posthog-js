@@ -39,8 +39,6 @@ interface RawCookieCacheFrame {
 let cookieWriteEpoch = 0
 let activeRawCookieCache: RawCookieCacheFrame | undefined
 
-export const getCookieWriteEpoch = (): number => cookieWriteEpoch
-
 export const withRawCookieCache = <T>(fn: () => T): T => {
     const previous = activeRawCookieCache
     activeRawCookieCache = { hasValue: false, value: undefined, epoch: cookieWriteEpoch }

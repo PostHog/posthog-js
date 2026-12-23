@@ -2,4 +2,4 @@
 'posthog-js': patch
 ---
 
-perf: reduce per-capture cookie, sessionStorage, and serialization overhead
+perf: reduce per-capture sessionStorage and serialization overhead

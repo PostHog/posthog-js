@@ -617,7 +617,6 @@
         "_mergePendingCrossTabFeatureFlagChanges",
         "_mergeWindowBack",
         "_messagesEndRef",
-        "_metaCookieCache",
         "_metaIdentifierChangePending",
         "_metaIdentifierCookieSyncEnabled",
         "_metaIdentifierStorageSnapshot",

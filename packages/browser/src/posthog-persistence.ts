@@ -9,7 +9,6 @@ import {
     getCookiePersistedPropertiesMetadataName,
     getCookiePersistedPropertiesMetadataState,
     getCookiePropertiesFingerprint,
-    getCookieWriteEpoch,
     getSafeCookieProperties,
     localStore,
     memoryStore,
@@ -60,12 +59,6 @@ import {
 // and must not win on load. Groups without an entry here have no freshness
 // signal, so the group entry wins by default (the migrated-forward home).
 const VOLATILE_FINGERPRINT_PLACEHOLDER = '__volatile__'
-
-// Cross-subdomain sibling writes to the shared cookie are inherently async.
-// Caching the raw Meta-identifier cookie poll for a narrow window avoids
-// synchronous document.cookie scans on every capture/save during bursts, while
-// same-tab SDK writes still invalidate immediately via cookieWriteEpoch.
-export const META_COOKIE_SYNC_TTL_MS = 50
 
 // Both freshness keys are volatile (their on-disk value lags the last content
 // change). That is safe: when only the stamp moved, both the group entry and the
@@ -328,11 +321,6 @@ export class PostHogPersistence {
     // localStorage+cookie without cookieWinsOnConflict; syncCookieProperties
     // covers the cookie-wins case.
     private _lastSeenMetaIdentifierCookieValue: string | undefined
-    // Short-lived cache for cross-subdomain Meta-identifier cookie polls.
-    // Same-tab SDK writes invalidate immediately via cookieWriteEpoch; cross-tab
-    // sibling writes are inherently async so a narrow TTL avoids repeated
-    // synchronous document.cookie scans across bursts.
-    private _metaCookieCache: { value: string | undefined; checkedAt: number; writeEpoch: number } | undefined
     // Identity changes can be adopted by background persistence writes before
     // capture runs. Keep the transition pending until core performs the flag and
     // person-cache side effects associated with the new identity.
@@ -594,34 +582,18 @@ export class PostHogPersistence {
 
     // A sibling subdomain writes only the cookie, so no storage event reaches this tab.
     // localStorage wins in this mode: the cookie fills a Meta identifier this tab lacks.
-    private _adoptMetaIdentifiersFromCookie(useCache: boolean = false): {
+    private _adoptMetaIdentifiersFromCookie(): {
         observed: boolean
         value?: string
     } {
         if (!this._metaIdentifierCookieSyncEnabled()) {
             return { observed: false }
         }
-        const now = useCache ? Date.now() : 0
-        const writeEpoch = useCache ? getCookieWriteEpoch() : 0
-        if (useCache) {
-            const cached = this._metaCookieCache
-            if (
-                cached &&
-                cached.writeEpoch === writeEpoch &&
-                now >= cached.checkedAt &&
-                now - cached.checkedAt < META_COOKIE_SYNC_TTL_MS
-            ) {
-                return { observed: true, value: cached.value }
-            }
-        }
         let cookieValue: string | undefined
         try {
             cookieValue = cookieStore._get(this._name) || undefined
         } catch {
             return { observed: false }
-        }
-        if (useCache) {
-            this._metaCookieCache = { value: cookieValue, checkedAt: now, writeEpoch: getCookieWriteEpoch() }
         }
         if (!cookieValue || cookieValue === this._lastSeenMetaIdentifierCookieValue) {
             return { observed: true, value: cookieValue }
@@ -1303,8 +1275,6 @@ export class PostHogPersistence {
             return
         }
 
-        this._metaCookieCache = undefined
-
         const reconcileCookieIdentity =
             this._config.cookieWinsOnConflict && this._config.persistence.toLowerCase() === 'localstorage+cookie'
         const localEntryBeforeMerge = reconcileCookieIdentity ? localStore._parse(this._name) : null
@@ -1593,7 +1563,7 @@ export class PostHogPersistence {
             return
         }
         if (!this._usesMetaIdentifierSnapshotRefresh()) {
-            this._adoptMetaIdentifiersFromCookie(true)
+            this._adoptMetaIdentifiersFromCookie()
         }
         this._refreshMetaIdentifiersIfStorageChanged()
     }
@@ -1661,7 +1631,6 @@ export class PostHogPersistence {
         if (this._disabled || (this._cookieSyncSuppressed && !forceSuppressedSnapshot)) {
             return
         }
-        this._metaCookieCache = undefined
 
         // Reconcile immediately before writing as well as before capture. This
         // closes the debounce window where a sibling identify/reset could
@@ -2006,7 +1975,6 @@ export class PostHogPersistence {
         this._lastSeenCookiePropertiesFingerprint = undefined
         this._lastSeenMainCookieValue = undefined
         this._lastSeenMetaIdentifierCookieValue = undefined
-        this._metaCookieCache = undefined
         if (this._disabled) {
             this._metaIdentifierStorageSnapshot = undefined
         } else {
@@ -2223,7 +2191,6 @@ export class PostHogPersistence {
             this._lastSeenCookiePropertiesFingerprint = undefined
             this._lastSeenMainCookieValue = undefined
             this._lastSeenMetaIdentifierCookieValue = undefined
-            this._metaCookieCache = undefined
             // Newly added cookie-backed keys are still local-only in the current
             // cookie. Keep the old key set authoritative until migration writes
             // the first snapshot under the new configuration.
