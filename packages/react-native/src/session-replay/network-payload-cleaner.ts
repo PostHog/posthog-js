@@ -1,0 +1,388 @@
+import {
+  BODY_TOO_LARGE_MARKER,
+  DEFAULT_PAYLOAD_HOST_DENY_LIST,
+  MAX_PAYLOAD_SIZE_BYTES,
+  MOBILE_HEADER_DENY_LIST,
+  MOBILE_HEADER_DENY_SUBSTRINGS,
+  REDACTED_HEADER_VALUE,
+  containsCreditCardNumberInText,
+  containsSSNInText,
+  hasDisallowedControlCharacters,
+  isDeniedHeader,
+  isHostOnDenyList as isHostOnCoreDenyList,
+  isNeverRecordBodyContentType,
+  redactDeniedHeaders,
+  scrubPayload,
+  stripUrlCredentialsAndFragment,
+  utf8ByteLength,
+} from '@posthog/core'
+
+export {
+  BODY_TOO_LARGE_MARKER,
+  DEFAULT_PAYLOAD_HOST_DENY_LIST as PAYLOAD_HOST_DENY_LIST,
+  MAX_PAYLOAD_SIZE_BYTES as MAX_NETWORK_BODY_BYTES,
+  REDACTED_HEADER_VALUE as REDACTED_VALUE,
+  containsCreditCardNumberInText as containsPaymentCardNumber,
+  containsSSNInText as containsUsSsn,
+  hasDisallowedControlCharacters as hasExcludedControlChars,
+  utf8ByteLength,
+}
+
+const INTEGER_REGEX = /^\s*(\d+)\s*$/
+const DEFAULT_OWN_INGESTION_PATHS = ['/s/', '/batch', '/e/', '/i/', '/api/conversations/v1/widget/']
+
+const MOBILE_HEADER_OPTIONS = {
+  denyList: MOBILE_HEADER_DENY_LIST,
+  denySubstrings: MOBILE_HEADER_DENY_SUBSTRINGS,
+} as const
+
+export interface CleanedUrlInfo {
+  cleanUrl: string
+  hostname: string
+  protocol: 'http:' | 'https:'
+  port: string
+  pathname: string
+}
+
+export interface RemoteNetworkCaptureFlags {
+  remoteNetworkTimingEnabled: boolean
+  remoteRecordHeaders: boolean
+  remoteRecordBody: boolean
+}
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+export const parseRemoteNetworkCaptureConfig = (remoteConfig: unknown): RemoteNetworkCaptureFlags => {
+  if (!isPlainRecord(remoteConfig)) {
+    return {
+      remoteNetworkTimingEnabled: false,
+      remoteRecordHeaders: false,
+      remoteRecordBody: false,
+    }
+  }
+
+  const capturePerformance = remoteConfig['capturePerformance']
+  const remoteNetworkTimingEnabled =
+    capturePerformance === true || (isPlainRecord(capturePerformance) && capturePerformance['network_timing'] === true)
+
+  const sessionRecording = remoteConfig['sessionRecording']
+  const networkPayloadCapture = isPlainRecord(sessionRecording) ? sessionRecording['networkPayloadCapture'] : undefined
+  const remoteRecordHeaders = isPlainRecord(networkPayloadCapture) && networkPayloadCapture['recordHeaders'] === true
+  const remoteRecordBody = isPlainRecord(networkPayloadCapture) && networkPayloadCapture['recordBody'] === true
+
+  return {
+    remoteNetworkTimingEnabled,
+    remoteRecordHeaders,
+    remoteRecordBody,
+  }
+}
+
+const effectivePort = (protocol: string, port: string): string => {
+  if (port) {
+    return port
+  }
+  return protocol === 'https:' ? '443' : protocol === 'http:' ? '80' : ''
+}
+
+/**
+ * Validates that `rawUrl` uses `http:` or `https:`, strips `user:password@`, `user@`, and `#fragment`
+ * via `@posthog/core`'s `stripUrlCredentialsAndFragment`, and returns normalized metadata.
+ */
+export const cleanRecordedUrl = (rawUrl: string): CleanedUrlInfo | null => {
+  if (!rawUrl || typeof rawUrl !== 'string') {
+    return null
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(rawUrl)
+  } catch {
+    return null
+  }
+
+  const protocol = parsed.protocol.toLowerCase()
+  if (protocol !== 'http:' && protocol !== 'https:') {
+    return null
+  }
+
+  return {
+    cleanUrl: stripUrlCredentialsAndFragment(rawUrl),
+    hostname: parsed.hostname.toLowerCase(),
+    protocol,
+    port: effectivePort(protocol, parsed.port),
+    pathname: parsed.pathname || '/',
+  }
+}
+
+const normalizePathPrefix = (path: string): string => {
+  const trimmed = path.trim()
+  if (!trimmed || trimmed === '/') {
+    return ''
+  }
+  const withLeading = trimmed.startsWith('/') ? trimmed : `/${trimmed}`
+  return withLeading.endsWith('/') ? withLeading.slice(0, -1) : withLeading
+}
+
+const matchesIngestionPath = (requestPath: string, listedPath: string): boolean => {
+  const trimmed = listedPath.trim()
+  if (!trimmed) {
+    return false
+  }
+  const normalized = trimmed.startsWith('/') ? trimmed : `/${trimmed}`
+  const exact = normalized.endsWith('/') ? normalized.slice(0, -1) : normalized
+  if (!exact) {
+    return false
+  }
+  return requestPath === exact || requestPath.startsWith(`${exact}/`)
+}
+
+/**
+ * Matches PostHog's own ingestion endpoints on the configured host (scheme, case-insensitive hostname,
+ * effective port, optional host path prefix, and ingestion paths at `/` boundaries).
+ */
+export const isOwnIngestionRequest = (
+  urlInfo: CleanedUrlInfo,
+  configuredHost: string,
+  snapshotEndpoint = '/s/'
+): boolean => {
+  if (!configuredHost) {
+    return false
+  }
+  let hostUrl: URL
+  try {
+    hostUrl = new URL(configuredHost)
+  } catch {
+    return false
+  }
+
+  const hostProtocol = hostUrl.protocol.toLowerCase()
+  if (
+    urlInfo.protocol !== hostProtocol ||
+    urlInfo.hostname !== hostUrl.hostname.toLowerCase() ||
+    urlInfo.port !== effectivePort(hostProtocol, hostUrl.port)
+  ) {
+    return false
+  }
+
+  const hostPrefix = normalizePathPrefix(hostUrl.pathname)
+  let relativePath = urlInfo.pathname
+  if (hostPrefix) {
+    if (relativePath === hostPrefix) {
+      relativePath = '/'
+    } else if (relativePath.startsWith(`${hostPrefix}/`)) {
+      relativePath = relativePath.slice(hostPrefix.length) || '/'
+    } else {
+      return false
+    }
+  }
+
+  const ignoredPaths =
+    snapshotEndpoint && !DEFAULT_OWN_INGESTION_PATHS.includes(snapshotEndpoint)
+      ? [snapshotEndpoint, ...DEFAULT_OWN_INGESTION_PATHS]
+      : DEFAULT_OWN_INGESTION_PATHS
+
+  return ignoredPaths.some((ignoredPath) => matchesIngestionPath(relativePath, ignoredPath))
+}
+
+export const isSensitiveHeader = (name: string): boolean => isDeniedHeader(name, MOBILE_HEADER_OPTIONS)
+
+export const redactHeaders = (headers: Record<string, string> | undefined): Record<string, string> | undefined => {
+  if (!headers) {
+    return undefined
+  }
+  const redacted = redactDeniedHeaders(headers, MOBILE_HEADER_OPTIONS)
+  if (!redacted || Object.keys(redacted).length === 0) {
+    return undefined
+  }
+  return redacted
+}
+
+export const isHostOnDenyList = (hostname: string): boolean =>
+  isHostOnCoreDenyList({ hostname }, DEFAULT_PAYLOAD_HOST_DENY_LIST).isHostDenied
+
+export const isExcludedBodyContentType = (contentType: string | undefined, isResponse: boolean): boolean =>
+  isNeverRecordBodyContentType(contentType, {
+    mobile: true,
+    direction: isResponse ? 'response' : 'request',
+  })
+
+export const isWebSocketUpgrade = (headers: Record<string, string> | undefined): boolean => {
+  const upgrade = headers?.['upgrade']
+  return typeof upgrade === 'string' && upgrade.toLowerCase().includes('websocket')
+}
+
+export const parseContentLength = (headers: Record<string, string> | undefined): number | undefined => {
+  const raw = headers?.['content-length']
+  if (typeof raw !== 'string') {
+    return undefined
+  }
+  const match = INTEGER_REGEX.exec(raw)
+  if (!match) {
+    return undefined
+  }
+  const parsed = Number(match[1])
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined
+}
+
+export const isUndecodedContentEncoding = (headers: Record<string, string> | undefined): boolean => {
+  const raw = headers?.['content-encoding']
+  if (typeof raw !== 'string') {
+    return false
+  }
+  const trimmed = raw.trim().toLowerCase()
+  return trimmed.length > 0 && trimmed !== 'identity'
+}
+
+const extractCharset = (contentType: string | undefined): string => {
+  if (!contentType) {
+    return 'utf-8'
+  }
+  const match = /;\s*charset\s*=\s*"?([^";\s]+)"?/i.exec(contentType)
+  return match ? match[1].toLowerCase() : 'utf-8'
+}
+
+/**
+ * Strict RFC 3629 UTF-8 decoder for environments (e.g. Hermes) where `TextDecoder`
+ * may be unavailable or lack `{ fatal: true }` validation.
+ */
+const decodeStrictUtf8Bytes = (bytes: Uint8Array): string | undefined => {
+  const chunks: string[] = []
+  let current = ''
+  let i = 0
+  const len = bytes.length
+  while (i < len) {
+    const b0 = bytes[i]
+    let cp: number
+    if (b0 <= 0x7f) {
+      cp = b0
+      i += 1
+    } else if (b0 >= 0xc2 && b0 <= 0xdf) {
+      if (i + 1 >= len) return undefined
+      const b1 = bytes[i + 1]
+      if ((b1 & 0xc0) !== 0x80) return undefined
+      cp = ((b0 & 0x1f) << 6) | (b1 & 0x3f)
+      i += 2
+    } else if (b0 >= 0xe0 && b0 <= 0xef) {
+      if (i + 2 >= len) return undefined
+      const b1 = bytes[i + 1]
+      const b2 = bytes[i + 2]
+      if ((b1 & 0xc0) !== 0x80 || (b2 & 0xc0) !== 0x80) return undefined
+      if (b0 === 0xe0 && b1 < 0xa0) return undefined
+      if (b0 === 0xed && b1 >= 0xa0) return undefined
+      cp = ((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f)
+      i += 3
+    } else if (b0 >= 0xf0 && b0 <= 0xf4) {
+      if (i + 3 >= len) return undefined
+      const b1 = bytes[i + 1]
+      const b2 = bytes[i + 2]
+      const b3 = bytes[i + 3]
+      if ((b1 & 0xc0) !== 0x80 || (b2 & 0xc0) !== 0x80 || (b3 & 0xc0) !== 0x80) return undefined
+      if (b0 === 0xf0 && b1 < 0x90) return undefined
+      if (b0 === 0xf4 && b1 > 0x8f) return undefined
+      cp = ((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f)
+      i += 4
+    } else {
+      return undefined
+    }
+
+    if (cp <= 0xffff) {
+      current += String.fromCharCode(cp)
+    } else {
+      const shifted = cp - 0x10000
+      current += String.fromCharCode(0xd800 + (shifted >> 10), 0xdc00 + (shifted & 0x3ff))
+    }
+    if (current.length >= 8192) {
+      chunks.push(current)
+      current = ''
+    }
+  }
+  if (current) {
+    chunks.push(current)
+  }
+  return chunks.join('')
+}
+
+/**
+ * Strictly decodes copied body bytes into a string and rejects non-whitespace ASCII control chars.
+ * Returns `undefined` if decoding fails or disallowed control characters are present.
+ */
+export const decodeStrictBodyBytes = (bytes: Uint8Array, contentType?: string): string | undefined => {
+  if (bytes.byteLength === 0) {
+    return undefined
+  }
+  const charset = extractCharset(contentType)
+  let decoded: string | undefined
+
+  if (charset === 'utf-8' || charset === 'utf8') {
+    if (typeof TextDecoder === 'function') {
+      try {
+        decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+      } catch {
+        return undefined
+      }
+      if (decoded.includes('\uFFFD')) {
+        decoded = decodeStrictUtf8Bytes(bytes)
+      }
+    } else {
+      decoded = decodeStrictUtf8Bytes(bytes)
+    }
+  } else if (typeof TextDecoder === 'function') {
+    try {
+      decoded = new TextDecoder(charset, { fatal: true }).decode(bytes)
+    } catch {
+      try {
+        new TextDecoder(charset)
+        return undefined
+      } catch {
+        decoded = decodeStrictUtf8Bytes(bytes)
+      }
+    }
+  } else {
+    decoded = decodeStrictUtf8Bytes(bytes)
+  }
+
+  if (!decoded || hasDisallowedControlCharacters(decoded)) {
+    return undefined
+  }
+  return decoded
+}
+
+export const scrubBodyText = (text: string, direction: 'Request' | 'Response'): string =>
+  scrubPayload(text, direction, { preserveMarkers: true })
+
+export type CapturedBodyPayload =
+  | { kind: 'marker'; value: string; byteLength: 0 }
+  | { kind: 'text'; value: string; byteLength: number }
+  | { kind: 'bytes'; bytes: Uint8Array; contentType?: string; byteLength: number }
+  | { kind: 'too-large'; byteLength: 0 }
+
+export const finalizeCapturedBody = (
+  payload: CapturedBodyPayload | undefined
+): { value: string; isMarker: boolean } | undefined => {
+  if (!payload) {
+    return undefined
+  }
+  if (payload.kind === 'marker') {
+    return { value: payload.value, isMarker: true }
+  }
+  if (payload.kind === 'too-large') {
+    return { value: BODY_TOO_LARGE_MARKER, isMarker: true }
+  }
+  if (payload.kind === 'text') {
+    if (!payload.value || payload.byteLength === 0) {
+      return undefined
+    }
+    if (payload.byteLength > MAX_PAYLOAD_SIZE_BYTES) {
+      return { value: BODY_TOO_LARGE_MARKER, isMarker: true }
+    }
+    if (hasDisallowedControlCharacters(payload.value)) {
+      return undefined
+    }
+    return { value: payload.value, isMarker: false }
+  }
+  const decoded = decodeStrictBodyBytes(payload.bytes, payload.contentType)
+  if (!decoded) {
+    return undefined
+  }
+  return { value: decoded, isMarker: false }
+}
