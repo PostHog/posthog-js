@@ -88,6 +88,7 @@ import {
 import {
   type FeatureFlagEvaluationContext,
   FeatureFlagsPoller,
+  groupKeyInRequest,
   InconclusiveMatchError,
   isUsableGroupKey,
   RequiresServerEvaluation,
@@ -4515,8 +4516,9 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       if ((this.featureFlagsPoller?.featureFlags?.length || 0) > 0) {
         const groupsWithStringValues: Record<string, string> = {}
         for (const [key, value] of Object.entries(groups || {})) {
-          if (isUsableGroupKey(value)) {
-            groupsWithStringValues[key] = String(value)
+          const groupKey = groupKeyInRequest(value)
+          if (isUsableGroupKey(groupKey)) {
+            groupsWithStringValues[key] = String(groupKey)
           }
         }
 
@@ -4540,8 +4542,9 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     if ((this.featureFlagsPoller?.featureFlags?.length || 0) > 0) {
       const groupsWithStringValues: Record<string, string> = {}
       for (const [key, value] of Object.entries(groups || {})) {
-        if (isUsableGroupKey(value)) {
-          groupsWithStringValues[key] = String(value)
+        const groupKey = groupKeyInRequest(value)
+        if (isUsableGroupKey(groupKey)) {
+          groupsWithStringValues[key] = String(groupKey)
         }
       }
 
@@ -4590,7 +4593,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     if (groups) {
       for (const groupName of Object.keys(groups)) {
         allGroupProperties[groupName] = {
-          $group_key: groups[groupName],
+          $group_key: groupKeyInRequest(groups[groupName]),
           ...(groupProperties?.[groupName] || {}),
         }
       }

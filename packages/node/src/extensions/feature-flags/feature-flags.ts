@@ -1841,9 +1841,22 @@ export function isUsableGroupKey(groupKey: unknown): groupKey is string | number
   )
 }
 
+/**
+ * The group key as the /flags request carries it. The request is JSON, so a value with a `toJSON`
+ * method, such as a MongoDB `ObjectId`, counts as what that method returns, if that is a usable key.
+ */
+export function groupKeyInRequest(groupKey: any): unknown {
+  try {
+    const sentKey = groupKey?.toJSON?.()
+    return isUsableGroupKey(sentKey) ? sentKey : groupKey
+  } catch {
+    return groupKey
+  }
+}
+
 /** The key of the group type, or undefined when it is omitted or unusable and so counts as no group key. */
 function usableGroupKey(groups: Record<string, unknown>, groupName: string): string | undefined {
-  const groupKey = groups[groupName]
+  const groupKey = groupKeyInRequest(groups[groupName])
   return isUsableGroupKey(groupKey) ? String(groupKey) : undefined
 }
 
@@ -2033,7 +2046,7 @@ function hasGroupContext(
   groupProperties: Record<string, Record<string, any>>
 ): boolean {
   return (
-    Object.values(groups).some(isUsableGroupKey) ||
+    Object.values(groups).some((groupKey) => isUsableGroupKey(groupKeyInRequest(groupKey))) ||
     Object.values(groupProperties).some((properties) =>
       Object.entries(properties || {}).some(
         // The /flags request is JSON, which leaves out these values, so they give no context there either.
@@ -2041,7 +2054,7 @@ function hasGroupContext(
           value !== undefined &&
           typeof value !== 'function' &&
           typeof value !== 'symbol' &&
-          (key !== '$group_key' || isUsableGroupKey(value))
+          (key !== '$group_key' || isUsableGroupKey(groupKeyInRequest(value)))
       )
     )
   )
