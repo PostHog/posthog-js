@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { runInNewContext } from 'node:vm'
 
 import { hashSHA1, InconclusiveMatchError } from '@posthog/core'
 
@@ -140,6 +141,8 @@ type ClientSetup = {
   definitions?: Json
   remote?: Json
   options?: Partial<PostHogOptions>
+  /** What `response.json()` gives for a body. */
+  json?: (body: Json) => any
 }
 
 const definitionsBody = (flags: PostHogFeatureFlag[], fields: Json = {}): Json => ({
@@ -151,7 +154,12 @@ const definitionsBody = (flags: PostHogFeatureFlag[], fields: Json = {}): Json =
 })
 
 /** A client with local evaluation of `definitions`, whose `/flags` answers with `remote`. */
-function createClient({ definitions = definitionsBody([]), remote, options = {} }: ClientSetup): {
+function createClient({
+  definitions = definitionsBody([]),
+  remote,
+  options = {},
+  json = structuredClone,
+}: ClientSetup): {
   client: PostHog
   events: Event[]
   fetch: ReturnType<typeof vi.fn>
@@ -163,12 +171,12 @@ function createClient({ definitions = definitionsBody([]), remote, options = {} 
         status: 200,
         headers: { get: () => null },
         text: async () => JSON.stringify(definitions),
-        json: async () => structuredClone(definitions),
+        json: async () => json(definitions),
       }
     }
     if (url.includes('/flags/?')) {
       const body = remote ?? { flags: {}, errorsWhileComputingFlags: false }
-      return { status: 200, text: async () => JSON.stringify(body), json: async () => structuredClone(body) }
+      return { status: 200, text: async () => JSON.stringify(body), json: async () => json(body) }
     }
     return { status: 200, text: async () => 'ok', json: async () => ({ status: 'ok' }) }
   })
@@ -330,6 +338,49 @@ describe('the config version dispatch', () => {
 
     expect(remoteCalls()).toBe(0)
     expect(v2.evaluateConfigV2Definition).toHaveBeenCalled()
+  })
+
+  it('evaluates definitions and properties from another realm, as in the edge sandbox of Next.js', async () => {
+    // That sandbox runs the SDK in a VM context, and its `fetch` outside of it.
+    const inAnotherRealm = (value: Json): any => runInNewContext('JSON.parse(text)', { text: JSON.stringify(value) })
+    const layout = person('layout', 'exact', '{"sidebar":{"open":true}}')
+    const byLayout = definition('wide-shelf', filters([targeted('wide', [layout])], 'string', 'narrow'))
+    const { client, remoteCalls } = setUp({
+      definitions: definitionsBody([v1Definition('legacy-banner'), BOOLEAN, STRING, OBJECT, byLayout]),
+      json: inAnotherRealm,
+    })
+
+    const snapshot = await client.evaluateFlags(DISTINCT_ID, {
+      personProperties: inAnotherRealm({ layout: { sidebar: { open: true } } }),
+    })
+
+    expect(Object.fromEntries(snapshot.keys.map((key) => [key, snapshot.getFlag(key)]))).toEqual({
+      'legacy-banner': true,
+      'reading-mode': true,
+      'shelf-colour': 'green',
+      'reader-layout': true,
+      'wide-shelf': 'wide',
+    })
+    expect(snapshot.getFlagPayload('reader-layout')).toEqual({ columns: 2, sidebar: { open: true } })
+    expect(remoteCalls()).toBe(0)
+  })
+
+  it('never reads a version 2 definition as version 1, whatever kind of object holds it', async () => {
+    class StoredFilters {
+      constructor(document: Json) {
+        Object.assign(this, document)
+      }
+    }
+    const flag = definition('reading-mode', new StoredFilters(filters([targeted(true)])))
+    const { client, remoteCalls } = setUp({
+      definitions: definitionsBody([flag]),
+      json: (body) => body,
+      remote: remoteResponse({ 'reading-mode': { value: true, reason: { code: 'targeting_match' } } }),
+    })
+
+    expect(await client.getFeatureFlag('reading-mode', DISTINCT_ID)).toBe(true)
+    expect(remoteCalls()).toBe(1)
+    expect(await client.getFeatureFlag('reading-mode', DISTINCT_ID, { onlyEvaluateLocally: true })).toBeUndefined()
   })
 
   it('gives the record a /flags?v=4 response gives for the same result', async () => {
