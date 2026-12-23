@@ -29,9 +29,13 @@ vi.mock('next/headers.js', () => ({
     cookies: vi.fn(),
 }))
 
-vi.mock('../src/server/clientCache.node', () => ({
-    getOrCreateNodeClient: vi.fn(),
-}))
+vi.mock('../src/server/clientCache.node', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../src/server/clientCache.node')>()
+    return {
+        ...actual,
+        getOrCreateNodeClient: vi.fn(),
+    }
+})
 
 vi.mock('posthog-js', () => {
     const posthog = {
