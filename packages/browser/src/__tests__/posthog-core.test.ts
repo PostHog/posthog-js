@@ -1173,6 +1173,29 @@ describe('posthog core', () => {
         })
 
         describe('survey events', () => {
+            it.each(['memory', 'cookie'] as const)(
+                'keeps the seen flag out of localStorage with %s persistence and moves it on set_config',
+                (persistence) => {
+                    localStorage.clear()
+                    const { posthog } = setup({ debug: false, persistence })
+                    const key = `${SURVEY_SEEN_PREFIX}testSurveyMode_1`
+
+                    posthog.capture(SurveyEventName.SENT, {
+                        [SurveyEventProperties.SURVEY_ID]: 'testSurveyMode',
+                        [SurveyEventProperties.SURVEY_ITERATION]: 1,
+                    })
+                    expect(localStorage.getItem(key)).toBeNull()
+
+                    posthog.set_config({ persistence: 'localStorage+cookie' })
+                    expect(localStorage.getItem(key)).toBe('true')
+
+                    posthog.set_config({ persistence })
+                    expect(localStorage.getItem(key)).toBeNull()
+
+                    posthog.reset()
+                }
+            )
+
             it('sending survey sent events should mark it as seen in localStorage and set the interaction property', () => {
                 // arrange
                 const { posthog, beforeSendMock } = setup({ debug: false })

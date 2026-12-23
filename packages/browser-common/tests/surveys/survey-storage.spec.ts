@@ -11,7 +11,7 @@ import {
 import type { Survey } from '../../src/types/surveys'
 
 const survey = { id: 'survey', current_iteration: null, conditions: null } as unknown as Survey
-const state = { surveySubmissionId: 'submission', responses: {} }
+const state = { surveySubmissionId: 'submission', lastQuestionIndex: 0, responses: {} }
 
 const createSurveys = (persistence: string) =>
     new PostHogSurveys({ get: () => ({ persistence }) } as unknown as SurveysConfigSource)
@@ -75,4 +75,23 @@ describe('survey storage follows persistence', () => {
             expect(getSurveySeen(survey, persistence)).toBe(true)
         }
     )
+
+    it.each([
+        ['localStorage+cookie', 'memory'],
+        ['memory', 'localStorage+cookie'],
+    ])('reset() clears survey state written before switching from %s to %s', (from, to) => {
+        let persistence = from
+        const surveys = new PostHogSurveys({ get: () => ({ persistence }) } as unknown as SurveysConfigSource)
+        surveys.markSurveyAsSeen(survey.id)
+        setInProgressSurveyState(survey, state, from)
+
+        persistence = to
+        surveys.reset()
+
+        for (const mode of [from, to]) {
+            expect(getSurveySeen(survey, mode)).toBe(false)
+            expect(hasWaitPeriodPassed(1, mode)).toBe(true)
+            expect(getInProgressSurveyState(survey, mode)).toBeNull()
+        }
+    })
 })

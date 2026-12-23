@@ -113,6 +113,7 @@ import {
     DEFAULT_DISPLAY_SURVEY_OPTIONS,
     getSurveyInteractionProperty,
     setSurveySeenOnLocalStorage,
+    migrateSurveyStorage,
 } from '@posthog/browser-common/utils/survey-utils'
 import {
     Compression as CoreCompression,
@@ -4536,6 +4537,7 @@ export class PostHog implements PostHogInterface {
                     this.sessionPersistence?.destroy()
                 }
                 this.persistence.update_config(this.config, oldConfig, isPersistenceDisabled)
+                migrateSurveyStorage(oldConfig.persistence, this.config.persistence)
                 if (sharesPersistence) {
                     this.sessionPersistence = this.persistence
                 } else if (this.sessionPersistence === this.persistence) {

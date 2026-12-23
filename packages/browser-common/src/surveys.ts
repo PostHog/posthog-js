@@ -40,9 +40,8 @@ import {
     isSurveyRunning,
     setSurveySeenOnLocalStorage,
     SURVEY_LOGGER as logger,
-    SURVEY_IN_PROGRESS_PREFIX,
-    SURVEY_SEEN_PREFIX,
     SURVEY_CAPTURING_DISABLED,
+    clearSurveyStorage,
 } from './utils/survey-utils'
 import { getSurveyStorage } from './utils/survey-storage'
 
@@ -188,19 +187,9 @@ export class PostHogSurveys implements Extension {
             // reset() has already cleared), so without this an armed-but-unshown survey would
             // survive a logout/account switch that doesn't reload the page.
             this._surveyEventReceiver?.reset()
-            const storage = getSurveyStorage(this._config.persistence)
-            storage.removeItem('lastSeenSurveyDate')
-            const surveyKeys = []
-            for (let i = 0; i < storage.length; i++) {
-                const key = storage.key(i)
-                if (key?.startsWith(SURVEY_SEEN_PREFIX) || key?.startsWith(SURVEY_IN_PROGRESS_PREFIX)) {
-                    surveyKeys.push(key)
-                }
-            }
-
-            surveyKeys.forEach((key) => storage.removeItem(key))
+            clearSurveyStorage()
         } catch {
-            // localStorage is not always available (e.g. in cross-origin iframes); resetting survey state is best-effort.
+            // Resetting survey state is best-effort.
         }
         this._notifyActiveMatchingSurveyCallbacks()
     }

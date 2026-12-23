@@ -275,20 +275,17 @@ describe('surveys', () => {
 
         try {
             const survey = { id: 'XYZ', current_iteration: null }
-            setInProgressSurveyState(
-                survey,
-                {
-                    surveySubmissionId: 'submission-1',
-                    lastQuestionIndex: 1,
-                    responses: { $survey_response_q1: 'typed but not submitted' },
-                } as any,
-                localStorage
-            )
-            expect(getInProgressSurveyState(survey, localStorage)).not.toBeNull()
+            setInProgressSurveyState(survey, {
+                surveySubmissionId: 'submission-1',
+                lastQuestionIndex: 1,
+                responses: { $survey_response_q1: 'typed but not submitted' },
+            } as any)
+            expect(throwingStorage[1]).toHaveBeenCalled()
+            expect(getInProgressSurveyState(survey)).not.toBeNull()
 
             surveys.reset()
 
-            expect(getInProgressSurveyState(survey, localStorage)).toBeNull()
+            expect(getInProgressSurveyState(survey)).toBeNull()
         } finally {
             throwingStorage.forEach((spy) => spy.mockRestore())
         }

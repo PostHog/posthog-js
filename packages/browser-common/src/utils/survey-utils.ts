@@ -3,7 +3,7 @@ import { getSurveyIterationKey } from '@posthog/core/surveys'
 import type { DisplaySurveyOptions, Survey } from '../types/surveys'
 import { SurveyType, DisplaySurveyType } from '../survey-constants'
 import { createLogger } from './logger'
-import { getSurveyStorage } from './survey-storage'
+import { getSurveyStorage, type SurveyStorage } from './survey-storage'
 
 export { doesSurveyActivateByEvent, getSurveyInteractionProperty, isSurveyIterationBased } from '@posthog/core/surveys'
 
@@ -63,4 +63,48 @@ export const DEFAULT_DISPLAY_SURVEY_OPTIONS: DisplaySurveyOptions = {
     ignoreConditions: false,
     ignoreDelay: false,
     displayType: DisplaySurveyType.Popover,
+}
+
+const getSurveyKeys = (storage: SurveyStorage): string[] => {
+    const keys = []
+    for (let i = 0; i < storage.length; i++) {
+        const key = storage.key(i)
+        if (
+            key === 'lastSeenSurveyDate' ||
+            key?.indexOf(SURVEY_SEEN_PREFIX) === 0 ||
+            key?.indexOf(SURVEY_IN_PROGRESS_PREFIX) === 0
+        ) {
+            keys.push(key)
+        }
+    }
+    return keys
+}
+
+/** Removes survey state from both stores, as `persistence` may have changed since it was written. */
+export const clearSurveyStorage = (): void => {
+    for (const mode of ['memory', 'localStorage']) {
+        try {
+            const storage = getSurveyStorage(mode)
+            getSurveyKeys(storage).forEach((key) => storage.removeItem(key))
+        } catch {
+            // localStorage is not always available (e.g. in cross-origin iframes); this is best-effort.
+        }
+    }
+}
+
+/** Moves survey state to the store of the new `persistence` mode. */
+export const migrateSurveyStorage = (from?: string, to?: string): void => {
+    try {
+        const source = getSurveyStorage(from)
+        const target = getSurveyStorage(to)
+        if (source === target) {
+            return
+        }
+        getSurveyKeys(source).forEach((key) => {
+            target.setItem(key, source.getItem(key) as string)
+            source.removeItem(key)
+        })
+    } catch {
+        // localStorage is not always available (e.g. in cross-origin iframes); this is best-effort.
+    }
 }

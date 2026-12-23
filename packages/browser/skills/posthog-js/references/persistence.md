@@ -24,6 +24,8 @@ If you want to change how PostHog stores this information, you can do so with th
 
 - `persistence: "memory"`: Stores everything in page memory, which means data is only persisted for the duration of the page view.
 
+Survey state (seen surveys, last shown date, and in-progress answers) is never stored in cookies. With `"cookie"` and `"memory"` it is kept in page memory, so it doesn't survive a page load, and a survey the person already answered or dismissed can be shown again unless its targeting excludes them. The other modes keep it in `localStorage`. `posthog.set_config()` moves it when the mode changes.
+
 To change `persistence` values without reinitializing PostHog, you can use the `posthog.set_config()` method. This lets you switch from memory to cookies to comply with privacy regulations.
 
 ```js
