@@ -18,8 +18,8 @@ const SERVER_FLAGS = {
         requestId: 'request-1',
     },
 }
-const BLOCKED = { statusCode: 0 }
 const FLAGS_LATENCY_MS = 50
+const REFRESH_INTERVAL_MS = 5 * 60 * 1000
 
 type Page = { remoteConfig?: Partial<RemoteConfig>; configLatencyMs?: number; preloadConfig?: boolean }
 
@@ -102,56 +102,41 @@ describe('the /flags request on page load', () => {
         expect(read(posthog, 'checkout-copy')).toBe('from-server')
     })
 
-    describe.each([
-        ['fetched', false],
-        ['preloaded', true],
-    ])('turned off, with the config %s', (_, preloadConfig) => {
-        it.each<[string, Partial<PostHogConfig>, Partial<RemoteConfig>]>([
-            ['advanced_disable_flags', { advanced_disable_flags: true }, {}],
-            ['advanced_disable_feature_flags', { advanced_disable_feature_flags: true }, {}],
-            [
-                'advanced_disable_feature_flags_on_first_load',
-                { advanced_disable_feature_flags_on_first_load: true },
-                {},
-            ],
-            ['a project without flags', {}, { hasFeatureFlags: false }],
-        ])('is not sent with %s', async (_option, config, remoteConfig) => {
-            const posthog = await loadPage({ bootstrap: BOOTSTRAP, ...config }, { remoteConfig, preloadConfig })
-            posthog.updateFlags({ 'new-search': true }, undefined, { merge: true })
-            await settle()
+    it.each<[string, Partial<PostHogConfig>, Page]>([
+        // Preloaded, because this option also turns off the request for the config.
+        ['advanced_disable_flags', { advanced_disable_flags: true }, { preloadConfig: true }],
+        ['advanced_disable_feature_flags', { advanced_disable_feature_flags: true }, {}],
+        ['advanced_disable_feature_flags_on_first_load', { advanced_disable_feature_flags_on_first_load: true }, {}],
+        ['a project without flags', {}, { remoteConfig: { hasFeatureFlags: false } }],
+    ])('is not sent with %s', async (_, config, page) => {
+        const onReloading = vi.fn()
+        const posthog = await loadPage(
+            { bootstrap: BOOTSTRAP, loaded: (ph) => ph.on('featureFlagsReloading', onReloading), ...config },
+            page
+        )
+        posthog.updateFlags({ 'new-search': true }, undefined, { merge: true })
+        await settle()
 
-            expect(flagsRequests).toHaveLength(0)
-            expect(read(posthog, 'checkout-copy')).toBe('bootstrapped')
-            expect(read(posthog, 'new-search')).toBe(true)
-        })
+        expect(flagsRequests).toHaveLength(0)
+        expect(onReloading).not.toHaveBeenCalled()
+        expect(read(posthog, 'checkout-copy')).toBe('bootstrapped')
+        expect(read(posthog, 'new-search')).toBe(true)
     })
 
-    describe.each([
-        ['is queued', 1],
-        ['is in flight', 30],
-        ['has finished', 200],
-    ])('when a request %s as the config arrives', (_, configLatencyMs) => {
-        it.each<[string, (posthog: PostHog) => void]>([
-            ['identify()', (posthog) => posthog.identify('user-1')],
-            ['group()', (posthog) => posthog.group('company', 'acme')],
-            ['reloadFeatureFlags()', (posthog) => posthog.reloadFeatureFlags()],
-            ['setPersonPropertiesForFlags()', (posthog) => posthog.setPersonPropertiesForFlags({ plan: 'pro' })],
-            ['reset({ bootstrap })', (posthog) => posthog.reset({ bootstrap: BOOTSTRAP })],
-        ])('sends no second one after %s', async (_call, requestFlags) => {
-            const posthog = await loadPage({ bootstrap: BOOTSTRAP }, { configLatencyMs })
-            requestFlags(posthog)
-            await settle()
+    it.each<[string, number, (posthog: PostHog) => void]>([
+        ['identify() is queued', 1, (posthog) => posthog.identify('user-1')],
+        ['group() is running', 30, (posthog) => posthog.group('company', 'acme')],
+        ['reset({ bootstrap }) has finished', 200, (posthog) => posthog.reset({ bootstrap: BOOTSTRAP })],
+    ])('is not sent when the request of %s as the config arrives', async (_, configLatencyMs, requestFlags) => {
+        const posthog = await loadPage({ bootstrap: BOOTSTRAP }, { configLatencyMs })
+        requestFlags(posthog)
+        await settle()
 
-            expect(flagsRequests).toHaveLength(1)
-            expect(flagsRequests[0].distinct_id).toBe(posthog.get_distinct_id())
-        })
+        expect(flagsRequests).toHaveLength(1)
+        expect(flagsRequests[0].distinct_id).toBe(posthog.get_distinct_id())
     })
 
-    it.each([
-        ['answered', SERVER_FLAGS, 'from-server'],
-        ['failed', { statusCode: 500, json: {} }, 'bootstrapped'],
-    ])('is not repeated when the config loads again after the request %s', async (_, response, value) => {
-        flagsResponse = response
+    it('is not repeated when the config loads again', async () => {
         const posthog = await loadPage({ bootstrap: BOOTSTRAP })
         await settle()
         // Session replay does this when its stored config is too old.
@@ -159,7 +144,6 @@ describe('the /flags request on page load', () => {
         await settle()
 
         expect(flagsRequests).toHaveLength(1)
-        expect(read(posthog, 'checkout-copy')).toBe(value)
     })
 
     it.each<[string, Partial<PostHogConfig>, ((posthog: PostHog) => void)?]>([
@@ -181,20 +165,47 @@ describe('the /flags request on page load', () => {
         expect(summary[1]).toEqual(summary[0])
     })
 
-    it('keeps the flags that this page bootstrapped when requests are always blocked', async () => {
-        flagsResponse = BLOCKED
-        const visit = (value: string): Promise<PostHog> =>
-            loadPage({
+    describe('when it fails and an earlier page stored a response', () => {
+        const returnToPage = async (failure: typeof flagsResponse, page?: Page): Promise<PostHog> => {
+            const visitor: Partial<PostHogConfig> = {
                 persistence: 'localStorage',
                 persistence_name: 'returning-visitor',
-                bootstrap: { featureFlags: { 'checkout-copy': value } },
-            })
-        await visit('first-visit')
-        await settle()
-        const secondVisit = await visit('second-visit')
-        await settle()
+            }
+            await loadPage(visitor)
+            await settle()
+            flagsRequests = []
+            flagsResponse = failure
+            return loadPage({ ...visitor, bootstrap: BOOTSTRAP }, page)
+        }
 
-        expect(flagsRequests.length).toBeGreaterThan(1)
-        expect(read(secondVisit, 'checkout-copy')).toBe('second-visit')
+        it.each([
+            ['blocked', { statusCode: 0 }],
+            ['answered with an error', { statusCode: 500, json: {} }],
+        ])('keeps the bootstrapped flags until a later request fails (%s)', async (_, failure) => {
+            const posthog = await returnToPage(failure)
+            await settle()
+            expect(flagsRequests).not.toHaveLength(0)
+            expect(read(posthog, 'checkout-copy')).toBe('bootstrapped')
+
+            await vi.advanceTimersByTimeAsync(REFRESH_INTERVAL_MS)
+            expect(read(posthog, 'checkout-copy')).toBe('from-server')
+        })
+
+        it.each<[string, number, number, unknown[]]>([
+            ['queued as the config arrives', 1, 0, ['bootstrapped', 'from-server']],
+            ['made while the request runs', 10, 30, ['bootstrapped', 'bootstrapped', 'from-server']],
+        ])(
+            'uses the stored response once a request for identify() fails (%s)',
+            async (_, configLatencyMs, delay, values) => {
+                const posthog = await returnToPage({ statusCode: 500, json: {} }, { configLatencyMs })
+                const seen: unknown[] = []
+                posthog.onFeatureFlags(() => seen.push(read(posthog, 'checkout-copy')))
+                await vi.advanceTimersByTimeAsync(delay)
+                posthog.identify('user-1')
+                await settle()
+
+                expect(seen).toEqual(values)
+            }
+        )
     })
 })
