@@ -1663,6 +1663,16 @@ describe('posthog core', () => {
 
                 expect(deviceIds).toEqual(['custom-1', 'custom-1'])
             })
+
+            it('is replaced once if an earlier bootstrap without isIdentifiedID stored the ID of the user', () => {
+                const token = 'device-id-same-' + uuidv7()
+                expect(deviceIdAfterLoad({ token, bootstrap: { distinctID: 'user-123' } })).toBe('user-123')
+
+                const [deviceId, ...nextDeviceIds] = [1, 2, 3].map(() => deviceIdAfterLoad({ token, bootstrap }))
+
+                expect(deviceId).toMatch(/^[0-9a-f-]{36}$/)
+                expect(nextDeviceIds).toEqual([deviceId, deviceId])
+            })
         })
 
         it('sets the right feature flags', () => {
