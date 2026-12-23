@@ -2,4 +2,4 @@
 'posthog-react-native': patch
 ---
 
-On Android, session replay now sends only the local `captureNetworkTelemetry` option to the native SDK, which applies the project's network timing setting from its own remote config. iOS is unchanged.
+Let the project's network timing setting turn Android network recording in session replay on or off without an app restart. Requires `@posthog/react-native-plugin` 3.2.0 or later.

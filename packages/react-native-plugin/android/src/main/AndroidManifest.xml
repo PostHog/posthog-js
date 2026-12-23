@@ -3,7 +3,7 @@
 
   <application>
     <!-- PostHogEarlySetupInitializer does nothing unless the app's manifest has
-         com.posthog.posthog.PROJECT_TOKEN. To remove either initializer, add this provider
+         com.posthog.posthog.PROJECT_TOKEN. To remove this initializer, add this provider
          with tools:node="remove" on its meta-data in the app's manifest. -->
     <provider
       android:name="androidx.startup.InitializationProvider"
@@ -12,9 +12,6 @@
       tools:node="merge">
       <meta-data
         android:name="com.posthogreactnativeplugin.PostHogEarlySetupInitializer"
-        android:value="androidx.startup" />
-      <meta-data
-        android:name="com.posthogreactnativeplugin.PostHogNetworkInstallInitializer"
         android:value="androidx.startup" />
     </provider>
   </application>

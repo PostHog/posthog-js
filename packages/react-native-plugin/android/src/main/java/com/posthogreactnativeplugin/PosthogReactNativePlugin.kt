@@ -55,15 +55,15 @@ object PosthogReactNativePlugin {
     appBeforeSend.add(beforeSend)
   }
 
-  // Built on first use: the startup initializer asks for it before PostHog is set up.
+  // Built on first use: it may be installed or requested before PostHog is set up.
   internal val networkForwarder by lazy { PostHogNetworkForwardingInterceptor() }
 
   /**
    * Returns the shared OkHttp interceptor that records network requests for session replay.
    *
-   * The plugin installs it on React Native's clients. Add it yourself to your own OkHttp clients,
-   * or after your app sets its own `OkHttpClientFactory` or `NetworkingModule.setCustomClientBuilder`,
-   * which replace the plugin's. Every call returns the same instance, so add it once per client.
+   * The plugin installs it on React Native's `NetworkingModule` client. Add it yourself for
+   * `expo/fetch`, image loaders, custom OkHttp clients, or a `NetworkingModule.setCustomClientBuilder`
+   * set after the plugin. Every call returns the same instance, so add it once per client.
    */
   @JvmStatic
   fun networkInterceptor(): Interceptor = networkForwarder

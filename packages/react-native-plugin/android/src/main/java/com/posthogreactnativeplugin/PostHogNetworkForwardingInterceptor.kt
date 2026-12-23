@@ -6,9 +6,10 @@ import okhttp3.Interceptor
 import okhttp3.Response
 
 /**
- * The one interceptor the plugin puts on React Native's OkHttp clients. It hands each request to a
- * posthog-android interceptor built with network capture on or off, so the JS option applies
- * without rebuilding the clients.
+ * The one interceptor the plugin puts on React Native's `NetworkingModule` OkHttp client and
+ * returns from `PosthogReactNativePlugin.networkInterceptor()` for manually wired clients. It hands
+ * each request to a posthog-android interceptor built with network capture on or off, so the JS
+ * option applies without rebuilding the clients.
  */
 internal class PostHogNetworkForwardingInterceptor(
   internal val captureOn: Interceptor = PostHogOkHttpInterceptor(true),

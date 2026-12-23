@@ -4,7 +4,7 @@ Native iOS and Android features for [`posthog-react-native`](https://github.com/
 
 - Gzip for analytics, AI and log requests on iOS (posthog-react-native 5.0 and later). Without the plugin, these requests are sent uncompressed. Android always sends them uncompressed, because React Native drops their `Content-Encoding` header.
 - Session replay
-- Network recording in session replay on Android, for OkHttp clients: React Native `fetch` and `XMLHttpRequest`, `expo/fetch`, and image loads that use React Native's OkHttp client factory
+- Network recording in session replay on Android, automatic for React Native's `NetworkingModule` (`fetch` and `XMLHttpRequest` on bare React Native and Expo SDK 55 or earlier; `XMLHttpRequest` on Expo SDK 56+), with `PosthogReactNativePlugin.networkInterceptor()` for `expo/fetch` and other OkHttp clients
 - Native crash reporting
 - Push notification capture
 
@@ -69,24 +69,16 @@ SDK usage examples and code snippets live in the official documentation so they 
 
 ## Android network recording
 
-The plugin records network requests in session replay on Android. It adds one OkHttp interceptor to React Native's networking client. You don't need to set anything up.
+The plugin records network requests in session replay on Android. It adds one OkHttp interceptor to React Native's `NetworkingModule` client automatically, covering `fetch` and `XMLHttpRequest` on bare React Native and Expo SDK 55 or earlier, and `XMLHttpRequest` on Expo SDK 56+. You don't need to set anything up for those requests.
 
-Each recorded request includes the URL (with its query string), HTTP method, status code, duration, and transfer size. `user:password@` credentials in the URL, headers, and request or response bodies are not recorded. Because query strings are kept as-is, presigned `<Image>` URLs and URLs carrying query-string tokens are recorded. To drop or redact them, use `PosthogReactNativePlugin.addBeforeSend`, or set `sessionReplayConfig.captureNetworkTelemetry: false`.
+Each recorded request includes the URL (with its query string and fragment), HTTP method, status code, duration, and transfer size. `user:password@` credentials in the URL, headers, and request or response bodies are not recorded. Because query strings and fragments are kept as-is, presigned URLs and URLs carrying tokens in query strings or fragments are recorded. To drop or redact them, use `PosthogReactNativePlugin.addBeforeSend`, or set `sessionReplayConfig.captureNetworkTelemetry: false`.
 
-It does not record requests made with `HttpURLConnection`, Cronet, or private OkHttp clients inside other native libraries.
+It does not automatically record `expo/fetch` (Expo SDK 56+'s default `fetch`), image loaders, `HttpURLConnection`, Cronet, or private OkHttp clients inside other native libraries.
 
 Two settings turn it off:
 
 - `sessionReplayConfig.captureNetworkTelemetry: false` in `posthog-react-native`.
 - Network capture in your project's session replay settings. When it is off, nothing is recorded.
-
-The plugin installs its `OkHttpClientProvider` hook from `androidx.startup` before `Application.onCreate`. To remove that startup hook (this does not remove the `NetworkingModule` hook installed when the plugin package registers), add `xmlns:tools="http://schemas.android.com/tools"` to the `<manifest>` tag, and inside `<application>`:
-
-```xml
-<provider android:name="androidx.startup.InitializationProvider" android:authorities="${applicationId}.androidx-startup" tools:node="merge">
-  <meta-data android:name="com.posthogreactnativeplugin.PostHogNetworkInstallInitializer" tools:node="remove" />
-</provider>
-```
 
 `duration` ends when the response body is fully read. A response with no body is recorded when the headers arrive. A body that the app never reads or closes is not recorded.
 
@@ -94,8 +86,8 @@ The plugin installs its `OkHttpClientProvider` hook from `androidx.startup` befo
 
 `PosthogReactNativePlugin.networkInterceptor()` returns the shared `okhttp3.Interceptor` the plugin installs. Add it yourself in these cases:
 
+- `expo/fetch` on Expo SDK 56+ (which is `globalThis.fetch` by default and uses `OkHttpClientProvider` directly instead of `NetworkingModule.CustomClientBuilder`) or image loaders using `OkHttpClientProvider`.
 - Your app sets its own `NetworkingModule.CustomClientBuilder` after the plugin.
-- Your app sets its own `OkHttpClientProvider` `OkHttpClientFactory` after the plugin.
 - Your app has its own OkHttp clients.
 
 ```kotlin
@@ -107,7 +99,31 @@ val client = OkHttpClient.Builder()
     .build()
 ```
 
-Add it once per client. Every call returns the same instance, and the plugin's automatic hooks skip a client that already has it or a `PostHogOkHttpInterceptor`. A client that already has an app-owned `PostHogOkHttpInterceptor` keeps the `captureNetworkTelemetry` flag passed to its constructor and ignores `sessionReplayConfig.captureNetworkTelemetry: false` from JS. Replace that `PostHogOkHttpInterceptor` with `PosthogReactNativePlugin.networkInterceptor()` so the JS setting applies and requests aren't recorded twice if you also add `networkInterceptor()` by hand.
+Add it once per client. Every call returns the same instance, and the plugin's automatic hook skips a client that already has it or a `PostHogOkHttpInterceptor`. A client that already has an app-owned `PostHogOkHttpInterceptor` keeps the `captureNetworkTelemetry` flag passed to its constructor and ignores `sessionReplayConfig.captureNetworkTelemetry: false` from JS. Replace that `PostHogOkHttpInterceptor` with `PosthogReactNativePlugin.networkInterceptor()` so the JS setting applies and requests aren't recorded twice if you also add `networkInterceptor()` by hand.
+
+#### Expo SDK 56+ (`expo/fetch`)
+
+To record `expo/fetch` requests, register an `OkHttpClientFactory` in `MainApplication.onCreate` before React Native creates its first client:
+
+```kotlin
+import com.facebook.react.modules.network.OkHttpClientProvider
+import com.posthogreactnativeplugin.PosthogReactNativePlugin
+import okhttp3.Cache
+import java.io.File
+
+// Inside MainApplication.onCreate(), before React Native creates its first client:
+val sharedCache = Cache(File(cacheDir, "http-cache"), 10L * 1024L * 1024L)
+OkHttpClientProvider.setOkHttpClientFactory {
+    OkHttpClientProvider.createClientBuilder()
+        .cache(sharedCache)
+        .addInterceptor(PosthogReactNativePlugin.networkInterceptor())
+        .build()
+}
+```
+
+Never call `OkHttpClientProvider.createClientBuilder(this)` inside the factory lambda: each `createClient()` call would open a colliding `DiskLruCache` on `cacheDir/http-cache`. Either hoist one shared `Cache` outside the lambda as shown above (`OkHttpClientFactory` is zero-arg, so that shared cache applies to every `OkHttpClientProvider` client, including Fresco and other image loaders), or omit `.cache(sharedCache)` if you do not want disk caching on image loaders.
+
+If your Expo SDK 56+ app does not need `expo/fetch` streaming, you can instead set `EXPO_PUBLIC_USE_RN_FETCH=1` to keep React Native's `NetworkingModule` `fetch`, which is recorded automatically without a custom factory.
 
 ## Documentation
 

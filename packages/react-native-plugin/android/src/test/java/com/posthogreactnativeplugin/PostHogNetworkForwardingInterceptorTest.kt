@@ -105,11 +105,10 @@ class PostHogNetworkForwardingInterceptorTest {
           .body("local-bytes".toResponseBody("text/plain".toMediaType()))
           .build()
       }
-    val factory = wrapClientFactory(earlier = null, defaultBuilder = { OkHttpClient.Builder() }, interceptor = clientForwarder)
     val client =
-      factory
-        .createNewNetworkModuleClient()
-        .newBuilder()
+      OkHttpClient
+        .Builder()
+        .addInterceptor(clientForwarder)
         .addInterceptor(fileInterceptor)
         .build()
 

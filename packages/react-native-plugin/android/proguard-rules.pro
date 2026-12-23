@@ -1,8 +1,4 @@
-# The plugin reads these React Native fields by name to keep a client builder or factory the app set.
--keepclassmembers class com.facebook.react.modules.network.OkHttpClientProvider {
-    com.facebook.react.modules.network.OkHttpClientFactory factory;
-    com.facebook.react.modules.network.OkHttpClientFactory sFactory;
-}
+# The plugin reads this React Native field by name to keep a client builder the app set.
 -keepclassmembers class com.facebook.react.modules.network.NetworkingModule {
     com.facebook.react.modules.network.CustomClientBuilder customClientBuilder;
 }
