@@ -1,5 +1,14 @@
 # posthog-react-native
 
+## 5.6.1
+
+### Patch Changes
+
+- [#6313](https://github.com/PostHog/posthog-js/pull/6313) [`d09c965`](https://github.com/PostHog/posthog-js/commit/d09c965156a3bb9e1ee4c6e4bc90bff87b3d0702) Thanks [@ioannisj](https://github.com/ioannisj)! - Let the project's network timing setting turn Android network recording in session replay on or off without an app restart. Requires `@posthog/react-native-plugin` 3.2.0 or later.
+  (2026-12-23)
+- Updated dependencies [[`d09c965`](https://github.com/PostHog/posthog-js/commit/d09c965156a3bb9e1ee4c6e4bc90bff87b3d0702)]:
+  - @posthog/react-native-plugin@3.2.0
+
 ## 5.6.0
 
 ### Minor Changes
