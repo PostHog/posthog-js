@@ -116,9 +116,21 @@ export class PostHog extends PostHogCore {
    * Between `pagehide` and `pageshow`, and while the page is hidden, flushing hands the queue to the
    * browser the same way, so events an app captures and flushes in its own `pagehide` or
    * `visibilitychange` listener still go out.
+   *
+   * Pass `{ unload: true }` before app-initiated navigation to use that path while the page is
+   * visible. It attempts the keepalive request before returning, even with a regular flush in
+   * flight. The promise does not wait for delivery. Events that exceed the request's byte budget
+   * stay queued, and events from a regular flush still in flight may be sent again.
+   *
+   * @example
+   * ```ts
+   * posthog.capture('reload_requested')
+   * void posthog.flush({ unload: true })
+   * window.location.reload()
+   * ```
    */
-  flush(): Promise<void> {
-    if (this._unloading || this.isPageHidden()) {
+  flush(options?: { unload?: boolean }): Promise<void> {
+    if (options?.unload === true || this._unloading || this.isPageHidden()) {
       this.sendQueueOnUnload()
       return Promise.resolve()
     }
