@@ -12756,8 +12756,8 @@ packages:
   htmlparser2@10.1.0:
     resolution: {integrity: sha512-VTZkM9GWRAtEpveh7MSF6SjjrpNVNNVJfFup7xTY3UpFtm67foy9HDVXneLtFVt4pMz5kZtgNcvCniNFb1hlEQ==}
 
-  http-cache-semantics@4.2.0:
-    resolution: {integrity: sha512-dTxcvPXqPvXBQpq5dUr6mEMJX4oIEFv6bwom3FDwKRDsuIjjJGANqhBuoAn9c1RQJIdAKav33ED65E2ys+87QQ==}
+  http-cache-semantics@4.3.0:
+    resolution: {integrity: sha512-M5t5LlJpS1UHMjvwRQVdFHvPISGeLAxNcrWuJkeGh0KxsqCHZ1O3NXZU/8x7cD0BDcGW8kapxMKTvwlqrNkHkA==}
 
   http-errors@1.7.2:
     resolution: {integrity: sha512-uUQBt3H/cSIVfch6i1EuPNy/YsRSOUBXTVfZ+yR7Zjez3qjBz6i9+i4zjNaoqcoFVI4lQJ5plg63TvGfRSDCRg==}
@@ -33247,7 +33247,7 @@ snapshots:
       domutils: 3.2.2
       entities: 7.0.1
 
-  http-cache-semantics@4.2.0: {}
+  http-cache-semantics@4.3.0: {}
 
   http-errors@1.7.2:
     dependencies:
@@ -39916,7 +39916,7 @@ snapshots:
       css: 2.2.3
       debug: 4.3.1(supports-color@10.2.2)
       esotope-hammerhead: 0.6.4
-      http-cache-semantics: 4.2.0
+      http-cache-semantics: 4.3.0
       httpntlm: 1.8.13
       iconv-lite: 0.5.1
       lodash: 4.17.21
@@ -39945,7 +39945,7 @@ snapshots:
       crypto-md5: 1.0.0
       debug: 4.3.1(supports-color@10.2.2)
       esotope-hammerhead: 0.6.9
-      http-cache-semantics: 4.2.0
+      http-cache-semantics: 4.3.0
       httpntlm: 1.8.13
       iconv-lite: 0.5.1
       lodash: 4.17.21
