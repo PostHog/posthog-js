@@ -23,6 +23,15 @@ RCT_EXTERN_METHOD(setSessionReplayMinimumDuration:(NSDictionary)options
                  resolve:(RCTPromiseResolveBlock)resolve
                  reject:(RCTPromiseRejectBlock)reject)
 
+RCT_EXTERN_METHOD(captureNetworkEvent:(NSDictionary)request
+                 timestampMs:(double)timestampMs
+                 stateMeta:(NSDictionary)stateMeta
+                 resolve:(RCTPromiseResolveBlock)resolve
+                 reject:(RCTPromiseRejectBlock)reject)
+
+RCT_EXTERN_METHOD(getSessionReplayNetworkState:(RCTPromiseResolveBlock)resolve
+                 reject:(RCTPromiseRejectBlock)reject)
+
 RCT_EXTERN_METHOD(endSession:(RCTPromiseResolveBlock)resolve
                  reject:(RCTPromiseRejectBlock)reject)
 

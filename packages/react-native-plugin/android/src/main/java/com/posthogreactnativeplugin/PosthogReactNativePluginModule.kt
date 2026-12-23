@@ -191,6 +191,7 @@ class PosthogReactNativePluginModule(
           }
           // The JS push identity provider now belongs to another project.
           pushModule = null
+          replayNetworkStateModule = null
           return
         }
       }
@@ -218,6 +219,8 @@ class PosthogReactNativePluginModule(
           nativeErrorTrackingAutocapture = nativeErrorTrackingAutocapture,
           pushConfig = pushConfig,
         )
+        replayNetworkStateModule = this
+        replayNetworkStateTracker.recordSetup()
         return
       }
 
@@ -271,6 +274,9 @@ class PosthogReactNativePluginModule(
       PosthogReactNativePlugin.bridgesIdentity = true
 
       setIdentify(config.cachePreferences, distinctId, anonymousId)
+
+      replayNetworkStateModule = this
+      replayNetworkStateTracker.recordSetup()
 
       captureColdStartPushOpenIfNeeded(config)
     } catch (e: Throwable) {
@@ -411,6 +417,65 @@ class PosthogReactNativePluginModule(
   }
 
   @ReactMethod
+  override fun getSessionReplayNetworkState(promise: Promise) {
+    try {
+      if (!PosthogReactNativePlugin.bridgesIdentity || !isSharedInstanceSetUp()) {
+        promise.resolve(null)
+        return
+      }
+      replayNetworkStateModule = this
+      val state = replayNetworkStateTracker.reconcile()
+      promise.resolve(Arguments.makeNativeMap(state.toMap()))
+    } catch (e: Throwable) {
+      logError("getSessionReplayNetworkState", e)
+      promise.resolve(null)
+    }
+  }
+
+  @ReactMethod
+  override fun captureNetworkEvent(
+    request: ReadableMap,
+    timestampMs: Double,
+    stateMeta: ReadableMap?,
+    promise: Promise,
+  ) {
+    try {
+      if (!PosthogReactNativePlugin.bridgesIdentity || !isSharedInstanceSetUp()) {
+        promise.resolve(false)
+        return
+      }
+      val config = PostHog.getConfig<PostHogConfig>()
+      val clockOffsetMs =
+        if (config != null) {
+          config.dateProvider.currentTimeMillis() - System.currentTimeMillis()
+        } else {
+          0L
+        }
+      val item = buildCleanNetworkItem(request, clockOffsetMs)
+      val adjustedEventTimestampMs = timestampMs.toLong() + clockOffsetMs
+      val startMirrorState = WrapperNetworkStartMirrorState.fromWire(getString(stateMeta, "startMirrorState", "unknown"))
+      val startReplayActivationGeneration = getIntOrNull(stateMeta, "startReplayActivationGeneration")
+      val startStopGeneration = getIntOrNull(stateMeta, "startStopGeneration")
+      val startLifecycleGeneration = getIntOrNull(stateMeta, "startLifecycleGeneration")
+      val sessionId = getString(stateMeta, "sessionId", "").takeIf { it.isNotEmpty() }
+      val captured =
+        replayNetworkStateTracker.validateAndCaptureWrapperRecord(
+          requestItem = item,
+          timestampMs = adjustedEventTimestampMs,
+          sessionId = sessionId,
+          startMirrorState = startMirrorState,
+          startReplayActivationGeneration = startReplayActivationGeneration,
+          startStopGeneration = startStopGeneration,
+          startLifecycleGeneration = startLifecycleGeneration,
+        )
+      promise.resolve(captured)
+    } catch (e: Throwable) {
+      logError("captureNetworkEvent", e)
+      promise.resolve(false)
+    }
+  }
+
+  @ReactMethod
   override fun endSession(promise: Promise) {
     try {
       if (!PosthogReactNativePlugin.bridgesIdentity) return
@@ -456,6 +521,7 @@ class PosthogReactNativePluginModule(
       // async push re-registration can read the identity before this write lands and register
       // under a throwaway id; retryPending() converges it on the next flush.
       setIdentify(PostHog.getConfig<PostHogConfig>()?.cachePreferences, distinctId, anonymousId)
+      replayNetworkStateTracker.recordReset()
     } catch (e: Throwable) {
       logError("reset", e)
     } finally {
@@ -485,8 +551,10 @@ class PosthogReactNativePluginModule(
       }
       if (optOut) {
         PostHog.optOut()
+        replayNetworkStateTracker.recordOptOut()
       } else {
         PostHog.optIn()
+        replayNetworkStateTracker.recordOptIn()
       }
     } catch (e: Throwable) {
       logError("setOptOut", e)
@@ -568,6 +636,7 @@ class PosthogReactNativePluginModule(
     try {
       if (!PosthogReactNativePlugin.bridgesIdentity) return
       PostHog.startSessionReplay(resumeCurrent)
+      replayNetworkStateTracker.recordExplicitStart()
     } catch (e: Throwable) {
       logError("startRecording", e)
     } finally {
@@ -580,6 +649,7 @@ class PosthogReactNativePluginModule(
     try {
       if (!PosthogReactNativePlugin.bridgesIdentity) return
       PostHog.stopSessionReplay()
+      replayNetworkStateTracker.recordExplicitStop()
     } catch (e: Throwable) {
       logError("stopRecording", e)
     } finally {
@@ -827,6 +897,9 @@ class PosthogReactNativePluginModule(
       // Decline mints fast after teardown instead of stalling the native 10s watchdog.
       pushModule = null
     }
+    if (replayNetworkStateModule === this) {
+      replayNetworkStateModule = null
+    }
     super.invalidate()
   }
 
@@ -846,12 +919,54 @@ class PosthogReactNativePluginModule(
     private const val MISMATCH_MESSAGE =
       "PostHog is running natively for a different project token or host, so this call doesn't reach it."
     private const val PUSH_IDENTITY_EVENT = "PostHogPushIdentityRequest"
+    private const val REPLAY_NETWORK_STATE_EVENT = "PostHogSessionReplayNetworkStateChanged"
     private const val PUSH_IDENTITY_REPLY_TTL_MS = 15_000L
 
     // Modules die on every bridge reload, so the provider closure resolves the live
     // module through this static reference at call time, not a captured setup-time one.
     @Volatile
     internal var pushModule: PosthogReactNativePluginModule? = null
+
+    @Volatile
+    internal var replayNetworkStateModule: PosthogReactNativePluginModule? = null
+
+    internal val replayNetworkStateTracker: PostHogReplayNetworkStateTracker by lazy {
+      PostHogReplayNetworkStateTracker(
+        isSetUp = { isSharedInstanceSetUp() },
+        isOptOut = { PostHog.isOptOut() },
+        isSessionReplayActive = { PostHog.isSessionReplayActive() },
+        getActiveSessionId = { PostHogSessionManager.getActiveSessionId()?.toString() },
+        isRemoteNetworkTimingEnabled = {
+          PostHog.getConfig<PostHogConfig>()?.remoteConfigHolder?.isCaptureNetworkTimingEnabled() == true
+        },
+        isRemoteRecordHeadersEnabled = {
+          PostHog.getConfig<PostHogConfig>()?.remoteConfigHolder?.isSessionRecordingNetworkHeadersEnabled() == true
+        },
+        isRemoteRecordBodyEnabled = {
+          PostHog.getConfig<PostHogConfig>()?.remoteConfigHolder?.isSessionRecordingNetworkBodyEnabled() == true
+        },
+        captureReplayEvents = { events -> PostHog.captureReplayEvents(events) },
+        emitStateChange = { state -> emitReplayNetworkState(state) },
+      )
+    }
+
+    private fun emitReplayNetworkState(state: ReplayNetworkCaptureState) {
+      if (!PosthogReactNativePlugin.bridgesIdentity) {
+        return
+      }
+      val context = replayNetworkStateModule?.reactApplicationContext ?: return
+      if (!context.hasActiveReactInstance()) {
+        return
+      }
+      try {
+        val params = Arguments.makeNativeMap(state.toMap())
+        context
+          .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+          .emit(REPLAY_NETWORK_STATE_EVENT, params)
+      } catch (_: Throwable) {
+        // Ignore transient JS bridge teardown errors.
+      }
+    }
 
     internal val pushIdentityCompletions = java.util.concurrent.ConcurrentHashMap<String, (String?) -> Unit>()
 
@@ -1199,6 +1314,44 @@ private fun getDoubleOrNull(
   map: ReadableMap?,
   key: String,
 ): Double? = runCatching { if (hasKey(map, key)) map?.getDouble(key) else null }.getOrNull()
+
+private fun getIntOrNull(
+  map: ReadableMap?,
+  key: String,
+): Int? = getDoubleOrNull(map, key)?.takeIf { it.isFinite() }?.toInt()
+
+internal fun buildCleanNetworkItem(
+  request: ReadableMap,
+  clockOffsetMs: Long,
+): Map<String, Any> {
+  val item = LinkedHashMap<String, Any>()
+  val raw = request.toHashMap()
+  for ((key, value) in raw) {
+    if (value == null) continue
+    when (key) {
+      "timestamp" -> {
+        val ts = (value as? Number)?.toLong() ?: continue
+        item[key] = ts + clockOffsetMs
+      }
+      "duration", "responseStatus", "transferSize" -> {
+        val num = (value as? Number)?.toLong() ?: continue
+        item[key] = num
+      }
+      "requestHeaders", "responseHeaders" -> {
+        val rawHeaders = value as? Map<*, *> ?: continue
+        val cleanedHeaders = LinkedHashMap<String, String>()
+        for ((hk, hv) in rawHeaders) {
+          if (hk is String && hv is String) {
+            cleanedHeaders[hk] = hv
+          }
+        }
+        item[key] = cleanedHeaders
+      }
+      else -> item[key] = value
+    }
+  }
+  return item
+}
 
 // Wrapped in a map because a bare nullable number arg crashes the old bridge's Double unboxing on a JS null.
 internal fun minimumDurationFromOptions(options: ReadableMap?): Double? = getDoubleOrNull(options, "minimumDurationMs")

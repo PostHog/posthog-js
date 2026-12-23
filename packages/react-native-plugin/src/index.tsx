@@ -23,6 +23,27 @@ const PosthogReactNativePlugin: Spec = NativePosthogReactNativePlugin
 
 export type PostHogReactNativePluginMap = { [key: string]: any }
 
+export type PostHogSessionReplayNetworkMirrorState = 'unknown' | 'known-inactive' | 'active'
+
+export interface PostHogSessionReplayNetworkState {
+  replayActive: boolean
+  explicitlyStopped: boolean
+  replayActivationGeneration: number
+  stopGeneration: number
+  lifecycleGeneration: number
+  remoteNetworkTimingEnabled: boolean
+  remoteRecordHeaders: boolean
+  remoteRecordBody: boolean
+}
+
+export interface PostHogCapturedNetworkEventMeta {
+  startMirrorState: PostHogSessionReplayNetworkMirrorState
+  startReplayActivationGeneration?: number | null
+  startStopGeneration?: number | null
+  startLifecycleGeneration?: number | null
+  sessionId?: string | null
+}
+
 export interface PostHogReactNativePluginSessionReplayConfig {
   enabled?: boolean
   sdkReplayConfig?: PostHogReactNativePluginMap
@@ -196,6 +217,81 @@ export function getSessionReplayDebugProperties(): Promise<PostHogReactNativePlu
 }
 
 /**
+ * Hands a cleaned `rrweb/network@1` request record from JS to the native SDK for synchronous
+ * gate/generation validation and replay queueing. Resolves `false` when dropped, when the native
+ * build predates this method, or when the plugin is not linked.
+ *
+ * @internal Used by `posthog-react-native`'s JS network capture. Not part of the public API.
+ */
+export async function captureNetworkEvent(
+  request: PostHogReactNativePluginMap,
+  timestampMs: number,
+  stateMeta?: PostHogCapturedNetworkEventMeta
+): Promise<boolean> {
+  try {
+    if (typeof PosthogReactNativePlugin.captureNetworkEvent !== 'function') {
+      return false
+    }
+    return (await PosthogReactNativePlugin.captureNetworkEvent(request, timestampMs, stateMeta ?? {})) === true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Reads the native SDK's current session replay network capture state and generation counters.
+ * Resolves `null` when native is not set up, when the build predates this method, or when unlinked.
+ *
+ * @internal Used by `posthog-react-native`'s JS network capture mirror. Not part of the public API.
+ */
+export async function getSessionReplayNetworkState(): Promise<PostHogSessionReplayNetworkState | null> {
+  try {
+    if (typeof PosthogReactNativePlugin.getSessionReplayNetworkState !== 'function') {
+      return null
+    }
+    const raw = await PosthogReactNativePlugin.getSessionReplayNetworkState()
+    if (!raw || typeof raw !== 'object') {
+      return null
+    }
+    return raw as PostHogSessionReplayNetworkState
+  } catch {
+    return null
+  }
+}
+
+const REPLAY_NETWORK_STATE_EVENT = 'PostHogSessionReplayNetworkStateChanged'
+
+/**
+ * Subscribes to native session replay network capture state pushes.
+ * Returns an unsubscribe function (no-op when the native build predates this event or is unlinked).
+ *
+ * @internal Used by `posthog-react-native`'s JS network capture mirror. Not part of the public API.
+ */
+export function addSessionReplayNetworkStateListener(
+  listener: (state: PostHogSessionReplayNetworkState) => void
+): () => void {
+  try {
+    if (typeof PosthogReactNativePlugin.getSessionReplayNetworkState !== 'function') {
+      return () => {}
+    }
+    const emitter = new NativeEventEmitter(PosthogReactNativePlugin)
+    const subscription = emitter.addListener(
+      REPLAY_NETWORK_STATE_EVENT,
+      (state: PostHogSessionReplayNetworkState | null | undefined) => {
+        if (state && typeof state === 'object') {
+          listener(state)
+        }
+      }
+    )
+    return () => {
+      subscription.remove()
+    }
+  } catch {
+    return () => {}
+  }
+}
+
+/**
  * Sets the language the app displays, which the native SDK sends as `$app_language` on the
  * events it captures itself, such as crashes and push opens. Pass `null` to clear it.
  *
@@ -347,6 +443,16 @@ export interface PostHogReactNativePluginModule {
 
   getSessionReplayDebugProperties: () => Promise<PostHogReactNativePluginMap>
 
+  captureNetworkEvent: (
+    request: PostHogReactNativePluginMap,
+    timestampMs: number,
+    stateMeta?: PostHogCapturedNetworkEventMeta
+  ) => Promise<boolean>
+
+  getSessionReplayNetworkState: () => Promise<PostHogSessionReplayNetworkState | null>
+
+  addSessionReplayNetworkStateListener: (listener: (state: PostHogSessionReplayNetworkState) => void) => () => void
+
   setAppLanguage: (language: string | null) => Promise<void>
 
   gzip: (payload: string) => Promise<string | null>
@@ -378,6 +484,9 @@ const PostHogReactNativePlugin: PostHogReactNativePluginModule = {
   captureFatalException,
   markFatalExceptionHandled,
   getSessionReplayDebugProperties,
+  captureNetworkEvent,
+  getSessionReplayNetworkState,
+  addSessionReplayNetworkStateListener,
   setAppLanguage,
   gzip,
   isNativeSetUp,

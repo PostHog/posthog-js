@@ -31,9 +31,10 @@ let package = Package(
     dependencies: reactNativeDependencies + [
         // Surveys render in JS, so leave out the `Surveys` trait. Another package that asks for the default
         // traits still turns it on, and the plugin then turns native surveys off at runtime.
+        // TODO(replay-network-headers-bodies): verify published version before merge
         .package(
             url: "https://github.com/PostHog/posthog-ios.git",
-            .upToNextMinor(from: "4.6.0"),
+            .upToNextMinor(from: "4.8.0"),
             traits: ["SessionReplay", "CrashReporting"]
         ),
     ],
