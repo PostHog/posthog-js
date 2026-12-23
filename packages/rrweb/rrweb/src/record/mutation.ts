@@ -7,7 +7,9 @@ import {
   needMaskingText,
   maskInputValue,
   getInputMaskOptions,
+  getHtmlTagName,
   getOptionOwner,
+  isIgnoredSelectedContent,
   isMaskedSelectedContent,
   maskAttributeValue,
   Mirror,
@@ -65,9 +67,9 @@ export function registerSelectMutationObserver(
   };
 }
 
-// `tagName` is lowercase in XHTML documents.
+// In XHTML documents, `tagName` is lowercase and can have a prefix.
 const isTextarea = (node: Node | null): node is HTMLTextAreaElement =>
-  !!node && toLowerCase(node.nodeName) === 'textarea';
+  !!node && getHtmlTagName(node as Element) === 'textarea';
 
 const moveKey = (id: number, parentId: number) => `${id}@${parentId}`;
 
@@ -320,6 +322,11 @@ export default class MutationBuffer {
         this.blockClass,
         this.blockSelector,
       ) ||
+      (!!node &&
+        isIgnoredSelectedContent(
+          closestElementOfNode(dom.parentNode(node)),
+          this.ignoreInputFn,
+        )) ||
       (!!this.selectMaskingFn &&
         !!node &&
         isMaskedSelectedContent(
@@ -370,6 +377,13 @@ export default class MutationBuffer {
       // A blocked node itself still needs a placeholder, but its descendants
       // must not be serialized from stale added/moved entries.
       if (this.isBlockedAtEmission(parent, selectMaskingCache)) return true;
+      if (
+        isIgnoredSelectedContent(
+          closestElementOfNode(parent),
+          this.ignoreInputFn,
+        )
+      )
+        return true;
       if (
         this.selectMaskingFn &&
         isMaskedSelectedContent(
@@ -811,7 +825,7 @@ export default class MutationBuffer {
     item.attributes.value = maskInputValue({
       element: textarea,
       maskInputOptions: this.maskInputOptions,
-      tagName: textarea.tagName,
+      tagName: 'textarea',
       type: getInputType(textarea),
       value,
       maskInputFn: this.maskInputFn,
@@ -853,11 +867,13 @@ export default class MutationBuffer {
       }
       case 'attributes': {
         const target = m.target as Element;
+        const localName = getHtmlTagName(target);
         const tagNameLower =
-          this.selectMaskingFn &&
-          target.namespaceURI === 'http://www.w3.org/1999/xhtml' &&
-          (target.localName === 'select' || target.localName === 'option')
-            ? target.localName
+          localName === 'input' ||
+          localName === 'textarea' ||
+          (this.selectMaskingFn &&
+            (localName === 'select' || localName === 'option'))
+            ? localName
             : toLowerCase(target.tagName);
         const sourceAttributeName = m.attributeName as string;
         const attributeNamespace = m.attributeNamespace ?? null;
@@ -875,7 +891,13 @@ export default class MutationBuffer {
             tagNameLower === 'textarea' ||
             tagNameLower === 'select') &&
           this.ignoreInputFn(target);
-        if (ignored && attributeName === 'checked') return;
+        // Even the length of a masked value can reveal the choice in a select.
+        if (
+          ignored &&
+          (attributeName === 'checked' ||
+            (tagNameLower === 'select' && attributeName === 'value'))
+        )
+          return;
 
         if (tagNameLower === 'option' && attributeName === 'selected') {
           const owner = getOptionOwner(target);
@@ -915,10 +937,7 @@ export default class MutationBuffer {
               this.maskInputOptions,
               this.selectMaskingFn,
             ),
-            tagName:
-              this.selectMaskingFn && tagNameLower === 'select'
-                ? 'select'
-                : target.tagName,
+            tagName: tagNameLower,
             type,
             value,
             maskInputFn: this.maskInputFn,

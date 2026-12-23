@@ -33,15 +33,17 @@ describe('ignored input masking in a browser', () => {
     options: Pick<
       recordOptions<eventWithTime>,
       'maskInputOptions' | 'ignoreClass'
-    > = {},
+    > & { keepsInput?: boolean } = {},
   ): Promise<string> {
     await page.evaluate(code);
-    await page.evaluate((options) => {
+    await page.evaluate(({ keepsInput, ...options }) => {
       const events: eventWithTime[] = [];
       Object.assign(window, { events });
       (window as unknown as TestWindow).rrweb.record({
-        emit: (event) => events.push(event),
+        // The page address can hold the test markup.
+        emit: (event) => event.type !== 4 && events.push(event),
         ignoreClass: 'ignored',
+        maskInputFn: keepsInput ? (text) => text : undefined,
         ...options,
       });
     }, options);
@@ -71,19 +73,23 @@ describe('ignored input masking in a browser', () => {
     },
   );
 
-  it('masks textarea text added in an XHTML document', async () => {
+  it.each(['', 'h:'])(
+    'masks fields in an XHTML document (prefix=%s)',
+    async (prefix) => {
     await page.goto(
       'data:application/xhtml+xml,' +
         encodeURIComponent(
-          '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body><textarea class="ignored"></textarea></body></html>',
+          `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:h="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body><${prefix}textarea class="ignored"></${prefix}textarea><${prefix}textarea class="ignored">marker-initial</${prefix}textarea><${prefix}input class="ignored" value="marker-input"/></body></html>`,
         ),
     );
     const recorded = await recordedWhile(() => {
       document.querySelector('textarea')!.append('marker-text');
+      document.querySelector('input')!.setAttribute('value', 'marker-set');
     });
     expect(recorded).toContain('***********');
     expect(recorded).not.toContain('marker');
-  });
+    },
+  );
 
   it('hides the choice in ignored radio, checkbox and select fields', async () => {
     await page.setContent(`
@@ -106,6 +112,45 @@ describe('ignored input masking in a browser', () => {
     expect(recorded).toContain(
       '"tagName":"select","attributes":{"class":"ignored","value":"","rr_maskedSelect":true}',
     );
+  });
+
+  it('hides the choice in an ignored customizable select', async () => {
+    await page.setContent(
+      '<select class="ignored"><option value="public">Public</option></select>',
+    );
+    await page.evaluate(() => {
+      const content = document.createElement('selectedcontent');
+      content.append('marker-initial');
+      document.querySelector('select')!.prepend(content);
+    });
+    const recorded = await recordedWhile(() => {
+      const content = document.querySelector('selectedcontent')!;
+      content.firstChild!.nodeValue = 'marker-changed';
+      content.append('marker-added');
+      document.querySelector('select')!.setAttribute('value', 'public');
+    });
+    expect(recorded).toContain('"tagName":"selectedcontent"');
+    expect(recorded).not.toContain('marker');
+    expect(recorded).not.toContain('"value":"******"');
+  });
+
+  it('masks a new default value of a cleared field when maskInputFn keeps the value', async () => {
+    await page.setContent('<input type="email"><textarea></textarea>');
+    const recorded = await recordedWhile(
+      () => {
+        const input = document.querySelector('input')!;
+        const textarea = document.querySelector('textarea')!;
+        for (const field of [input, textarea]) {
+          field.value = 'typed';
+          field.value = '';
+        }
+        input.setAttribute('value', 'marker-input');
+        textarea.textContent = 'marker-textarea';
+      },
+      { maskInputOptions: { email: true, textarea: true }, keepsInput: true },
+    );
+    expect(recorded).toContain('************');
+    expect(recorded).not.toContain('marker');
   });
 
   it('drops text written to a textarea node after its removal', async () => {
@@ -138,10 +183,14 @@ describe('ignored input masking in a browser', () => {
     expect(recorded).not.toContain('marker');
   });
 
-  it.each([['other ignored'], [['other', 'ignored']]])(
+  it.each<[string | string[], string]>([
+    ['other ignored', 'ignored'],
+    [['other', 'ignored'], 'ignored'],
+    ['non\u00a0breaking', 'non\u00a0breaking'],
+  ])(
     'matches any class in %j',
-    async (ignoreClass) => {
-      await page.setContent('<input class="ignored" value="marker">');
+    async (ignoreClass, className) => {
+      await page.setContent(`<input class="${className}" value="marker">`);
       const recorded = await recordedWhile(() => {}, {
         ignoreClass: ignoreClass as string,
       });

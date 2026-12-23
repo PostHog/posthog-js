@@ -974,7 +974,9 @@ export function maskInputValue({
   if (ignored) return '*'.repeat(text.length);
 
   if (shouldMaskInputValue(element, maskInputOptions, tagName, type)) {
-    if (maskInputFn) {
+    // maskInputFn can keep the value, and a cleared field must not reveal its default.
+    const isDefault = !!text && !(element as HTMLInputElement).value;
+    if (maskInputFn && !isDefault) {
       text = maskInputFn(text, element);
     } else {
       text = '*'.repeat(text.length);

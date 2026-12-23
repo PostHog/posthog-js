@@ -674,6 +674,8 @@ export interface SessionRecordingOptions {
      * Keeps the value of a matching input, textarea or select out of the recording. Snapshots show asterisks in its place,
      * and typing is not recorded. Put the class on the input itself, not on a wrapper.
      * For a radio button, checkbox or select, snapshots leave out the choice.
+     * Clicks and focus still show which one was used.
+     * To hide that, put `ph-no-capture` on an element that contains the inputs and their labels.
      *
      * Derived from `rrweb.record` options
      * @see https://github.com/rrweb-io/rrweb/blob/master/guide.md

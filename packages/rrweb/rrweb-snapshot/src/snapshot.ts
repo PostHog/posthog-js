@@ -43,6 +43,7 @@ import {
   getInputMaskOptions,
   getHtmlTagName,
   getOptionOwner,
+  isIgnoredSelectedContent,
   isMaskedSelectedContent,
   type SelectMaskingCache,
 } from './select-masking';
@@ -407,7 +408,7 @@ export function createIgnoreInputFn(
       (item as RegExp)?.test
         ? classMatchesRegex(element, item as RegExp, false)
         : String(item)
-            .split(/\s+/)
+            .split(/[\t\n\f\r ]+/)
             .some((name) => element.classList.contains(name)),
     ) ||
     (!!ignoreSelector && element.matches(ignoreSelector));
@@ -993,11 +994,14 @@ function serializeElementNode(
     rootId,
   } = options;
   const needBlock = _isBlockedElement(n, blockClass, blockSelector);
-  const localName = selectMaskingFn && getHtmlTagName(n);
+  const localName = getHtmlTagName(n);
   const tagName =
-    localName === 'select' ||
-    localName === 'option' ||
-    localName === 'selectedcontent'
+    localName === 'input' ||
+    localName === 'textarea' ||
+    (selectMaskingFn &&
+      (localName === 'select' ||
+        localName === 'option' ||
+        localName === 'selectedcontent'))
       ? localName
       : getValidTagName(n);
   let inputMaskOptions = maskInputOptions;
@@ -1149,8 +1153,7 @@ function serializeElementNode(
             value: recordedValue,
             maskInputOptions: inputMaskOptions,
             maskInputFn,
-            // maskInputFn can keep the value, and a cleared field must not reveal its default.
-            ignored: ignored || !value,
+            ignored,
           })
         : '';
     } else if (checked) {
@@ -1723,7 +1726,13 @@ export function serializeNodeWithId(
   }
   let recordChild = !skipChild;
   if (serializedNode.type === NodeType.Element) {
-    recordChild = recordChild && !serializedNode.needBlock;
+    recordChild =
+      recordChild &&
+      !serializedNode.needBlock &&
+      !(
+        serializedNode.tagName === 'selectedcontent' &&
+        isIgnoredSelectedContent(n as Element, ignoreInputFn)
+      );
     // this property was not needed in replay side
     delete serializedNode.needBlock;
     const shadowRootEl = dom.shadowRoot(n);
