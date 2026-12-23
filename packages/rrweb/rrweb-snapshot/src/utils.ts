@@ -912,6 +912,14 @@ export function restoreSelectState(node: Node | null, mirror: Mirror): void {
   }
 }
 
+// Attributes that show the choice in an ignored radio button, checkbox or select.
+export const CHOICE_ATTRIBUTES: string[] = [
+  'checked',
+  'selected',
+  'aria-checked',
+  'aria-selected',
+];
+
 const CREDENTIAL_AUTOCOMPLETE =
   /(?:^|\s)(?:current-password|new-password|one-time-code)(?:\s|$)/i;
 
@@ -969,18 +977,19 @@ export function maskInputValue({
   maskInputFn?: MaskInputFn;
   ignored?: boolean;
 }): string {
-  let text = value || '';
+  const text = value || '';
   // maskInputFn can return the value unchanged, so it does not apply to an ignored input.
-  if (ignored) return '*'.repeat(text.length);
+  // A site can use it to hide the length of a value, so use a fixed length then.
+  const hidden = '*'.repeat(maskInputFn && text ? 5 : text.length);
+  if (ignored) return hidden;
 
   if (shouldMaskInputValue(element, maskInputOptions, tagName, type)) {
-    // maskInputFn can keep the value, and a cleared field must not reveal its default.
-    const isDefault = !!text && !(element as HTMLInputElement).value;
-    if (maskInputFn && !isDefault) {
-      text = maskInputFn(text, element);
-    } else {
-      text = '*'.repeat(text.length);
-    }
+    // maskInputFn can keep the live value, but must not reveal a default value that differs from it.
+    const isDefault =
+      !!text &&
+      toLowerCase(tagName) !== 'select' &&
+      text !== (element as HTMLInputElement).value;
+    return maskInputFn && !isDefault ? maskInputFn(text, element) : hidden;
   }
   return text;
 }
@@ -1109,6 +1118,10 @@ export function isNodeMetaEqual(a: serializedNode, b: serializedNode): boolean {
   return false;
 }
 
+// Remembers password inputs, because the `data-rr-is-password` marker is only set
+// after the change of type is delivered, and input events can arrive before that.
+const passwordInputs = new WeakSet<Element>();
+
 /**
  * Get the type of an input element.
  * This takes care of the case where a password input is changed to a text input.
@@ -1120,7 +1133,10 @@ export function getInputType(element: HTMLElement): Lowercase<string> | null {
     // when omitting the type of input element(e.g. <input />), the type is treated as text
     const type = (element as HTMLInputElement).type;
 
-    return element.hasAttribute('data-rr-is-password')
+    if (type === 'password') passwordInputs.add(element);
+
+    return passwordInputs.has(element) ||
+      element.hasAttribute('data-rr-is-password')
       ? 'password'
       : type
       ?

@@ -79,12 +79,16 @@ describe('ignored input masking in a browser', () => {
     await page.goto(
       'data:application/xhtml+xml,' +
         encodeURIComponent(
-          `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:h="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body><${prefix}textarea class="ignored"></${prefix}textarea><${prefix}textarea class="ignored">marker-initial</${prefix}textarea><${prefix}input class="ignored" value="marker-input"/></body></html>`,
+          `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:h="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body><${prefix}textarea class="ignored"></${prefix}textarea><${prefix}textarea class="ignored">marker-initial</${prefix}textarea><${prefix}input class="ignored" value="marker-input"/><${prefix}select class="ignored" value="marker-select"><${prefix}option>A</${prefix}option><${prefix}option selected="selected">B</${prefix}option></${prefix}select><${prefix}iframe srcdoc="&lt;input class='ignored' value='marker-frame'/>"/></body></html>`,
         ),
     );
     const recorded = await recordedWhile(() => {
       document.querySelector('textarea')!.append('marker-text');
       document.querySelector('input')!.setAttribute('value', 'marker-set');
+      document.querySelector('select')!.setAttribute('value', 'marker-set');
+      document
+        .querySelector('iframe')!
+        .setAttribute('srcdoc', '<input class="ignored" value="marker-frame-changed"/>');
     });
     expect(recorded).toContain('***********');
     expect(recorded).not.toContain('marker');
@@ -149,8 +153,61 @@ describe('ignored input masking in a browser', () => {
       },
       { maskInputOptions: { email: true, textarea: true }, keepsInput: true },
     );
-    expect(recorded).toContain('************');
+    expect(recorded).toContain('"value":"*****"');
     expect(recorded).not.toContain('marker');
+  });
+
+  it('leaves ARIA state out of ignored choices', async () => {
+    await page.setContent(`
+      <input class="ignored" type="checkbox" aria-checked="true" checked>
+      <select class="ignored"><option aria-selected="true" selected>A</option></select>`);
+    const recorded = await recordedWhile(() => {
+      document.querySelector('input')!.setAttribute('aria-checked', 'false');
+      document.querySelector('option')!.setAttribute('aria-selected', 'false');
+    });
+    expect(recorded).toContain('"tagName":"option"');
+    expect(recorded).not.toContain('aria-');
+  });
+
+  it('masks input fired while a password field is being revealed', async () => {
+    await page.setContent('<input type="password">');
+    const recorded = await recordedWhile(
+      () => {
+        const input = document.querySelector('input')!;
+        input.type = 'text';
+        input.value = 'marker-password';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      },
+      { maskInputOptions: { password: true } },
+    );
+    expect(recorded).toContain('***************');
+    expect(recorded).not.toContain('marker');
+  });
+
+  it('runs maskInputFn on the live value only', async () => {
+    await page.setContent('<textarea>initial</textarea><input type="email">');
+    const recorded = await recordedWhile(
+      () => {
+        const textarea = document.querySelector('textarea')!;
+        const input = document.querySelector('input')!;
+        textarea.value = 'live-textarea';
+        input.value = 'live-input';
+        for (const field of [textarea, input])
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+        textarea.textContent = 'marker-textarea';
+        input.setAttribute('value', 'marker-input');
+      },
+      { maskInputOptions: { email: true, textarea: true }, keepsInput: true },
+    );
+    expect(recorded).toContain('live-textarea');
+    expect(recorded).toContain('live-input');
+    expect(recorded).not.toContain('marker');
+  });
+
+  it('hides the length of an ignored value when the site has a maskInputFn', async () => {
+    await page.setContent('<input class="ignored" value="marker-length">');
+    const recorded = await recordedWhile(() => {}, { keepsInput: true });
+    expect(recorded).toContain('"value":"*****"');
   });
 
   it('drops text written to a textarea node after its removal', async () => {

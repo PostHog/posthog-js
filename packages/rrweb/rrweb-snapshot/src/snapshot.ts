@@ -38,6 +38,7 @@ import {
   recompressBase64Image,
   absolutifyURLs,
   SCRIPT_PLACEHOLDER,
+  CHOICE_ATTRIBUTES,
 } from './utils';
 import {
   getInputMaskOptions,
@@ -71,7 +72,10 @@ function getValidTagName(element: Element): Lowercase<string> {
     return 'form';
   }
 
-  const processedTagName = toLowerCase(element.tagName);
+  // The local name leaves out the prefix that an XHTML document can use.
+  const processedTagName = toLowerCase(
+    getHtmlTagName(element) || element.tagName,
+  );
 
   if (tagNameRegex.test(processedTagName)) {
     // if the tag name is odd and we cannot extract
@@ -994,16 +998,7 @@ function serializeElementNode(
     rootId,
   } = options;
   const needBlock = _isBlockedElement(n, blockClass, blockSelector);
-  const localName = getHtmlTagName(n);
-  const tagName =
-    localName === 'input' ||
-    localName === 'textarea' ||
-    (selectMaskingFn &&
-      (localName === 'select' ||
-        localName === 'option' ||
-        localName === 'selectedcontent'))
-      ? localName
-      : getValidTagName(n);
+  const tagName = getValidTagName(n);
   let inputMaskOptions = maskInputOptions;
   let ignored =
     (tagName === 'input' || tagName === 'textarea') && !!ignoreInputFn?.(n);
@@ -1159,7 +1154,6 @@ function serializeElementNode(
     } else if (checked) {
       attributes.checked = checked;
     }
-    if (ignored) delete attributes.checked;
   }
   // Legacy callbacks do not encode selection-masking intent.
   if (
@@ -1180,6 +1174,10 @@ function serializeElementNode(
       // if it's already been changed
       delete attributes.selected;
     }
+  }
+
+  if (ignored) {
+    for (const name of CHOICE_ATTRIBUTES) delete attributes[name];
   }
 
   if (tagName === 'dialog' && (n as HTMLDialogElement).open) {

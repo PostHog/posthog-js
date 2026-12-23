@@ -7,6 +7,7 @@ import {
   needMaskingText,
   maskInputValue,
   getInputMaskOptions,
+  CHOICE_ATTRIBUTES,
   getHtmlTagName,
   getOptionOwner,
   isIgnoredSelectedContent,
@@ -867,14 +868,9 @@ export default class MutationBuffer {
       }
       case 'attributes': {
         const target = m.target as Element;
-        const localName = getHtmlTagName(target);
-        const tagNameLower =
-          localName === 'input' ||
-          localName === 'textarea' ||
-          (this.selectMaskingFn &&
-            (localName === 'select' || localName === 'option'))
-            ? localName
-            : toLowerCase(target.tagName);
+        const tagNameLower = toLowerCase(
+          getHtmlTagName(target) || target.tagName,
+        );
         const sourceAttributeName = m.attributeName as string;
         const attributeNamespace = m.attributeNamespace ?? null;
         let attributeName = getSerializedAttributeName(
@@ -886,23 +882,22 @@ export default class MutationBuffer {
           ? target.getAttributeNS(attributeNamespace, sourceAttributeName)
           : (m.target as Element).getAttribute(sourceAttributeName);
 
+        const control =
+          tagNameLower === 'option' ? getOptionOwner(target) : target;
         const ignored =
           (tagNameLower === 'input' ||
             tagNameLower === 'textarea' ||
-            tagNameLower === 'select') &&
-          this.ignoreInputFn(target);
+            tagNameLower === 'select' ||
+            tagNameLower === 'option') &&
+          !!control &&
+          this.ignoreInputFn(control);
         // Even the length of a masked value can reveal the choice in a select.
         if (
           ignored &&
-          (attributeName === 'checked' ||
+          (CHOICE_ATTRIBUTES.includes(attributeName) ||
             (tagNameLower === 'select' && attributeName === 'value'))
         )
           return;
-
-        if (tagNameLower === 'option' && attributeName === 'selected') {
-          const owner = getOptionOwner(target);
-          if (owner && this.ignoreInputFn(owner)) return;
-        }
 
         if (
           tagNameLower === 'option' &&
@@ -941,7 +936,7 @@ export default class MutationBuffer {
             type,
             value,
             maskInputFn: this.maskInputFn,
-            ignored,
+            ignored: ignored && tagNameLower !== 'option',
           });
         }
         if (
