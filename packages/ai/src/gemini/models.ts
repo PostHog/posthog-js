@@ -483,29 +483,15 @@ function extractSystemInstruction(params: GenerateContentParameters): string | n
   if (systemInstruction && typeof systemInstruction === 'object' && 'text' in systemInstruction) {
     return systemInstruction.text
   }
-  if (
-    systemInstruction &&
-    typeof systemInstruction === 'object' &&
-    'parts' in systemInstruction &&
-    Array.isArray(systemInstruction.parts)
-  ) {
-    for (const part of systemInstruction.parts) {
-      if (part && typeof part === 'object' && 'text' in part && typeof part.text === 'string') {
-        return part.text
-      }
-    }
+  const parts = Array.isArray(systemInstruction) ? systemInstruction : systemInstruction?.parts
+  if (!Array.isArray(parts)) {
+    return null
   }
-  if (Array.isArray(systemInstruction)) {
-    for (const part of systemInstruction) {
-      if (typeof part === 'string') {
-        return part
-      }
-      if (part && typeof part === 'object' && 'text' in part && typeof part.text === 'string') {
-        return part.text
-      }
-    }
-  }
-  return null
+  // Joined as the ADK plugin joins them.
+  const texts = parts
+    .map((part) => (typeof part === 'string' ? part : part?.text))
+    .filter((text) => typeof text === 'string')
+  return texts.length > 0 ? texts.join('') : null
 }
 
 function boundToolResult(posthog: PostHog, content: unknown): unknown {

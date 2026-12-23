@@ -1408,6 +1408,34 @@ describe.each(ENTRIES)('PostHogGemini (%s entry)', (entry) => {
     ])
   })
 
+  test.each([
+    {
+      shape: 'a Content with several parts',
+      systemInstruction: { parts: [{ text: 'You are a geography expert. ' }, { text: 'Answer in French.' }] },
+    },
+    {
+      shape: 'an array of parts',
+      systemInstruction: [{ text: 'You are a geography expert. ' }, { text: 'Answer in French.' }],
+    },
+    {
+      shape: 'an array of strings and parts',
+      systemInstruction: ['You are a geography expert. ', { text: 'Answer in French.' }],
+    },
+  ])('captures every part of a systemInstruction given as $shape', async ({ systemInstruction }) => {
+    await client.models.generateContent({
+      model: 'gemini-2.0-flash-001',
+      contents: 'What is the capital of France?',
+      config: { systemInstruction },
+      posthogDistinctId: 'test-system-instruction-parts',
+    })
+
+    const [captureArgs] = (mockPostHogClient.capture as vi.Mock).mock.calls
+    expect(captureArgs[0].properties['$ai_input']).toEqual([
+      { role: 'system', content: 'You are a geography expert. Answer in French.' },
+      { role: 'user', content: 'What is the capital of France?' },
+    ])
+  })
+
   test('streaming with systemInstruction parameter', async () => {
     const stream = streamChunks({
       model: 'gemini-2.0-flash-001',
