@@ -1,6 +1,5 @@
 import type {
   idNodeMap,
-  IgnoreInputFn,
   MaskAttributeFn,
   MaskInputFn,
   MaskInputOptions,
@@ -911,18 +910,6 @@ export function restoreSelectState(node: Node | null, mirror: Mirror): void {
   ) {
     select.selectedIndex = -1;
   }
-}
-
-/**
- * Builds the check for inputs whose value must stay out of the recording.
- */
-export function createIgnoreInputFn(
-  ignoreClass: string,
-  ignoreSelector: string | null,
-): IgnoreInputFn {
-  return (element) =>
-    element.classList.contains(ignoreClass) ||
-    (!!ignoreSelector && element.matches(ignoreSelector));
 }
 
 const CREDENTIAL_AUTOCOMPLETE =

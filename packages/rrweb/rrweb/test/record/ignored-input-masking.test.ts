@@ -59,6 +59,11 @@ describe('ignored and credential input masking', () => {
       {},
     ],
     [
+      'an input whose class matches a RegExp ignoreClass',
+      '<input class="private-field" value="VALUE">',
+      { ignoreClass: /^private-/ },
+    ],
+    [
       'an input that matches ignoreSelector',
       '<input data-private value="VALUE">',
       { ignoreSelector: '[data-private]' },
@@ -92,6 +97,42 @@ describe('ignored and credential input masking', () => {
     expect(await recordedMarkers(html, { ignoreClass, ...options })).toEqual(
       [],
     );
+  });
+
+  it.each([
+    ['input', `<input class="${ignoreClass}" value="marker-default">`],
+    [
+      'textarea',
+      `<textarea class="${ignoreClass}">marker-default</textarea>`,
+    ],
+  ])(
+    'does not record the default value of an ignored %s that was cleared',
+    (_, html) => {
+      const events: eventWithTime[] = [];
+      document.body.innerHTML = html;
+      document.querySelector<HTMLInputElement>('input, textarea')!.value = '';
+      stop = record({
+        emit: (event) => events.push(event),
+        maskAllInputs: false,
+        ignoreClass,
+      });
+      expect(JSON.stringify(events)).not.toContain('marker-default');
+    },
+  );
+
+  it('does not record text set on the empty text node of an ignored textarea', async () => {
+    const events: eventWithTime[] = [];
+    document.body.innerHTML = `<textarea class="${ignoreClass}"></textarea>`;
+    const text = document.createTextNode('');
+    document.querySelector('textarea')!.appendChild(text);
+    stop = record({
+      emit: (event) => events.push(event),
+      maskAllInputs: false,
+      ignoreClass,
+    });
+    text.data = 'marker-filled';
+    await settle();
+    expect(JSON.stringify(events)).not.toContain('marker-filled');
   });
 
   it.each<[string, string, recordOptions<eventWithTime>]>([

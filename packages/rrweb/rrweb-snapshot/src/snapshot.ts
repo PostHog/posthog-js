@@ -389,6 +389,20 @@ export function classMatchesRegex(
   return classMatchesRegex(dom.parentNode(node), regex, checkAncestors);
 }
 
+/**
+ * Builds the check for inputs whose value must stay out of the recording.
+ */
+export function createIgnoreInputFn(
+  ignoreClass: string | RegExp,
+  ignoreSelector: string | null,
+): IgnoreInputFn {
+  return (element) =>
+    (typeof ignoreClass === 'string'
+      ? element.classList.contains(ignoreClass)
+      : classMatchesRegex(element, ignoreClass, false)) ||
+    (!!ignoreSelector && element.matches(ignoreSelector));
+}
+
 export function needMaskingText(
   node: Node,
   maskTextClass: string | RegExp,
@@ -1096,12 +1110,16 @@ function serializeElementNode(
         })?.value || ''
       : (n as HTMLInputElement | HTMLTextAreaElement).value;
     const checked = (n as HTMLInputElement).checked;
+    const ignored = tagName !== 'select' && !!ignoreInputFn?.(n);
     if (
       attributes.type !== 'radio' &&
       attributes.type !== 'checkbox' &&
       attributes.type !== 'submit' &&
       attributes.type !== 'button' &&
-      (selectedOptions || value)
+      // Without a value here, a cleared ignored field records its default value or child text instead.
+      (selectedOptions ||
+        value ||
+        (ignored && (tagName === 'textarea' || 'value' in attributes)))
     ) {
       attributes.value = value
         ? maskInputValue({
@@ -1111,7 +1129,7 @@ function serializeElementNode(
             value,
             maskInputOptions: inputMaskOptions,
             maskInputFn,
-            ignored: tagName !== 'select' && !!ignoreInputFn?.(n),
+            ignored,
           })
         : '';
     } else if (checked) {
