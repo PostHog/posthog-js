@@ -98,17 +98,52 @@ describe('sensitive-values', () => {
       ['Amex 15-digit', '{"card":"3782 822463 10005"}'],
       ['Discover 16-digit', '{"card":"6011 1111 1111 1117"}'],
       ['next to numeric metadata', '{"note":"card1 4242 4242 4242 4242 3rd floor"}'],
+      ['bare card at string boundaries', '4242 4242 4242 4242'],
+      ['surrounded by leading and trailing hyphens/spaces', ' - 4242 - 4242 - 4242 - 4242 - '],
+      ['after identifier-prefixed digit and space', 'a0 4242 4242 4242 4242'],
+      ['before trailing identifier-suffixed group', '4242 4242 4242 4242 1234a'],
+      ['after failed identifier-terminated run', '0 4242424242424242a 4242 4242 4242 4242'],
+      ['after split alphanumeric groups', '12 34a 56 78, pan 4242 4242 4242 4242'],
+      ...['/', ':', '@', '[', '^', '`', '{'].map((d): [string, string] => [
+        `delimited by ${d} between identifiers`,
+        `a${d}4242424242424242${d}a`,
+      ]),
     ])('detects %s in body text', (_label, body) => {
       expect(containsCreditCardNumberInText(body)).toBe(true)
     })
 
     it.each([
+      ['empty text', ''],
+      ['single digit', '4'],
+      ['spaces and hyphens only', '   ---   '],
       ['invalid Luhn', '{"id":"4242 4242 4242 4241"}'],
       ['identifier-attached digits', '{"id":"prefix4242424242424242suffix"}'],
+      ['leading uppercase identifier', 'A4242424242424242'],
+      ['leading lowercase identifier', 'z4242424242424242'],
+      ['leading underscore identifier', '_4242424242424242'],
+      ['leading digit-in-identifier attachment', 'x04242424242424242'],
+      ['trailing uppercase identifier', '4242424242424242Z'],
+      ['trailing lowercase identifier', '4242424242424242z'],
+      ['trailing underscore identifier', '4242424242424242_'],
+      ['trailing digit-in-identifier attachment', '42424242424242420x'],
+      ['spaced prefix with trailing identifier on last card group', '0 4242 4242 4242 4242a'],
+      ['single-digit prefix before identifier-suffixed card digits', '0 4242424242424242a'],
+      ['card split across identifier character', '4242 4242a 4242 4242'],
+      ['short groups split by letter', '12 34a 56 78'],
+      ['tab-separated groups (only space and hyphen join a run)', '4242\t4242\t4242\t4242'],
+      ['newline-separated groups', '4242\n4242\n4242\n4242'],
+      ['NBSP-separated groups', '4242\u00a04242\u00a04242\u00a04242'],
       ['timestamp', '{"createdAt":1760000000008}'],
       ['UUID', '{"optionId":"a2086e30-2564-40d2-b260-074641cd3b89"}'],
     ])('does not flag %s', (_label, body) => {
       expect(containsCreditCardNumberInText(body)).toBe(false)
+    })
+
+    it('handles large repeated space-zero runs without false positives or missed trailing cards', () => {
+      const repeatedZeroes = '0' + ' 0'.repeat(50_000)
+      expect(containsCreditCardNumberInText(repeatedZeroes)).toBe(false)
+      expect(containsCreditCardNumberInText(`${repeatedZeroes}a`)).toBe(false)
+      expect(containsCreditCardNumberInText(`${'0' + ' 0'.repeat(25_000)} 4242 4242 4242 4242`)).toBe(true)
     })
   })
 

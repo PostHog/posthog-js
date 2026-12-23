@@ -103,9 +103,15 @@ export function removeCreditCardNumbers(text: string): string {
 export const containsAnyCreditCardNumber = (value: string): boolean =>
   anchoredCCRegex.test(value.replace(/[- ]/g, '')) || removeCreditCardNumbers(value) !== value
 
-// Network bodies are free-form strings, so only inspect complete, delimited number-like runs.
-const networkCCCandidateRegex = /(^|[^0-9A-Za-z_])([0-9][0-9 -]*[0-9])(?=$|[^0-9A-Za-z_])/g
 const networkCCLengths = [19, 16, 15, 14, 13]
+
+function isAsciiDigit(code: number): boolean {
+  return code >= 48 && code <= 57
+}
+
+function isAsciiIdentifier(code: number): boolean {
+  return isAsciiDigit(code) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95
+}
 
 // Network bodies exclude invalid SSN/ITIN groups and candidates within longer digit runs.
 const networkSSNCandidateRegex = /(^|[^0-9])((?!000|666)[0-9]{3}-?(?!00)[0-9]{2}-?(?!0000)[0-9]{4})(?=$|([^0-9]))/g
@@ -117,28 +123,47 @@ const identifierCharacterRegex = /[0-9A-Za-z_]/
  * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
  */
 export function containsCreditCardNumberInText(value: string): boolean {
-  networkCCCandidateRegex.lastIndex = 0
-  let match: RegExpExecArray | null
+  const len = value.length
+  let i = 0
 
-  while ((match = networkCCCandidateRegex.exec(value))) {
-    const matchedCandidate = match[2]
-    if (!matchedCandidate) {
+  // Scans runs matching (^|[^0-9A-Za-z_])([0-9][0-9 -]*[0-9])(?=$|[^0-9A-Za-z_]) in one pass to avoid CodeQL js/polynomial-redos backtracking.
+  while (i < len) {
+    if (!isAsciiDigit(value.charCodeAt(i)) || (i > 0 && isAsciiIdentifier(value.charCodeAt(i - 1)))) {
+      i++
       continue
     }
 
-    const candidate = matchedCandidate.replace(/[- ]/g, '')
+    let j = i
+    let lastValidEnd = -1
+    while (j < len) {
+      const code = value.charCodeAt(j)
+      if (isAsciiDigit(code)) {
+        if (j + 1 === len || !isAsciiIdentifier(value.charCodeAt(j + 1))) {
+          lastValidEnd = j
+        }
+      } else if (code !== 32 && code !== 45) {
+        break
+      }
+      j++
+    }
 
-    for (let start = 0; start < candidate.length; start++) {
-      for (const length of networkCCLengths) {
-        const end = start + length
-        if (end <= candidate.length) {
-          const possibleCardNumber = candidate.slice(start, end)
-          if (anchoredCCRegex.test(possibleCardNumber) && passesLuhnCheck(possibleCardNumber)) {
-            return true
+    if (lastValidEnd > i) {
+      const candidate = value.slice(i, lastValidEnd + 1).replace(/[- ]/g, '')
+
+      for (let start = 0; start < candidate.length; start++) {
+        for (const length of networkCCLengths) {
+          const end = start + length
+          if (end <= candidate.length) {
+            const possibleCardNumber = candidate.slice(start, end)
+            if (anchoredCCRegex.test(possibleCardNumber) && passesLuhnCheck(possibleCardNumber)) {
+              return true
+            }
           }
         }
       }
     }
+
+    i = j
   }
 
   return false
