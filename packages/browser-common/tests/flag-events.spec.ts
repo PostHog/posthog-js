@@ -1750,7 +1750,7 @@ describe('$experiment_exposure', () => {
             expect(attribution(harness.events[0]!.properties)).toEqual(EXPECTED_ATTRIBUTION)
         })
 
-        it('a read that was held with a bootstrapped value is dropped when a record supplies another number by then', async () => {
+        it('a read that was held with a bootstrapped value is dropped when the number changes after a record confirmed it', async () => {
             const client = createTestClient({ canCapture: false })
             const harness = await setup({
                 client,
@@ -1758,6 +1758,7 @@ describe('$experiment_exposure', () => {
             })
             expect(harness.flags.getFeatureFlagResult(FLAG)?.payload).toBe(10)
 
+            await harness.load(response([split({ value: 10 })]))
             await harness.load(response([split({ value: 25 })]))
             client.canCapture = true
             harness.flags.sendFlagCallsPendingCapture()
