@@ -3,7 +3,7 @@
   "repository": "https://github.com/PostHog/posthog-sdk-test-harness",
   "release": null,
   "pull_request": "https://github.com/PostHog/posthog-sdk-test-harness/pull/142",
-  "revision": "08264f2d2da1bf81688bcbc980e55017bd2fa31b",
+  "revision": "2d3d9139dd175d316d1a27fce0ccbae888572494",
   "contract_directory": "contracts/feature_flag_rules_v2",
   "contract_version": "14.1.0",
   "files": {
@@ -41,7 +41,7 @@
     },
     "v2_group_evaluation.json": {
       "source_path": "corpus/v2_group_evaluation.json",
-      "sha256": "3a4e8de8ea58a1589922af62082b37b81e732b59f5096b663db729d390d50bba"
+      "sha256": "8ce78ca939c14786db50323747e86974727d54c8d64a97ee5ff517ce2b0bd184"
     },
     "hash_sha1_60_v1.json": {
       "source_path": "corpus/hash_sha1_60_v1.json",
@@ -49,19 +49,19 @@
     },
     "local_outcomes.json": {
       "source_path": "rules/local_outcomes.json",
-      "sha256": "01a0b8132634ac537787a3cb0fcf6b6d8c99b919287f87fccd209c769cef6f0a"
+      "sha256": "af9c8a5bd13135b7c8cbd078e09cf6826c92d274f3ef48de25271353b7e8d95a"
     },
     "local_outcomes.schema.json": {
       "source_path": "schemas/local_outcomes.schema.json",
-      "sha256": "6a26f78519f0528947c5a67714c4e57e062a46f01b98eed19d78b1cff497a6ad"
+      "sha256": "ed4493286c9fac1048ed33e7fc22485ed8d199e30d12470c351a30aa0f1470e4"
     },
     "v2_local_evaluation.json": {
       "source_path": "corpus/v2_local_evaluation.json",
-      "sha256": "b64a8b8f1c7b543f73c183f4ecc01c32a968a5357e55b2537d6a81e9fd430868"
+      "sha256": "e5176e74d4ec4187acc7a026bbf97c74eb9bc03786fd4b7100fed925883bdb6f"
     },
     "v2_local_evaluation.schema.json": {
       "source_path": "schemas/v2_local_evaluation.schema.json",
-      "sha256": "25b191f195069e6148659adafe719649c1449ff3d705d7842f585ec39f59d3ca"
+      "sha256": "84005e9c53d7a9bf777d664bac120b9b706866b2ba1e5db108e647d4f86d6709"
     },
     "definitions_feed.json": {
       "source_path": "fixtures/wire/definitions_feed.json",

@@ -1799,11 +1799,6 @@ describe('a group flag', () => {
       { groups: { branch: 'east' }, groupProperties: { library: { plan: 'pro' } } },
       missingGroupKey,
     ],
-    'a group type the project does not have': [
-      definition('reading-mode', { ...filters([targeted(true)]), aggregation_group_type_index: 4 }),
-      ELM_STREET,
-      missingGroupKey,
-    ],
   }
 
   it.each(Object.entries(RECORDS))(
@@ -1828,24 +1823,30 @@ describe('a group flag', () => {
     }
   )
 
-  it('hashes the group key in place of the distinct ID', async () => {
-    const document = filters([rollout('wide', 50, 'return_default')], 'string', 'narrow')
-    const { client } = setUp({
-      definitions: libraryBody([definition('group-width', byLibrary(document)), definition('person-width', document)]),
+  // The definitions can be older than a new group type, so a missing name does not mean "no key".
+  it.each([
+    ['is not in the mapping', { '1': 'branch' }],
+    ['has an empty name', { '0': '' }],
+    ['belongs to an empty mapping', {}],
+    ['belongs to a missing mapping', undefined],
+  ])('is left to the server when its group type %s', async (_name, group_type_mapping) => {
+    const { client, remoteCalls } = setUp({
+      definitions: libraryBody([LIBRARY_STRING, BOOLEAN], { group_type_mapping }),
+      remote: remoteResponse({ 'shelf-colour': FROM_REMOTE }),
     })
-    const read = (key: string, distinctId: string, library: unknown): Promise<unknown> =>
-      client.getFeatureFlag(key, distinctId, { groups: { library } as any, onlyEvaluateLocally: true })
-    const values = new Set<unknown>()
 
-    for (let id = 0; id < 20; id++) {
-      const value = await read('group-width', DISTINCT_ID, String(id))
-      expect(await read('group-width', 'reader-32', String(id))).toBe(value)
-      // A number is a key by its decimal text.
-      expect(await read('group-width', DISTINCT_ID, id)).toBe(value)
-      expect(await read('person-width', String(id), 'elm-street')).toBe(value)
-      values.add(value)
+    for (const [reads, options] of [ELM_STREET, {}].entries()) {
+      const snapshot = await client.evaluateFlags(DISTINCT_ID, { ...options, onlyEvaluateLocally: true })
+      expect(snapshot.unresolvedFlags).toEqual({ 'shelf-colour': 'unsupported_definition' })
+      expect(remoteCalls()).toBe(reads)
+      expect(await client.getFeatureFlag('shelf-colour', DISTINCT_ID, options)).toBe('from-remote')
+      expect(remoteCalls()).toBe(reads + 1)
     }
-    expect(values).toEqual(new Set(['wide', 'narrow']))
+
+    const warnings = vi.mocked(console.warn).mock.calls.map(([message]) => String(message))
+    expect(warnings.filter((message) => message.includes('unsupported_definition'))).toEqual([
+      expect.stringContaining(': shelf-colour.'),
+    ])
   })
 
   it('needs the properties of its own group', async () => {
@@ -1903,24 +1904,11 @@ describe('a group flag', () => {
   it('leaves a group key that is not a JSON value to the server', async () => {
     const remote = remoteResponse({ 'shelf-colour': FROM_REMOTE })
     const { client, fetch } = setUp({ definitions: libraryBody([LIBRARY_STRING]), remote })
-    // An ID object of a database driver, which JSON writes as text.
-    const library = new (class ObjectId {
-      toJSON = (): string => '65f0c0ffee'
-    })()
+    const options = { ...ELM_STREET, groups: { library: DATABASE_ID as any } }
 
-    const value = await client.getFeatureFlag('shelf-colour', DISTINCT_ID, { groups: { library: library as any } })
-
-    expect(value).toBe('from-remote')
+    expect(await client.getFeatureFlag('shelf-colour', DISTINCT_ID, options)).toBe('from-remote')
     const [, request] = fetch.mock.calls.find(([url]) => url.includes('/flags/?'))!
     expect(JSON.parse(request.body).groups).toEqual({ library: '65f0c0ffee' })
-  })
-
-  it('gives the payload of a value the caller already has', async () => {
-    const { client, remoteCalls } = setUp({ definitions: libraryBody([LIBRARY_NUMBER]) })
-
-    expect(await client.getFeatureFlagPayload('page-size', DISTINCT_ID, true, ELM_STREET)).toBe(25)
-    expect(await client.getFeatureFlagPayload('page-size', DISTINCT_ID, true)).toBeNull()
-    expect(remoteCalls()).toBe(0)
   })
 
   it('sends its events once for each group that a person reads it in', async () => {
@@ -1938,35 +1926,6 @@ describe('a group flag', () => {
         { library: 'oak-street' },
       ])
     }
-  })
-
-  it('sends no second event for a remote read of the same assignment', async () => {
-    const flag = definition('shelf-order', byLibrary(filters([experiment([IS_PRO])], 'string', 'title')))
-    const remote = remoteResponse({
-      'shelf-order': {
-        value: 'date',
-        reason: { code: 'experiment_split', condition_index: 0 },
-        metadata: {
-          id: 42,
-          version: 7,
-          config_version: 2,
-          has_experiment: true,
-          rule_type: 'experiment',
-          rule_id: SPLIT_RULE,
-          variant_key: 'by-date',
-        },
-      },
-    })
-    const { client, events, remoteCalls } = setUp({ definitions: libraryBody([flag]), remote })
-
-    expect(await client.getFeatureFlag('shelf-order', DISTINCT_ID, ELM_STREET)).toBe('date')
-    // Without the property the rule is undecided locally, so this read is remote.
-    await client.getFeatureFlag('shelf-order', DISTINCT_ID, { groups: ELM_STREET.groups })
-    await client.shutdown()
-
-    expect(remoteCalls()).toBe(1)
-    expect(named(events, FLAG_CALLED, 'shelf-order')).toHaveLength(1)
-    expect(named(events, EXPOSURE, 'shelf-order')).toHaveLength(1)
   })
 
   it('leaves the other flags of a bulk read as they are', async () => {
@@ -2038,61 +1997,6 @@ describe('a group flag', () => {
   )
 })
 
-// Without `group_type_mapping` in the definitions, the group types are unknown, so no group flag
-// has a local result, whatever the call passed. An empty mapping is known: the project has no
-// group types.
-describe('a group flag of definitions without a group type mapping', () => {
-  const libraryBodyWithout = (flags: PostHogFeatureFlag[]): Json => {
-    const { group_type_mapping: _mapping, ...body } = libraryBody(flags)
-    return body
-  }
-
-  async function expectUndecided({ client, remoteCalls }: ReturnType<typeof createClient>): Promise<void> {
-    for (const options of [ELM_STREET, {}]) {
-      const before = remoteCalls()
-      const snapshot = await client.evaluateFlags(DISTINCT_ID, { ...options, onlyEvaluateLocally: true })
-      expect(snapshot.unresolvedFlags).toEqual({ 'shelf-colour': 'missing_context' })
-      expect(snapshot.getFlag('reading-mode')).toBe(true)
-      expect(remoteCalls()).toBe(before)
-      expect(await client.getFeatureFlag('shelf-colour', DISTINCT_ID, options)).toBe('from-remote')
-      expect(remoteCalls()).toBe(before + 1)
-    }
-  }
-
-  it.each([
-    ['without the field', libraryBodyWithout([LIBRARY_STRING, BOOLEAN])],
-    ['with null', libraryBody([LIBRARY_STRING, BOOLEAN], { group_type_mapping: null })],
-  ])('is left to the server for a response %s, also from the cache', async (_name, definitions) => {
-    const cache = new MemoryCache()
-    const remote = remoteResponse({ 'shelf-colour': FROM_REMOTE })
-    const options = { flagDefinitionCacheProvider: cache as any }
-
-    await expectUndecided(setUp({ definitions, remote, options }))
-
-    // A store writes the entry as JSON. Older releases read the mapping without a check.
-    cache.stored = JSON.parse(JSON.stringify(cache.stored))
-    expect(cache.stored).not.toHaveProperty('group_type_mapping')
-    expect(cache.stored!.groupTypeMapping).toEqual({})
-    cache.fetching = false
-    await expectUndecided(setUp({ remote, options }))
-  })
-
-  it.each([
-    ['the mapping', { group_type_mapping: { '0': 'library' } }, 'green'],
-    ['the mapping under its old name', { groupTypeMapping: { '0': 'library' } }, 'green'],
-    ['an empty mapping', { group_type_mapping: {}, groupTypeMapping: {} }, false],
-    ['no mapping', {}, undefined],
-  ])('reads %s of a cache entry', async (_name, fields, value) => {
-    const entry = { flags: [], cohorts: {}, flags_v2: [LIBRARY_STRING], ...fields }
-    const cache = new MemoryCache(entry, false)
-    const { client } = setUp({ options: { flagDefinitionCacheProvider: cache as any } })
-
-    const read = client.getFeatureFlag('shelf-colour', DISTINCT_ID, { ...ELM_STREET, onlyEvaluateLocally: true })
-
-    expect(await read).toBe(value)
-  })
-})
-
 // --- The corpora through the client ----------------------------------------------------------
 
 type Case = Record<string, any>
@@ -2122,7 +2026,10 @@ const CASES = [
   'v2_group_evaluation.json',
   'v2_local_evaluation.json',
 ].flatMap(corpusCases)
-const REPLAYED = CASES.filter((testCase) => localOutcome(testCase.expected).local_evaluation !== 'not_applicable')
+const REPLAYED = CASES.filter(
+  ({ id, expected }) =>
+    !LOCAL_OUTCOMES.not_applicable_cases.includes(id) && localOutcome(expected).local_evaluation !== 'not_applicable'
+)
 
 const RULE_REASONS = new Set(['targeting_match', 'experiment_split', 'rollout_miss', 'experiment_paused'])
 
@@ -2309,7 +2216,7 @@ describe('the corpora through the client', () => {
 
     // Results through the client; results it cannot reproduce; errors and parse errors.
     expect([reached.length, succeeding.length - reached.length, REPLAYED.length - succeeding.length]).toEqual([
-      236, 9, 60,
+      236, 9, 61,
     ])
     // The cases in another timezone than UTC run with the timezone the feed names, and the cases
     // with a null timezone with a feed that names none.

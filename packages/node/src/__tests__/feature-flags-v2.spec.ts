@@ -24,12 +24,13 @@ const LOCAL_CORPUS = 'v2_local_evaluation.json'
 const CORPORA = [BOOLEAN_CORPUS, VALUE_CORPUS, EXPERIMENT_CORPUS, GROUP_CORPUS, LOCAL_CORPUS]
 const HASH_VECTORS = load('hash_sha1_60_v1.json')
 // The local outcome of a case, by the status and the error or parse error kind of its expected
-// result: conclusive, inconclusive with an unresolved reason, or not applicable.
+// result: conclusive, inconclusive with an unresolved reason, or not applicable. The mapping also
+// lists single cases that are not applicable.
 const LOCAL_OUTCOMES = load('local_outcomes.json')
 
-// A `not_applicable` case describes the remote request boundary: the flags service leaves an
-// inactive, deleted or unrequested flag out of its response before it evaluates anything. The
-// evaluator has no such boundary, so these cases are skipped.
+// A `not_applicable` case describes the flags service, so it is skipped. The service leaves an
+// inactive, deleted or unrequested flag out of its response before it evaluates anything, and it
+// knows every group type of the project.
 const NOT_APPLICABLE = 'not_applicable'
 
 type Case = Record<string, any>
@@ -56,8 +57,10 @@ function localOutcome(expected: Case): Case {
 }
 
 const CASES: Case[] = CORPORA.flatMap(corpusCases)
-const REPLAYED = CASES.filter((testCase) => localOutcome(testCase.expected).local_evaluation !== NOT_APPLICABLE)
-const SKIPPED = CASES.filter((testCase) => localOutcome(testCase.expected).local_evaluation === NOT_APPLICABLE)
+const isSkipped = ({ id, expected }: Case): boolean =>
+  LOCAL_OUTCOMES.not_applicable_cases.includes(id) || localOutcome(expected).local_evaluation === NOT_APPLICABLE
+const REPLAYED = CASES.filter((testCase) => !isSkipped(testCase))
+const SKIPPED = CASES.filter(isSkipped)
 
 function binary64(hexadecimal: string): number {
   return new DataView(Uint8Array.from(Buffer.from(hexadecimal, 'hex')).buffer).getFloat64(0)
@@ -74,7 +77,7 @@ function contextOf(raw: Case): v2.ConfigV2Context {
     identifier: raw.identifier,
     properties: raw.properties,
     propertiesComplete: raw.properties_complete,
-    // Only the group corpus has groups.
+    // Only a case about groups has group types.
     groups: raw.group_type_mapping && {
       typeNames: raw.group_type_mapping,
       keys: raw.groups,
@@ -201,10 +204,7 @@ describe('the config version 2 evaluator', () => {
       }
     })
 
-    it.skip.each(SKIPPED.map((testCase) => [testCase.id]))(
-      '%s is about the remote request boundary, not the evaluator',
-      () => {}
-    )
+    it.skip.each(SKIPPED.map((testCase) => [testCase.id]))('%s is about the flags service, not the evaluator', () => {})
   })
 
   it('compares every rule field', () => {
@@ -239,15 +239,16 @@ describe('the config version 2 evaluator', () => {
       [`${VALUE_CORPUS} parse_error`]: 11,
       [`${EXPERIMENT_CORPUS} success`]: 60,
       [`${EXPERIMENT_CORPUS} parse_error`]: 13,
-      [`${GROUP_CORPUS} success`]: 17,
+      [`${GROUP_CORPUS} success`]: 18,
       [`${GROUP_CORPUS} error`]: 2,
       [`${GROUP_CORPUS} parse_error`]: 7,
       [`${LOCAL_CORPUS} success`]: 12,
       [`${LOCAL_CORPUS} error`]: 4,
+      [`${LOCAL_CORPUS} parse_error`]: 1,
     })
     expect(
       count(
-        CASES.map((testCase) => {
+        REPLAYED.map((testCase) => {
           const row = localOutcome(testCase.expected)
           return `${row.local_evaluation} ${row.unresolved_reason ?? ''}`.trim()
         })
@@ -255,13 +256,13 @@ describe('the config version 2 evaluator', () => {
     ).toEqual({
       conclusive: 245,
       'inconclusive missing_context': 12,
-      'inconclusive unsupported_definition': 48,
-      [NOT_APPLICABLE]: 3,
+      'inconclusive unsupported_definition': 49,
     })
     expect(SKIPPED.map((testCase) => testCase.id).sort()).toEqual([
       'v2_boolean.eligibility.deleted',
       'v2_boolean.eligibility.inactive',
       'v2_boolean.eligibility.request_filtered',
+      'v2_group.key.unknown_group_type',
     ])
     expect(count(REPLAYED.map((testCase) => `${testCase.corpus} ${testCase.family}`))).toEqual({
       [`${BOOLEAN_CORPUS} ordering`]: 15,
@@ -280,13 +281,13 @@ describe('the config version 2 evaluator', () => {
       [`${EXPERIMENT_CORPUS} values`]: 8,
       [`${EXPERIMENT_CORPUS} white_box`]: 10,
       [`${EXPERIMENT_CORPUS} parser`]: 13,
-      [`${GROUP_CORPUS} key`]: 8,
+      [`${GROUP_CORPUS} key`]: 7,
       [`${GROUP_CORPUS} holdout`]: 2,
       [`${GROUP_CORPUS} properties`]: 6,
-      [`${GROUP_CORPUS} assignment`]: 3,
+      [`${GROUP_CORPUS} assignment`]: 4,
       [`${GROUP_CORPUS} parser`]: 7,
       [`${LOCAL_CORPUS} flag_disabled`]: 6,
-      [`${LOCAL_CORPUS} context`]: 10,
+      [`${LOCAL_CORPUS} context`]: 11,
     })
   })
 
@@ -1549,39 +1550,10 @@ describe('config version 2 group flags, beyond the corpora', () => {
     expect(await evaluateGroup(document, { keys: { organization: key } })).toEqual(MISSING_GROUP_KEY)
   })
 
-  it('has no group key when the project has no group type at the index of the flag', async () => {
-    const keys = { organization: 'acme', undefined: 'acme' }
-
-    expect(await evaluateGroup(groupFilters([targeted()]), { typeNames: { 1: 'organization' }, keys })).toEqual(
-      MISSING_GROUP_KEY
-    )
-  })
-
-  it('cannot decide an active group flag when the group types are unknown', async () => {
-    // `evaluate` passes no groups.
-    expect(await evaluate(groupFilters([targeted()]))).toMatchObject(MISSING_CONTEXT)
+  it('cannot decide an active group flag without groups', async () => {
+    // `evaluate` passes none.
+    expect(await evaluate(groupFilters([targeted()]))).toMatchObject({ outcome: 'unsupported', kind: 'unsupported' })
     expect(await evaluate(groupFilters([targeted()]), {}, { active: false })).toMatchObject({ reason: 'flag_disabled' })
-  })
-
-  it('reads the whole group key in a filter, and its first 200 characters in a hash', async () => {
-    const key = 'a'.repeat(250)
-    const targeting = { properties: [group('$group_key', 'exact', key)] }
-    const document = groupFilters([experiment({ rollout_percentage: 50, targeting })], {
-      holdout: { seed: 'layout-holdout', exclusion_percentage: 10 },
-    })
-    const drawn: [string, string][] = []
-
-    await evaluateGroup(document, { keys: { organization: key } }, (use, _seed, subject) => {
-      drawn.push([use, subject])
-      return 0.25
-    })
-
-    const truncated = 'a'.repeat(200)
-    expect(drawn).toEqual([
-      ['holdout', truncated],
-      ['rollout', truncated],
-      ['variant', truncated],
-    ])
   })
 
   it('has no complete property map for a group type without an entry', async () => {

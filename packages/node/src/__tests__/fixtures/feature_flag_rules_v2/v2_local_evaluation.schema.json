@@ -17,6 +17,36 @@
           "const": false,
           "description": "A caller-supplied map never establishes that a property is absent."
         },
+        "group_type_mapping": {
+          "type": "object",
+          "description": "The group types that the definitions feed names, by index.",
+          "propertyNames": {
+            "pattern": "^[0-9]+$"
+          },
+          "additionalProperties": {
+            "type": "string"
+          },
+          "x-posthog-open-object": "group type names by group type index"
+        },
+        "groups": {
+          "type": "object",
+          "description": "The group keys that the caller passed, by group type name.",
+          "additionalProperties": true,
+          "x-posthog-open-object": "supplied group keys by group type name"
+        },
+        "group_properties": {
+          "type": "object",
+          "description": "The property map of each group that the caller supplied one for, by group type name.",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": true,
+            "x-posthog-open-object": "group property values"
+          },
+          "x-posthog-open-object": "group property maps by group type name"
+        },
+        "group_properties_complete": {
+          "const": false
+        },
         "timezone": {
           "type": [
             "string",
@@ -306,6 +336,23 @@
                 "required": [
                   "status",
                   "error"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "description": "The feed does not name the flag's group type.",
+                "properties": {
+                  "status": {
+                    "const": "parse_error"
+                  },
+                  "kind": {
+                    "const": "unsupported"
+                  }
+                },
+                "required": [
+                  "status",
+                  "kind"
                 ],
                 "additionalProperties": false
               }

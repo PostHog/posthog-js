@@ -58,7 +58,6 @@ function definitionsOf(flagData: FlagDefinitionCacheInput): PostHogFeatureFlag[]
 /**
  * Why cache data cannot be loaded, or undefined when it can. Older cache data, and the raw
  * flag-definitions JSON some SDKs store, can omit `cohorts` and `group_type_mapping`; they read as empty.
- * Without a mapping, a config version 2 group flag is left to the server.
  */
 function malformedCacheDataReason(flagData: unknown): string | undefined {
   if (!isPlainObject(flagData)) {
@@ -86,8 +85,6 @@ function malformedCacheDataReason(flagData: unknown): string | undefined {
 /**
  * What local evaluation reads from cache data, as JSON with sorted object members, so data that a
  * cache provider stores in another member order, or under one of the two spellings, is the same.
- * So is data without a group type mapping and data with an empty one: a provider that stores only
- * the old spelling cannot tell them apart, and would otherwise lose the ETag on every read.
  */
 function definitionsFingerprint(flagData: FlagDefinitionCacheInput): string {
   return JSON.stringify(
@@ -225,8 +222,6 @@ type FeatureFlagsPollerOptions = {
 type FlagEvaluationSnapshot = {
   featureFlagsByKey: Record<string, PostHogFeatureFlag>
   groupTypeMapping: Record<string, string>
-  // False when the definitions had no mapping, which version 1 flags read as an empty one.
-  hasGroupTypeMapping: boolean
   cohorts: Record<string, PropertyGroup>
   filteredOutFlagKeys: Set<string>
   propertyMatchingVersion?: number
@@ -314,7 +309,6 @@ class FeatureFlagsPoller {
   // Definition fingerprint per flag key already warned about as never locally resolvable.
   private warnedUnresolvableFlags: Map<string, string> = new Map()
   private parsedConfigV2Definitions: ReadonlyMap<string, ParsedConfigV2Definition> = new Map()
-  private hasGroupTypeMapping = false
 
   constructor({
     pollingInterval,
@@ -361,7 +355,6 @@ class FeatureFlagsPoller {
     return {
       featureFlagsByKey: this.featureFlagsByKey,
       groupTypeMapping: this.groupTypeMapping,
-      hasGroupTypeMapping: this.hasGroupTypeMapping,
       cohorts: this.cohorts,
       filteredOutFlagKeys: this.filteredOutFlagKeys,
       propertyMatchingVersion: this.propertyMatchingVersion,
@@ -516,8 +509,7 @@ class FeatureFlagsPoller {
     flag = evaluationContext.definitions!.featureFlagsByKey[flag.key] ?? flag
 
     if (!isConfigVersion1(flag)) {
-      const definitions = evaluationContext.definitions!
-      const parsed = definitions.parsedConfigV2Definitions
+      const parsed = evaluationContext.definitions!.parsedConfigV2Definitions
       // A config version 2 definition has no payloads to look a match value up in. Only a number
       // or object value has a payload, the value itself, rendered as `true`. So a readable
       // definition is evaluated for a match value only when that value is `true` and the flag
@@ -533,16 +525,14 @@ class FeatureFlagsPoller {
         distinctId: evaluationContext.distinctId,
         properties: evaluationContext.personProperties,
         knownAbsentKeys: evaluationContext.personPropertyKeysKnownAbsent,
-        groups: definitions.hasGroupTypeMapping
-          ? {
-              typeNames: definitions.groupTypeMapping,
-              keys: evaluationContext.groups,
-              properties: evaluationContext.groupProperties,
-              knownAbsentKeys: evaluationContext.groupPropertyKeysKnownAbsent,
-            }
-          : undefined,
-        propertyMatchingVersion: definitions.propertyMatchingVersion,
-        timeZone: definitions.timeZone,
+        groups: {
+          typeNames: evaluationContext.definitions!.groupTypeMapping,
+          keys: evaluationContext.groups,
+          properties: evaluationContext.groupProperties,
+          knownAbsentKeys: evaluationContext.groupPropertyKeysKnownAbsent,
+        },
+        propertyMatchingVersion: evaluationContext.definitions!.propertyMatchingVersion,
+        timeZone: evaluationContext.definitions!.timeZone,
       })
       if (matchValue !== undefined) {
         // The payload of `true`, without the record's attribution.
@@ -1217,8 +1207,6 @@ class FeatureFlagsPoller {
     this.parsedConfigV2Definitions = parseConfigV2Definitions(flags)
     this.filteredOutFlagKeys = filteredOutFlagKeys
     this.groupTypeMapping = flagData.group_type_mapping ?? flagData.groupTypeMapping ?? {}
-    // An empty mapping under the old name alone can also come from a feed without a mapping.
-    this.hasGroupTypeMapping = flagData.group_type_mapping != undefined || Object.keys(this.groupTypeMapping).length > 0
     this.cohorts = flagData.cohorts ?? {}
     this.propertyMatchingVersion = flagData.property_matching_version ?? flagData.propertyMatchingVersion
     this.timeZone = knownTimeZone(flagData.timezone)
@@ -1631,8 +1619,7 @@ class FeatureFlagsPoller {
           const flags: PostHogFeatureFlag[] = (responseJson.flags as PostHogFeatureFlag[]) ?? []
           const flagData: FlagDefinitionCacheDataWithConfigV2 = {
             flags: flags.filter(isConfigVersion1),
-            // Left out when the response has none: the group types are then unknown, not empty.
-            group_type_mapping: responseJson.group_type_mapping ?? undefined,
+            group_type_mapping: groupTypeMapping,
             cohorts: (responseJson.cohorts as Record<string, PropertyGroup>) || {},
             minimal_flag_called_events: minimalFlagCalledEvents,
             property_matching_version: responseJson.property_matching_version,
@@ -1894,7 +1881,7 @@ function getDefinitionUnresolvedReason(
   ignoreFeatureEnrollment = false
 ): UnresolvedFlagReason | undefined {
   if (!isConfigVersion1(flag)) {
-    return configV2UnresolvedReason(flag, definitions.parsedConfigV2Definitions)
+    return configV2UnresolvedReason(flag, definitions.parsedConfigV2Definitions, definitions.groupTypeMapping)
   }
   if (!flag.active) {
     return undefined

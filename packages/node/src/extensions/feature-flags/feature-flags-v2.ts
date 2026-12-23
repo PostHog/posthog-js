@@ -27,7 +27,8 @@ import type { PostHogFeatureFlag } from '../../types'
  * - `inconclusive`: a rule's targeting needs something the evaluator does not have, such as a
  *   property the caller did not pass. Evaluation stops there. It does not skip the rule to try a
  *   later one, because an earlier rule that matches is terminal.
- * - `unsupported`: the parser rejected the document.
+ * - `unsupported`: the parser rejected the document, or the definitions do not name the group type of
+ *   a group flag.
  * - `error`: a property value or a regular expression is invalid.
  *
  * None of them is a guess. A caller that cannot use the result must fall back to the flags
@@ -166,7 +167,7 @@ export type ConfigV2Inconclusive = {
 /**
  * The parser rejected the document. `kind` is `malformed` for a document that breaks the
  * configuration format, and `unsupported` for a format this evaluator does not read. `field` names
- * what was rejected.
+ * what was rejected. A group flag whose group type has no name is `unsupported` too.
  */
 export type ConfigV2Unsupported = {
   readonly outcome: 'unsupported'
@@ -280,8 +281,8 @@ export type ConfigV2 = {
  *   inconclusive.
  * - `knownAbsentKeys`: keys the person is known not to have. Each one is absent, even over a value
  *   in `properties`.
- * - `groups`: what a group flag reads in place of the fields above. Without it, the group types of
- *   the project are unknown, so every group flag is inconclusive.
+ * - `groups`: what a group flag reads in place of the fields above. Without it, every group flag is
+ *   unsupported.
  * - `explicitExactMatching`: the project's setting for the `exact` and `is_not` operators. When
  *   false, a filter value that looks like a boolean matches by truthiness.
  * - `timeZone`: the project's timezone, as an IANA name. Dates without a UTC offset and relative
@@ -788,7 +789,13 @@ export async function evaluateConfigV2WithHash(
   }
   try {
     if (config.groupTypeIndex !== undefined) {
-      const group = groupContext(config.groupTypeIndex, context)
+      const groups = context.groups
+      const groupType = groups?.typeNames[config.groupTypeIndex]
+      if (!groups || !groupType) {
+        // The definitions can be older than a new group type, so the server decides.
+        return { outcome: 'unsupported', kind: 'unsupported', field: 'aggregation_group_type_index' }
+      }
+      const group = groupContext(groupType, groups, context)
       if (group === undefined) {
         // The flags service has no key to evaluate either, so this is a result.
         return { outcome: 'evaluated', value: null, reason: 'missing_group_key' }
@@ -830,13 +837,12 @@ export async function evaluateConfigV2WithHash(
  * The context with the group of a group flag in place of the person, or `undefined` when there is
  * no key for the flag's group type.
  */
-function groupContext(groupTypeIndex: number, context: ConfigV2Context): ConfigV2Context | undefined {
-  const groups = context.groups
-  if (groups === undefined) {
-    throw unusableContext("The project's group types are not known")
-  }
-  const groupType: string | undefined = groups.typeNames[groupTypeIndex]
-  const groupKey = groupType === undefined ? undefined : readGroupKey(groups.keys[groupType])
+function groupContext(
+  groupType: string,
+  groups: ConfigV2Groups,
+  context: ConfigV2Context
+): ConfigV2Context | undefined {
+  const groupKey = readGroupKey(groups.keys[groupType])
   if (groupKey === undefined) {
     return undefined
   }
@@ -2142,16 +2148,27 @@ function configVersionOf(flag: PostHogFeatureFlag): unknown {
   return isJsonObject(filters) ? filters.version : undefined
 }
 
-/** The reason the definition alone leaves the flag unresolved, known on load. */
+/**
+ * The reason the definition alone leaves the flag unresolved, known on load. With the names of the
+ * project's group types, that includes a group flag whose group type has no name.
+ */
 export function configV2UnresolvedReason(
   flag: PostHogFeatureFlag,
-  parsed: ReadonlyMap<string, ParsedConfigV2Definition>
+  parsed: ReadonlyMap<string, ParsedConfigV2Definition>,
+  groupTypeNames?: ConfigV2Groups['typeNames']
 ): UnresolvedFlagReason | undefined {
   if (configVersionOf(flag) !== CONFIG_VERSION) {
     return 'unsupported_definition'
   }
   // An inactive config version 2 flag is disabled whatever its document holds.
-  return flag.active && isConfigV2Unsupported(configFor(flag, parsed)) ? 'unsupported_definition' : undefined
+  if (!flag.active) {
+    return undefined
+  }
+  const config = configFor(flag, parsed)
+  const isUnresolved =
+    isConfigV2Unsupported(config) ||
+    (groupTypeNames !== undefined && config.groupTypeIndex !== undefined && !groupTypeNames[config.groupTypeIndex])
+  return isUnresolved ? 'unsupported_definition' : undefined
 }
 
 /**
@@ -2184,7 +2201,7 @@ export async function evaluateConfigV2Definition(
     distinctId: string
     properties: Record<string, unknown>
     knownAbsentKeys?: ReadonlySet<string>
-    groups: ConfigV2Groups | undefined
+    groups: ConfigV2Groups
     propertyMatchingVersion: number | undefined
     timeZone: string | undefined
   }
