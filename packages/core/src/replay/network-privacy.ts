@@ -533,12 +533,16 @@ export function isHostDenyListMarker(
 /**
  * Checks whether a `Content-Type` header value matches an excluded body type. When `mobile` is
  * true, protobuf/ConnectRPC/gRPC types are excluded in both directions and `text/event-stream` is
- * excluded for responses.
+ * excluded when `direction` is `'response'` (default `'response'`).
  * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
  */
 export function isNeverRecordBodyContentType(
   contentType: string | null | undefined,
-  options?: { direction?: 'request' | 'response'; mobile?: boolean }
+  options?: {
+    /** @default 'response' */
+    direction?: 'request' | 'response'
+    mobile?: boolean
+  }
 ): boolean {
   if (!contentType) {
     return false

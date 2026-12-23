@@ -1,5 +1,4 @@
-// Card number and SSN detection shared by the browser and React Native autocapture, so both SDKs
-// treat the same string the same way.
+// Card number and SSN detection shared by browser/React Native autocapture and session replay body scrubbing.
 
 // Define the core pattern for matching credit card numbers (Visa, Mastercard 51-55 & 2221-2720, Discover, Amex, Diners, JCB)
 const coreCCPattern = `(4[0-9]{12}(?:[0-9]{3})?)|(5[1-5][0-9]{14})|(2(?:22[1-9]|2[3-9][0-9]|[3-6][0-9]{2}|7[01][0-9]|720)[0-9]{12})|(6(?:011|5[0-9]{2})[0-9]{12})|(3[47][0-9]{13})|(3(?:0[0-5]|[68][0-9])[0-9]{11})|((?:2131|1800|35[0-9]{3})[0-9]{11})`
