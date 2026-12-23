@@ -3,8 +3,7 @@ import { isNullish } from '../utils/type-utils'
 
 const SESSION_RECORDING_PREFIX = '[SessionRecording]'
 const HOST_DENY_LIST_MARKER_SUFFIX = ' is in deny list'
-const SCHEME_COLON_REGEX = /^[a-zA-Z][a-zA-Z0-9+.-]*:/
-const SPECIAL_AUTHORITY_SCHEME_REGEX = /^(?:https?|wss?):/i
+const SPECIAL_AUTHORITY_SCHEMES: readonly string[] = ['http', 'https', 'ws', 'wss', 'ftp']
 const MARKER_HOSTNAME_REGEX = /^(?:[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?|\[[0-9a-f:.]+\])$/i
 
 /** @internal Exposed for cross-package use within this SDK; not part of the stable public API. */
@@ -336,29 +335,98 @@ export function redactDeniedHeaders(
   return result
 }
 
+function isUrlIgnoredWhitespace(code: number): boolean {
+  return code === 9 || code === 10 || code === 13
+}
+
+function skipIgnoredWhitespace(str: string, idx: number): number {
+  let cursor = idx
+  while (cursor < str.length && isUrlIgnoredWhitespace(str.charCodeAt(cursor))) {
+    cursor++
+  }
+  return cursor
+}
+
+function isSlashOrBackslash(code: number): boolean {
+  return code === 47 || code === 92
+}
+
+function isAsciiAlpha(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
+}
+
+function isSchemeChar(code: number): boolean {
+  return isAsciiAlpha(code) || (code >= 48 && code <= 57) || code === 43 || code === 45 || code === 46
+}
+
 function findAuthorityRange(rawUrl: string, allowProtocolRelative = false): { start: number; end: number } | null {
   let prefixStart = 0
   while (prefixStart < rawUrl.length && rawUrl.charCodeAt(prefixStart) <= 0x20) {
     prefixStart++
   }
+  if (prefixStart >= rawUrl.length) {
+    return null
+  }
 
   let start: number
-  if (allowProtocolRelative && rawUrl.charCodeAt(prefixStart) === 47 && rawUrl.charCodeAt(prefixStart + 1) === 47) {
-    start = prefixStart + 2
+  let backslashTerminatesAuthority = false
+  const firstCode = rawUrl.charCodeAt(prefixStart)
+
+  if (allowProtocolRelative && isSlashOrBackslash(firstCode)) {
+    const secondSlash = skipIgnoredWhitespace(rawUrl, prefixStart + 1)
+    if (secondSlash >= rawUrl.length || !isSlashOrBackslash(rawUrl.charCodeAt(secondSlash))) {
+      return null
+    }
+    start = secondSlash + 1
+    while (start < rawUrl.length) {
+      const ch = rawUrl.charCodeAt(start)
+      if (isSlashOrBackslash(ch) || isUrlIgnoredWhitespace(ch)) {
+        start++
+      } else {
+        break
+      }
+    }
+    backslashTerminatesAuthority = true
   } else {
-    const slice = prefixStart === 0 ? rawUrl : rawUrl.slice(prefixStart)
-    const schemeMatch = SCHEME_COLON_REGEX.exec(slice)
-    if (!schemeMatch) {
+    if (!isAsciiAlpha(firstCode)) {
       return null
     }
 
-    const afterColon = prefixStart + schemeMatch[0].length
-    if (SPECIAL_AUTHORITY_SCHEME_REGEX.test(schemeMatch[0])) {
-      // Special HTTP(S)/WS(S) schemes accept zero or more '/', '\', or WHATWG-ignored tabs/newlines before authority
-      start = afterColon
+    let scheme = String.fromCharCode(firstCode | 32)
+    let cursor = prefixStart + 1
+    let colonIndex = -1
+
+    while (cursor < rawUrl.length) {
+      const ch = rawUrl.charCodeAt(cursor)
+      if (isUrlIgnoredWhitespace(ch)) {
+        cursor++
+        continue
+      }
+      if (ch === 58) {
+        colonIndex = cursor
+        break
+      }
+      if (!isSchemeChar(ch)) {
+        return null
+      }
+      if (scheme.length <= 5) {
+        scheme += String.fromCharCode(isAsciiAlpha(ch) ? ch | 32 : ch)
+      }
+      cursor++
+    }
+
+    if (colonIndex === -1) {
+      return null
+    }
+
+    const isSpecial = SPECIAL_AUTHORITY_SCHEMES.includes(scheme)
+    backslashTerminatesAuthority = isSpecial || scheme === 'file'
+    if (isSpecial) {
+      // Special HTTP(S)/WS(S)/FTP schemes accept zero or more '/', '\', or WHATWG-ignored tabs/newlines before authority
+      start = colonIndex + 1
       while (start < rawUrl.length) {
         const ch = rawUrl.charCodeAt(start)
-        if (ch === 47 || ch === 92 || ch === 9 || ch === 10 || ch === 13) {
+        if (isSlashOrBackslash(ch) || isUrlIgnoredWhitespace(ch)) {
           start++
         } else {
           break
@@ -366,18 +434,22 @@ function findAuthorityRange(rawUrl: string, allowProtocolRelative = false): { st
       }
     } else {
       // Non-special schemes require '//' so opaque schemes like mailto:ada@example.com stay intact
-      if (rawUrl.charCodeAt(afterColon) !== 47 || rawUrl.charCodeAt(afterColon + 1) !== 47) {
+      const firstSlash = skipIgnoredWhitespace(rawUrl, colonIndex + 1)
+      if (firstSlash >= rawUrl.length || rawUrl.charCodeAt(firstSlash) !== 47) {
         return null
       }
-      start = afterColon + 2
+      const secondSlash = skipIgnoredWhitespace(rawUrl, firstSlash + 1)
+      if (secondSlash >= rawUrl.length || rawUrl.charCodeAt(secondSlash) !== 47) {
+        return null
+      }
+      start = skipIgnoredWhitespace(rawUrl, secondSlash + 1)
     }
   }
 
   let end = rawUrl.length
   for (let i = start; i < rawUrl.length; i++) {
     const ch = rawUrl.charCodeAt(i)
-    // '/', '?', '#', '\' terminate the authority component
-    if (ch === 47 || ch === 63 || ch === 35 || ch === 92) {
+    if (ch === 47 || ch === 63 || ch === 35 || (backslashTerminatesAuthority && ch === 92)) {
       end = i
       break
     }
@@ -398,7 +470,8 @@ function supportsNativeUrlHostname(): boolean {
   }
   cachedUrlCtor = URL
   try {
-    cachedUrlHostnameSupported = new URL('https://u:p@a.b:8443/x').hostname === 'a.b'
+    // Rejects React Native's regex URL.hostname (case-sensitive scheme and greedy '@' across path/query)
+    cachedUrlHostnameSupported = new URL('HTTPS://u:p@a.b:8443/x@c.d?e=f@g.h').hostname === 'a.b'
   } catch {
     cachedUrlHostnameSupported = false
   }
@@ -433,6 +506,9 @@ function extractHostnameFromString(rawUrl: string): string | null {
   if (atIndex !== -1) {
     hostPort = hostPort.slice(atIndex + 1)
   }
+  if (hostPort.indexOf('\t') !== -1 || hostPort.indexOf('\n') !== -1 || hostPort.indexOf('\r') !== -1) {
+    hostPort = hostPort.replace(/[\t\n\r]+/g, '')
+  }
   if (!hostPort) {
     return null
   }
@@ -440,7 +516,10 @@ function extractHostnameFromString(rawUrl: string): string | null {
   // IPv6 literal: [::1]:8080 -> [::1]
   if (hostPort.charCodeAt(0) === 91) {
     const closeBracket = hostPort.indexOf(']')
-    if (closeBracket === -1) {
+    if (closeBracket <= 1) {
+      return null
+    }
+    if (closeBracket + 1 < hostPort.length && hostPort.charCodeAt(closeBracket + 1) !== 58) {
       return null
     }
     return hostPort.slice(0, closeBracket + 1).toLowerCase()
@@ -449,6 +528,34 @@ function extractHostnameFromString(rawUrl: string): string | null {
   const colonIndex = hostPort.indexOf(':')
   const host = colonIndex === -1 ? hostPort : hostPort.slice(0, colonIndex)
   return host ? host.toLowerCase() : null
+}
+
+function readObjectHostname(url: object): string | null | undefined {
+  try {
+    if ('hostname' in url) {
+      const raw = (url as { hostname?: unknown }).hostname
+      if (typeof raw === 'string') {
+        return raw ? raw.toLowerCase() : null
+      }
+    }
+  } catch {
+    // React Native's built-in URL can throw 'URL.hostname is not implemented'
+  }
+  return undefined
+}
+
+function readObjectHrefHostname(url: object): string | null | undefined {
+  try {
+    if ('href' in url) {
+      const raw = (url as { href?: unknown }).href
+      if (typeof raw === 'string') {
+        return extractHostnameFromString(raw)
+      }
+    }
+  } catch {
+    return undefined
+  }
+  return undefined
 }
 
 function hostnameFromUrlLike(url: NetworkUrlLike | null | undefined): string | null {
@@ -462,27 +569,27 @@ function hostnameFromUrlLike(url: NetworkUrlLike | null | undefined): string | n
     return null
   }
   try {
-    if ('url' in url && typeof url.url === 'string') {
-      return extractHostnameFromString(url.url)
+    if ('url' in url) {
+      const rawUrl = (url as { url?: unknown }).url
+      if (typeof rawUrl === 'string') {
+        return extractHostnameFromString(rawUrl)
+      }
     }
   } catch {
     // fall through to hostname/href
   }
-  try {
-    if ('hostname' in url && typeof url.hostname === 'string') {
-      return url.hostname ? url.hostname.toLowerCase() : null
+  if (supportsNativeUrlHostname()) {
+    const hostname = readObjectHostname(url)
+    if (hostname !== undefined) {
+      return hostname
     }
-  } catch {
-    // React Native's built-in URL throws 'URL.hostname is not implemented'
+    return readObjectHrefHostname(url) ?? null
   }
-  try {
-    if ('href' in url && typeof (url as { href?: unknown }).href === 'string') {
-      return extractHostnameFromString((url as { href: string }).href)
-    }
-  } catch {
-    return null
+  const hrefHostname = readObjectHrefHostname(url)
+  if (hrefHostname !== undefined) {
+    return hrefHostname
   }
-  return null
+  return readObjectHostname(url) ?? null
 }
 
 function matchesHostDenyList(lowerHost: string, denyList: readonly string[]): boolean {
