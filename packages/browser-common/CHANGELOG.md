@@ -1,5 +1,12 @@
 # @posthog/browser-common
 
+## 0.16.18
+
+### Patch Changes
+
+- [#6307](https://github.com/PostHog/posthog-js/pull/6307) [`64e315f`](https://github.com/PostHog/posthog-js/commit/64e315f6acc2a0319c8a98b07cb76d18043ba46d) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - perf: reduce redundant cookie and storage I/O during persistence writes and event capture
+  (2026-12-23)
+
 ## 0.16.17
 
 ### Patch Changes
