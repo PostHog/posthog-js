@@ -830,7 +830,16 @@ export default class MutationBuffer {
       type: getInputType(textarea),
       value,
       maskInputFn: this.maskInputFn,
-      ignored: this.ignoreInputFn(textarea),
+      ignored:
+        this.ignoreInputFn(textarea) ||
+        // An XHTML textarea can have a text mask, which must also cover its value.
+        (textarea.tagName !== 'TEXTAREA' &&
+          needMaskingText(
+            textarea,
+            this.maskTextClass,
+            this.maskTextSelector,
+            true, // checkAncestors
+          )),
     });
   };
 
@@ -959,12 +968,12 @@ export default class MutationBuffer {
 
         // Keep this property on inputs that used to be password inputs
         // This is used to ensure we do not unmask value when using e.g. a "Show password" type button
-        if (
-          attributeName === 'type' &&
-          tagNameLower === 'input' &&
-          (m.oldValue || '').toLowerCase() === 'password'
-        ) {
-          target.setAttribute('data-rr-is-password', 'true');
+        if (attributeName === 'type' && tagNameLower === 'input') {
+          // Remember a field that became a password input, in case it is revealed later.
+          getInputType(target as HTMLElement);
+          if ((m.oldValue || '').toLowerCase() === 'password') {
+            target.setAttribute('data-rr-is-password', 'true');
+          }
         }
 
         if (!ignoreAttribute(tagNameLower, attributeName, value)) {

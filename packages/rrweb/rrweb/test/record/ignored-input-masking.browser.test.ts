@@ -159,7 +159,7 @@ describe('ignored input masking in a browser', () => {
 
   it('leaves ARIA state out of ignored fields', async () => {
     await page.setContent(`
-      <input class="ignored" type="checkbox" aria-checked="true" checked>
+      <input class="ignored" type="checkbox" aria-checked="true" aria-activedescendant="choice" checked>
       <input id="number" class="ignored" type="number" value="1" aria-valuenow="1" aria-valuetext="one">
       <select class="ignored"><option aria-selected="true" selected>A</option></select>`);
     const recorded = await recordedWhile(() => {
@@ -183,6 +183,38 @@ describe('ignored input masking in a browser', () => {
       { maskInputOptions: { password: true } },
     );
     expect(recorded).toContain('***************');
+    expect(recorded).not.toContain('marker');
+  });
+
+  it('masks input fired while a field reused for a password is revealed', async () => {
+    await page.setContent('<input>');
+    const recorded = await recordedWhile(
+      () => {
+        const input = document.querySelector('input')!;
+        input.type = 'password';
+        setTimeout(() => {
+          input.value = 'marker-password';
+          input.type = 'text';
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        }, 20);
+      },
+      { maskInputOptions: { password: true } },
+    );
+    expect(recorded).toContain('***************');
+    expect(recorded).not.toContain('marker');
+  });
+
+  it('keeps the text mask on prefixed XHTML textareas and iframes', async () => {
+    await page.goto(
+      'data:application/xhtml+xml,' +
+        encodeURIComponent(
+          '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:h="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body><h:textarea class="rr-mask">marker-text</h:textarea><h:iframe class="rr-mask" srcdoc="&lt;p>marker-frame&lt;/p>"/></body></html>',
+        ),
+    );
+    const recorded = await recordedWhile(() => {
+      document.querySelector('textarea')!.append('marker-added');
+    });
+    expect(recorded).toContain('***********');
     expect(recorded).not.toContain('marker');
   });
 

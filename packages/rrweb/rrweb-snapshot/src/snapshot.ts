@@ -431,7 +431,8 @@ export function needMaskingText(
     if (
       !dom.childNodes(el).length &&
       !dom.shadowRoot(el) &&
-      el.tagName !== 'IFRAME'
+      el.tagName !== 'IFRAME' &&
+      getHtmlTagName(el) !== 'iframe'
     ) {
       // optimisation: we can avoid any of the below checks on leaf elements
       // as masking is applied to child text nodes only
@@ -816,6 +817,7 @@ function serializeNode(
           maskInputOptions,
           maskInputFn,
           selectMaskingFn,
+          needsMask,
           ignoreInputFn,
           maskAllElementAttributes,
           maskAttributeFn,
@@ -963,6 +965,7 @@ function serializeElementNode(
     maskInputFn: MaskInputFn | undefined;
     selectMaskingFn?: SelectMaskingFn;
     ignoreInputFn?: IgnoreInputFn;
+    needsMask?: boolean;
     maskAllElementAttributes: boolean;
     maskAttributeFn: MaskAttributeFn | undefined;
     dataURLOptions?: DataURLOptions;
@@ -987,6 +990,7 @@ function serializeElementNode(
     maskInputFn,
     selectMaskingFn,
     ignoreInputFn,
+    needsMask,
     maskAllElementAttributes = false,
     maskAttributeFn,
     dataURLOptions = {},
@@ -1001,7 +1005,9 @@ function serializeElementNode(
   const tagName = getValidTagName(n);
   let inputMaskOptions = maskInputOptions;
   let ignored =
-    (tagName === 'input' || tagName === 'textarea') && !!ignoreInputFn?.(n);
+    ((tagName === 'input' || tagName === 'textarea') && !!ignoreInputFn?.(n)) ||
+    // An XHTML textarea can have a text mask, which must also cover its value.
+    (tagName === 'textarea' && n.tagName !== 'TEXTAREA' && !!needsMask);
   if (!needBlock && (tagName === 'select' || tagName === 'option')) {
     const owner =
       tagName === 'option' ? getOptionOwner(n, selectMaskingCache) : n;

@@ -920,6 +920,7 @@ export const IGNORED_STATE_ATTRIBUTES: string[] = [
   'aria-selected',
   'aria-valuenow',
   'aria-valuetext',
+  'aria-activedescendant',
 ];
 
 const CREDENTIAL_AUTOCOMPLETE =
