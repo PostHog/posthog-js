@@ -1291,8 +1291,11 @@ export class PostHog implements PostHogInterface {
                 )
             } else {
                 const uuid = this.config.get_device_id(uuidv7())
-                const storedDeviceId = hasInvalidStoredDistinctId ? this._getValidStoredDeviceId() : undefined
-                const deviceID = config.bootstrap.isIdentifiedID ? (storedDeviceId ?? uuid) : bootstrapDistinctId
+                // An identified bootstrap runs on every page load, so a new device ID here would re-bucket
+                // device-bucketed flags each time.
+                const deviceID = config.bootstrap.isIdentifiedID
+                    ? (this._getValidStoredDeviceId() ?? uuid)
+                    : bootstrapDistinctId
                 this.persistence.set_property(
                     USER_STATE,
                     config.bootstrap.isIdentifiedID ? USER_STATE_IDENTIFIED : USER_STATE_ANONYMOUS
