@@ -13,9 +13,10 @@ import type { PostHogFeatureFlag } from '../../types'
  *
  * A config version 2 flag holds an optional holdout and an ordered list of rules. A held-out person
  * gets the flag default before any rule is read. For everyone else, the first rule whose targeting
- * matches decides the result, unless its rollout misses and the rule says to continue. The flags
- * service is the reference for every result this module returns, and the evaluator matches
- * posthog-python's local evaluator.
+ * matches decides the result, unless its rollout misses and the rule says to continue. A group flag,
+ * which is assigned by a group type, reads the key and the properties of a group where another flag
+ * reads the person's. The flags service is the reference for every result this module returns, and
+ * the evaluator matches posthog-python's local evaluator.
  *
  * {@link parseConfigV2} reads a `filters` document. The parser is closed: an unknown config
  * version, rule type, property type, operator or field rejects the whole document, as does a
@@ -24,8 +25,8 @@ import type { PostHogFeatureFlag } from '../../types'
  *
  * - `evaluated`: the value, its reason code and the rule that produced it, if one did.
  * - `inconclusive`: a rule's targeting needs something the evaluator does not have, such as a
- *   person property the caller did not pass. Evaluation stops there. It does not skip the rule to
- *   try a later one, because an earlier rule that matches is terminal.
+ *   property the caller did not pass. Evaluation stops there. It does not skip the rule to try a
+ *   later one, because an earlier rule that matches is terminal.
  * - `unsupported`: the parser rejected the document.
  * - `error`: a property value or a regular expression is invalid.
  *
@@ -89,8 +90,7 @@ const PROPERTY_FIELDS = new Set([
   'group_key_names',
   'label',
 ])
-// Property types the configuration format defines but this evaluator does not read.
-const UNSUPPORTED_PROPERTY_TYPES = new Set(['cohort', 'group', 'flag'])
+const PROPERTY_TYPES = new Set(['person', 'group', 'cohort', 'flag'])
 
 const EXACT_OPERATORS = new Set(['exact', 'is_not'])
 const PRESENCE_OPERATORS = new Set(['is_set', 'is_not_set'])
@@ -126,7 +126,9 @@ const OPERATORS: ReadonlySet<string> = new Set([
   ...SEMVER_RANGE_OPERATORS,
   ...DATE_OPERATORS,
 ])
-// The operators that match a person who does not have the property.
+// The operators of cohort and flag filters. The format rejects them on a person, but not on a group.
+const OTHER_OPERATORS: ReadonlySet<unknown> = new Set(['in', 'not_in', 'flag_evaluates_to'])
+// The operators that match a person or group that does not have the property.
 const OPERATORS_MATCHING_ABSENCE: ReadonlySet<string> = new Set([
   'is_not',
   'not_icontains',
@@ -255,13 +257,15 @@ type Rule =
 /**
  * A parsed `filters` document. `defaultValue` is `null` for a null default, and `holdout` is
  * `undefined` for a flag without one. `comparesDates` says whether a rule has a date filter, so
- * that evaluating the document can need the current time.
+ * that evaluating the document can need the current time. `groupTypeIndex` is the group type of a
+ * group flag, and `undefined` for a flag that is assigned by person.
  */
 export type ConfigV2 = {
   readonly defaultValue: FlagRecordValue
   readonly holdout: Holdout | undefined
   readonly rules: readonly Rule[]
   readonly comparesDates: boolean
+  readonly groupTypeIndex: number | undefined
 }
 
 /**
@@ -276,6 +280,8 @@ export type ConfigV2 = {
  *   inconclusive.
  * - `knownAbsentKeys`: keys the person is known not to have. Each one is absent, even over a value
  *   in `properties`.
+ * - `groups`: what a group flag reads in place of the fields above. Without it, the group types of
+ *   the project are unknown, so every group flag is inconclusive.
  * - `explicitExactMatching`: the project's setting for the `exact` and `is_not` operators. When
  *   false, a filter value that looks like a boolean matches by truthiness.
  * - `timeZone`: the project's timezone, as an IANA name. Dates without a UTC offset and relative
@@ -288,9 +294,27 @@ export type ConfigV2Context = {
   readonly properties: Readonly<Record<string, unknown>> | null
   readonly propertiesComplete: boolean
   readonly knownAbsentKeys?: ReadonlySet<string>
+  readonly groups?: ConfigV2Groups
   readonly explicitExactMatching: boolean
   readonly timeZone?: string
   readonly now?: Date
+}
+
+/**
+ * The groups of a call.
+ *
+ * - `typeNames`: the names of the project's group types, by index.
+ * - `keys`: the key of each group, as the caller passed it. This and the maps below are by group
+ *   type name.
+ * - `properties`, `propertiesComplete` and `knownAbsentKeys`: as for a person. A group type without
+ *   an entry in `properties` has no properties to read, whatever `propertiesComplete` says.
+ */
+export type ConfigV2Groups = {
+  readonly typeNames: Readonly<Record<string, string>>
+  readonly keys: Readonly<Record<string, unknown>>
+  readonly properties: Readonly<Record<string, Readonly<Record<string, unknown>>>> | null
+  readonly propertiesComplete?: boolean
+  readonly knownAbsentKeys?: Readonly<Record<string, ReadonlySet<string>>>
 }
 
 /** Draws the hash of one use: `rollout`, `variant` or `holdout`. */
@@ -349,12 +373,12 @@ function readConfig(filters: unknown): ConfigV2 {
   if (!hasOwn(VALUE_CHECKS, returnType)) {
     throw malformed('return_type')
   }
+  let groupTypeIndex: number | undefined
   if (hasOwn(document, 'aggregation_group_type_index')) {
-    const group = document.aggregation_group_type_index
-    if (!isNumber(group) || !Number.isInteger(group)) {
+    if (!isInteger(document.aggregation_group_type_index)) {
       throw malformed('aggregation_group_type_index')
     }
-    throw unsupported('aggregation_group_type_index')
+    groupTypeIndex = document.aggregation_group_type_index
   }
   const defaultValue = required(document, 'default_value')
   // A boolean flag's default is true or false. Another flag's default may be null.
@@ -362,12 +386,12 @@ function readConfig(filters: unknown): ConfigV2 {
     throw malformed('default_value')
   }
   const holdout = hasOwn(document, 'holdout') ? readHoldout(document.holdout) : undefined
-  const rules = array(document, 'rules', MAX_RULES).map((rule) => readRule(rule, returnType))
+  const rules = array(document, 'rules', MAX_RULES).map((rule) => readRule(rule, returnType, groupTypeIndex))
   if (new Set(rules.map((rule) => rule.id)).size !== rules.length) {
     throw malformed('rule.id')
   }
   const comparesDates = rules.some((rule) => rule.targeting.some((predicate) => DATE_OPERATORS.has(predicate.operator)))
-  return { defaultValue: defaultValue as FlagRecordValue, holdout, rules, comparesDates }
+  return { defaultValue: defaultValue as FlagRecordValue, holdout, rules, comparesDates, groupTypeIndex }
 }
 
 /** Rejects values that the reference's JSON reader does not produce. */
@@ -436,6 +460,8 @@ function isJsonObject(value: unknown): value is Record<string, unknown> {
 
 const isNumber = (value: unknown): value is number => typeof value === 'number' && !Number.isNaN(value)
 
+const isInteger = (value: unknown): value is number => Number.isInteger(value)
+
 function object(value: unknown, field: string): Record<string, unknown> {
   if (!isJsonObject(value)) {
     throw malformed(field)
@@ -500,7 +526,7 @@ const VALUE_CHECKS: Readonly<Record<string, (value: unknown) => boolean>> = {
 const RULE_ID_PATTERN = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 const VARIANT_KEY_PATTERN = /^[A-Za-z0-9_-]+$/
 
-function readRule(value: unknown, returnType: string): Rule {
+function readRule(value: unknown, returnType: string, groupTypeIndex: number | undefined): Rule {
   const rule = object(value, 'rule')
   const ruleType = string(rule, 'rule_type')
   if (!hasOwn(FIELDS_BY_RULE_TYPE, ruleType)) {
@@ -518,19 +544,19 @@ function readRule(value: unknown, returnType: string): Rule {
   if (hasOwn(rule, 'metadata') && !isJsonObject(rule.metadata)) {
     throw malformed('metadata')
   }
-  const targeting = readTargeting(required(rule, 'targeting'))
+  const targeting = readTargeting(required(rule, 'targeting'), groupTypeIndex)
   if (ruleType === 'targeted_release') {
     return { ruleType, id, targeting, value: typedValue(rule, returnType) }
   }
   if (ruleType === 'percentage_rollout') {
-    const rollout = readRollout(rule)
+    const rollout = readRollout(rule, groupTypeIndex)
     return { ruleType, id, targeting, value: typedValue(rule, returnType), rollout }
   }
   const paused = required(rule, 'paused')
   if (typeof paused !== 'boolean') {
     throw malformed('paused')
   }
-  const rollout = readRollout(rule)
+  const rollout = readRollout(rule, groupTypeIndex)
   const variants = readVariants(rule, returnType)
   return { ruleType: 'experiment', id, targeting, paused, rollout, variants }
 }
@@ -543,11 +569,12 @@ function typedValue(mapping: Record<string, unknown>, returnType: string): FlagR
   return value as FlagRecordValue
 }
 
-function readRollout(rule: Record<string, unknown>): Rollout {
+function readRollout(rule: Record<string, unknown>, groupTypeIndex: number | undefined): Rollout {
   if (string(rule, 'assignment_algorithm') !== ASSIGNMENT_ALGORITHM) {
     throw malformed('assignment_algorithm')
   }
-  if (hasOwn(rule, 'assign_by') && rule.assign_by !== 'person') {
+  // The rules of a group flag always assign by its group type, so they have no field for it.
+  if (hasOwn(rule, 'assign_by') && (groupTypeIndex !== undefined || rule.assign_by !== 'person')) {
     throw malformed('assign_by')
   }
   const onRolloutMiss = string(rule, 'on_rollout_miss')
@@ -611,21 +638,25 @@ function readHoldout(value: unknown): Holdout {
   return { seed: seed(holdout), exclusionPercentage: percentage(holdout, 'exclusion_percentage') }
 }
 
-function readTargeting(value: unknown): Predicate[] {
+function readTargeting(value: unknown, groupTypeIndex: number | undefined): Predicate[] {
   const targeting = object(value, 'targeting')
   checkClosed(targeting, TARGETING_FIELDS, 'targeting')
-  return array(targeting, 'properties', MAX_PREDICATES).map(readPredicate)
+  return array(targeting, 'properties', MAX_PREDICATES).map((item) => readPredicate(item, groupTypeIndex))
 }
 
-function readPredicate(value: unknown): Predicate {
+/**
+ * Reads a property filter: one on the person, or in a group flag one on the group. Any other filter
+ * in a group flag could give two people of one group different results.
+ */
+function readPredicate(value: unknown, groupTypeIndex: number | undefined): Predicate {
   const prop = object(value, 'property')
   checkClosed(prop, PROPERTY_FIELDS, 'property')
   const propertyType = string(prop, 'type')
-  if (UNSUPPORTED_PROPERTY_TYPES.has(propertyType)) {
-    throw unsupported('property.type')
-  }
-  if (propertyType !== 'person') {
+  if (!PROPERTY_TYPES.has(propertyType)) {
     throw malformed('property.type')
+  }
+  if (propertyType !== (groupTypeIndex === undefined ? 'person' : 'group')) {
+    throw unsupported('property.type')
   }
   const key = string(prop, 'key')
   if (key === '') {
@@ -634,6 +665,8 @@ function readPredicate(value: unknown): Predicate {
   let operator = optional(prop, 'operator') ?? null
   if (operator === null) {
     operator = 'exact'
+  } else if (groupTypeIndex !== undefined && OTHER_OPERATORS.has(operator)) {
+    throw unsupported('property.operator')
   } else if (typeof operator !== 'string' || !OPERATORS.has(operator)) {
     throw malformed('property.operator')
   }
@@ -641,6 +674,7 @@ function readPredicate(value: unknown): Predicate {
   if (negation !== null && typeof negation !== 'boolean') {
     throw malformed('property.negation')
   }
+  checkGroupTypeIndex(prop, groupTypeIndex)
   checkUnreadFields(prop)
   const filterValue = optional(prop, 'value') ?? null
   return {
@@ -652,11 +686,19 @@ function readPredicate(value: unknown): Predicate {
   }
 }
 
-/** Checks the fields a person filter may carry but evaluation does not read. */
-function checkUnreadFields(prop: Record<string, unknown>): void {
-  if ((optional(prop, 'group_type_index') ?? null) !== null) {
+/** Checks that a filter of a group flag names the flag's group type, and that any other names none. */
+function checkGroupTypeIndex(prop: Record<string, unknown>, groupTypeIndex: number | undefined): void {
+  const index = optional(prop, 'group_type_index') ?? null
+  if (index !== null && (groupTypeIndex === undefined || !isInteger(index))) {
     throw malformed('property.group_type_index')
   }
+  if (groupTypeIndex !== undefined && index !== groupTypeIndex) {
+    throw unsupported('property.group_type_index')
+  }
+}
+
+/** Checks the fields a filter may carry but evaluation does not read. */
+function checkUnreadFields(prop: Record<string, unknown>): void {
   for (const field of ['cohort_name', 'label']) {
     const value = optional(prop, field) ?? null
     if (value !== null && typeof value !== 'string') {
@@ -709,8 +751,9 @@ const isStringOrBoolean = (value: unknown): value is string | boolean =>
 // --- Evaluation ------------------------------------------------------------------------------
 
 /**
- * Evaluates a parsed flag for one person. `active` is the flag's own `active` field. An inactive
- * flag has no value, with the reason `flag_disabled`, whatever its document holds.
+ * Evaluates a parsed flag for one person, or a group flag for one group. `active` is the flag's own
+ * `active` field. An inactive flag has no value, with the reason `flag_disabled`, whatever its
+ * document holds.
  */
 export function evaluateConfigV2(
   config: ConfigV2 | ConfigV2Unsupported,
@@ -741,8 +784,16 @@ export async function evaluateConfigV2WithHash(
     // Every relative date of one evaluation counts back from the same time.
     context = { ...context, now: new Date() }
   }
-  const draws = new Draws(context.identifier, draw)
   try {
+    if (config.groupTypeIndex !== undefined) {
+      const group = groupContext(config.groupTypeIndex, context)
+      if (group === undefined) {
+        // The flags service has no key to evaluate either, so this is a result.
+        return { outcome: 'evaluated', value: null, reason: 'missing_group_key' }
+      }
+      context = group
+    }
+    const draws = new Draws(context.identifier, draw)
     // The holdout comes before every rule, so a held-out person has a result even when a rule needs
     // a property the caller did not pass. No rule produced it, so the result names none.
     const holdout = config.holdout
@@ -771,6 +822,48 @@ export async function evaluateConfigV2WithHash(
     throw error
   }
   return { outcome: 'evaluated', value: config.defaultValue, reason: 'no_rule_match' }
+}
+
+/**
+ * The context with the group of a group flag in place of the person, or `undefined` when there is
+ * no key for the flag's group type.
+ */
+function groupContext(groupTypeIndex: number, context: ConfigV2Context): ConfigV2Context | undefined {
+  const groups = context.groups
+  if (groups === undefined) {
+    throw unusableContext("The project's group types are not known")
+  }
+  const groupType: string | undefined = groups.typeNames[groupTypeIndex]
+  const groupKey = groupType === undefined ? undefined : readGroupKey(groups.keys[groupType])
+  if (groupKey === undefined) {
+    return undefined
+  }
+  // `$group_key` is always the key itself, whatever the caller passed or listed for it.
+  const supplied = groups.properties?.[groupType]
+  const absent = new Set(groups.knownAbsentKeys?.[groupType])
+  absent.delete('$group_key')
+  return {
+    ...context,
+    identifier: groupKey,
+    properties: { ...supplied, $group_key: groupKey },
+    propertiesComplete: groups.propertiesComplete === true && supplied !== undefined,
+    knownAbsentKeys: absent,
+  }
+}
+
+/**
+ * A group key as text, or `undefined` for a value that is no key. A number must be a safe integer,
+ * while a version 1 flag takes any finite number.
+ */
+function readGroupKey(value: unknown): string | undefined {
+  if (typeof value === 'string') {
+    return value === '' ? undefined : value
+  }
+  if (typeof value === 'object' && value !== null && !Array.isArray(value) && !isJsonObject(value)) {
+    // A request can carry it as a key, because its `toJSON` method can return one.
+    throw unusableContext(`A group key of type ${describeType(value)} is not a JSON value`)
+  }
+  return Number.isSafeInteger(value) ? String(value) : undefined
 }
 
 /** The result of a rule whose targeting matched, or `undefined` to try the next rule. */
@@ -899,20 +992,20 @@ class Draws {
 
 // --- Property matching ---------------------------------------------------------------------
 
-/** Whether a predicate holds for the person, after its negation. */
+/** Whether a predicate holds for the person or group, after its negation. */
 function matches(predicate: Predicate, context: ConfigV2Context): boolean {
   const properties = context.properties
   const knownAbsent = context.knownAbsentKeys?.has(predicate.key) === true
   if ((properties === null || properties === undefined) && !knownAbsent) {
-    throw unusableContext('No person properties were passed')
+    throw unusableContext('No properties were passed')
   }
   // A listed key is absent even over a supplied value.
   const present = !knownAbsent && hasOwn(properties!, predicate.key) && isKeptByJson(properties![predicate.key])
   if (!present && !knownAbsent && !context.propertiesComplete) {
-    throw unusableContext(`The person property '${predicate.key}' was not passed`)
+    throw unusableContext(`The property '${predicate.key}' was not passed`)
   }
-  // An invalid pattern is an error even when the person lacks the property, and negation does
-  // not turn it into a match.
+  // An invalid pattern is an error even when the property is absent, and negation does not turn it
+  // into a match.
   if (REGEX_OPERATORS.has(predicate.operator) && !isValidPattern(predicate.value as string)) {
     throw new Halt({
       outcome: 'error',
@@ -1052,7 +1145,7 @@ function matchPattern(pattern: string, text: string): boolean {
 function matchNumber(predicate: Predicate, value: unknown): boolean {
   const number = toNumber(value)
   if (number === null) {
-    throw invalidProperty(`The person property '${predicate.key}' is not a number`)
+    throw invalidProperty(`The property '${predicate.key}' is not a number`)
   }
   const operand = predicate.operand as number
   switch (predicate.operator) {
@@ -1679,7 +1772,7 @@ function matchDate(predicate: Predicate, value: unknown, context: ConfigV2Contex
   }
 }
 
-/** The instant a person property holds, or `null` when it holds no date. */
+/** The instant a property holds, or `null` when it holds no date. */
 function propertyInstant(value: unknown, context: ConfigV2Context): Instant | null {
   if (value === null || typeof value === 'boolean' || Array.isArray(value) || isJsonObject(value)) {
     return null
@@ -2066,7 +2159,7 @@ export function configV2HasPayloads(flag: PostHogFeatureFlag): boolean {
 }
 
 /**
- * Evaluates a config version 2 definition for one person.
+ * Evaluates a config version 2 definition for one person, or a group flag for one group.
  *
  * Returns the record a `/flags?v=4` response gives for the same result, so the client reads it and
  * sends its flag events as for a remote record. Throws `InconclusiveMatchError` with the
@@ -2074,10 +2167,10 @@ export function configV2HasPayloads(flag: PostHogFeatureFlag): boolean {
  * version 1 flag. A definition of another config version is unsupported, also when the flag is
  * inactive.
  *
- * The flags service evaluates these flags with the distinct ID only, so experience continuity and
- * device bucketing do not apply. The caller never knows that its properties are complete. Dates
- * without an offset and relative dates are read in `timeZone`, the project's timezone from the
- * definitions; without it, a rule that needs one is undecided.
+ * The flags service evaluates these flags with the distinct ID or the group key only, so experience
+ * continuity and device bucketing do not apply. The caller never knows that its properties are
+ * complete. Dates without an offset and relative dates are read in `timeZone`, the project's
+ * timezone from the definitions; without it, a rule that needs one is undecided.
  */
 export async function evaluateConfigV2Definition(
   flag: PostHogFeatureFlag,
@@ -2086,6 +2179,7 @@ export async function evaluateConfigV2Definition(
     distinctId: string
     properties: Record<string, unknown>
     knownAbsentKeys?: ReadonlySet<string>
+    groups: ConfigV2Groups | undefined
     propertyMatchingVersion: number | undefined
     timeZone: string | undefined
   }
@@ -2104,6 +2198,7 @@ export async function evaluateConfigV2Definition(
       properties: context.properties,
       propertiesComplete: false,
       knownAbsentKeys: context.knownAbsentKeys,
+      groups: context.groups,
       explicitExactMatching: context.propertyMatchingVersion === 2,
       timeZone: context.timeZone,
     },
@@ -2171,7 +2266,7 @@ function reasonOf(outcome: ConfigV2Inconclusive | ConfigV2Unsupported | ConfigV2
     return outcome.reason
   }
   if (outcome.outcome === 'error' && outcome.kind === 'invalid_property') {
-    // The person property is not in a form the rule can compare.
+    // The property is not in a form the rule can compare.
     return 'missing_context'
   }
   return 'unsupported_definition'

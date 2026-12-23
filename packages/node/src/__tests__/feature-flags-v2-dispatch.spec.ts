@@ -1682,6 +1682,386 @@ describe('the definitions request', () => {
   })
 })
 
+// --- Group flags -------------------------------------------------------------------------------
+
+// A flag with `aggregation_group_type_index` is assigned by a group: the key and properties of the
+// group are read where another flag reads those of the person. `group_type_mapping` in the
+// definitions names the group types of the project. Without a usable key, the flags service gives
+// the flag no value, with the reason `missing_group_key`, and so does local evaluation.
+
+const group = (key: string, operator: string, value: unknown): Json => ({
+  key,
+  type: 'group',
+  group_type_index: 0,
+  operator,
+  value,
+})
+const byLibrary = (flagFilters: unknown): Json => ({ ...(flagFilters as Json), aggregation_group_type_index: 0 })
+const IS_PRO = group('plan', 'exact', 'pro')
+
+const LIBRARY_BOOLEAN = definition('reading-mode', byLibrary(filters([targeted(true, [IS_PRO])])))
+const LIBRARY_STRING = definition('shelf-colour', byLibrary(filters([targeted('green', [IS_PRO])], 'string', 'grey')))
+const LIBRARY_NUMBER = definition('page-size', byLibrary(filters([targeted(25, [IS_PRO])], 'number', 10)))
+const LIBRARY_OBJECT = definition(
+  'reader-layout',
+  byLibrary(filters([targeted({ columns: 2 }, [IS_PRO])], 'object', null))
+)
+const LIBRARY_SPLIT = definition('shelf-order', byLibrary(filters([experiment()], 'string', 'title')), {
+  has_experiment: true,
+})
+
+const libraryBody = (flags: PostHogFeatureFlag[], fields: Json = {}): Json =>
+  definitionsBody(flags, { group_type_mapping: { '0': 'library', '1': 'branch' }, ...fields })
+// `LIBRARY_SPLIT` gives this group `date`, and would give the person `title`.
+const ELM_STREET = { groups: { library: 'elm-street' }, groupProperties: { library: { plan: 'pro' } } }
+
+const FROM_REMOTE = { value: 'from-remote', reason: { code: 'targeting_match', condition_index: 0 } }
+
+// The event properties that say where and when a flag was evaluated.
+const EVALUATION_SOURCE = new Set([
+  'locally_evaluated',
+  '$feature_flag_definitions_loaded_at',
+  '$feature_flag_evaluated_at',
+  '$feature_flag_reason',
+  '$feature_flag_request_id',
+])
+
+/** What each getter returns for a flag, and the events the reads send. */
+async function readEverywhere(
+  { client, events }: ReturnType<typeof createClient>,
+  key: string,
+  options: Json
+): Promise<{ returned: Json; sent: Json[] }> {
+  const result = await client.getFeatureFlagResult(key, DISTINCT_ID, options)
+  const all = await client.getAllFlagsAndPayloads(DISTINCT_ID, options)
+  const snapshot = await client.evaluateFlags(DISTINCT_ID, options)
+  const returned = {
+    flag: await client.getFeatureFlag(key, DISTINCT_ID, options),
+    enabled: await client.isFeatureEnabled(key, DISTINCT_ID, options),
+    payload: (await client.getFeatureFlagPayload(key, DISTINCT_ID, undefined, options)) ?? null,
+    result: [result?.enabled, result?.variant, result?.payload ?? null, result?.reasonCode],
+    flags: await client.getAllFlags(DISTINCT_ID, options),
+    all: [all.featureFlags, all.featureFlagPayloads],
+    snapshot: [snapshot.getFlag(key), snapshot.isEnabled(key), snapshot.getFlagPayload(key) ?? null],
+  }
+  await client.shutdown()
+  const sent = events.map(({ event, distinct_id, properties }) => ({
+    event,
+    distinct_id,
+    properties: Object.fromEntries(Object.entries(properties).filter(([name]) => !EVALUATION_SOURCE.has(name))),
+  }))
+  return { returned, sent }
+}
+
+describe('a group flag', () => {
+  const targetingMatch = (value: unknown): Json => ({
+    value,
+    reason: { code: 'targeting_match', condition_index: 0 },
+    metadata: { rule_type: 'targeted_release', rule_id: RULE },
+  })
+  const missingGroupKey = { value: null, reason: { code: 'missing_group_key' } }
+
+  // The flag, the options of the read, and the record the flags service gives for them.
+  const RECORDS: Record<string, [PostHogFeatureFlag, Json, Json]> = {
+    'a boolean value': [LIBRARY_BOOLEAN, ELM_STREET, targetingMatch(true)],
+    'a string value': [LIBRARY_STRING, ELM_STREET, targetingMatch('green')],
+    'a number value': [LIBRARY_NUMBER, ELM_STREET, targetingMatch(25)],
+    'an object value': [LIBRARY_OBJECT, ELM_STREET, targetingMatch({ columns: 2 })],
+    'the flag default': [
+      LIBRARY_STRING,
+      { ...ELM_STREET, groupProperties: { library: { plan: 'free' } } },
+      { value: 'grey', reason: { code: 'no_rule_match' } },
+    ],
+    'a held-out group': [
+      definition('shelf-colour', withHoldout(LIBRARY_STRING.filters, 100)),
+      ELM_STREET,
+      { value: 'grey', reason: { code: 'holdout' } },
+    ],
+    'an experiment variant': [
+      LIBRARY_SPLIT,
+      ELM_STREET,
+      {
+        value: 'date',
+        reason: { code: 'experiment_split', condition_index: 0 },
+        metadata: { has_experiment: true, rule_type: 'experiment', rule_id: SPLIT_RULE, variant_key: 'by-date' },
+      },
+    ],
+    'a read without groups': [LIBRARY_STRING, {}, missingGroupKey],
+    'a read without a key for its group type': [
+      LIBRARY_NUMBER,
+      { groups: { branch: 'east' }, groupProperties: { library: { plan: 'pro' } } },
+      missingGroupKey,
+    ],
+    'a group type the project does not have': [
+      definition('reading-mode', { ...filters([targeted(true)]), aggregation_group_type_index: 4 }),
+      ELM_STREET,
+      missingGroupKey,
+    ],
+  }
+
+  it.each(Object.entries(RECORDS))(
+    'gives every getter and event what a remote record gives them, without a request (%s)',
+    async (_name, [flag, options, { metadata, ...record }]) => {
+      const local = setUp({ definitions: libraryBody([flag]) })
+      const remote = setUp({
+        remote: remoteResponse({
+          [flag.key]: {
+            ...record,
+            metadata: { id: 42, version: 7, config_version: 2, has_experiment: false, ...metadata },
+          },
+        }),
+      })
+
+      const locally = await readEverywhere(local, flag.key, options)
+
+      expect(locally).toEqual(await readEverywhere(remote, flag.key, options))
+      expect(locally.sent[0].properties.$groups).toEqual(options.groups)
+      expect(local.remoteCalls()).toBe(0)
+      expect(remote.remoteCalls()).toBeGreaterThan(0)
+    }
+  )
+
+  it('hashes the group key in place of the distinct ID', async () => {
+    const document = filters([rollout('wide', 50, 'return_default')], 'string', 'narrow')
+    const { client } = setUp({
+      definitions: libraryBody([definition('group-width', byLibrary(document)), definition('person-width', document)]),
+    })
+    const read = (key: string, distinctId: string, library: unknown): Promise<unknown> =>
+      client.getFeatureFlag(key, distinctId, { groups: { library } as any, onlyEvaluateLocally: true })
+    const values = new Set<unknown>()
+
+    for (let id = 0; id < 20; id++) {
+      const value = await read('group-width', DISTINCT_ID, String(id))
+      expect(await read('group-width', 'reader-32', String(id))).toBe(value)
+      // A number is a key by its decimal text.
+      expect(await read('group-width', DISTINCT_ID, id)).toBe(value)
+      expect(await read('person-width', String(id), 'elm-street')).toBe(value)
+      values.add(value)
+    }
+    expect(values).toEqual(new Set(['wide', 'narrow']))
+  })
+
+  it('needs the properties of its own group', async () => {
+    const remote = remoteResponse({ 'reading-mode': FROM_REMOTE })
+    const { client, remoteCalls } = setUp({ definitions: libraryBody([LIBRARY_BOOLEAN]), remote })
+    const options = {
+      groups: { library: 'elm-street', branch: 'east' },
+      groupProperties: { branch: { plan: 'pro' } },
+      personProperties: { plan: 'pro' },
+    }
+
+    const snapshot = await client.evaluateFlags(DISTINCT_ID, { ...options, onlyEvaluateLocally: true })
+
+    expect(snapshot.unresolvedFlags).toEqual({ 'reading-mode': 'missing_context' })
+    expect(remoteCalls()).toBe(0)
+    expect(await client.getFeatureFlag('reading-mode', DISTINCT_ID, options)).toBe('from-remote')
+    expect(remoteCalls()).toBe(1)
+  })
+
+  it('reads its group key as `$group_key`, whatever the call passes for that property', async () => {
+    const flag = definition(
+      'reading-mode',
+      byLibrary(filters([targeted(true, [group('$group_key', 'exact', 'elm-street')])]))
+    )
+    const { client } = setUp({ definitions: libraryBody([flag]) })
+    const read = (library: string, options: Json = {}): Promise<unknown> =>
+      client.getFeatureFlag('reading-mode', DISTINCT_ID, { groups: { library }, onlyEvaluateLocally: true, ...options })
+
+    expect(await read('elm-street')).toBe(true)
+    expect(await read('oak-street')).toBe(false)
+    const oakStreet = { library: { $group_key: 'oak-street' } }
+    expect(await read('elm-street', { groupProperties: oakStreet })).toBe(true)
+    expect(await read('elm-street', { groupPropertyKeysKnownAbsent: { library: ['$group_key'] } })).toBe(true)
+  })
+
+  it('reads the keys listed for its group type as absent', async () => {
+    const flag = definition('reading-mode', byLibrary(filters([targeted(true, [group('plan', 'is_not_set', null)])])))
+    const { client } = setUp({ definitions: libraryBody([flag]) })
+    const read = (options: Json): Promise<unknown> =>
+      client.getFeatureFlag('reading-mode', DISTINCT_ID, { ...ELM_STREET, onlyEvaluateLocally: true, ...options })
+
+    expect(await read({ groupPropertyKeysKnownAbsent: { library: ['plan'] } })).toBe(true)
+    // A key listed for the person or for another group type says nothing about this group.
+    const others = { personPropertyKeysKnownAbsent: ['plan'], groupPropertyKeysKnownAbsent: { branch: ['plan'] } }
+    expect(await read(others)).toBe(false)
+    expect(await read({ ...others, groupProperties: {} })).toBeUndefined()
+  })
+
+  it('leaves a group key that is not a JSON value to the server', async () => {
+    const remote = remoteResponse({ 'shelf-colour': FROM_REMOTE })
+    const { client, fetch } = setUp({ definitions: libraryBody([LIBRARY_STRING]), remote })
+    // An ID object of a database driver, which JSON writes as text.
+    const library = new (class ObjectId {
+      toJSON = (): string => '65f0c0ffee'
+    })()
+
+    const value = await client.getFeatureFlag('shelf-colour', DISTINCT_ID, { groups: { library: library as any } })
+
+    expect(value).toBe('from-remote')
+    const [, request] = fetch.mock.calls.find(([url]) => url.includes('/flags/?'))!
+    expect(JSON.parse(request.body).groups).toEqual({ library: '65f0c0ffee' })
+  })
+
+  it('gives the payload of a value the caller already has', async () => {
+    const { client, remoteCalls } = setUp({ definitions: libraryBody([LIBRARY_NUMBER]) })
+
+    expect(await client.getFeatureFlagPayload('page-size', DISTINCT_ID, true, ELM_STREET)).toBe(25)
+    expect(await client.getFeatureFlagPayload('page-size', DISTINCT_ID, true)).toBeNull()
+    expect(remoteCalls()).toBe(0)
+  })
+
+  it('sends its events once for each group that a person reads it in', async () => {
+    const { client, events } = setUp({ definitions: libraryBody([LIBRARY_SPLIT]) })
+
+    for (const library of ['elm-street', 'elm-street', 'oak-street', 'elm-street']) {
+      await client.getFeatureFlag('shelf-order', DISTINCT_ID, { groups: { library } })
+      ;(await client.evaluateFlags(DISTINCT_ID, { groups: { library } })).getFlag('shelf-order')
+    }
+    await client.shutdown()
+
+    for (const name of [FLAG_CALLED, EXPOSURE]) {
+      expect(named(events, name, 'shelf-order').map((event) => event.properties.$groups)).toEqual([
+        { library: 'elm-street' },
+        { library: 'oak-street' },
+      ])
+    }
+  })
+
+  it('sends no second event for a remote read of the same assignment', async () => {
+    const flag = definition('shelf-order', byLibrary(filters([experiment([IS_PRO])], 'string', 'title')))
+    const remote = remoteResponse({
+      'shelf-order': {
+        value: 'date',
+        reason: { code: 'experiment_split', condition_index: 0 },
+        metadata: {
+          id: 42,
+          version: 7,
+          config_version: 2,
+          has_experiment: true,
+          rule_type: 'experiment',
+          rule_id: SPLIT_RULE,
+          variant_key: 'by-date',
+        },
+      },
+    })
+    const { client, events, remoteCalls } = setUp({ definitions: libraryBody([flag]), remote })
+
+    expect(await client.getFeatureFlag('shelf-order', DISTINCT_ID, ELM_STREET)).toBe('date')
+    // Without the property the rule is undecided locally, so this read is remote.
+    await client.getFeatureFlag('shelf-order', DISTINCT_ID, { groups: ELM_STREET.groups })
+    await client.shutdown()
+
+    expect(remoteCalls()).toBe(1)
+    expect(named(events, FLAG_CALLED, 'shelf-order')).toHaveLength(1)
+    expect(named(events, EXPOSURE, 'shelf-order')).toHaveLength(1)
+  })
+
+  it('leaves the other flags of a bulk read as they are', async () => {
+    const legacy = v1Definition('legacy-library', {}, { aggregation_group_type_index: 0 })
+    // A filter on a person could give two people in one group different results.
+    const unreadable = definition(
+      'future-format',
+      byLibrary(filters([targeted(true, [person('plan', 'exact', 'pro')])]))
+    )
+    const { client, remoteCalls } = setUp({
+      definitions: libraryBody([legacy, LIBRARY_STRING, BOOLEAN, unreadable]),
+      remote: remoteResponse({ 'future-format': FROM_REMOTE }),
+    })
+    const options = { ...ELM_STREET, personProperties: { plan: 'pro' } }
+    const local = { 'legacy-library': true, 'shelf-colour': 'green', 'reading-mode': true }
+
+    expect(await client.getAllFlags(DISTINCT_ID, { ...options, onlyEvaluateLocally: true })).toEqual(local)
+    expect(remoteCalls()).toBe(0)
+    expect(await client.getAllFlags(DISTINCT_ID, options)).toEqual({ ...local, 'future-format': 'from-remote' })
+    expect(remoteCalls()).toBe(1)
+    // Without a group, a version 1 group flag is false, and a config version 2 group flag has no value.
+    const groupless = await client.evaluateFlags(DISTINCT_ID, { onlyEvaluateLocally: true })
+    expect(groupless.keys.map((key) => [key, groupless.getFlag(key)])).toEqual([
+      ['legacy-library', false],
+      ['shelf-colour', false],
+      ['reading-mode', true],
+    ])
+    expect(groupless.unresolvedFlags).toEqual({ 'future-format': 'unsupported_definition' })
+
+    const warnings = vi.mocked(console.warn).mock.calls.map(([message]) => String(message))
+    expect(warnings.filter((message) => message.includes('unsupported_definition'))).toEqual([
+      expect.stringContaining(': future-format.'),
+    ])
+  })
+
+  it('puts its local value on a captured event', async () => {
+    const { client, events, remoteCalls } = setUp({ definitions: libraryBody([LIBRARY_STRING]) })
+    await client.reloadFeatureFlags()
+
+    client.capture({
+      distinctId: DISTINCT_ID,
+      event: 'book opened',
+      groups: { library: 'elm-street' },
+      sendFeatureFlags: { groupProperties: { library: { plan: 'pro' } } },
+    })
+    await client.shutdown()
+
+    const [opened] = events.filter(({ event }) => event === 'book opened')
+    expect(opened.properties['$feature/shelf-colour']).toBe('green')
+    expect(remoteCalls()).toBe(0)
+  })
+})
+
+// Without `group_type_mapping` in the definitions, the group types are unknown, so no group flag
+// has a local result, whatever the call passed. An empty mapping is known: the project has no
+// group types.
+describe('a group flag of definitions without a group type mapping', () => {
+  const libraryBodyWithout = (flags: PostHogFeatureFlag[]): Json => {
+    const { group_type_mapping: _mapping, ...body } = libraryBody(flags)
+    return body
+  }
+
+  async function expectUndecided({ client, remoteCalls }: ReturnType<typeof createClient>): Promise<void> {
+    for (const options of [ELM_STREET, {}]) {
+      const before = remoteCalls()
+      const snapshot = await client.evaluateFlags(DISTINCT_ID, { ...options, onlyEvaluateLocally: true })
+      expect(snapshot.unresolvedFlags).toEqual({ 'shelf-colour': 'missing_context' })
+      expect(snapshot.getFlag('reading-mode')).toBe(true)
+      expect(remoteCalls()).toBe(before)
+      expect(await client.getFeatureFlag('shelf-colour', DISTINCT_ID, options)).toBe('from-remote')
+      expect(remoteCalls()).toBe(before + 1)
+    }
+  }
+
+  it.each([
+    ['without the field', libraryBodyWithout([LIBRARY_STRING, BOOLEAN])],
+    ['with null', libraryBody([LIBRARY_STRING, BOOLEAN], { group_type_mapping: null })],
+  ])('is left to the server for a response %s, also from the cache', async (_name, definitions) => {
+    const cache = new MemoryCache()
+    const remote = remoteResponse({ 'shelf-colour': FROM_REMOTE })
+    const options = { flagDefinitionCacheProvider: cache as any }
+
+    await expectUndecided(setUp({ definitions, remote, options }))
+
+    // A store writes the entry as JSON. Older releases read the mapping without a check.
+    cache.stored = JSON.parse(JSON.stringify(cache.stored))
+    expect(cache.stored).not.toHaveProperty('group_type_mapping')
+    expect(cache.stored!.groupTypeMapping).toEqual({})
+    cache.fetching = false
+    await expectUndecided(setUp({ remote, options }))
+  })
+
+  it.each([
+    ['the mapping', { group_type_mapping: { '0': 'library' } }, 'green'],
+    ['the mapping under its old name', { groupTypeMapping: { '0': 'library' } }, 'green'],
+    ['an empty mapping', { group_type_mapping: {}, groupTypeMapping: {} }, false],
+    ['no mapping', {}, undefined],
+  ])('reads %s of a cache entry', async (_name, fields, value) => {
+    const entry = { flags: [], cohorts: {}, flags_v2: [LIBRARY_STRING], ...fields }
+    const cache = new MemoryCache(entry, false)
+    const { client } = setUp({ options: { flagDefinitionCacheProvider: cache as any } })
+
+    const read = client.getFeatureFlag('shelf-colour', DISTINCT_ID, { ...ELM_STREET, onlyEvaluateLocally: true })
+
+    expect(await read).toBe(value)
+  })
+})
+
 // --- The corpora through the client ----------------------------------------------------------
 
 type Case = Record<string, any>
@@ -1708,6 +2088,7 @@ const CASES = [
   'v2_boolean_evaluation.json',
   'v2_value_evaluation.json',
   'v2_experiment_evaluation.json',
+  'v2_group_evaluation.json',
   'v2_local_evaluation.json',
 ].flatMap(corpusCases)
 const REPLAYED = CASES.filter((testCase) => localOutcome(testCase.expected).local_evaluation !== 'not_applicable')
@@ -1763,6 +2144,11 @@ async function reachable(testCase: Case): Promise<boolean> {
       identifier: context.identifier,
       properties,
       propertiesComplete: false,
+      groups: context.group_type_mapping && {
+        typeNames: context.group_type_mapping,
+        keys: context.groups,
+        properties: context.group_properties,
+      },
       explicitExactMatching: context.explicit_exact_matching,
       timeZone: context.timezone ?? undefined,
       now: new Date(context.now),
@@ -1799,9 +2185,15 @@ async function replayThroughClient(
     definitions: definitionsBody([flag], {
       property_matching_version: context.explicit_exact_matching ? 2 : 1,
       timezone: context.timezone,
+      group_type_mapping: context.group_type_mapping ?? {},
     }),
   })
-  const options = { personProperties: context.properties ?? undefined, onlyEvaluateLocally: true }
+  const options = {
+    personProperties: context.properties ?? undefined,
+    groups: context.groups,
+    groupProperties: context.group_properties ?? undefined,
+    onlyEvaluateLocally: true,
+  }
   const value = await client.getFeatureFlag(key, context.identifier, options)
   const payload = await client.getFeatureFlagPayload(key, context.identifier, undefined, options)
   let snapshot: any
@@ -1845,11 +2237,13 @@ describe('the corpora through the client', () => {
       }
       const [called] = named(events, FLAG_CALLED, key)
       expect(called.properties.locally_evaluated).toBe(true)
+      expect(called.properties.$groups).toEqual(testCase.context.groups)
       expect(attribution(called.properties)).toEqual(expectedAttribution)
       const exposures = named(events, EXPOSURE, key)
       expect(exposures).toHaveLength(expected.reason === 'experiment_split' ? 1 : 0)
       for (const exposure of exposures) {
         expect(exposure.properties.locally_evaluated).toBe(true)
+        expect(exposure.properties.$groups).toEqual(testCase.context.groups)
       }
       return
     }
@@ -1858,7 +2252,8 @@ describe('the corpora through the client', () => {
     if (expected.status === 'success') {
       // A complete property map with a key the read never passed: the client cannot know the key
       // is absent, so the rule is undecided.
-      expect(testCase.context.properties_complete).toBe(true)
+      const isGroupFlag = 'aggregation_group_type_index' in testCase.config
+      expect(testCase.context[isGroupFlag ? 'group_properties_complete' : 'properties_complete']).toBe(true)
       reason = 'missing_context'
     } else {
       const local = localOutcome(expected)
@@ -1883,7 +2278,7 @@ describe('the corpora through the client', () => {
 
     // Results through the client; results it cannot reproduce; errors and parse errors.
     expect([reached.length, succeeding.length - reached.length, REPLAYED.length - succeeding.length]).toEqual([
-      220, 8, 51,
+      236, 9, 60,
     ])
     // The cases in another timezone than UTC run with the timezone the feed names, and the cases
     // with a null timezone with a feed that names none.

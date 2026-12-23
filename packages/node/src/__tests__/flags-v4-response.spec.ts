@@ -137,7 +137,7 @@ describe('the /flags?v=4 response', () => {
     const source = load('SOURCE.json')
     // Not released yet: the files come from the head of the harness pull request SOURCE.json names.
     expect(source.release).toBeNull()
-    expect(source.contract_version).toBe('14.0.0')
+    expect(source.contract_version).toBe('14.1.0')
     for (const [name, entry] of Object.entries<any>(source.files)) {
       const digest = createHash('sha256')
         .update(readFileSync(FIXTURES + name))

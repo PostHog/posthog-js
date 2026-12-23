@@ -4,6 +4,7 @@
     "corpus/v2_boolean_evaluation.json",
     "corpus/v2_value_evaluation.json",
     "corpus/v2_experiment_evaluation.json",
+    "corpus/v2_group_evaluation.json",
     "corpus/v2_local_evaluation.json"
   ],
   "outcomes": {
