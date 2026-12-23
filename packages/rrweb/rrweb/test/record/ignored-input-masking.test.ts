@@ -191,6 +191,49 @@ describe('ignored and credential input masking', () => {
     expect(JSON.stringify(events)).not.toContain('marker-filled');
   });
 
+  it('masks the default value of a cleared field when maskInputFn keeps the value', () => {
+    const events: eventWithTime[] = [];
+    document.body.innerHTML =
+      '<textarea class="ph-mask">marker-default</textarea>';
+    document.querySelector('textarea')!.value = '';
+    stop = record({
+      emit: (event) => events.push(event),
+      maskAllInputs: true,
+      maskInputFn: (text) => text,
+      maskTextClass: 'ph-mask',
+    });
+    expect(JSON.stringify(events)).not.toContain('marker-default');
+  });
+
+  it('does not record text set on a masked textarea node that is then removed', async () => {
+    const events: eventWithTime[] = [];
+    document.body.innerHTML = '<textarea></textarea>';
+    const text = document.createTextNode('');
+    document.querySelector('textarea')!.appendChild(text);
+    stop = record({
+      emit: (event) => events.push(event),
+      maskAllInputs: true,
+    });
+    text.data = 'marker-removed';
+    text.remove();
+    await settle();
+    expect(JSON.stringify(events)).not.toContain('marker-removed');
+  });
+
+  it('does not record the value of a blocked radio when another in its group is picked', () => {
+    const events: eventWithTime[] = [];
+    document.body.innerHTML =
+      '<input type="radio" name="group" value="public"><input type="radio" name="group" value="marker-blocked" class="ph-no-capture">';
+    stop = record({
+      emit: (event) => events.push(event),
+      blockClass: 'ph-no-capture',
+    });
+    document.querySelector('input')!.click();
+    const recorded = JSON.stringify(events);
+    expect(recorded).toContain('"text":"public","isChecked":true');
+    expect(recorded).not.toContain('marker-blocked');
+  });
+
   it('keeps recording when ignoreClass is an array', () => {
     const events: eventWithTime[] = [];
     document.body.innerHTML = `<input class="${ignoreClass}" value="marker-default">`;

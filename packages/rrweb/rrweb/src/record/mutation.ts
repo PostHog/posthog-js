@@ -1036,7 +1036,9 @@ export default class MutationBuffer {
         if ((m.target as Element).tagName === 'TEXTAREA') {
           // children would be ignored in genAdds as they aren't in the mirror
           this.genTextAreaValueMutation(m.target as HTMLTextAreaElement);
-          return; // any removedNodes won't have been in mirror either
+          // An empty textarea records its text node, so drop unmasked text pending for a removed one
+          m.removedNodes.forEach((n) => this.texts.delete(n as Text));
+          return;
         }
 
         m.addedNodes.forEach((n) => this.genAdds(n, m.target));

@@ -1138,7 +1138,8 @@ function serializeElementNode(
             value: recordedValue,
             maskInputOptions: inputMaskOptions,
             maskInputFn,
-            ignored,
+            // maskInputFn can keep the value, and a cleared field must not reveal its default.
+            ignored: ignored || !value,
           })
         : '';
     } else if (checked) {
