@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { StyleSheet, View, Text, Platform } from 'react-native';
+import { StyleSheet, View, Text, Platform, Button } from 'react-native';
 import type PostHogReactNativePlugin from '@posthog/react-native-plugin';
 
 export let OptionalReactNativePlugin:
@@ -20,8 +20,29 @@ try {
   );
 }
 
+const REQUESTS = [
+  { label: '200', url: 'https://httpbin.org/status/200' },
+  { label: '404', url: 'https://httpbin.org/status/404' },
+  { label: 'failure', url: 'https://posthog-example.invalid/' },
+];
+
 export default function App() {
   const [result, setResult] = useState<string | undefined>();
+  const [requestResults, setRequestResults] = useState<string[]>([]);
+
+  const runRequests = async () => {
+    setRequestResults([]);
+    for (const { label, url } of REQUESTS) {
+      let line: string;
+      try {
+        const response = await fetch(url);
+        line = `${label}: status ${response.status}`;
+      } catch (error) {
+        line = `${label}: ${error instanceof Error ? error.message : String(error)}`;
+      }
+      setRequestResults((previous) => [...previous, line]);
+    }
+  };
 
   useEffect(() => {
     if (OptionalReactNativePlugin) {
@@ -70,6 +91,10 @@ export default function App() {
   return (
     <View style={styles.container}>
       <Text>Result: {result}</Text>
+      <Button title="Fire three requests" onPress={() => void runRequests()} />
+      {requestResults.map((line) => (
+        <Text key={line}>{line}</Text>
+      ))}
     </View>
   );
 }

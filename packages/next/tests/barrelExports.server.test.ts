@@ -37,6 +37,11 @@ import * as pagesEdge from '../src/pages.edge'
 import * as indexNode from '../src/index'
 import * as indexEdge from '../src/index.edge'
 import * as indexReactServer from '../src/index.react-server'
+import * as instrumentationNode from '../src/instrumentation'
+import * as instrumentationEdge from '../src/instrumentation.edge'
+import * as serverEntryNode from '../src/server-entry'
+import * as serverEntryEdge from '../src/server-entry.edge'
+import * as serverEntryBrowser from '../src/server-entry.browser'
 
 const asRecord = (mod: unknown) => mod as Record<string, unknown>
 
@@ -87,8 +92,8 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
             expect(typeof asRecord(indexNode)[name]).toBe(expectedType)
         })
 
-        it('omits the removed bare getter getPostHog', () => {
-            expect(asRecord(indexNode)['getPostHog']).toBeUndefined()
+        it.each(['getPostHog', 'register', 'createRegister', 'registerPostHog'])('omits %s', (name) => {
+            expect(asRecord(indexNode)[name]).toBeUndefined()
         })
     })
 
@@ -105,8 +110,73 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
             expect(typeof asRecord(indexEdge)[name]).toBe(expectedType)
         })
 
-        it.each(['PostHogProvider', 'getPostHog', 'createPostHog'])('omits %s', (name) => {
-            expect(asRecord(indexEdge)[name]).toBeUndefined()
+        it.each(['PostHogProvider', 'getPostHog', 'createPostHog', 'register', 'createRegister', 'registerPostHog'])(
+            'omits %s',
+            (name) => {
+                expect(asRecord(indexEdge)[name]).toBeUndefined()
+            }
+        )
+    })
+
+    describe("@posthog/next/instrumentation → 'node' / 'react-server' → instrumentation", () => {
+        it.each([
+            ['registerPostHog', 'function'],
+            ['onRequestError', 'function'],
+            ['createOnRequestError', 'function'],
+            ['captureRequestError', 'function'],
+            ['withPostHogProxy', 'function'],
+        ])('exposes %s as %s', (name, expectedType) => {
+            expect(typeof asRecord(instrumentationNode)[name]).toBe(expectedType)
+        })
+
+        it.each(['register', 'createRegister'])('omits %s', (name) => {
+            expect(asRecord(instrumentationNode)[name]).toBeUndefined()
+        })
+    })
+
+    describe("@posthog/next/instrumentation → 'edge' → instrumentation.edge", () => {
+        it.each([
+            ['registerPostHog', 'function'],
+            ['onRequestError', 'function'],
+            ['createOnRequestError', 'function'],
+            ['captureRequestError', 'function'],
+            ['withPostHogProxy', 'function'],
+        ])('exposes %s as %s', (name, expectedType) => {
+            expect(typeof asRecord(instrumentationEdge)[name]).toBe(expectedType)
+        })
+
+        it.each(['register', 'createRegister'])('omits %s', (name) => {
+            expect(asRecord(instrumentationEdge)[name]).toBeUndefined()
+        })
+    })
+
+    describe("@posthog/next/server → 'node' / 'react-server' → server-entry", () => {
+        it.each([
+            ['registerPostHog', 'function'],
+            ['getServerPostHog', 'function'],
+            ['shutdownPostHog', 'function'],
+        ])('exposes %s as %s', (name, expectedType) => {
+            expect(typeof asRecord(serverEntryNode)[name]).toBe(expectedType)
+        })
+    })
+
+    describe("@posthog/next/server → 'edge' → server-entry.edge", () => {
+        it.each([
+            ['registerPostHog', 'function'],
+            ['getServerPostHog', 'function'],
+            ['shutdownPostHog', 'function'],
+        ])('exposes %s as %s', (name, expectedType) => {
+            expect(typeof asRecord(serverEntryEdge)[name]).toBe(expectedType)
+        })
+    })
+
+    describe("@posthog/next/server → 'browser' → server-entry.browser", () => {
+        it.each([
+            ['registerPostHog', 'function'],
+            ['getServerPostHog', 'function'],
+            ['shutdownPostHog', 'function'],
+        ])('exposes %s as %s', (name, expectedType) => {
+            expect(typeof asRecord(serverEntryBrowser)[name]).toBe(expectedType)
         })
     })
 

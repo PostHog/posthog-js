@@ -1,5 +1,39 @@
 # posthog-js
 
+## 1.467.8
+
+### Patch Changes
+
+- [#6306](https://github.com/PostHog/posthog-js/pull/6306) [`525426c`](https://github.com/PostHog/posthog-js/commit/525426cb6dcc00b2991664be2e6b50c40108a884) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Cache static environment properties (timezone and user-agent/device detection) across event captures to reduce per-capture CPU overhead.
+  (2026-12-23)
+- Updated dependencies [[`525426c`](https://github.com/PostHog/posthog-js/commit/525426cb6dcc00b2991664be2e6b50c40108a884), [`93cdc31`](https://github.com/PostHog/posthog-js/commit/93cdc310d08e714a4494147f751985ed5379bf16)]:
+  - @posthog/browser-common@0.16.17
+  - @posthog/core@1.74.3
+
+## 1.467.7
+
+### Patch Changes
+
+- [#6305](https://github.com/PostHog/posthog-js/pull/6305) [`28c1dfa`](https://github.com/PostHog/posthog-js/commit/28c1dfafeb11013480e25267543162adb45ed7a3) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Skip redundant initial person info computation and cookie truncation on repeated captures
+  (2026-12-22)
+
+## 1.467.6
+
+### Patch Changes
+
+- [#6325](https://github.com/PostHog/posthog-js/pull/6325) [`a71095f`](https://github.com/PostHog/posthog-js/commit/a71095fed1e285c0f469b634ba61348d5c065440) Thanks [@marandaneto](https://github.com/marandaneto)! - Stop bundling the unused persisted-property key list in the browser SDK, making it about 0.4 KB gzipped smaller
+  (2026-12-22)
+- Updated dependencies [[`a71095f`](https://github.com/PostHog/posthog-js/commit/a71095fed1e285c0f469b634ba61348d5c065440)]:
+  - @posthog/core@1.74.2
+  - @posthog/browser-common@0.16.16
+
+## 1.467.5
+
+### Patch Changes
+
+- [#6323](https://github.com/PostHog/posthog-js/pull/6323) [`0783fdc`](https://github.com/PostHog/posthog-js/commit/0783fdcb2a40e0c085225797057aa318f1d7631a) Thanks [@marandaneto](https://github.com/marandaneto)! - Compile optional chaining to a shorter form, making `array.js`, `module.js` and `main.js` about 1 KB gzipped smaller
+  (2026-12-22)
+
 ## 1.467.4
 
 ### Patch Changes

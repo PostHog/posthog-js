@@ -14,14 +14,23 @@ const posthog = new PostHog('phc_cassette_test', {
   disableGeoip: true,
 })
 try {
-  const client = new OpenAI({
+  const options = {
     apiKey: 'fake-provider-secret',
     baseURL: `${process.env.PROVIDER_URL}/v1`,
     maxRetries: 0,
     timeout: 5000,
     logLevel: 'off',
-    posthog,
-  })
+  }
+  const client =
+    process.env.ENTRY === 'wrap'
+      ? await (async () => {
+          const [{ wrapOpenAI }, { default: OpenAISdk }] = await Promise.all([
+            import('@posthog/ai/openai'),
+            import('openai'),
+          ])
+          return wrapOpenAI(new OpenAISdk(options), { posthog })
+        })()
+      : new OpenAI({ ...options, posthog })
   let results = []
   let error
   let helperResult

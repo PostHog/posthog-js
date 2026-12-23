@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { fetch as expoFetch } from 'expo/fetch'
 import { Button, StyleSheet, Text, View } from 'react-native'
 
 import ParallaxScrollView from '@/components/ParallaxScrollView'
@@ -14,6 +15,21 @@ const LISTED_URL = 'https://httpbin.org/headers'
 // list in posthog.ts, so the PostHog headers should NOT appear on this response.
 const UNLISTED_URL = 'https://postman-echo.com/headers'
 
+// expo/fetch builds its OkHttp client from OkHttpClientProvider, a different path from the global fetch.
+const STATUS_200_URL = 'https://httpbin.org/status/200'
+const STATUS_404_URL = 'https://httpbin.org/status/404'
+const FAILING_URL = 'https://posthog-example.invalid/'
+
+type FetchFn = (url: string) => Promise<{ status: number; text(): Promise<string> }>
+
+const parseEchoedHeaders = (text: string): Record<string, string> => {
+    try {
+        return (JSON.parse(text) as { headers?: Record<string, string> }).headers ?? {}
+    } catch {
+        return {}
+    }
+}
+
 type Result = {
     url: string
     status?: number
@@ -25,13 +41,13 @@ export default function TracingHeadersScreen() {
     const [result, setResult] = useState<Result | null>(null)
     const [loading, setLoading] = useState(false)
 
-    const runRequest = async (url: string): Promise<void> => {
+    const runRequest = async (url: string, fetchFn: FetchFn = fetch): Promise<void> => {
         setLoading(true)
         setResult(null)
         try {
-            const response = await fetch(url)
-            const body = (await response.json()) as { headers?: Record<string, string> }
-            setResult({ url, status: response.status, echoedHeaders: body.headers ?? {} })
+            const response = await fetchFn(url)
+            const text = await response.text()
+            setResult({ url, status: response.status, echoedHeaders: parseEchoedHeaders(text) })
         } catch (error) {
             setResult({ url, error: error instanceof Error ? error.message : String(error) })
         } finally {
@@ -49,15 +65,15 @@ export default function TracingHeadersScreen() {
             </ThemedView>
             <ThemedText>
                 When `addTracingHeaders` is set on PostHog init, the SDK patches the global `fetch` to inject
-                `X-POSTHOG-DISTINCT-ID` and `X-POSTHOG-SESSION-ID` on requests to the configured hostnames. This is
-                used to link LLM traces and backend spans to the current PostHog session replay.
+                `X-POSTHOG-DISTINCT-ID` and `X-POSTHOG-SESSION-ID` on requests to the configured hostnames. This is used
+                to link LLM traces and backend spans to the current PostHog session replay.
             </ThemedText>
 
             <ThemedView style={styles.sectionContainer}>
                 <ThemedText type="subtitle">Listed hostname (httpbin.org)</ThemedText>
                 <ThemedText>
-                    Echoes the request headers back. You should see `X-Posthog-Distinct-Id` and
-                    `X-Posthog-Session-Id` in the response.
+                    Echoes the request headers back. You should see `X-Posthog-Distinct-Id` and `X-Posthog-Session-Id`
+                    in the response.
                 </ThemedText>
                 <Button onPress={() => void runRequest(LISTED_URL)} title="Fetch listed hostname" />
             </ThemedView>
@@ -66,6 +82,17 @@ export default function TracingHeadersScreen() {
                 <ThemedText type="subtitle">Unlisted hostname</ThemedText>
                 <ThemedText>Same endpoint on a different host. The PostHog headers should NOT be added.</ThemedText>
                 <Button onPress={() => void runRequest(UNLISTED_URL)} title="Fetch unlisted hostname" />
+            </ThemedView>
+
+            <ThemedView style={styles.sectionContainer}>
+                <ThemedText type="subtitle">expo/fetch</ThemedText>
+                <ThemedText>
+                    Three calls through `fetch` from `expo/fetch`: a 200, a 404, and one to a host that does not
+                    resolve.
+                </ThemedText>
+                <Button onPress={() => void runRequest(STATUS_200_URL, expoFetch)} title="expo/fetch 200" />
+                <Button onPress={() => void runRequest(STATUS_404_URL, expoFetch)} title="expo/fetch 404" />
+                <Button onPress={() => void runRequest(FAILING_URL, expoFetch)} title="expo/fetch failure" />
             </ThemedView>
 
             {loading && (

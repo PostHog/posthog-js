@@ -1,5 +1,15 @@
 # @posthog/mcp
 
+## 1.16.3
+
+### Patch Changes
+
+- [#6293](https://github.com/PostHog/posthog-js/pull/6293) [`93cdc31`](https://github.com/PostHog/posthog-js/commit/93cdc310d08e714a4494147f751985ed5379bf16) Thanks [@ayannabansal](https://github.com/ayannabansal)! - Exceptions thrown from a file whose path contains a literal % sign keep their stack trace
+  (2026-12-23)
+- Updated dependencies [[`93cdc31`](https://github.com/PostHog/posthog-js/commit/93cdc310d08e714a4494147f751985ed5379bf16)]:
+  - @posthog/core@1.74.3
+  - posthog-node@6.13.4
+
 ## 1.16.2
 
 ### Patch Changes

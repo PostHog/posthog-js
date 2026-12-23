@@ -1,5 +1,12 @@
 # posthog-ai
 
+## 8.26.0
+
+### Minor Changes
+
+- [#6301](https://github.com/PostHog/posthog-js/pull/6301) [`7f1445b`](https://github.com/PostHog/posthog-js/commit/7f1445b63454d713ee51cd82d526ac7a88189c3d) Thanks [@carlos-marchal-ph](https://github.com/carlos-marchal-ph)! - Add `wrapOpenAI`, `wrapAnthropic` and `wrapGoogleGenAI` to instrument an existing SDK client, and deprecate the `PostHog*` client classes, which now call them.
+  (2026-12-23)
+
 ## 8.25.3
 
 ### Patch Changes

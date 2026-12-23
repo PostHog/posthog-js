@@ -1,10 +1,11 @@
 import OpenAIOriginal from 'openai'
 import AnthropicOriginal from '@anthropic-ai/sdk'
+import { GoogleGenAI } from '@google/genai'
 import { toJsonSafeValue } from '@posthog/core'
 import type { PostHog } from 'posthog-node'
 import PostHogOpenAI from '../src/openai'
 import PostHogAnthropic from '../src/anthropic'
-import PostHogGemini from '../src/gemini'
+import { wrapGoogleGenAI } from '../src/gemini'
 import { formatContent, formatUserContent } from '../src/claude-agent-sdk/formatting'
 import { buildChatErrorOptions, buildResponsesErrorOptions } from '../src/openai/telemetry'
 
@@ -49,8 +50,9 @@ async function callAdapter(
   let invoke: () => Promise<any>
   let response: any
   if (provider === 'gemini') {
-    const client = new PostHogGemini({ apiKey: 'synthetic-key', posthog })
-    spy = vi.spyOn((client as any).client.models, 'generateContent')
+    const sdk = new GoogleGenAI({ apiKey: 'synthetic-key' })
+    spy = vi.spyOn(sdk.models, 'generateContent')
+    const client = wrapGoogleGenAI(sdk, { posthog })
     request = {
       model: 'synthetic-model',
       contents: [{ role: 'user', parts: [{ functionResponse: { id: callId, name: 'lookup', response: content } }] }],

@@ -89,6 +89,13 @@ const MAX_COOKIE_PERSON_INFO_FIELD_SIZE = 1000
 
 const truncateForCookie = (value: string): string => {
     // Persistence JSON-stringifies and URI-encodes this value, so raw character count is not its cookie size.
+    if (
+        value.length <= MAX_COOKIE_PERSON_INFO_FIELD_SIZE &&
+        encodeURIComponent(JSON.stringify(value).slice(1, -1)).length <= MAX_COOKIE_PERSON_INFO_FIELD_SIZE
+    ) {
+        return value
+    }
+
     let result = ''
     let encodedLength = 0
     for (const character of value) {
@@ -1889,6 +1896,14 @@ export class PostHogPersistence {
     set_initial_person_info(): void {
         if (this.props[INITIAL_CAMPAIGN_PARAMS] || this.props[INITIAL_REFERRER_INFO]) {
             // the user has initial properties stored the previous way, don't save them again
+            return
+        }
+
+        this.syncCookieProperties()
+        if (
+            Object.prototype.hasOwnProperty.call(this.props, INITIAL_PERSON_INFO) &&
+            this.props[INITIAL_PERSON_INFO] !== 'None'
+        ) {
             return
         }
 

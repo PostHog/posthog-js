@@ -623,10 +623,11 @@ larger events than PostHog.capture.
 
 Takes the same arguments as `capture()` and goes through the same `before_send`. The event is
 queued separately from other events. The SDK doesn't redact or truncate prompts, outputs or media,
-but an event over `captureAiMaxEventBytes` (8 MiB plus 64 KiB by default) is sent without
+but an event over the limit (your project's cap, or a lower `captureAiMaxEventBytes`) is sent without
 `$ai_input`, `$ai_output`, `$ai_output_choices`, `$ai_input_state`, `$ai_output_state` and
-`$ai_tools`, and one still over it is dropped. PostHog drops an event sent here whose name
-doesn't start with `$ai_`. `capture()` never sends events here, even ones named `$ai_*`.
+`$ai_tools`, and one still over it is dropped. An event PostHog refuses as too large is sent once
+more without them. PostHog drops an event sent here whose name doesn't start with `$ai_`.
+`capture()` never sends events here, even ones named `$ai_*`.
 
 AI events use `flushAt`, `maxBatchSize` and `flushInterval` like other events, and
 `captureAiCompression`, `captureAiMaxQueueSize` and `captureAiRequestTimeoutMs` instead of the analytics
@@ -646,7 +647,7 @@ queued. Up to 50 MiB of AI events are kept; beyond that, the oldest are dropped.
 `string` \| `undefined`
 
 The event's UUID, or `undefined` if it wasn't queued: the SDK is disabled, opted out or
-shut down, the name is empty, `before_send` dropped it, or it's over `captureAiMaxEventBytes` even without its AI content. Before the SDK
+shut down, the name is empty, `before_send` dropped it, or it's over the limit even without its AI content. Before the SDK
 finishes initializing it returns the UUID, and those checks run once initialization completes.
 
 #### Example
@@ -3218,7 +3219,7 @@ Props for the PostHogMaskView component.
 | `bootstrap.featureFlags?` | `Record`\<`string`, `FeatureFlagValue`\> | - | - | - |
 | `bootstrap.isIdentifiedId?` | `boolean` | - | - | - |
 | <a id="property-captureaicompression"></a> `captureAiCompression?` | `"gzip"` \| `"none"` | How PostHog.captureAi request bodies are compressed, separately from `disableCompression`. On iOS and Android, `'gzip'` needs `@posthog/react-native-plugin` 3.0 or newer, which gzips natively; without it, bodies are sent uncompressed. **Default** `'gzip'` | - | - |
-| <a id="property-captureaimaxeventbytes"></a> `captureAiMaxEventBytes?` | `number` | Maximum size, in bytes, of a serialized PostHog.captureAi event. A larger event is sent without `$ai_input`, `$ai_output`, `$ai_output_choices`, `$ai_input_state`, `$ai_output_state` and `$ai_tools`, with `$ai_content_removal_reason: 'event_too_large'` and `$ai_event_bytes_before_removal` set, so its model, token and cost data still arrive. The SDK drops an event still over the limit, or with none of those properties, and `captureAi()` returns `undefined`. Use it to lower the limit: PostHog drops AI events whose properties are over 8 MiB, so a larger value, or a value of `0` or less, uses the default. **Default** `8454144 (8 MiB plus 64 KiB for the rest of the event)` | - | - |
+| <a id="property-captureaimaxeventbytes"></a> `captureAiMaxEventBytes?` | `number` | The largest PostHog.captureAi event to send whole, in bytes of its serialized `properties`, as PostHog measures it. A larger event is sent without `$ai_input`, `$ai_output`, `$ai_output_choices`, `$ai_input_state`, `$ai_output_state` and `$ai_tools`, with `$ai_content_removal_reason: 'event_too_large'` and `$ai_event_bytes_before_removal` set, so its model, token and cost data still arrive. The SDK drops an event still over the limit, or with none of those properties, and `captureAi()` returns `undefined`. PostHog tells the SDK your project's cap, which the SDK keeps across launches, and the SDK uses the lower of the two. A value above 48000000 uses 48000000, and a value below 1 uses the default. **Default** `your project's cap, 12000000 until PostHog names it` | - | - |
 | <a id="property-captureaimaxqueuesize"></a> `captureAiMaxQueueSize?` | `number` | Maximum number of PostHog.captureAi events kept in their queue before the oldest are dropped. AI events can be megabytes, so this is lower than `maxQueueSize`. The queue also keeps at most 50 MiB of AI events, whatever this is set to. A value of `0` or less uses the default. With the default storage on iOS and Android, unsent AI events are stored as files in the app's cache directory, which isn't backed up, so they are sent on the next launch if the app is killed. The OS may clear that directory when the device is low on space. With `persistence: 'memory'`, `customStorage`, or where Expo's file system isn't available, unsent AI events are kept only in memory. **Default** `100` | - | - |
 | <a id="property-captureairequesttimeoutms"></a> `captureAiRequestTimeoutMs?` | `number` | Timeout, in milliseconds, of a PostHog.captureAi request. AI requests can carry several MB, so this is longer than `requestTimeout`. A value of `0` or less uses the default. After a request times out, its events are sent again in batches half the size. **Default** `60000` | - | - |
 | <a id="property-captureapplifecycleevents"></a> `captureAppLifecycleEvents?` | `boolean` | Captures app lifecycle events such as Application Installed, Application Updated, Application Opened and Application Backgrounded. Application Opened carries `from_background`: `false` at launch, `true` when the app returns from the background. Application Installed and Application Updated events are not supported with persistence set to 'memory'. On by default from 4.39.0. **Default** `true` | - | - |
@@ -3375,7 +3376,7 @@ Called by the native SDK with the current `distinctId` and `appId`. Return
 | Property | Type | Description |
 | ------ | ------ | ------ |
 | <a id="capturelog-1"></a> `captureLog?` | `boolean` | Enable capturing of logs as console events **Default** `true` |
-| <a id="capturenetworktelemetry"></a> `captureNetworkTelemetry?` | `boolean` | Enable capturing network telemetry iOS only **Default** `true` |
+| <a id="capturenetworktelemetry"></a> `captureNetworkTelemetry?` | `boolean` | Enable capturing network telemetry in session replay. Android and iOS only. Requires `@posthog/react-native-plugin` (`3.2.0` or later on Android; older plugin versions ignore this option on Android) and project-level network recording enabled in PostHog session replay settings. On Android, automatic capture covers React Native's `NetworkingModule`. Expo SDK 56+ apps using `expo/fetch` require manual setup (see the `@posthog/react-native-plugin` README). Recorded URLs include query strings and fragments. **Default** `true` |
 | <a id="capturetouches-1"></a> `captureTouches?` | `boolean` | Capture touch coordinates in session replay. Set to false to keep screenshots without recording taps that could reveal sensitive input on a known keypad layout. Does not change masking or `PostHogProvider` touch autocapture. Android and iOS only. Requires `@posthog/react-native-plugin`. Set before constructing PostHog. Changes after initialization do not update native state. **Default** `true` |
 | <a id="ioscapturemethod"></a> `iOSCaptureMethod?` | `"standard"` \| `"gpu"` | How iOS captures each replay screenshot. - `'standard'`: draws the window on the main thread. - `'gpu'`: experimental. Copies the window's layers and renders the copy on the GPU, in short main-thread steps. Content from another process, such as a web view's page, and Metal content are not captured. A custom `CALayer` subclass that is animating, such as a playing Lottie animation, is left out of the frame. Recording keeps roughly 25 to 30 MB more memory resident on average. Falls back to `'standard'` when a capture can't be made this way. iOS only. Requires `@posthog/react-native-plugin`. **Default** `'standard'` |
 | <a id="maskallimages"></a> `maskAllImages?` | `boolean` | Enable masking of all images to a placeholder. The project setting can also turn this on. It never turns it off. Older `@posthog/react-native-plugin` versions and `posthog-react-native-session-replay` ignore the project setting. **Default** `true` |
