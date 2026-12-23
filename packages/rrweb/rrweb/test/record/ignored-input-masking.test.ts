@@ -112,16 +112,20 @@ describe('ignored and credential input masking', () => {
       'a one-time code',
       '<input autocomplete="one-time-code" value="marker-default">',
     ],
-  ])('does not record the default value of %s that was cleared', (_, html) => {
+    ['a masked type', '<input type="email" value="marker-default">'],
+  ])('masks the default value of %s that was cleared', (_, html) => {
     const events: eventWithTime[] = [];
     document.body.innerHTML = html;
     document.querySelector<HTMLInputElement>('input, textarea')!.value = '';
     stop = record({
       emit: (event) => events.push(event),
       maskAllInputs: false,
+      maskInputOptions: { password: true, email: true },
       ignoreClass,
     });
-    expect(JSON.stringify(events)).not.toContain('marker-default');
+    const recorded = JSON.stringify(events);
+    expect(recorded).not.toContain('marker-default');
+    expect(recorded).toContain('"value":"**************"');
   });
 
   it('does not record a value attribute set on an ignored textarea', async () => {

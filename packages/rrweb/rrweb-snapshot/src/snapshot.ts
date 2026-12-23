@@ -1115,23 +1115,28 @@ function serializeElementNode(
     const ignored = tagName !== 'select' && !!ignoreInputFn?.(n);
     const masked =
       ignored || shouldMaskInputValue(n, inputMaskOptions, tagName, inputType);
+    // A cleared field records its default value or child text, so a masked field must mask that instead.
+    const recordedValue =
+      value ||
+      (masked && !selectedOptions
+        ? (n as HTMLInputElement | HTMLTextAreaElement).defaultValue
+        : '');
     if (
       attributes.type !== 'radio' &&
       attributes.type !== 'checkbox' &&
       attributes.type !== 'submit' &&
       attributes.type !== 'button' &&
-      // Without a value here, a cleared masked field records its default value or child text instead.
+      // A value on a textarea leaves its child text nodes out, so text added to an empty one later stays masked.
       (selectedOptions ||
-        value ||
-        (masked &&
-          (tagName === 'textarea' ? n.firstChild : 'value' in attributes)))
+        recordedValue ||
+        (masked && tagName === 'textarea' && n.firstChild))
     ) {
-      attributes.value = value
+      attributes.value = recordedValue
         ? maskInputValue({
             element: n as HTMLElement,
             type: inputType,
             tagName,
-            value,
+            value: recordedValue,
             maskInputOptions: inputMaskOptions,
             maskInputFn,
             ignored,
