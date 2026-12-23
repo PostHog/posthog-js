@@ -189,6 +189,8 @@ app.get('/health', (req, res) => {
             // /get_feature_flag honors allow_remote_fallback.
             'feature_flags_local_evaluation_v2',
             'feature_flags_known_absent_v1',
+            // Group keys that are not strings reach the SDK unchanged.
+            'feature_flags_json_group_keys_v1',
             'feature_flag_payloads',
             // /init honors feature_flags_polling_interval_ms and feature_flags_polling_default.
             'feature_flags_definition_polling_v1',

@@ -1,7 +1,7 @@
 {
   "corpus_version": "1.0.0",
   "config_version": 2,
-  "description": "Cases that a local evaluator runs in addition to the boolean, value and experiment corpora. Each case takes its context from defaults, with the context fields it sets replacing the defaults. The property map is partial, as a caller supplies it. Expected terminal fields are exhaustive. An inactive flag returns no value with flag_disabled, whatever its rules say.",
+  "description": "Cases that a local evaluator runs in addition to the boolean, value, experiment and group corpora. Each case takes its context from defaults, with the context fields it sets replacing the defaults. Property maps are partial, as a caller supplies them. Expected terminal fields are exhaustive. An inactive flag returns no value with flag_disabled, whatever its rules say.",
   "defaults": {
     "context": {
       "identifier": "person-example",
@@ -752,6 +752,45 @@
           "rule_type": "targeted_release",
           "index": 0
         }
+      }
+    },
+    {
+      "id": "v2_local.context.unknown_group_type",
+      "family": "context",
+      "flag": {
+        "key": "example-display-key",
+        "active": true
+      },
+      "config": {
+        "version": 2,
+        "return_type": "string",
+        "default_value": "default",
+        "aggregation_group_type_index": 1,
+        "rules": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "rule_type": "targeted_release",
+            "targeting": {
+              "properties": []
+            },
+            "value": "first"
+          }
+        ]
+      },
+      "context": {
+        "group_type_mapping": {
+          "0": "organization"
+        },
+        "groups": {
+          "organization": "org-example",
+          "workspace": "workspace-example"
+        },
+        "group_properties": {},
+        "group_properties_complete": false
+      },
+      "expected": {
+        "status": "parse_error",
+        "kind": "unsupported"
       }
     }
   ]

@@ -525,6 +525,12 @@ class FeatureFlagsPoller {
         distinctId: evaluationContext.distinctId,
         properties: evaluationContext.personProperties,
         knownAbsentKeys: evaluationContext.personPropertyKeysKnownAbsent,
+        groups: {
+          typeNames: evaluationContext.definitions!.groupTypeMapping,
+          keys: evaluationContext.groups,
+          properties: evaluationContext.groupProperties,
+          knownAbsentKeys: evaluationContext.groupPropertyKeysKnownAbsent,
+        },
         propertyMatchingVersion: evaluationContext.definitions!.propertyMatchingVersion,
         timeZone: evaluationContext.definitions!.timeZone,
       })
@@ -1875,7 +1881,7 @@ function getDefinitionUnresolvedReason(
   ignoreFeatureEnrollment = false
 ): UnresolvedFlagReason | undefined {
   if (!isConfigVersion1(flag)) {
-    return configV2UnresolvedReason(flag, definitions.parsedConfigV2Definitions)
+    return configV2UnresolvedReason(flag, definitions.parsedConfigV2Definitions, definitions.groupTypeMapping)
   }
   if (!flag.active) {
     return undefined

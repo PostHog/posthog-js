@@ -1,16 +1,20 @@
 {
-  "description": "The local outcome of an evaluation case, by its expected status and error kind. A local evaluator holds only the definitions feed and the context its caller supplied. Exactly one row has the status, and the error or kind, of each case's expected result.",
+  "description": "The local outcome of an evaluation case, by its expected status and error kind. A local evaluator holds only the definitions feed and the context its caller supplied. Exactly one row has the status, and the error or kind, of each case's expected result. The outcome of a case in not_applicable_cases is not_applicable instead.",
   "corpora": [
     "corpus/v2_boolean_evaluation.json",
     "corpus/v2_value_evaluation.json",
     "corpus/v2_experiment_evaluation.json",
+    "corpus/v2_group_evaluation.json",
     "corpus/v2_local_evaluation.json"
   ],
   "outcomes": {
     "conclusive": "The local evaluator returns the case's expected value, reason, rule and variant itself, as a config version 2 result. The SDK sends no /flags request for the flag.",
     "inconclusive": "The local evaluator returns no value. In auto mode the SDK asks the server for that flag. In local-only mode the flag is unresolved, with the row's unresolved_reason.",
-    "not_applicable": "The case describes the remote request boundary. A local evaluator does not run it."
+    "not_applicable": "The case describes the flags service: its request boundary, or the group types that it knows. A local evaluator does not run it."
   },
+  "not_applicable_cases": [
+    "v2_group.key.unknown_group_type"
+  ],
   "rows": [
     {
       "status": "success",

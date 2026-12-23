@@ -2,10 +2,10 @@
   "description": "Copied unchanged from the feature flag rules v2 contract in PostHog/posthog-sdk-test-harness at the revision below. Do not edit these files; copy a newer release instead. The revision is the head of an unreleased pull request, so release is null until these files are copied again from its release.",
   "repository": "https://github.com/PostHog/posthog-sdk-test-harness",
   "release": null,
-  "pull_request": "https://github.com/PostHog/posthog-sdk-test-harness/pull/140",
-  "revision": "77e2b4ef4ac7e38e3e5ed65fc811801dd4b5330b",
+  "pull_request": "https://github.com/PostHog/posthog-sdk-test-harness/pull/142",
+  "revision": "2d3d9139dd175d316d1a27fce0ccbae888572494",
   "contract_directory": "contracts/feature_flag_rules_v2",
-  "contract_version": "14.0.0",
+  "contract_version": "14.1.0",
   "files": {
     "readers.json": {
       "source_path": "fixtures/wire/readers.json",
@@ -39,25 +39,29 @@
       "source_path": "corpus/v2_experiment_evaluation.json",
       "sha256": "d21c5894f2da37f5cc7d661352cc60ea273d66b57bd610c8daf2ff7fb50983a4"
     },
+    "v2_group_evaluation.json": {
+      "source_path": "corpus/v2_group_evaluation.json",
+      "sha256": "8ce78ca939c14786db50323747e86974727d54c8d64a97ee5ff517ce2b0bd184"
+    },
     "hash_sha1_60_v1.json": {
       "source_path": "corpus/hash_sha1_60_v1.json",
       "sha256": "e9bea9cff58bac0c6c1021e9c8842c53594055b6874a2c58bc4350d0c28a93ca"
     },
     "local_outcomes.json": {
       "source_path": "rules/local_outcomes.json",
-      "sha256": "e7c6b41212da6d91a7e6d9eb306cce1f2ea9b4ac0ff7343aa4dc832f1462ca25"
+      "sha256": "af9c8a5bd13135b7c8cbd078e09cf6826c92d274f3ef48de25271353b7e8d95a"
     },
     "local_outcomes.schema.json": {
       "source_path": "schemas/local_outcomes.schema.json",
-      "sha256": "6a26f78519f0528947c5a67714c4e57e062a46f01b98eed19d78b1cff497a6ad"
+      "sha256": "ed4493286c9fac1048ed33e7fc22485ed8d199e30d12470c351a30aa0f1470e4"
     },
     "v2_local_evaluation.json": {
       "source_path": "corpus/v2_local_evaluation.json",
-      "sha256": "b64a8b8f1c7b543f73c183f4ecc01c32a968a5357e55b2537d6a81e9fd430868"
+      "sha256": "e5176e74d4ec4187acc7a026bbf97c74eb9bc03786fd4b7100fed925883bdb6f"
     },
     "v2_local_evaluation.schema.json": {
       "source_path": "schemas/v2_local_evaluation.schema.json",
-      "sha256": "25b191f195069e6148659adafe719649c1449ff3d705d7842f585ec39f59d3ca"
+      "sha256": "84005e9c53d7a9bf777d664bac120b9b706866b2ba1e5db108e647d4f86d6709"
     },
     "definitions_feed.json": {
       "source_path": "fixtures/wire/definitions_feed.json",
@@ -69,7 +73,7 @@
     },
     "manifest.json": {
       "source_path": "manifest.json",
-      "sha256": "4394e58c869c6c6e2d42c74176af343b294e0e5b0047c56055e828b6559fc62d"
+      "sha256": "87b18c7219ece49e65097bc19ebe6d46ab7904fcd8d953418d232a271b8fa1d7"
     },
     "config/valid/boolean_all_rule_types.json": {
       "source_path": "fixtures/config/valid/boolean_all_rule_types.json",

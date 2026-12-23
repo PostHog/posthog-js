@@ -1,7 +1,7 @@
 {
   "contract": {
     "name": "feature_flag_rules_v2",
-    "version": "14.0.0",
+    "version": "14.1.0",
     "config_version": 2
   },
   "artifacts": [
@@ -725,6 +725,14 @@
     {
       "path": "corpus/v2_experiment_evaluation.json",
       "kind": "experiment_evaluation_corpus"
+    },
+    {
+      "path": "schemas/v2_group_evaluation.schema.json",
+      "kind": "schema"
+    },
+    {
+      "path": "corpus/v2_group_evaluation.json",
+      "kind": "group_evaluation_corpus"
     },
     {
       "path": "schemas/local_outcomes.schema.json",

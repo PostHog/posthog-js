@@ -9,8 +9,8 @@ import * as v2 from '@/extensions/feature-flags/feature-flags-v2'
 //
 // The corpora, the local outcome mapping, the hash vectors and the config fixtures in
 // `fixtures/feature_flag_rules_v2` are copied unchanged from a PostHog/posthog-sdk-test-harness
-// contract; `SOURCE.json` records which. Each corpus case gives a configuration, a person and the
-// exact expected result, and `local_outcomes.json` says what a local evaluator does with it. The
+// contract; `SOURCE.json` records which. Each corpus case gives a configuration, a person or group and
+// the exact expected result, and `local_outcomes.json` says what a local evaluator does with it. The
 // contract's `manifest.json` says whether its config schema accepts each config fixture.
 
 const FIXTURES = fileURLToPath(new URL('./fixtures/feature_flag_rules_v2/', import.meta.url))
@@ -19,16 +19,18 @@ const load = (name: string): any => JSON.parse(readFileSync(FIXTURES + name, 'ut
 const BOOLEAN_CORPUS = 'v2_boolean_evaluation.json'
 const VALUE_CORPUS = 'v2_value_evaluation.json'
 const EXPERIMENT_CORPUS = 'v2_experiment_evaluation.json'
+const GROUP_CORPUS = 'v2_group_evaluation.json'
 const LOCAL_CORPUS = 'v2_local_evaluation.json'
-const CORPORA = [BOOLEAN_CORPUS, VALUE_CORPUS, EXPERIMENT_CORPUS, LOCAL_CORPUS]
+const CORPORA = [BOOLEAN_CORPUS, VALUE_CORPUS, EXPERIMENT_CORPUS, GROUP_CORPUS, LOCAL_CORPUS]
 const HASH_VECTORS = load('hash_sha1_60_v1.json')
 // The local outcome of a case, by the status and the error or parse error kind of its expected
-// result: conclusive, inconclusive with an unresolved reason, or not applicable.
+// result: conclusive, inconclusive with an unresolved reason, or not applicable. The mapping also
+// lists single cases that are not applicable.
 const LOCAL_OUTCOMES = load('local_outcomes.json')
 
-// A `not_applicable` case describes the remote request boundary: the flags service leaves an
-// inactive, deleted or unrequested flag out of its response before it evaluates anything. The
-// evaluator has no such boundary, so these cases are skipped.
+// A `not_applicable` case describes the flags service, so it is skipped. The service leaves an
+// inactive, deleted or unrequested flag out of its response before it evaluates anything, and it
+// knows every group type of the project.
 const NOT_APPLICABLE = 'not_applicable'
 
 type Case = Record<string, any>
@@ -55,8 +57,10 @@ function localOutcome(expected: Case): Case {
 }
 
 const CASES: Case[] = CORPORA.flatMap(corpusCases)
-const REPLAYED = CASES.filter((testCase) => localOutcome(testCase.expected).local_evaluation !== NOT_APPLICABLE)
-const SKIPPED = CASES.filter((testCase) => localOutcome(testCase.expected).local_evaluation === NOT_APPLICABLE)
+const isSkipped = ({ id, expected }: Case): boolean =>
+  LOCAL_OUTCOMES.not_applicable_cases.includes(id) || localOutcome(expected).local_evaluation === NOT_APPLICABLE
+const REPLAYED = CASES.filter((testCase) => !isSkipped(testCase))
+const SKIPPED = CASES.filter(isSkipped)
 
 function binary64(hexadecimal: string): number {
   return new DataView(Uint8Array.from(Buffer.from(hexadecimal, 'hex')).buffer).getFloat64(0)
@@ -73,6 +77,13 @@ function contextOf(raw: Case): v2.ConfigV2Context {
     identifier: raw.identifier,
     properties: raw.properties,
     propertiesComplete: raw.properties_complete,
+    // Only a case about groups has group types.
+    groups: raw.group_type_mapping && {
+      typeNames: raw.group_type_mapping,
+      keys: raw.groups,
+      properties: raw.group_properties,
+      propertiesComplete: raw.group_properties_complete,
+    },
     explicitExactMatching: raw.explicit_exact_matching,
     timeZone: raw.timezone,
     now: new Date(raw.now),
@@ -193,10 +204,7 @@ describe('the config version 2 evaluator', () => {
       }
     })
 
-    it.skip.each(SKIPPED.map((testCase) => [testCase.id]))(
-      '%s is about the remote request boundary, not the evaluator',
-      () => {}
-    )
+    it.skip.each(SKIPPED.map((testCase) => [testCase.id]))('%s is about the flags service, not the evaluator', () => {})
   })
 
   it('compares every rule field', () => {
@@ -231,26 +239,30 @@ describe('the config version 2 evaluator', () => {
       [`${VALUE_CORPUS} parse_error`]: 11,
       [`${EXPERIMENT_CORPUS} success`]: 60,
       [`${EXPERIMENT_CORPUS} parse_error`]: 13,
+      [`${GROUP_CORPUS} success`]: 18,
+      [`${GROUP_CORPUS} error`]: 2,
+      [`${GROUP_CORPUS} parse_error`]: 7,
       [`${LOCAL_CORPUS} success`]: 12,
       [`${LOCAL_CORPUS} error`]: 4,
+      [`${LOCAL_CORPUS} parse_error`]: 1,
     })
     expect(
       count(
-        CASES.map((testCase) => {
+        REPLAYED.map((testCase) => {
           const row = localOutcome(testCase.expected)
           return `${row.local_evaluation} ${row.unresolved_reason ?? ''}`.trim()
         })
       )
     ).toEqual({
-      conclusive: 228,
-      'inconclusive missing_context': 10,
-      'inconclusive unsupported_definition': 41,
-      [NOT_APPLICABLE]: 3,
+      conclusive: 245,
+      'inconclusive missing_context': 12,
+      'inconclusive unsupported_definition': 49,
     })
     expect(SKIPPED.map((testCase) => testCase.id).sort()).toEqual([
       'v2_boolean.eligibility.deleted',
       'v2_boolean.eligibility.inactive',
       'v2_boolean.eligibility.request_filtered',
+      'v2_group.key.unknown_group_type',
     ])
     expect(count(REPLAYED.map((testCase) => `${testCase.corpus} ${testCase.family}`))).toEqual({
       [`${BOOLEAN_CORPUS} ordering`]: 15,
@@ -269,8 +281,13 @@ describe('the config version 2 evaluator', () => {
       [`${EXPERIMENT_CORPUS} values`]: 8,
       [`${EXPERIMENT_CORPUS} white_box`]: 10,
       [`${EXPERIMENT_CORPUS} parser`]: 13,
+      [`${GROUP_CORPUS} key`]: 7,
+      [`${GROUP_CORPUS} holdout`]: 2,
+      [`${GROUP_CORPUS} properties`]: 6,
+      [`${GROUP_CORPUS} assignment`]: 4,
+      [`${GROUP_CORPUS} parser`]: 7,
       [`${LOCAL_CORPUS} flag_disabled`]: 6,
-      [`${LOCAL_CORPUS} context`]: 10,
+      [`${LOCAL_CORPUS} context`]: 11,
     })
   })
 
@@ -364,7 +381,7 @@ describe('the config version 2 evaluator', () => {
 
 const MANIFEST = load('manifest.json')
 
-type ConfigFixture = { id: string; path: string; expected: 'valid' | 'invalid'; group: boolean; document: unknown }
+type ConfigFixture = { id: string; path: string; expected: 'valid' | 'invalid'; document: unknown }
 
 /** The config fixtures that `manifest.json` lists, each read from its vendored copy. */
 function configFixtures(): ConfigFixture[] {
@@ -378,22 +395,17 @@ function configFixtures(): ConfigFixture[] {
       if (name === undefined) {
         throw new Error(`${artifact.path} is in the manifest but not vendored`)
       }
-      const document = load(name)
-      return {
-        id: artifact.fixture_id,
-        path: artifact.path,
-        expected: artifact.expected,
-        // A group flag declares `aggregation_group_type_index`.
-        group: 'aggregation_group_type_index' in document,
-        document,
-      }
+      return { id: artifact.fixture_id, path: artifact.path, expected: artifact.expected, document: load(name) }
     })
 }
 
+// The schema accepts this group flag, but it has a filter on a person, which no reader accepts.
+const GROUP_CONFIG_WITH_PERSON_FILTER = 'config.valid.group_all_rule_types'
+
 const CONFIG_FIXTURES = configFixtures()
 const INVALID_CONFIGS = CONFIG_FIXTURES.filter((fixture) => fixture.expected === 'invalid')
-const VALID_PERSON_CONFIGS = CONFIG_FIXTURES.filter((fixture) => fixture.expected === 'valid' && !fixture.group)
-const VALID_GROUP_CONFIGS = CONFIG_FIXTURES.filter((fixture) => fixture.expected === 'valid' && fixture.group)
+const VALID_CONFIGS = CONFIG_FIXTURES.filter((fixture) => fixture.expected === 'valid')
+const READABLE_CONFIGS = VALID_CONFIGS.filter((fixture) => fixture.id !== GROUP_CONFIG_WITH_PERSON_FILTER)
 const byId = (fixtures: ConfigFixture[]): [string, ConfigFixture][] => fixtures.map((fixture) => [fixture.id, fixture])
 
 describe('the config version 2 parser, on the config fixtures', () => {
@@ -410,17 +422,14 @@ describe('the config version 2 parser, on the config fixtures', () => {
     expect(parse(fixture)).toMatchObject({ outcome: 'unsupported' })
   })
 
-  it.each(byId(VALID_PERSON_CONFIGS))('%s parses', (_id, fixture) => {
+  it.each(byId(READABLE_CONFIGS))('%s parses', (_id, fixture) => {
     expect(v2.isConfigV2Unsupported(parse(fixture))).toBe(false)
   })
 
-  // The schema accepts the document, but the local evaluator does not evaluate group flags.
-  it.each(byId(VALID_GROUP_CONFIGS))('%s is a group flag, which is unsupported locally', (_id, fixture) => {
-    expect(parse(fixture)).toEqual({
-      outcome: 'unsupported',
-      kind: 'unsupported',
-      field: 'aggregation_group_type_index',
-    })
+  it(`${GROUP_CONFIG_WITH_PERSON_FILTER} is unsupported, although the schema accepts it`, () => {
+    const fixture = VALID_CONFIGS.find(({ id }) => id === GROUP_CONFIG_WITH_PERSON_FILTER)!
+
+    expect(parse(fixture)).toEqual({ outcome: 'unsupported', kind: 'unsupported', field: 'property.type' })
   })
 
   it('replays every config fixture in the manifest', () => {
@@ -432,8 +441,8 @@ describe('the config version 2 parser, on the config fixtures', () => {
     expect(vendored.sort()).toEqual(CONFIG_FIXTURES.map((fixture) => fixture.path).sort())
 
     expect(INVALID_CONFIGS).toHaveLength(54)
-    expect(VALID_PERSON_CONFIGS).toHaveLength(8)
-    expect(VALID_GROUP_CONFIGS).toHaveLength(2)
+    expect(VALID_CONFIGS).toHaveLength(10)
+    expect(READABLE_CONFIGS).toHaveLength(9)
     expect(CONFIG_FIXTURES).toHaveLength(64)
   })
 })
@@ -535,17 +544,22 @@ async function match(
   return outcome.outcome === 'inconclusive' ? outcome.reason : outcome.kind
 }
 
-/** A valid document that uses every part of the format, with one member set. */
-function documentWith(path: (string | number)[], value: unknown): Case {
-  const document = filters([experiment({ targeting: { properties: [person('plan', 'exact', 'pro')] } })], {
-    holdout: { seed: 'layout-holdout', exclusion_percentage: 5 },
-  })
+/** Sets one member of a document. */
+function setMember(document: Case, path: (string | number)[], value: unknown): Case {
   let target: any = document
   for (const step of path.slice(0, -1)) {
     target = target[step]
   }
   target[path[path.length - 1]] = value
   return document
+}
+
+/** A valid document that uses every part of the format, with one member set. */
+function documentWith(path: (string | number)[], value: unknown): Case {
+  const document = filters([experiment({ targeting: { properties: [person('plan', 'exact', 'pro')] } })], {
+    holdout: { seed: 'layout-holdout', exclusion_percentage: 5 },
+  })
+  return setMember(document, path, value)
 }
 
 const RULE = ['rules', 0]
@@ -587,10 +601,13 @@ describe('the config version 2 parser', () => {
     [[...PROPERTY, 'type'], 'event', 'malformed'],
     // A part of the format this evaluator does not read.
     [[...PROPERTY, 'type'], 'cohort', 'unsupported'],
-    [[...PROPERTY, 'type'], 'group', 'unsupported'],
     [[...PROPERTY, 'type'], 'flag', 'unsupported'],
+    // A filter on a group in a flag assigned by person, and the other way around.
+    [[...PROPERTY, 'type'], 'group', 'unsupported'],
     [['aggregation_group_type_index'], 0, 'unsupported'],
     [['aggregation_group_type_index'], 0.5, 'malformed'],
+    [['aggregation_group_type_index'], '0', 'malformed'],
+    [['aggregation_group_type_index'], null, 'malformed'],
     // A config version that is not the number 2.
     [['version'], 3, 'unsupported'],
     [['version'], 1, 'unsupported'],
@@ -1439,5 +1456,112 @@ describe('the config version 2 evaluator, beyond the corpora', () => {
     for (const [value, text] of cases) {
       expect(v2.jsonText(value)).toBe(text)
     }
+  })
+})
+
+describe('config version 2 group flags, beyond the corpora', () => {
+  const group = (key: string, operator: string, value: unknown): Case => ({
+    key,
+    type: 'group',
+    group_type_index: 0,
+    operator,
+    value,
+  })
+  const groupFilters = (rules: Case[], fields: Case = {}): Case =>
+    filters(rules, { aggregation_group_type_index: 0, ...fields })
+
+  /** Evaluates for the organization `acme`, unless `groups` says otherwise. */
+  function evaluateGroup(
+    document: Case,
+    groups: Partial<v2.ConfigV2Groups> = {},
+    draw: v2.ConfigV2Draw = () => 0.25
+  ): Promise<v2.ConfigV2Outcome> {
+    const context: v2.ConfigV2Context = {
+      identifier: 'visitor-42',
+      properties: {},
+      propertiesComplete: true,
+      groups: { typeNames: { 0: 'organization' }, keys: { organization: 'acme' }, properties: null, ...groups },
+      explicitExactMatching: true,
+    }
+    return v2.evaluateConfigV2WithHash(v2.parseConfigV2(document), context, draw)
+  }
+
+  const MISSING_GROUP_KEY = { outcome: 'evaluated', value: null, reason: 'missing_group_key' }
+  const MISSING_CONTEXT = { outcome: 'inconclusive', reason: 'missing_context' }
+
+  it.each([
+    [[...PROPERTY, 'type'], 'person', 'unsupported'],
+    [[...PROPERTY, 'type'], 'cohort', 'unsupported'],
+    [[...PROPERTY, 'type'], 'flag', 'unsupported'],
+    [[...PROPERTY, 'type'], 'event', 'malformed'],
+    [[...PROPERTY, 'operator'], 'in', 'unsupported'],
+    [[...PROPERTY, 'operator'], 'not_in', 'unsupported'],
+    [[...PROPERTY, 'operator'], 'flag_evaluates_to', 'unsupported'],
+    [[...PROPERTY, 'operator'], 'is_like', 'malformed'],
+    [[...PROPERTY, 'group_type_index'], 1, 'unsupported'],
+    [[...PROPERTY, 'group_type_index'], null, 'unsupported'],
+    [[...PROPERTY, 'group_type_index'], 0.5, 'malformed'],
+    [[...PROPERTY, 'group_type_index'], '0', 'malformed'],
+    // The rules of a group flag assign by its group type, so they do not say what they assign by.
+    [[...RULE, 'assign_by'], 'person', 'malformed'],
+    [[...RULE, 'assign_by'], 'group', 'malformed'],
+  ])('rejects the whole group flag for %j set to %j', async (path, value, kind) => {
+    const document = groupFilters([experiment({ targeting: { properties: [group('plan', 'exact', 'pro')] } })])
+    const groups = { properties: { organization: { plan: 'pro' } } }
+
+    expect(await evaluateGroup(document, groups)).toMatchObject({ outcome: 'evaluated' })
+    setMember(document, path as (string | number)[], value)
+    expect(await evaluateGroup(document, groups)).toMatchObject({ outcome: 'unsupported', kind })
+  })
+
+  it.each([
+    ['acme', 'acme'],
+    // Used as it is.
+    [' acme ', ' acme '],
+    ['0', '0'],
+    [42, '42'],
+    [-5, '-5'],
+    [-0, '0'],
+    [Number.MIN_SAFE_INTEGER, '-9007199254740991'],
+  ])('reads the group key %j as %j', async (key, expected) => {
+    const document = groupFilters([targeted([group('$group_key', 'exact', expected)])])
+
+    expect(await evaluateGroup(document, { keys: { organization: key } })).toMatchObject({ reason: 'targeting_match' })
+  })
+
+  it.each([
+    ['an empty string', ''],
+    ['null', null],
+    ['undefined', undefined],
+    ['true', true],
+    ['false', false],
+    ['a fraction', 7.5],
+    ['an integer beyond the safe ones', 2 ** 53],
+    ['NaN', NaN],
+    ['infinity', Infinity],
+    ['a BigInt', BigInt(42)],
+    ['a list', ['acme']],
+    ['an object', { key: 'acme' }],
+  ])('has no group key when it is %s', async (_name, key) => {
+    // The holdout and the rule would both give everyone a value.
+    const holdout = { seed: 'layout-holdout', exclusion_percentage: 100 }
+    const document = groupFilters([targeted()], { holdout })
+
+    expect(await evaluateGroup(document, { keys: { organization: key } })).toEqual(MISSING_GROUP_KEY)
+  })
+
+  it('cannot decide an active group flag without groups', async () => {
+    // `evaluate` passes none.
+    expect(await evaluate(groupFilters([targeted()]))).toMatchObject({ outcome: 'unsupported', kind: 'unsupported' })
+    expect(await evaluate(groupFilters([targeted()]), {}, { active: false })).toMatchObject({ reason: 'flag_disabled' })
+  })
+
+  it('has no complete property map for a group type without an entry', async () => {
+    const hasPlan = groupFilters([targeted([group('plan', 'is_set', null)])])
+
+    expect(await evaluateGroup(hasPlan, { propertiesComplete: true })).toMatchObject(MISSING_CONTEXT)
+    expect(await evaluateGroup(hasPlan, { propertiesComplete: true, properties: { organization: {} } })).toMatchObject({
+      reason: 'no_rule_match',
+    })
   })
 })

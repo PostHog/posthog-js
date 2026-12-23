@@ -9,6 +9,7 @@
     "description",
     "corpora",
     "outcomes",
+    "not_applicable_cases",
     "rows"
   ],
   "properties": {
@@ -42,6 +43,15 @@
         "not_applicable": {
           "type": "string"
         }
+      }
+    },
+    "not_applicable_cases": {
+      "description": "Cases that only the flags service runs, although their row has another outcome.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^v2_[a-z]+(\\.[a-z0-9_]+)+$"
       }
     },
     "rows": {
