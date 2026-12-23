@@ -293,14 +293,18 @@ export function transformAttribute(
   return value;
 }
 
-function isDataURL(value: unknown, type = ''): boolean {
+function getDataURLType(value: unknown): string | undefined {
   // The URL parser drops leading control characters and spaces, and every tab and newline.
   const url = String(value)
-    .slice(0, 100)
     // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u0020]/g, '');
-  return toLowerCase(url).startsWith(`data:${type}`);
+    .replace(/^[\u0000-\u0020]+/, '')
+    .slice(0, 100)
+    .replace(/[\t\n\r]/g, '');
+  return /^data:([^;,]*)/i.exec(url)?.[1].trim();
 }
+
+// Other image types, such as SVG, can hold form fields.
+const RASTER_IMAGE = /^image\/(?:png|jpe?g|gif|webp|avif|bmp)$/i;
 
 export function ignoreAttribute(
   tagName: Lowercase<string>,
@@ -308,17 +312,22 @@ export function ignoreAttribute(
   value: unknown,
 ): boolean {
   const attributeName = toLowerCase(name);
+  const dataURLType =
+    tagName === 'iframe' || tagName === 'object' || tagName === 'embed'
+      ? getDataURLType(value)
+      : undefined;
   return (
     ((tagName === 'video' || tagName === 'audio') &&
       attributeName === 'autoplay') ||
     // Raw markup skips every masking rule. The frame's own document is recorded separately.
     (tagName === 'iframe' && attributeName === 'srcdoc') ||
-    (tagName === 'iframe' && attributeName === 'src' && isDataURL(value)) ||
-    // An object or embed can also show an image, which holds no fields.
+    (tagName === 'iframe' &&
+      attributeName === 'src' &&
+      dataURLType !== undefined) ||
     (((tagName === 'object' && attributeName === 'data') ||
       (tagName === 'embed' && attributeName === 'src')) &&
-      isDataURL(value) &&
-      !isDataURL(value, 'image/'))
+      dataURLType !== undefined &&
+      !RASTER_IMAGE.test(dataURLType))
   );
 }
 
@@ -1769,7 +1778,7 @@ export function serializeNodeWithId(
         isIgnoredSelectedContent(
           n as Element,
           ignoreInputFn,
-          !!maskInputOptions.select && !selectMaskingFn && !maskInputFn,
+          !!maskInputOptions.select && !selectMaskingFn,
         )
       );
     // this property was not needed in replay side

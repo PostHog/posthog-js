@@ -1127,6 +1127,14 @@ export function isNodeMetaEqual(a: serializedNode, b: serializedNode): boolean {
 // after the change of type is delivered, and input events can arrive before that.
 const passwordInputs = new WeakSet<Element>();
 
+export function rememberPasswordInputs(typeChanges: MutationRecord[]): void {
+  for (const { target, oldValue } of typeChanges) {
+    if (oldValue && toLowerCase(oldValue) === 'password')
+      passwordInputs.add(target as Element);
+    else getInputType(target as HTMLElement);
+  }
+}
+
 /**
  * Get the type of an input element.
  * This takes care of the case where a password input is changed to a text input.

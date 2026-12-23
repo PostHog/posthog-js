@@ -4,6 +4,7 @@ import {
   updateSelectMaskingState,
   Mirror,
   getInputType,
+  rememberPasswordInputs,
   shouldMaskInputValue,
   stringifyStylesheet,
   rememberStyleRuleSource,
@@ -97,9 +98,18 @@ export function initMutationObserver(
   mutationBuffer.init(options);
   let observer: MutationObserver | undefined;
   try {
-    observer = new (mutationObserverCtor() as new (
+    const Observer = mutationObserverCtor() as new (
       callback: MutationCallback,
-    ) => MutationObserver)(
+    ) => MutationObserver;
+    // Observers are called in creation order, so this one runs before values are recorded.
+    const typeObserver = new Observer(callbackWrapper(rememberPasswordInputs));
+    mutationBuffer.readTypeChangesFrom(typeObserver);
+    typeObserver.observe(rootEl, {
+      attributeFilter: ['type'],
+      attributeOldValue: true,
+      subtree: true,
+    });
+    observer = new Observer(
       callbackWrapper(mutationBuffer.processMutations.bind(mutationBuffer)),
     );
     const mutationObserverInit: MutationObserverInit = {
@@ -552,6 +562,7 @@ function initInputObserver({
     if (ignoreInputFn(target)) {
       return;
     }
+    mutationBuffers.forEach((buffer) => buffer.rememberPendingPasswordInputs());
     const type: Lowercase<string> = getInputType(target) || '';
     const inputMaskOptions = getInputMaskOptions(
       target,

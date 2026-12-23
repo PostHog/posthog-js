@@ -12,6 +12,7 @@ import {
   getOptionOwner,
   isIgnoredSelectedContent,
   shouldMaskInputValue,
+  rememberPasswordInputs,
   isMaskedSelectedContent,
   maskAttributeValue,
   Mirror,
@@ -104,6 +105,7 @@ export default class MutationBuffer {
   private frozen = false;
   private locked = false;
   private takePendingRecords: (() => mutationRecord[]) | undefined;
+  private typeObserver: MutationObserver | undefined;
 
   private texts = new Map<Node, string | null>();
   private attributes = new Map<Node, attributeCursor>();
@@ -223,6 +225,7 @@ export default class MutationBuffer {
   }
 
   public lock(): void {
+    this.rememberPendingPasswordInputs();
     this.locked = true;
     this.canvasManager.lock();
   }
@@ -235,6 +238,16 @@ export default class MutationBuffer {
 
   public readPendingRecordsFrom(observer: MutationObserver): void {
     this.takePendingRecords = () => observer.takeRecords();
+  }
+
+  public readTypeChangesFrom(observer: MutationObserver): void {
+    this.typeObserver = observer;
+  }
+
+  // A page can reveal a password in the same task, before any observer callback runs.
+  public rememberPendingPasswordInputs(): void {
+    if (this.typeObserver)
+      rememberPasswordInputs(this.typeObserver.takeRecords());
   }
 
   public reset(): void {
@@ -261,6 +274,7 @@ export default class MutationBuffer {
   }
 
   public destroy(): void {
+    this.typeObserver?.disconnect();
     this.selectedAttributeChanges.clear();
     for (const node of this.mapRemoves) {
       // Consume before traversal, as shift() did, including when it throws.
@@ -341,13 +355,8 @@ export default class MutationBuffer {
     );
   }
 
-  // A legacy maskInputFn can keep a choice readable, so it does not hide its copies.
   private hidesAllSelects(): boolean {
-    return (
-      !!this.maskInputOptions.select &&
-      !this.selectMaskingFn &&
-      !this.maskInputFn
-    );
+    return !!this.maskInputOptions.select && !this.selectMaskingFn;
   }
 
   private processBufferedMutations = () => {
@@ -735,6 +744,7 @@ export default class MutationBuffer {
     if (!parent) return;
     // the add needs the node's next sibling recorded, and the page can insert
     // it in the same task, before the observer delivers its record
+    this.rememberPendingPasswordInputs();
     this.takePendingRecords?.().forEach(this.processMutation);
     const childListRecord = (removedNodes: Node[], addedNodes: Node[]) =>
       ({

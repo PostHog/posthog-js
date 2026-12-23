@@ -204,6 +204,39 @@ describe('ignored input masking in a browser', () => {
     expect(recorded).not.toContain('marker');
   });
 
+  it.each(['document', 'shadow root'])(
+    'masks a password set and revealed in the same task (%s)',
+    async (place) => {
+      await page.setContent('<div></div>');
+      await page.evaluate((place) => {
+        const host = document.querySelector('div')!;
+        const root =
+          place === 'document' ? host : host.attachShadow({ mode: 'open' });
+        root.innerHTML = '<input><input>';
+        Object.assign(window, { root });
+      }, place);
+      const recorded = await recordedWhile(
+        () => {
+          const { root } = window as unknown as { root: ParentNode };
+          const [typed, attribute] = Array.from(root.querySelectorAll('input'));
+          typed.type = 'password';
+          typed.value = 'marker-password';
+          typed.type = 'text';
+          typed.dispatchEvent(
+            new Event('input', { bubbles: true, composed: true }),
+          );
+          attribute.type = 'password';
+          attribute.setAttribute('value', 'marker-attribute');
+          attribute.type = 'text';
+        },
+        { maskInputOptions: { password: true } },
+      );
+      expect(recorded).toContain('"text":"***************"');
+      expect(recorded).toContain('"value":"****************"');
+      expect(recorded).not.toContain('marker');
+    },
+  );
+
   it('keeps the text mask on prefixed XHTML textareas and iframes', async () => {
     await page.goto(
       'data:application/xhtml+xml,' +
@@ -240,7 +273,7 @@ describe('ignored input masking in a browser', () => {
     expect(recorded).not.toContain('marker');
   });
 
-  it('leaves copies of the value out of masked fields', async () => {
+  it.each([false, true])('leaves copies of the value out of masked fields (maskInputFn: %s)', async (keepsInput) => {
     await page.setContent(`
       <input type="number" value="1" aria-valuenow="1" aria-valuetext="marker-one">
       <select aria-activedescendant="marker-id">
@@ -268,32 +301,36 @@ describe('ignored input masking in a browser', () => {
           .querySelector('selectedcontent')!
           .replaceChildren('marker-changed');
       },
-      { maskInputOptions: { number: true, select: true } },
+      { maskInputOptions: { number: true, select: true }, keepsInput },
     );
     expect(recorded).toContain('Beta');
-    expect(recorded).toContain('"value":"*****"');
-    expect(recorded).not.toContain('"value":"****"');
+    if (!keepsInput) {
+      expect(recorded).toContain('"value":"*****"');
+      expect(recorded).not.toContain('"value":"****"');
+    }
     expect(recorded).not.toContain('aria-');
     expect(recorded).not.toContain('marker');
   });
 
   it.each([
-    ['iframe', 'src'],
-    ['object', 'data'],
-    ['embed', 'src'],
-  ])('keeps markup in a data: URL out of the recording (%s)', async (tag, attribute) => {
+    ['iframe', 'src', 'text/html'],
+    ['object', 'data', 'text/html'],
+    ['embed', 'src', 'text/html'],
+    ['object', 'data', 'image/svg+xml'],
+    ['embed', 'src', 'image/SVG+xml'],
+  ])('keeps markup in a data: URL out of the recording (%s, %s, %s)', async (tag, attribute, type) => {
     await page.setContent(
-      `<${tag} ${attribute}=" data:text/html,<input value='marker-initial'>"></${tag}>`,
+      `<${tag} ${attribute}="${' '.repeat(100)}data:${type},<input value='marker-initial'>"></${tag}>`,
     );
     await page.evaluate(
       (names) => Object.assign(window, { names }),
-      [tag, attribute],
+      [tag, attribute, type],
     );
     const recorded = await recordedWhile(() => {
-      const [tag, attribute] = (window as unknown as { names: string[] }).names;
+      const [tag, attribute, type] = (window as unknown as { names: string[] }).names;
       document
         .querySelector(tag)!
-        .setAttribute(attribute, "data:text/html,<input value='marker-changed'>");
+        .setAttribute(attribute, `data:${type},<input value='marker-changed'>`);
     });
     expect(recorded).toContain(`"tagName":"${tag}"`);
     expect(recorded).not.toContain('marker');
