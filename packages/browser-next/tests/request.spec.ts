@@ -35,9 +35,15 @@ afterEach(() => {
 })
 
 describe('request referrers', () => {
-    const send = (location: { origin: string } | undefined, origin: string | undefined, init?: RequestInit) => {
+    const send = (
+        location: { origin: string } | undefined,
+        origin: string | undefined,
+        init?: RequestInit,
+        document?: { domain: string }
+    ) => {
         vi.stubGlobal('location', location)
         vi.stubGlobal('origin', origin)
+        vi.stubGlobal('document', document)
         const fetch = vi.fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>(async () => new Response('{}'))
         void withOriginReferrer(fetch)('https://api.example.com', init)
         return fetch.mock.calls[0]![1]
@@ -45,16 +51,38 @@ describe('request referrers', () => {
 
     it('sends only the page origin and leaves the policy to the page', () => {
         const page = 'https://example.com'
-        expect(send({ origin: page }, page, { method: 'POST' })).toEqual({ method: 'POST', referrer: `${page}/` })
+        expect(send({ origin: page }, page, { method: 'POST' }, { domain: 'example.com' })).toEqual({
+            method: 'POST',
+            referrer: `${page}/`,
+        })
+    })
+
+    it('still sends the page origin when a document shadows globalThis.origin', () => {
+        const page = 'https://example.com'
+        expect(send({ origin: page }, 'LHR', undefined, { domain: 'example.com' })).toEqual({
+            referrer: `${page}/`,
+        })
     })
 
     it.each([
-        ['a srcdoc frame', { origin: 'null' }, 'https://example.com'],
-        ['a sandboxed frame', { origin: 'https://example.com' }, 'null'],
-        ['a data: document', { origin: 'null' }, 'null'],
-        ['no document', undefined, undefined],
-    ])('suppresses the referrer for %s', (_, location, origin) => {
-        expect(send(location, origin)).toEqual({ referrer: '' })
+        ['a srcdoc frame', { origin: 'null' }, 'https://example.com', { domain: 'example.com' }],
+        ['a sandboxed frame', { origin: 'https://example.com' }, 'null', { domain: '' }],
+        ['a sandboxed worker-like context', { origin: 'https://example.com' }, 'null', undefined],
+        ['a data: document', { origin: 'null' }, 'null', { domain: '' }],
+        ['no document', undefined, undefined, undefined],
+    ])('suppresses the referrer for %s', (_, location, origin, document) => {
+        expect(send(location, origin, undefined, document)).toEqual({ referrer: '' })
+    })
+
+    it('falls back to an empty referrer when reading location throws', () => {
+        vi.stubGlobal('location', {
+            get origin() {
+                throw new Error('blocked')
+            },
+        })
+        const fetch = vi.fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>(async () => new Response('{}'))
+        void withOriginReferrer(fetch)('https://api.example.com', { method: 'POST' })
+        expect(fetch.mock.calls[0]![1]).toEqual({ method: 'POST', referrer: '' })
     })
 
     it('applies to a custom fetch passed to the client', async () => {

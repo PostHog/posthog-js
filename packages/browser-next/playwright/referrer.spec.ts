@@ -24,6 +24,11 @@ const cases: {
     { name: 'a no-referrer page sends no Referer', policy: 'no-referrer', allowed: () => [undefined] },
     { name: 'a page with the default policy sends only its origin', allowed: (origin) => [`${origin}/`] },
     {
+        name: 'a page that shadows global origin still sends only its origin',
+        path: '/shadowed-origin?token=secret',
+        allowed: (origin) => [`${origin}/`],
+    },
+    {
         name: 'a sandboxed frame sends no Referer',
         path: '/sandbox',
         allowed: () => [undefined],
@@ -32,6 +37,11 @@ const cases: {
         name: 'a no-referrer sandboxed frame sends no Referer',
         policy: 'no-referrer',
         path: '/sandbox',
+        allowed: () => [undefined],
+    },
+    {
+        name: 'a srcdoc frame sends no Referer',
+        path: '/srcdoc?token=secret',
         allowed: () => [undefined],
     },
     {
@@ -69,6 +79,7 @@ for (const { name, policy, path = PAGE, allowed } of cases) {
                 response.end(readFileSync(fixture))
             } else if (
                 pathname === '/private/page' ||
+                pathname === '/shadowed-origin' ||
                 pathname === '/sandbox' ||
                 pathname === '/srcdoc' ||
                 pathname === '/data'
@@ -83,6 +94,10 @@ for (const { name, policy, path = PAGE, allowed } of cases) {
                 } else if (pathname === '/data') {
                     const dataUrl = `data:text/html;charset=utf-8,${encodeURIComponent(frameDoc)}`
                     response.end(`<!doctype html><iframe src="${escapeAttr(dataUrl)}"></iframe>`)
+                } else if (pathname === '/shadowed-origin') {
+                    response.end(
+                        '<!doctype html><script>var origin = "LHR"</script><script src="/fixture.js"></script><script>sendReferrerRequests()</script>'
+                    )
                 } else {
                     response.end(
                         '<!doctype html><script src="/fixture.js"></script><script>sendReferrerRequests()</script>'

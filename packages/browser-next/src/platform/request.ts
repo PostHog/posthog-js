@@ -27,11 +27,21 @@ const toApiResponse = async (response: Response): Promise<ApiResponse> => {
 }
 
 // `location.origin` differs from the document's real origin in `srcdoc` and sandboxed frames, and opaque documents
-// (such as `data:` and some `about:blank` frames) report `'null'` for both. Suppress the referrer there so Fetch
-// never resolves `"null/"` or overrides a document's `no-referrer` policy.
+// (such as `data:` and some `about:blank` frames) report `'null'` for both. In document contexts, check
+// `document.domain` rather than the replaceable `globalThis.origin` so a page with a global `var origin = ...` still
+// sends its origin (while sandboxed and opaque frames report `""`). Suppress the referrer otherwise so Fetch never
+// resolves `"null/"` or overrides a document's `no-referrer` policy.
 const getReferrerOptions = (): Pick<RequestInit, 'referrer'> => {
-    const origin = globalThis.location?.origin
-    return { referrer: origin && origin !== 'null' && origin === globalThis.origin ? `${origin}/` : '' }
+    try {
+        const origin = globalThis.location?.origin
+        const hasRealOrigin =
+            typeof globalThis.document?.domain === 'string'
+                ? !!globalThis.document.domain
+                : origin === globalThis.origin
+        return { referrer: origin && origin !== 'null' && hasRealOrigin ? `${origin}/` : '' }
+    } catch {
+        return { referrer: '' }
+    }
 }
 
 /**
