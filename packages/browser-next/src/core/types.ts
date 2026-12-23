@@ -118,7 +118,7 @@ export interface PostHogOptions {
     bootstrap?: BootstrapOptions
     /** Override the consent key verbatim. Defaults to `__ph_opt_in_out_<projectToken>`. */
     consentPersistenceName?: string
-    /** Fetch implementation. Pass `false` to disable network requests. */
+    /** Fetch implementation. Wrapped to pass at most the page origin as `referrer`, never the path or query. Pass `false` to disable network requests. */
     fetch?: BrowserFetch | false
     /** Navigator implementation. Pass `false` to disable navigator capabilities. */
     navigator?: BrowserNavigator | false
