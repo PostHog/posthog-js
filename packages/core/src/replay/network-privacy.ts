@@ -4,8 +4,9 @@ import { utf8Length } from '../utils/utf8'
 
 const SESSION_RECORDING_PREFIX = '[SessionRecording]'
 const HOST_DENY_LIST_MARKER_SUFFIX = ' is in deny list'
-const SCHEME_AUTHORITY_PREFIX_REGEX = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//
-const MARKER_HOSTNAME_REGEX = /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/i
+const SCHEME_COLON_REGEX = /^[a-zA-Z][a-zA-Z0-9+.-]*:/
+const SPECIAL_AUTHORITY_SCHEME_REGEX = /^(?:https?|wss?):/i
+const MARKER_HOSTNAME_REGEX = /^(?:[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?|\[[0-9a-f:.]+\])$/i
 
 /** @internal Exposed for cross-package use within this SDK; not part of the stable public API. */
 export const REDACTED_HEADER_VALUE = 'redacted'
@@ -238,7 +239,11 @@ export interface ScrubPayloadOptions {
 
 function matchesExactList(lowerHeader: string, list: readonly string[], isLowercased: boolean): boolean {
   for (let i = 0; i < list.length; i++) {
-    const entry = isLowercased ? list[i] : list[i].toLowerCase()
+    const raw = list[i]
+    if (typeof raw !== 'string') {
+      continue
+    }
+    const entry = isLowercased ? raw : raw.toLowerCase()
     if (lowerHeader === entry) {
       return true
     }
@@ -248,7 +253,11 @@ function matchesExactList(lowerHeader: string, list: readonly string[], isLowerc
 
 function matchesSubstringList(lowerHeader: string, list: readonly string[], isLowercased: boolean): boolean {
   for (let i = 0; i < list.length; i++) {
-    const pattern = isLowercased ? list[i] : list[i].toLowerCase()
+    const raw = list[i]
+    if (typeof raw !== 'string') {
+      continue
+    }
+    const pattern = isLowercased ? raw : raw.toLowerCase()
     if (pattern.length > 0 && lowerHeader.includes(pattern)) {
       return true
     }
@@ -336,12 +345,33 @@ export function redactDeniedHeaders(
 }
 
 function findAuthorityRange(rawUrl: string): { start: number; end: number } | null {
-  const match = SCHEME_AUTHORITY_PREFIX_REGEX.exec(rawUrl)
-  if (!match) {
+  let prefixStart = 0
+  while (prefixStart < rawUrl.length && rawUrl.charCodeAt(prefixStart) <= 0x20) {
+    prefixStart++
+  }
+
+  const slice = prefixStart === 0 ? rawUrl : rawUrl.slice(prefixStart)
+  const schemeMatch = SCHEME_COLON_REGEX.exec(slice)
+  if (!schemeMatch) {
     return null
   }
 
-  const start = match[0].length
+  const afterColon = prefixStart + schemeMatch[0].length
+  let start: number
+  if (SPECIAL_AUTHORITY_SCHEME_REGEX.test(schemeMatch[0])) {
+    // Special HTTP(S)/WS(S) schemes accept zero or more '/' or '\' before the authority
+    start = afterColon
+    while (start < rawUrl.length && (rawUrl.charCodeAt(start) === 47 || rawUrl.charCodeAt(start) === 92)) {
+      start++
+    }
+  } else {
+    // Non-special schemes require '//' so opaque schemes like mailto:ada@example.com stay intact
+    if (rawUrl.charCodeAt(afterColon) !== 47 || rawUrl.charCodeAt(afterColon + 1) !== 47) {
+      return null
+    }
+    start = afterColon + 2
+  }
+
   let end = rawUrl.length
   for (let i = start; i < rawUrl.length; i++) {
     const ch = rawUrl.charCodeAt(i)
@@ -355,16 +385,26 @@ function findAuthorityRange(rawUrl: string): { start: number; end: number } | nu
   return end > start ? { start, end } : null
 }
 
+function supportsNativeUrlHostname(): boolean {
+  if (typeof URL === 'undefined') {
+    return false
+  }
+  try {
+    return new URL('https://a.b').hostname === 'a.b'
+  } catch {
+    return false
+  }
+}
+
 function extractHostnameFromString(rawUrl: string): string | null {
   if (typeof URL !== 'undefined') {
-    if (!SCHEME_AUTHORITY_PREFIX_REGEX.test(rawUrl)) {
-      return null
-    }
     try {
       const hostname = new URL(rawUrl).hostname
       return hostname ? hostname.toLowerCase() : null
     } catch {
-      return null
+      if (supportsNativeUrlHostname()) {
+        return null
+      }
     }
   }
 
@@ -374,6 +414,14 @@ function extractHostnameFromString(rawUrl: string): string | null {
   }
 
   let hostPort = rawUrl.slice(authority.start, authority.end)
+  let trimEnd = hostPort.length
+  while (trimEnd > 0 && hostPort.charCodeAt(trimEnd - 1) <= 0x20) {
+    trimEnd--
+  }
+  if (trimEnd !== hostPort.length) {
+    hostPort = hostPort.slice(0, trimEnd)
+  }
+
   const atIndex = hostPort.lastIndexOf('@')
   if (atIndex !== -1) {
     hostPort = hostPort.slice(atIndex + 1)
@@ -403,11 +451,29 @@ function hostnameFromUrlLike(url: NetworkUrlLike | null | undefined): string | n
   if (typeof url === 'string') {
     return extractHostnameFromString(url)
   }
-  if ('url' in url && typeof url.url === 'string') {
-    return extractHostnameFromString(url.url)
+  if (typeof url !== 'object') {
+    return null
   }
-  if ('hostname' in url && typeof url.hostname === 'string') {
-    return url.hostname ? url.hostname.toLowerCase() : null
+  try {
+    if ('url' in url && typeof url.url === 'string') {
+      return extractHostnameFromString(url.url)
+    }
+  } catch {
+    // fall through to hostname/href
+  }
+  try {
+    if ('hostname' in url && typeof url.hostname === 'string') {
+      return url.hostname ? url.hostname.toLowerCase() : null
+    }
+  } catch {
+    // React Native's built-in URL throws 'URL.hostname is not implemented'
+  }
+  try {
+    if ('href' in url && typeof (url as { href?: unknown }).href === 'string') {
+      return extractHostnameFromString((url as { href: string }).href)
+    }
+  } catch {
+    return null
   }
   return null
 }
@@ -415,7 +481,11 @@ function hostnameFromUrlLike(url: NetworkUrlLike | null | undefined): string | n
 function matchesHostDenyList(lowerHost: string, denyList: readonly string[]): boolean {
   const isLowercased = denyList === DEFAULT_PAYLOAD_HOST_DENY_LIST
   for (let i = 0; i < denyList.length; i++) {
-    const deny = isLowercased ? denyList[i] : denyList[i].toLowerCase()
+    const raw = denyList[i]
+    if (typeof raw !== 'string') {
+      continue
+    }
+    const deny = isLowercased ? raw : raw.toLowerCase()
     if (deny.length > 0 && lowerHost.endsWith(deny)) {
       return true
     }
@@ -434,7 +504,7 @@ export function isHostOnDenyList(
   const hostname = hostnameFromUrlLike(url)
   const defaultNotDenied: HostDenyListResult = { hostname, isHostDenied: false }
 
-  if (!denyList.length || !hostname?.trim().length) {
+  if (!Array.isArray(denyList) || !denyList.length || !hostname?.trim().length) {
     return defaultNotDenied
   }
 

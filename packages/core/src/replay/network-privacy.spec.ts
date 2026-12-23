@@ -222,10 +222,85 @@ describe('replay/network-privacy', () => {
       })
     })
 
-    it('formats and validates host deny markers', () => {
+    it('handles whitespace-padded and special-scheme URLs with global URL and without global URL', async () => {
+      const cases = [
+        ' https://api.segment.io/v1/t',
+        '\thttps://api.segment.io/v1/t',
+        '\n  https://api.segment.io/v1/t',
+        'https:/api.segment.io/v1/t',
+        'https:api.segment.io/v1/t',
+        'https:\\\\api.segment.io\\v1\\t',
+        'https:///api.segment.io/v1/t',
+      ]
+
+      for (const rawUrl of cases) {
+        expect(isHostOnDenyList(rawUrl)).toEqual({ hostname: 'api.segment.io', isHostDenied: true })
+      }
+
+      vi.stubGlobal('URL', undefined)
+      vi.resetModules()
+      const mod = await import('./network-privacy')
+      for (const rawUrl of cases) {
+        expect(mod.isHostOnDenyList(rawUrl)).toEqual({ hostname: 'api.segment.io', isHostDenied: true })
+      }
+    })
+
+    it('falls back cleanly on React Native URL implementations where hostname throws', async () => {
+      class ReactNativeURL {
+        readonly href: string
+        constructor(rawUrl: string) {
+          this.href = rawUrl
+        }
+        get hostname(): string {
+          throw new Error('URL.hostname is not implemented')
+        }
+      }
+
+      vi.stubGlobal('URL', ReactNativeURL)
+      vi.resetModules()
+      const mod = await import('./network-privacy')
+
+      expect(mod.isHostOnDenyList('https://api.segment.io/v1/batch')).toEqual({
+        hostname: 'api.segment.io',
+        isHostDenied: true,
+      })
+      expect(mod.isHostOnDenyList(new ReactNativeURL('https://api.segment.io/v1/batch'))).toEqual({
+        hostname: 'api.segment.io',
+        isHostDenied: true,
+      })
+      expect(mod.isHostOnDenyList('google.com', ['.google.com'])).toEqual({
+        hostname: null,
+        isHostDenied: false,
+      })
+    })
+
+    it('never throws on primitive URLs, throwing getters, or malformed deny-list entries', () => {
+      expect(isHostOnDenyList(123 as unknown as string)).toEqual({ hostname: null, isHostDenied: false })
+      expect(isHostOnDenyList(true as unknown as string)).toEqual({ hostname: null, isHostDenied: false })
+      expect(
+        isHostOnDenyList({
+          get url(): string {
+            throw new Error('boom')
+          },
+        })
+      ).toEqual({ hostname: null, isHostDenied: false })
+      expect(
+        isHostOnDenyList('https://api.segment.io/v1', [null, undefined, 123, 'segment.io'] as unknown as string[])
+      ).toEqual({
+        hostname: 'api.segment.io',
+        isHostDenied: true,
+      })
+      expect(isHostOnDenyList('https://api.example.com/v1', [null, undefined, 123] as unknown as string[])).toEqual({
+        hostname: 'api.example.com',
+        isHostDenied: false,
+      })
+    })
+
+    it('formats and validates host deny markers, including IPv6 literals', () => {
       expect(hostDenyListMarker('API.SEGMENT.IO')).toBe('api.segment.io is in deny list')
       expect(isHostDenyListMarker('auth.segment.io is in deny list')).toBe(true)
       expect(isHostDenyListMarker('o123.ingest.sentry.io is in deny list')).toBe(true)
+      expect(isHostDenyListMarker(hostDenyListMarker('[::1]'), ['[::1]'])).toBe(true)
       expect(isHostDenyListMarker('password.example.com is in deny list')).toBe(false)
       expect(isHostDenyListMarker('{"password":"x"} is in deny list')).toBe(false)
       expect(isHostDenyListMarker('{"password":"x"}segment.io is in deny list')).toBe(false)
@@ -369,6 +444,20 @@ describe('replay/network-privacy', () => {
         'https://api.example.com/users/ada@example.com?to=bob@example.com',
       ],
       ['plain URL unchanged', 'https://api.example.com/items?page=2', 'https://api.example.com/items?page=2'],
+      [
+        'leading whitespace with credentials',
+        ' https://user:secret@api.example.com/v1#frag',
+        ' https://api.example.com/v1',
+      ],
+      ['tab-prefixed with credentials', '\thttps://user:secret@api.example.com/v1', '\thttps://api.example.com/v1'],
+      ['single-slash https:/ with credentials', 'https:/user:secret@api.example.com/v1', 'https:/api.example.com/v1'],
+      ['slashless https: with credentials', 'https:user:secret@api.example.com/v1', 'https:api.example.com/v1'],
+      [
+        'backslash https:\\\\ with credentials',
+        'https:\\\\user:secret@api.example.com\\v1',
+        'https:\\\\api.example.com\\v1',
+      ],
+      ['triple-slash https:/// with credentials', 'https:///user:pw@api.example.com/v1', 'https:///api.example.com/v1'],
       ['relative URL fragment stripped', '/v1/items?page=2#secret', '/v1/items?page=2'],
       ['non-authority scheme keeps @', 'mailto:ada@example.com#frag', 'mailto:ada@example.com'],
       ['empty string', '', ''],
