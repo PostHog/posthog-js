@@ -10,7 +10,7 @@ vi.mock('@posthog/browser-common/utils/logger', async (importOriginal) => ({
     }),
 }))
 vi.useFakeTimers()
-import { SURVEYS, SURVEYS_REQUEST_TIMEOUT_MS } from '../constants'
+import { SURVEYS, SURVEYS_LOADED_AT, SURVEYS_REQUEST_TIMEOUT_MS } from '../constants'
 import { SurveyManager } from '@posthog/browser-common/surveys-renderer'
 import { PostHog, defaultConfig } from '../posthog-core'
 import { PostHogPersistence } from '../posthog-persistence'
@@ -175,6 +175,98 @@ describe('posthog-surveys', () => {
                 expect(mockCallback).toHaveBeenCalledWith([], {
                     isLoaded: false,
                     error: 'Surveys API could not be loaded, status: 0',
+                })
+            })
+
+            describe('when the load fails and nothing is cached', () => {
+                const callback = vi.fn()
+                const failure = { isLoaded: false, error: 'Surveys API could not be loaded, status: 500' }
+                let requestedAt: number[]
+                let startedAt: number
+                let statusCode: number
+
+                // the renderer asks once a second while the tab is visible
+                const pollFor = async (seconds: number) => {
+                    for (let second = 0; second < seconds; second++) {
+                        surveys.getSurveys(callback)
+                        await flushPromises()
+                        vi.advanceTimersByTime(1000)
+                    }
+                }
+
+                beforeEach(() => {
+                    callback.mockClear()
+                    requestedAt = []
+                    startedAt = Date.now()
+                    statusCode = 500
+                    mockPostHog._send_request.mockImplementation(({ callback }) => {
+                        requestedAt.push((Date.now() - startedAt) / 1000)
+                        callback({ statusCode, json: statusCode === 200 ? { surveys: [] } : undefined })
+                    })
+                })
+
+                it('waits longer after each failure, up to five minutes, and reports the failure meanwhile', async () => {
+                    await pollFor(1000)
+
+                    expect(requestedAt).toEqual([0, 5, 15, 35, 75, 155, 315, 615, 915])
+                    expect(callback).toHaveBeenCalledTimes(1000)
+                    expect(callback.mock.calls.every(([list]) => list.length === 0)).toBe(true)
+                    expect(callback).toHaveBeenLastCalledWith([], failure)
+                })
+
+                it('starts from the shortest wait again after a successful load', async () => {
+                    await pollFor(15)
+                    statusCode = 200
+                    await pollFor(1)
+                    statusCode = 500
+                    await pollFor(6)
+
+                    expect(requestedAt).toEqual([0, 5, 15, 16, 21])
+                })
+
+                it('does not wait once consent changes, and starts from the shortest wait again', async () => {
+                    const isOptedOut = vi.spyOn(mockPostHog.consent, 'isOptedOut').mockReturnValue(true)
+                    await pollFor(16)
+                    isOptedOut.mockReturnValue(false)
+                    await pollFor(6)
+
+                    expect(requestedAt).toEqual([0, 5, 15, 16, 21])
+                })
+
+                it('does not wait for the clock to catch up when it moves back', async () => {
+                    await pollFor(1)
+                    vi.setSystemTime(startedAt - 60 * 60 * 1000)
+                    await pollFor(11)
+
+                    // The retry at -3600 is the second failure in a row, so the next one waits 10 seconds from there.
+                    expect(requestedAt).toEqual([0, -3600, -3590])
+                })
+
+                it('keeps waiting when the cache goes away after a failed background refresh', async () => {
+                    const stale: Record<string, unknown> = { [SURVEYS]: [survey], [SURVEYS_LOADED_AT]: 0 }
+                    mockPostHog.get_property.mockImplementation((key: string) => stale[key])
+                    await pollFor(1)
+                    delete stale[SURVEYS]
+                    await pollFor(6)
+
+                    expect(requestedAt).toEqual([0, 5])
+                })
+
+                it('does not block the page when a caller asks again from its callback', async () => {
+                    let asked = 0
+                    const askAgain = () => {
+                        if (++asked < 50) {
+                            surveys.getSurveys(askAgain)
+                        }
+                    }
+                    surveys.getSurveys(askAgain)
+                    await flushPromises()
+
+                    // Only the first callback runs from the response, as the one it asks for waits for a timer.
+                    expect(asked).toBe(1)
+                    vi.advanceTimersToNextTimer()
+                    await flushPromises()
+                    expect(asked).toBe(2)
                 })
             })
 

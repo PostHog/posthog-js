@@ -85,6 +85,7 @@ export const createMockPostHog = (overrides: Partial<PostHog> = {}): PostHog =>
         get_distinct_id: () => 'test-distinct-id',
         capture: vi.fn(),
         is_capturing: vi.fn(() => true),
+        has_opted_out_capturing: vi.fn(() => false),
         reloadFeatureFlags: vi.fn(),
         _send_request: vi.fn(),
         onFeatureFlags: vi.fn().mockReturnValue(() => {}),
