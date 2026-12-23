@@ -293,14 +293,15 @@ export function transformAttribute(
   return value;
 }
 
+// The URL parser drops leading control characters and spaces, and every tab and newline.
+const DATA_URL_TYPE =
+  // eslint-disable-next-line no-control-regex
+  /^[\u0000-\u0020]*d[\t\n\r]*a[\t\n\r]*t[\t\n\r]*a[\t\n\r]*:([^;,]*)/i;
+
 function getDataURLType(value: unknown): string | undefined {
-  // The URL parser drops leading control characters and spaces, and every tab and newline.
-  const url = String(value)
-    // eslint-disable-next-line no-control-regex
-    .replace(/^[\u0000-\u0020]+/, '')
-    .slice(0, 100)
-    .replace(/[\t\n\r]/g, '');
-  return /^data:([^;,]*)/i.exec(url)?.[1].trim();
+  return DATA_URL_TYPE.exec(String(value))?.[1]
+    .replace(/[\t\n\r]/g, '')
+    .trim();
 }
 
 // Other image types, such as SVG, can hold form fields.

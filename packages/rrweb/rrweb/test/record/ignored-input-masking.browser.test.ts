@@ -320,7 +320,7 @@ describe('ignored input masking in a browser', () => {
     ['embed', 'src', 'image/SVG+xml'],
   ])('keeps markup in a data: URL out of the recording (%s, %s, %s)', async (tag, attribute, type) => {
     await page.setContent(
-      `<${tag} ${attribute}="${' '.repeat(100)}data:${type},<input value='marker-initial'>"></${tag}>`,
+      `<${tag} ${attribute}="${' '.repeat(100)}d${'\t'.repeat(100)}ata:${type},<input value='marker-initial'>"></${tag}>`,
     );
     await page.evaluate(
       (names) => Object.assign(window, { names }),
