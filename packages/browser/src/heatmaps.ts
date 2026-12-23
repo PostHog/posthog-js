@@ -406,17 +406,17 @@ export class Heatmaps implements Extension {
     }
 
     private _onClick(e: MouseEvent): void {
-        if (isElementInToolbar(e.target) || !isValidMouseEvent(e) || !this.instance.is_capturing()) {
-            return
-        }
-
-        const url = this._heatmapUrlFor(window?.location.href)
-        if (isUndefined(url)) {
-            return
-        }
-
         // recording a heatmap point must never throw into the host page's event handlers
         try {
+            if (isElementInToolbar(e.target) || !isValidMouseEvent(e) || !this.instance.is_capturing()) {
+                return
+            }
+
+            const url = this._heatmapUrlFor(window?.location.href)
+            if (isUndefined(url)) {
+                return
+            }
+
             const properties = this._getProperties(e, 'click')
             this._deadClickPoints.set(e, { url, properties })
 
@@ -437,32 +437,36 @@ export class Heatmaps implements Extension {
     }
 
     private _onMouseMove(e: Event): void {
-        if (isElementInToolbar(e.target) || !isValidMouseEvent(e)) {
-            return
-        }
-
-        if (isUndefined(this._mouseMoveTimeout)) {
-            this._mouseMoveCapturing = this.instance.is_capturing()
-        }
-
-        clearTimeout(this._mouseMoveTimeout)
-
-        const href = window?.location.href
-        this._mouseMoveTimeout = setTimeout(() => {
-            this._mouseMoveTimeout = undefined
-            if (!this._mouseMoveCapturing || !this.instance.is_capturing() || window?.location.href !== href) {
+        try {
+            if (isElementInToolbar(e.target) || !isValidMouseEvent(e)) {
                 return
             }
-            const url = this._heatmapUrlFor(href)
-            if (isUndefined(url)) {
-                return
+
+            if (isUndefined(this._mouseMoveTimeout)) {
+                this._mouseMoveCapturing = this.instance.is_capturing()
             }
-            try {
-                this._capture(url, this._getProperties(e as MouseEvent, 'mousemove'))
-            } catch (err) {
-                logger.error('failed to record mousemove', err)
-            }
-        }, 500)
+
+            const href = window?.location.href
+            clearTimeout(this._mouseMoveTimeout)
+
+            this._mouseMoveTimeout = setTimeout(() => {
+                this._mouseMoveTimeout = undefined
+                try {
+                    if (!this._mouseMoveCapturing || !this.instance.is_capturing() || window?.location.href !== href) {
+                        return
+                    }
+                    const url = this._heatmapUrlFor(href)
+                    if (isUndefined(url)) {
+                        return
+                    }
+                    this._capture(url, this._getProperties(e as MouseEvent, 'mousemove'))
+                } catch (err) {
+                    logger.error('failed to record mousemove', err)
+                }
+            }, 500)
+        } catch (err) {
+            logger.error('failed to record mousemove', err)
+        }
     }
 
     private _capture(url: string, properties: Properties): void {
