@@ -1,5 +1,12 @@
 # posthog-js
 
+## 1.467.11
+
+### Patch Changes
+
+- [#6309](https://github.com/PostHog/posthog-js/pull/6309) [`76bee03`](https://github.com/PostHog/posthog-js/commit/76bee030d05a9760126bec6551cf20175775ec17) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - perf: reduce per-capture sessionStorage and serialization overhead
+  (2026-12-23)
+
 ## 1.467.10
 
 ### Patch Changes
