@@ -1,17 +1,24 @@
 import type { CapturedNetworkRequest, PostHogConfig } from '@posthog/types'
 import type { NetworkRecordOptions } from '../types/network-recording'
-import { isFunction, isNullish, isString, isUndefined } from '@posthog/core'
+import {
+    DEFAULT_PAYLOAD_HOST_DENY_LIST,
+    isDeniedHeader,
+    isFunction,
+    isNullish,
+    isString,
+    isUndefined,
+    MAX_PAYLOAD_SIZE_BYTES,
+    REDACTED_HEADER_VALUE,
+    scrubPayload,
+    utf8ByteLength,
+} from '@posthog/core'
 import { convertToURL } from '../utils/request-utils'
 import { logger } from '../utils/logger'
-import { shouldCaptureValue } from '../utils/autocapture-utils'
 import { each } from '../utils/general-utils'
 
 const LOGGER_PREFIX = '[SessionRecording]'
 
-const REDACTED = 'redacted'
-
-// the hard ceiling for a recorded request/response body — 1MB, even if a larger limit is configured
-export const MAX_PAYLOAD_SIZE_BYTES = 1000000
+export { MAX_PAYLOAD_SIZE_BYTES }
 
 // the smallest of the 1MB ceiling or the configured limit if there is one
 export function effectivePayloadLimitBytes(options: Pick<NetworkRecordOptions, 'payloadSizeLimitBytes'>): number {
@@ -57,92 +64,15 @@ export const defaultNetworkOptions: Required<NetworkRecordOptions> = {
         'resource',
     ],
     payloadSizeLimitBytes: MAX_PAYLOAD_SIZE_BYTES,
-    payloadHostDenyList: [
-        '.lr-ingest.io',
-        '.ingest.sentry.io',
-        '.clarity.ms',
-        // NB no leading dot here
-        // GA4/gtag beacons go to *.google-analytics.com; with Google Signals on they also hit
-        // analytics.google.com (region1.analytics.google.com/g/collect), so deny both
-        'google-analytics.com',
-        'analytics.google.com',
-        // New Relic browser agent (bam + bam-cell)
-        'nr-data.net',
-        // Datadog browser RUM intake
-        'datadoghq.com',
-        'datadoghq.eu',
-        'ddog-gov.com',
-        // other third-party analytics / session-replay vendors whose telemetry has no replay value
-        'segment.io',
-        'rudderstack.com',
-        'amplitude.com',
-        'mixpanel.com',
-        // Hotjar uses both .com and .io for data collection
-        'hotjar.com',
-        'hotjar.io',
-        'fullstory.com',
-    ],
+    payloadHostDenyList: [...DEFAULT_PAYLOAD_HOST_DENY_LIST],
     streamNetworkBody: false,
-}
-
-const HEADER_DENY_LIST = [
-    'authorization',
-    'x-forwarded-for',
-    'authorization',
-    'cookie',
-    'set-cookie',
-    'x-api-key',
-    'x-real-ip',
-    'remote-addr',
-    'forwarded',
-    'proxy-authorization',
-    'x-csrf-token',
-    'x-csrftoken',
-    'x-xsrf-token',
-]
-
-const PAYLOAD_CONTENT_DENY_LIST = [
-    'password',
-    'secret',
-    'passwd',
-    'api_key',
-    'apikey',
-    'auth',
-    'credentials',
-    'mysql_pwd',
-    'privatekey',
-    'private_key',
-    'token',
-]
-
-// substrings that mark a header as credential-bearing - catches custom names
-// (e.g. x-gist-encoded-user-token) that aren't in the exact deny list above
-const HEADER_DENY_SUBSTRINGS = [
-    'auth',
-    'token',
-    'secret',
-    'session',
-    'api-key',
-    'apikey',
-    'api_key',
-    'credential',
-    'password',
-    'passwd',
-    'cookie',
-    'csrf',
-    'xsrf',
-]
-
-const isDeniedHeader = (header: string): boolean => {
-    const lower = header.toLowerCase()
-    return HEADER_DENY_LIST.includes(lower) || HEADER_DENY_SUBSTRINGS.some((s) => lower.includes(s))
 }
 
 const redactDeniedHeaders = (headers: CapturedNetworkRequest['requestHeaders']): void => {
     if (!isNullish(headers)) {
         each(Object.keys(headers), (header) => {
             if (isDeniedHeader(header)) {
-                headers[header] = REDACTED
+                headers[header] = REDACTED_HEADER_VALUE
             }
         })
     }
@@ -183,10 +113,6 @@ const ignorePostHogPaths = (
     return data
 }
 
-function estimateBytes(payload: string): number {
-    return new Blob([payload]).size
-}
-
 function enforcePayloadSizeLimit(
     payload: string | null | undefined,
     headers: Record<string, any> | undefined,
@@ -197,7 +123,7 @@ function enforcePayloadSizeLimit(
         return payload
     }
 
-    let requestContentLength: string | number = headers?.['content-length'] || estimateBytes(payload)
+    let requestContentLength: string | number = headers?.['content-length'] || utf8ByteLength(payload)
     if (isString(requestContentLength)) {
         requestContentLength = parseInt(requestContentLength)
     }
@@ -237,24 +163,6 @@ const limitPayloadSize = (
 
         return data
     }
-}
-
-function scrubPayload(payload: string | null | undefined, label: 'Request' | 'Response'): string | null | undefined {
-    if (isNullish(payload)) {
-        return payload
-    }
-    let scrubbed = payload
-
-    if (!shouldCaptureValue(scrubbed, false)) {
-        scrubbed = LOGGER_PREFIX + ' ' + label + ' body ' + REDACTED
-    }
-    const lower = scrubbed.toLowerCase()
-    const match = PAYLOAD_CONTENT_DENY_LIST.find((text) => lower.includes(text))
-    if (match) {
-        scrubbed = LOGGER_PREFIX + ' ' + label + ' body ' + REDACTED + ' as might contain: ' + match
-    }
-
-    return scrubbed
 }
 
 function scrubPayloads(capturedRequest: CapturedNetworkRequest | undefined): CapturedNetworkRequest | undefined {
