@@ -103,11 +103,17 @@ test('preserves legacy persisted recording config during a delayed cold-start co
         await page.waitForFunction(
             () => (window as WindowWithPostHog).posthog?.sessionRecording?.status !== 'lazy_loading'
         )
-        const persisted = await page.evaluate((key) => {
+        const { persisted, previous, current, afterReset } = await page.evaluate((key) => {
             const ph = (window as WindowWithPostHog).posthog!
             ph.capture('event before cold-start config arrives')
-            return ph.get_property(key)
+            const persisted = ph.get_property(key)
+            const previous = ph.get_session_id()
+            ph.reset()
+            ph.capture('first event after reset')
+            return { persisted, afterReset: ph.get_property(key), previous, current: ph.get_session_id() }
         }, configKey)
+        expect(afterReset).toEqual(legacyConfig)
+        expect(current).not.toBe(previous)
         expect(persisted).toEqual(legacyConfig)
     } finally {
         releaseConfig()

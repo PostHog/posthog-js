@@ -151,7 +151,7 @@ async function setupLazyLoadedSessionRecording({ gzipSupported, gzipCompress, co
     } as any
     lazyLoadedSessionRecording.start()
     // these tests exercise compression, not hold semantics — drop the fresh-start interaction hold
-    lazyLoadedSessionRecording['_holdFlushUntilInteraction'] = false
+    lazyLoadedSessionRecording['_setFlushHold'](undefined)
 
     context.emit = emit
     context.posthog = posthog
@@ -338,6 +338,35 @@ describe('LazyLoadedSessionRecording compression paths', () => {
         )
     })
 
+    it.each([
+        [
+            'ships a fresh-start hold',
+            'no_interaction_since_recording_started',
+            [{ content: 'held during deferred stop' }],
+        ],
+        ['keeps a rotation-born hold', 'no_interaction_since_session_rotated', []],
+    ] as const)('a clean unload during a deferred stop %s', async (_, reason, expected) => {
+        const gzipCompress = vi.fn(() => new Promise<Blob>(() => {}))
+        const { emit, posthog, lazyLoadedSessionRecording } = await setupLazyLoadedSessionRecording({
+            gzipSupported: true,
+            gzipCompress,
+        })
+        lazyLoadedSessionRecording['_setFlushHold'](reason)
+
+        emit(createFullSnapshot({ content: 'held during deferred stop' }))
+        lazyLoadedSessionRecording.stop()
+        expect(lazyLoadedSessionRecording['_isStoppingAfterCompression']).toBe(true)
+
+        lazyLoadedSessionRecording['_onBeforeUnload']()
+
+        const shipped = posthog.capture.mock.calls
+            .filter(([event]: any[]) => event === '$snapshot')
+            .flatMap(([, properties]: any[]) => properties.$snapshot_data)
+            .filter((event: any) => event.type === 2)
+            .map((event: any) => JSON.parse(gunzipSync(new Uint8Array(Buffer.from(event.data, 'binary'))).toString()))
+        expect(shipped).toEqual(expected)
+    })
+
     it('keeps held events still awaiting compression when a restart overtakes the deferred stop', async () => {
         const gzipCompress = vi.fn(() => new Promise<Blob>(() => {}))
         const { emit, posthog, lazyLoadedSessionRecording } = await setupLazyLoadedSessionRecording({
@@ -405,7 +434,6 @@ describe('LazyLoadedSessionRecording compression paths', () => {
             gzipCompress,
         })
         lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_session_rotated')
-        lazyLoadedSessionRecording['_heldEpochShipsOnUnload'] = false
 
         emit(createFullSnapshot({ content: 'rotation held' }))
         lazyLoadedSessionRecording.stop()
@@ -419,7 +447,11 @@ describe('LazyLoadedSessionRecording compression paths', () => {
         expect(lazyLoadedSessionRecording.sdkDebugProperties.$sdk_debug_replay_flush_hold_reason).toEqual(
             'no_interaction_since_session_rotated'
         )
-        expect(lazyLoadedSessionRecording['_heldEpochShipsOnUnload']).toBe(false)
+        expect(lazyLoadedSessionRecording['_flushHold']).toEqual({
+            status: 'held',
+            reason: 'no_interaction_since_session_rotated',
+            overflowed: false,
+        })
     })
 
     it.each([
@@ -432,7 +464,7 @@ describe('LazyLoadedSessionRecording compression paths', () => {
         [
             'the held buffer already overflowed',
             (recorder: any) => {
-                recorder['_heldBufferOverflowed'] = true
+                recorder['_flushHold'] = { ...recorder['_flushHold'], overflowed: true }
             },
         ],
     ])(
@@ -461,9 +493,7 @@ describe('LazyLoadedSessionRecording compression paths', () => {
             gzipSupported: true,
             gzipCompress,
         })
-        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_recording_started')
-        lazyLoadedSessionRecording['_heldEpochShipsOnUnload'] = false
-        lazyLoadedSessionRecording['_heldBufferOverflowed'] = true
+        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_recording_started', { overflowed: true })
         emit(createFullSnapshot({ content: 'dropped at the cap' }))
 
         let attempts = 0
@@ -483,6 +513,44 @@ describe('LazyLoadedSessionRecording compression paths', () => {
 
         expect(attempts).toBe(0)
         expect(lazyLoadedSessionRecording['_pendingCompressionEvents']).toEqual([])
+    })
+
+    it('tracks overflow and skips remaining main-thread compression when a restart drain hits the buffer cap', async () => {
+        const gzipCompress = vi.fn(() => new Promise<Blob>(() => {}))
+        const { emit, lazyLoadedSessionRecording } = await setupLazyLoadedSessionRecording({
+            gzipSupported: true,
+            gzipCompress,
+        })
+        const { RECORDING_MAX_EVENT_SIZE } =
+            await import('../../../extensions/replay/external/lazy-loaded-session-recorder')
+        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_recording_started')
+        lazyLoadedSessionRecording['_buffer'] = {
+            ...lazyLoadedSessionRecording['_buffer'],
+            data: [createFullSnapshot({ content: 'already buffered' }) as any],
+            size: RECORDING_MAX_EVENT_SIZE - 1,
+        }
+
+        emit(createFullSnapshot({ content: 'hits the cap during drain' }))
+        emit(createFullSnapshot({ content: 'must skip sync compression' }))
+        lazyLoadedSessionRecording.stop()
+
+        let secondEventAttempts = 0
+        const originalStringify = JSON.stringify
+        const stringifySpy = vi.spyOn(JSON, 'stringify').mockImplementation((value: any, ...rest: any[]) => {
+            const serialized = originalStringify(value, ...rest)
+            if (serialized && serialized.indexOf('must skip sync compression') !== -1) {
+                secondEventAttempts += 1
+            }
+            return serialized
+        })
+        try {
+            lazyLoadedSessionRecording.start()
+        } finally {
+            stringifySpy.mockRestore()
+        }
+
+        expect(secondEventAttempts).toBe(0)
+        expect(lazyLoadedSessionRecording['_isHeldBufferOverflowed']).toBe(true)
     })
 
     it('keeps a held epoch stopped by an opt-out even when consent returns before compression finishes', async () => {
