@@ -58,8 +58,7 @@ for (const { name, referrerPolicy, pagePath = '/private/page?token=secret', allo
                 received.push({ kind, referer: req.headers.referer })
             }
             // Requests from the sandboxed frame are cross-origin.
-            res.setHeader('Access-Control-Allow-Origin', req.headers.origin ?? '*')
-            res.setHeader('Access-Control-Allow-Credentials', 'true')
+            res.setHeader('Access-Control-Allow-Origin', '*')
             res.setHeader('Access-Control-Allow-Headers', 'content-type')
             if (pathname === '/sdk.js') {
                 res.setHeader('Content-Type', 'application/javascript')
