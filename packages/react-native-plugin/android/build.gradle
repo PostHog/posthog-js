@@ -88,7 +88,8 @@ dependencies {
   // 4.4.0 adds PostHog.captureAppFunction, which apps call for App Functions that early setup captures.
   // 4.4.2 brings the PostHogOkHttpInterceptor network timing fixes (remote gate, record fields, body-complete duration).
   // 4.7.0 (posthog-android#1109) exposes @PostHogInternal PostHog.getReplayNetworkMirrorState,
-  // PostHog.setReplayNetworkMirrorStateListener, and PostHog.captureWrapperNetworkReplayRecord.
+  // PostHog.setReplayNetworkMirrorStateListener, PostHog.captureWrapperNetworkReplayRecord, and
+  // PostHogOkHttpInterceptor(captureNetworkTelemetryProvider, captureNetworkTelemetryOffGenerationProvider).
   // TODO(replay-network-headers-bodies): android-v4.6.0 released without posthog-android#1109;
   // verify the published version containing posthog-android#1109 (expected 4.7.0) before merge.
   // api: PosthogReactNativePlugin.addBeforeSend takes posthog-android types, so the app compiles against them.
