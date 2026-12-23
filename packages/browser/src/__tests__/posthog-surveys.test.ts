@@ -252,6 +252,55 @@ describe('posthog-surveys', () => {
                     expect(requestedAt).toEqual([0, 5])
                 })
 
+                it('still loads when the caller forces a reload', async () => {
+                    await pollFor(1)
+                    surveys.getSurveys(callback, true)
+                    await flushPromises()
+
+                    expect(requestedAt).toEqual([0, 1])
+                })
+
+                it('waits for a forced reload already in flight instead of repeating the old failure', async () => {
+                    await pollFor(1)
+                    let respond!: (response: { statusCode: number; json: unknown }) => void
+                    mockPostHog._send_request.mockImplementation(({ callback }) => {
+                        respond = callback
+                    })
+                    surveys.getSurveys(() => {}, true)
+                    callback.mockClear()
+                    surveys.getSurveys(callback)
+                    vi.runOnlyPendingTimers()
+                    await flushPromises()
+                    expect(callback).not.toHaveBeenCalled()
+
+                    respond({ statusCode: 200, json: { surveys: [survey] } })
+                    await flushPromises()
+                    expect(callback.mock.calls).toEqual([[[survey], { isLoaded: true }]])
+                })
+
+                it('does not let a throwing callback reach the page', async () => {
+                    await pollFor(1)
+                    const throwing = vi.fn(() => {
+                        throw new Error('from the callback')
+                    })
+                    surveys.getSurveys(throwing)
+
+                    expect(() => vi.runOnlyPendingTimers()).not.toThrow()
+                    await flushPromises()
+                    expect(throwing).toHaveBeenCalledTimes(1)
+                })
+
+                it('does not call back after dispose', async () => {
+                    await pollFor(1)
+                    callback.mockClear()
+                    surveys.getSurveys(callback)
+                    surveys.dispose()
+                    vi.runOnlyPendingTimers()
+                    await flushPromises()
+
+                    expect(callback).not.toHaveBeenCalled()
+                })
+
                 it('does not block the page when a caller asks again from its callback', async () => {
                     let asked = 0
                     const askAgain = () => {
