@@ -222,6 +222,99 @@ describe('replay/network-privacy', () => {
       })
     })
 
+    it('falls back to string parsing when URL getters throw (React Native 0.75-0.79 URL stub)', () => {
+      class ReactNativeUrlStub {
+        private readonly _href: string
+        constructor(url: string) {
+          this._href = String(url)
+        }
+        get href(): string {
+          return this._href
+        }
+        toString(): string {
+          return this._href
+        }
+        get protocol(): string {
+          throw new Error('URL.protocol is not implemented')
+        }
+        get hostname(): string {
+          throw new Error('URL.hostname is not implemented')
+        }
+        get port(): string {
+          throw new Error('URL.port is not implemented')
+        }
+        get pathname(): string {
+          throw new Error('URL.pathname is not implemented')
+        }
+      }
+
+      vi.stubGlobal('URL', ReactNativeUrlStub)
+
+      // Denied hosts must still be detected rather than failing open
+      expect(isHostOnDenyList('https://o123.ingest.sentry.io/api/1/envelope/')).toEqual({
+        hostname: 'o123.ingest.sentry.io',
+        isHostDenied: true,
+      })
+      expect(isHostOnDenyList('https://user:pass@API.SEGMENT.IO:8443/v1/batch?x=1#frag')).toEqual({
+        hostname: 'api.segment.io',
+        isHostDenied: true,
+      })
+      expect(isHostOnDenyList({ url: 'https://o123.ingest.sentry.io/api/1/envelope/' })).toEqual({
+        hostname: 'o123.ingest.sentry.io',
+        isHostDenied: true,
+      })
+      expect(isHostOnDenyList('https://[::1]:8080/items', ['[::1]'])).toEqual({
+        hostname: '[::1]',
+        isHostDenied: true,
+      })
+
+      // Allowed hosts and @ inside path/query
+      expect(isHostOnDenyList('https://api.example.com/v1/items')).toEqual({
+        hostname: 'api.example.com',
+        isHostDenied: false,
+      })
+      expect(isHostOnDenyList('https://api.example.com/users/ada@segment.io?to=bob@sentry.io')).toEqual({
+        hostname: 'api.example.com',
+        isHostDenied: false,
+      })
+
+      // Invalid / malformed URLs still return null hostname
+      for (const invalid of [
+        '',
+        'google.com',
+        'data:text/plain;base64,abc',
+        'https://',
+        'https:///path',
+        'https://o123.ingest.sentry.io:notaport/v1',
+        'https://o123.ingest.sentry.io:99999/v1',
+        'https://[::1]extra/v1',
+        'https://[]/v1',
+        'https://[invalid/v1',
+        'https://exa mple.com/v1',
+      ]) {
+        expect(isHostOnDenyList(invalid)).toEqual({
+          hostname: null,
+          isHostDenied: false,
+        })
+      }
+    })
+
+    it('rejects malformed hosts and ports even after URL throws', () => {
+      for (const invalid of [
+        'https://o123.ingest.sentry.io:notaport/v1',
+        'https://o123.ingest.sentry.io:99999/v1',
+        'https://[::1]extra/v1',
+        'https://[]/v1',
+        'https://[invalid/v1',
+        'https://exa mple.com/v1',
+      ]) {
+        expect(isHostOnDenyList(invalid)).toEqual({
+          hostname: null,
+          isHostDenied: false,
+        })
+      }
+    })
+
     it('formats and validates host deny markers', () => {
       expect(hostDenyListMarker('API.SEGMENT.IO')).toBe('api.segment.io is in deny list')
       expect(isHostDenyListMarker('auth.segment.io is in deny list')).toBe(true)

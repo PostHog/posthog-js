@@ -6,6 +6,8 @@ const SESSION_RECORDING_PREFIX = '[SessionRecording]'
 const HOST_DENY_LIST_MARKER_SUFFIX = ' is in deny list'
 const SCHEME_AUTHORITY_PREFIX_REGEX = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//
 const MARKER_HOSTNAME_REGEX = /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/i
+const PORT_DIGITS_REGEX = /^\d+$/
+const IPV6_LITERAL_REGEX = /^[0-9a-fA-F:.]+$/
 
 /** @internal Exposed for cross-package use within this SDK; not part of the stable public API. */
 export const REDACTED_HEADER_VALUE = 'redacted'
@@ -328,6 +330,42 @@ export function redactDeniedHeaders(
   return result
 }
 
+function hasInvalidHostChar(host: string): boolean {
+  for (let i = 0; i < host.length; i++) {
+    const ch = host.charCodeAt(i)
+    if (
+      ch <= 0x20 ||
+      ch === 0x7f ||
+      ch === 35 || // #
+      ch === 47 || // /
+      ch === 58 || // :
+      ch === 60 || // <
+      ch === 62 || // >
+      ch === 63 || // ?
+      ch === 64 || // @
+      ch === 91 || // [
+      ch === 92 || // \
+      ch === 93 || // ]
+      ch === 94 || // ^
+      ch === 124 // |
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+function isValidPortString(rawPort: string): boolean {
+  if (!rawPort) {
+    return true
+  }
+  if (!PORT_DIGITS_REGEX.test(rawPort)) {
+    return false
+  }
+  const port = Number(rawPort)
+  return port >= 0 && port <= 65535
+}
+
 function extractHostnameFromString(rawUrl: string): string | null {
   const match = SCHEME_AUTHORITY_PREFIX_REGEX.exec(rawUrl)
   if (!match) {
@@ -337,9 +375,12 @@ function extractHostnameFromString(rawUrl: string): string | null {
   if (typeof URL !== 'undefined') {
     try {
       const hostname = new URL(rawUrl).hostname
-      return hostname ? hostname.toLowerCase() : null
+      if (typeof hostname === 'string') {
+        return hostname ? hostname.toLowerCase() : null
+      }
     } catch {
-      return null
+      // Fall through to string-based parsing (e.g. React Native's built-in URL throws
+      // `URL.hostname is not implemented` on getter access).
     }
   }
 
@@ -369,15 +410,39 @@ function extractHostnameFromString(rawUrl: string): string | null {
   // IPv6 literal: [::1]:8080 -> [::1]
   if (hostPort.charCodeAt(0) === 91) {
     const closeBracket = hostPort.indexOf(']')
-    if (closeBracket === -1) {
+    if (closeBracket <= 1) {
       return null
+    }
+    const ipv6Inner = hostPort.slice(1, closeBracket)
+    if (!IPV6_LITERAL_REGEX.test(ipv6Inner) || !ipv6Inner.includes(':')) {
+      return null
+    }
+    const rest = hostPort.slice(closeBracket + 1)
+    if (rest.length > 0) {
+      if (rest.charCodeAt(0) !== 58 || !isValidPortString(rest.slice(1))) {
+        return null
+      }
     }
     return hostPort.slice(0, closeBracket + 1).toLowerCase()
   }
 
   const colonIndex = hostPort.indexOf(':')
-  const host = colonIndex === -1 ? hostPort : hostPort.slice(0, colonIndex)
-  return host ? host.toLowerCase() : null
+  let host: string
+  if (colonIndex === -1) {
+    host = hostPort
+  } else {
+    if (hostPort.indexOf(':', colonIndex + 1) !== -1) {
+      return null
+    }
+    if (!isValidPortString(hostPort.slice(colonIndex + 1))) {
+      return null
+    }
+    host = hostPort.slice(0, colonIndex)
+  }
+  if (!host || hasInvalidHostChar(host)) {
+    return null
+  }
+  return host.toLowerCase()
 }
 
 function hostnameFromUrlLike(url: NetworkUrlLike | null | undefined): string | null {
