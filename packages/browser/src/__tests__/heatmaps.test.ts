@@ -1,4 +1,4 @@
-import './helpers/mock-logger'
+import { mockLogger } from './helpers/mock-logger'
 
 import { createPosthogInstance } from './helpers/posthog-instance'
 import { uuidv7 } from '@posthog/browser-common/utils/uuidv7'
@@ -155,6 +155,34 @@ describe('heatmaps', () => {
             type: 'mousemove',
             target_fixed: false,
         })
+    })
+
+    it('logs instead of throwing when recording a click fails', async () => {
+        const error = new TypeError('undefined is not a function')
+        vi.spyOn(posthog.scrollManager, 'scrollY').mockImplementation(() => {
+            throw error
+        })
+
+        expect(() => posthog.heatmaps?.['_onClick']?.(createMockMouseEvent())).not.toThrow()
+        expect(mockLogger.error).toHaveBeenCalledWith('failed to record click', error)
+
+        vi.advanceTimersByTime(posthog.heatmaps!.flushIntervalMilliseconds + 1)
+        expect(beforeSendMock).toBeCalledTimes(0)
+    })
+
+    it('logs instead of throwing when recording a mousemove fails', async () => {
+        const error = new TypeError('undefined is not a function')
+        vi.spyOn(posthog.scrollManager, 'scrollY').mockImplementation(() => {
+            throw error
+        })
+
+        posthog.heatmaps?.['_onMouseMove']?.(createMockMouseEvent())
+
+        expect(() => vi.advanceTimersByTime(500)).not.toThrow()
+        expect(mockLogger.error).toHaveBeenCalledWith('failed to record mousemove', error)
+
+        vi.advanceTimersByTime(posthog.heatmaps!.flushIntervalMilliseconds + 1)
+        expect(beforeSendMock).toBeCalledTimes(0)
     })
 
     it('should handle empty mouse moves', async () => {

@@ -415,20 +415,25 @@ export class Heatmaps implements Extension {
             return
         }
 
-        const properties = this._getProperties(e, 'click')
-        this._deadClickPoints.set(e, { url, properties })
+        // recording a heatmap point must never throw into the host page's event handlers
+        try {
+            const properties = this._getProperties(e, 'click')
+            this._deadClickPoints.set(e, { url, properties })
 
-        if (
-            this.rageclicks?.isRageClick(e.clientX, e.clientY, new Date().getTime(), getEventTarget(e)) &&
-            shouldCaptureRageclick(getEventTarget(e), this.instance.config.rageclick)
-        ) {
-            this._capture(url, {
-                ...properties,
-                type: 'rageclick',
-            })
+            if (
+                this.rageclicks?.isRageClick(e.clientX, e.clientY, new Date().getTime(), getEventTarget(e)) &&
+                shouldCaptureRageclick(getEventTarget(e), this.instance.config.rageclick)
+            ) {
+                this._capture(url, {
+                    ...properties,
+                    type: 'rageclick',
+                })
+            }
+
+            this._capture(url, properties)
+        } catch (err) {
+            logger.error('failed to record click', err)
         }
-
-        this._capture(url, properties)
     }
 
     private _onMouseMove(e: Event): void {
@@ -452,7 +457,11 @@ export class Heatmaps implements Extension {
             if (isUndefined(url)) {
                 return
             }
-            this._capture(url, this._getProperties(e as MouseEvent, 'mousemove'))
+            try {
+                this._capture(url, this._getProperties(e as MouseEvent, 'mousemove'))
+            } catch (err) {
+                logger.error('failed to record mousemove', err)
+            }
         }, 500)
     }
 
