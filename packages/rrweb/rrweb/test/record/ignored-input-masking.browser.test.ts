@@ -237,6 +237,62 @@ describe('ignored input masking in a browser', () => {
     },
   );
 
+  it.each(['new shadow root', 'full snapshot'])(
+    'masks a password set and revealed in the same task as a %s',
+    async (moment) => {
+      await page.setContent('<div></div>');
+      await page.evaluate((moment) => {
+        Object.assign(window, { moment });
+        if (moment === 'full snapshot')
+          document
+            .querySelector('div')!
+            .attachShadow({ mode: 'open' })
+            .append(document.createElement('input'));
+      }, moment);
+      const recorded = await recordedWhile(
+        () => {
+          const win = window as unknown as TestWindow & { moment: string };
+          let host = document.querySelector('div')!;
+          if (win.moment === 'new shadow root') {
+            host = document.createElement('div');
+            document.body.append(host);
+            host
+              .attachShadow({ mode: 'open' })
+              .append(document.createElement('input'));
+          }
+          const input = host.shadowRoot!.querySelector('input')!;
+          input.type = 'password';
+          input.value = 'marker-password';
+          input.type = 'text';
+          if (win.moment === 'full snapshot')
+            win.rrweb.record.takeFullSnapshot();
+        },
+        { maskInputOptions: { password: true } },
+      );
+      expect(recorded).toContain('"value":"***************"');
+      expect(recorded).not.toContain('marker');
+    },
+  );
+
+  it('records the same value for every choice in a masked select', async () => {
+    await page.setContent(
+      '<select><option value="">None</option><option value="a">Alpha</option></select>',
+    );
+    const recorded = await recordedWhile(
+      () => {
+        const select = document.querySelector('select')!;
+        for (const value of ['a', '']) {
+          select.value = value;
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      },
+      { maskInputOptions: { select: true } },
+    );
+    const select = /"tagName":"select","attributes":({[^}]*})/.exec(recorded);
+    expect(select?.[1]).toContain('"value":"*****"');
+    expect(recorded).not.toContain('"text":""');
+  });
+
   it('keeps the text mask on prefixed XHTML textareas and iframes', async () => {
     await page.goto(
       'data:application/xhtml+xml,' +
@@ -245,7 +301,9 @@ describe('ignored input masking in a browser', () => {
         ),
     );
     const recorded = await recordedWhile(() => {
-      document.querySelector('textarea')!.append('marker-added');
+      const textarea = document.querySelector('textarea')!;
+      textarea.append('marker-added');
+      textarea.setAttribute('value', 'marker-attribute');
     });
     expect(recorded).toContain('***********');
     expect(recorded).not.toContain('marker');

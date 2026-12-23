@@ -1173,7 +1173,8 @@ function serializeElementNode(
           attributes.type !== 'button')) &&
       (selectedOptions || recordedValue)
     ) {
-      attributes.value = recordedValue
+      attributes.value =
+        recordedValue || (selectedOptions && masked && !ignored && !maskInputFn)
         ? maskInputValue({
             element: n as HTMLElement,
             type: inputType,

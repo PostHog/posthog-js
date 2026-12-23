@@ -274,6 +274,7 @@ export default class MutationBuffer {
   }
 
   public destroy(): void {
+    this.rememberPendingPasswordInputs();
     this.typeObserver?.disconnect();
     this.selectedAttributeChanges.clear();
     for (const node of this.mapRemoves) {
@@ -352,6 +353,20 @@ export default class MutationBuffer {
           this.selectMaskingFn,
           cache,
         ))
+    );
+  }
+
+  // An XHTML textarea can have a text mask, which must also cover its value.
+  private hasTextMaskedValue(element: Element): boolean {
+    return (
+      getHtmlTagName(element) === 'textarea' &&
+      element.tagName !== 'TEXTAREA' &&
+      needMaskingText(
+        element,
+        this.maskTextClass,
+        this.maskTextSelector,
+        true, // checkAncestors
+      )
     );
   }
 
@@ -853,15 +868,7 @@ export default class MutationBuffer {
       value,
       maskInputFn: this.maskInputFn,
       ignored:
-        this.ignoreInputFn(textarea) ||
-        // An XHTML textarea can have a text mask, which must also cover its value.
-        (textarea.tagName !== 'TEXTAREA' &&
-          needMaskingText(
-            textarea,
-            this.maskTextClass,
-            this.maskTextSelector,
-            true, // checkAncestors
-          )),
+        this.ignoreInputFn(textarea) || this.hasTextMaskedValue(textarea),
     });
   };
 
@@ -986,7 +993,9 @@ export default class MutationBuffer {
             type,
             value,
             maskInputFn: this.maskInputFn,
-            ignored: ignored && tagNameLower !== 'option',
+            ignored:
+              (ignored && tagNameLower !== 'option') ||
+              this.hasTextMaskedValue(target),
           });
         }
         if (

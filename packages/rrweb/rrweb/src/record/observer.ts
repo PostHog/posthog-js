@@ -101,7 +101,6 @@ export function initMutationObserver(
     const Observer = mutationObserverCtor() as new (
       callback: MutationCallback,
     ) => MutationObserver;
-    // Observers are called in creation order, so this one runs before values are recorded.
     const typeObserver = new Observer(callbackWrapper(rememberPasswordInputs));
     mutationBuffer.readTypeChangesFrom(typeObserver);
     typeObserver.observe(rootEl, {
@@ -110,7 +109,13 @@ export function initMutationObserver(
       subtree: true,
     });
     observer = new Observer(
-      callbackWrapper(mutationBuffer.processMutations.bind(mutationBuffer)),
+      callbackWrapper((mutations: MutationRecord[]) => {
+        // These mutations can add a shadow root whose own observers run later.
+        mutationBuffers.forEach((buffer) =>
+          buffer.rememberPendingPasswordInputs(),
+        );
+        mutationBuffer.processMutations(mutations);
+      }),
     );
     const mutationObserverInit: MutationObserverInit = {
       attributes: true,

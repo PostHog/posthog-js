@@ -983,9 +983,11 @@ export function maskInputValue({
   const text = value || '';
   // maskInputFn can return the value unchanged, so it does not apply to an ignored input.
   // A site can use it to hide the length of a value, so use a fixed length then.
-  // The options of a select are recorded, so the length can reveal the choice.
-  const fixedLength = maskInputFn || toLowerCase(tagName) === 'select';
-  const hidden = '*'.repeat(fixedLength && text ? 5 : text.length);
+  // The options of a select are recorded, so the length, even zero, can reveal the choice.
+  const hidden =
+    toLowerCase(tagName) === 'select' || (maskInputFn && text)
+      ? '*****'
+      : '*'.repeat(text.length);
   if (ignored) return hidden;
 
   if (shouldMaskInputValue(element, maskInputOptions, tagName, type)) {
