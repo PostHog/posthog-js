@@ -74,6 +74,16 @@ describe('ignored and credential input masking', () => {
       { maskAllInputs: true, maskInputFn: (text) => text },
     ],
     [
+      'an ignored submit button',
+      `<input type="submit" class="${ignoreClass}" value="VALUE">`,
+      {},
+    ],
+    [
+      'an ignored button input',
+      `<input type="button" class="${ignoreClass}" value="VALUE">`,
+      {},
+    ],
+    [
       'a one-time code',
       '<input autocomplete="one-time-code" value="VALUE">',
       {},

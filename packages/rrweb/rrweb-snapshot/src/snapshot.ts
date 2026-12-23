@@ -398,7 +398,7 @@ export function createIgnoreInputFn(
   ignoreSelector: string | null,
 ): IgnoreInputFn {
   return (element) =>
-    // Untyped callers can pass a list, which `contains` stringifies.
+    // Untyped callers can pass a one-item list, which `contains` stringifies.
     ((ignoreClass as RegExp)?.test
       ? classMatchesRegex(element, ignoreClass as RegExp, false)
       : element.classList.contains(ignoreClass as string)) ||
@@ -1126,8 +1126,8 @@ function serializeElementNode(
     if (
       attributes.type !== 'radio' &&
       attributes.type !== 'checkbox' &&
-      attributes.type !== 'submit' &&
-      attributes.type !== 'button' &&
+      (ignored ||
+        (attributes.type !== 'submit' && attributes.type !== 'button')) &&
       (selectedOptions || recordedValue)
     ) {
       attributes.value = recordedValue
