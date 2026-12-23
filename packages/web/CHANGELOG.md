@@ -1,5 +1,14 @@
 # posthog-js-lite
 
+## 4.14.9
+
+### Patch Changes
+
+- [#6285](https://github.com/PostHog/posthog-js/pull/6285) [`7948d7c`](https://github.com/PostHog/posthog-js/commit/7948d7c019189987db35dc90fe53dd0162e3fcca) Thanks [@josunghoon53](https://github.com/josunghoon53)! - Detect Microsoft Edge on iOS and Android from its `EdgiOS/` and `EdgA/` user agent markers: `$browser` now reports `Microsoft Edge` instead of `Mobile Safari` or `Chrome`, so Mobile Safari and Chrome counts drop for that traffic.
+  (2026-12-23)
+- Updated dependencies [[`7948d7c`](https://github.com/PostHog/posthog-js/commit/7948d7c019189987db35dc90fe53dd0162e3fcca)]:
+  - @posthog/core@1.74.4
+
 ## 4.14.8
 
 ### Patch Changes
