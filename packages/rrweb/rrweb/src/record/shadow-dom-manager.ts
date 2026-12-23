@@ -176,6 +176,13 @@ export class ShadowDomManager {
             const shadowRootEl = dom.shadowRoot(this);
             if (shadowRootEl && inDom(this))
               manager.addShadowRoot(shadowRootEl, doc);
+            else if (shadowRootEl)
+              // A password can be revealed before the host is appended.
+              callSafely(() =>
+                mutationBuffers
+                  .find((buffer) => buffer.bufferDoc() === doc)
+                  ?.observeTypeChangesIn(shadowRootEl),
+              );
             return sRoot;
           };
         },

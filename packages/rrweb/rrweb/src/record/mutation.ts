@@ -240,8 +240,17 @@ export default class MutationBuffer {
     this.takePendingRecords = () => observer.takeRecords();
   }
 
-  public readTypeChangesFrom(observer: MutationObserver): void {
+  public readTypeChangesFrom(observer: MutationObserver, root: Node): void {
     this.typeObserver = observer;
+    this.observeTypeChangesIn(root);
+  }
+
+  public observeTypeChangesIn(root: Node): void {
+    this.typeObserver?.observe(root, {
+      attributeFilter: ['type'],
+      attributeOldValue: true,
+      subtree: true,
+    });
   }
 
   // A page can reveal a password in the same task, before any observer callback runs.
@@ -928,7 +937,7 @@ export default class MutationBuffer {
             tagNameLower === 'select' ||
             tagNameLower === 'option') &&
           !!control &&
-          this.ignoreInputFn(control);
+          (this.ignoreInputFn(control) || this.hasTextMaskedValue(control));
         const hidesAria =
           attributeName.startsWith('aria-') &&
           IGNORED_STATE_ATTRIBUTES.includes(attributeName) &&
@@ -993,9 +1002,7 @@ export default class MutationBuffer {
             type,
             value,
             maskInputFn: this.maskInputFn,
-            ignored:
-              (ignored && tagNameLower !== 'option') ||
-              this.hasTextMaskedValue(target),
+            ignored: ignored && tagNameLower !== 'option',
           });
         }
         if (

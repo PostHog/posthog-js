@@ -102,12 +102,7 @@ export function initMutationObserver(
       callback: MutationCallback,
     ) => MutationObserver;
     const typeObserver = new Observer(callbackWrapper(rememberPasswordInputs));
-    mutationBuffer.readTypeChangesFrom(typeObserver);
-    typeObserver.observe(rootEl, {
-      attributeFilter: ['type'],
-      attributeOldValue: true,
-      subtree: true,
-    });
+    mutationBuffer.readTypeChangesFrom(typeObserver, rootEl);
     observer = new Observer(
       callbackWrapper((mutations: MutationRecord[]) => {
         // These mutations can add a shadow root whose own observers run later.

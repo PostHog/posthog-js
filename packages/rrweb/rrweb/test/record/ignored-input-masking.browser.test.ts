@@ -237,7 +237,7 @@ describe('ignored input masking in a browser', () => {
     },
   );
 
-  it.each(['new shadow root', 'full snapshot'])(
+  it.each(['new shadow root', 'detached shadow root', 'full snapshot'])(
     'masks a password set and revealed in the same task as a %s',
     async (moment) => {
       await page.setContent('<div></div>');
@@ -253,12 +253,13 @@ describe('ignored input masking in a browser', () => {
         () => {
           const win = window as unknown as TestWindow & { moment: string };
           let host = document.querySelector('div')!;
-          if (win.moment === 'new shadow root') {
+          if (win.moment !== 'full snapshot') {
             host = document.createElement('div');
-            document.body.append(host);
+            if (win.moment === 'new shadow root') document.body.append(host);
             host
               .attachShadow({ mode: 'open' })
               .append(document.createElement('input'));
+            document.body.append(host);
           }
           const input = host.shadowRoot!.querySelector('input')!;
           input.type = 'password';
@@ -304,6 +305,7 @@ describe('ignored input masking in a browser', () => {
       const textarea = document.querySelector('textarea')!;
       textarea.append('marker-added');
       textarea.setAttribute('value', 'marker-attribute');
+      textarea.setAttribute('aria-activedescendant', 'marker-id');
     });
     expect(recorded).toContain('***********');
     expect(recorded).not.toContain('marker');
