@@ -4500,6 +4500,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       return undefined
     }
 
+    groups = groupsInRequest(groups)
+
     // Use properties directly from options if they exist
     const finalPersonProperties = sendFeatureFlagsOptions?.personProperties || {}
     const finalGroupProperties = sendFeatureFlagsOptions?.groupProperties || {}
@@ -4518,7 +4520,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     if (onlyEvaluateLocally) {
       if ((this.featureFlagsPoller?.featureFlags?.length || 0) > 0) {
         const groupsWithStringValues: Record<string, string> = {}
-        for (const [key, value] of Object.entries(groupsInRequest(groups) || {})) {
+        for (const [key, value] of Object.entries(groups || {})) {
           if (isUsableGroupKey(value)) {
             groupsWithStringValues[key] = String(value)
           }
@@ -4543,7 +4545,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     // Prefer local evaluation if available (default behavior; I'd rather not penalize users who haven't updated to the new API but still want to use local evaluation)
     if ((this.featureFlagsPoller?.featureFlags?.length || 0) > 0) {
       const groupsWithStringValues: Record<string, string> = {}
-      for (const [key, value] of Object.entries(groupsInRequest(groups) || {})) {
+      for (const [key, value] of Object.entries(groups || {})) {
         if (isUsableGroupKey(value)) {
           groupsWithStringValues[key] = String(value)
         }

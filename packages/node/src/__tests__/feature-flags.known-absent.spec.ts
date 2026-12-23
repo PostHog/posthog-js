@@ -1306,6 +1306,19 @@ describe('known-absent property keys', () => {
       expect(flagsRequests()).toHaveLength(0)
     })
 
+    it('capture requests flags with the text of a BigInt key when no local definitions are loaded', async () => {
+      setup({ flags: [] }, remote)
+
+      await posthog.captureImmediate({
+        distinctId: 'user',
+        event: 'with-flags',
+        groups: { organization: BigInt(42) } as any,
+        sendFeatureFlags: true,
+      })
+      expect(flagsRequests().map(({ groups }) => groups)).toEqual([{ organization: '42' }])
+      expect(sentEvents(mockedFetch)[0].properties['$feature/org-flag']).toBe('remote')
+    })
+
     it('a flag read resolves a key object once, under the name of its group type', async () => {
       setup(allFlags, remote)
       const names: string[] = []
