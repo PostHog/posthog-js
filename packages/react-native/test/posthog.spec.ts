@@ -1945,27 +1945,70 @@ describe('PostHog React Native', () => {
       })
     })
 
-    it('should send $device_id in feature flag requests', async () => {
-      posthog = new PostHog('test-token', {
-        customStorage: mockStorage,
-        captureAppLifecycleEvents: false,
-        preloadFeatureFlags: false,
-      })
-      await posthog.ready()
+    // These tests read the ID from the requests, as calling getDeviceId() would store a missing one.
+    const sentDeviceIds = (): unknown[] =>
+      vi
+        .mocked(window.fetch)
+        .mock.calls.filter(([url]) => String(url).includes('/flags/'))
+        .map(([, init]) => JSON.parse(init!.body as string).$device_id)
 
-      const deviceId = posthog.getDeviceId()
-      await posthog.reloadFeatureFlagsAsync()
+    it.each([
+      ['new', 'async', undefined],
+      ['new', 'sync', undefined],
+      ['upgraded', 'async', 'existing-anon-id'],
+      ['upgraded', 'sync', 'existing-anon-id'],
+    ])(
+      'should send $device_id in the first flags request (%s install, %s storage)',
+      async (_, storage, anonymousId) => {
+        if (anonymousId) {
+          const content = { [PostHogPersistedProperty.AnonymousId]: anonymousId }
+          cache['.posthog-rn-test-token.json'] = JSON.stringify({ version: 'v1', content })
+        }
+        const syncStorage: PostHogCustomStorage = {
+          getItem: (key) => cache[key] || null,
+          setItem: (key, value) => {
+            cache[key] = value
+          },
+        }
 
-      expect((globalThis as any).window.fetch).toHaveBeenCalledWith(
-        expect.stringContaining('/flags/'),
-        expect.objectContaining({
-          method: 'POST',
-          body: expect.stringContaining(`"$device_id":"${deviceId}"`),
+        posthog = new PostHog('test-token', {
+          customStorage: storage === 'sync' ? syncStorage : mockStorage,
+          captureAppLifecycleEvents: false,
         })
-      )
+        await waitForExpect(200, () => expect(sentDeviceIds()).toHaveLength(1))
+
+        expect(sentDeviceIds()).toEqual([anonymousId ?? expect.stringMatching(/^[0-9a-f-]{36}$/)])
+        expect(posthog.getDeviceId()).toEqual(sentDeviceIds()[0])
+      }
+    )
+
+    it('should send the same $device_id after identify() and reset()', async () => {
+      posthog = new PostHog('test-token', { customStorage: mockStorage, captureAppLifecycleEvents: false })
+      await waitForExpect(200, () => expect(sentDeviceIds()).toHaveLength(1))
+
+      posthog.identify('user-123')
+      await waitForExpect(200, () => expect(sentDeviceIds()).toHaveLength(2))
+      posthog.reset()
+      await waitForExpect(200, () => expect(sentDeviceIds()).toHaveLength(3))
+
+      const [deviceId, afterIdentify, afterReset] = sentDeviceIds()
+      expect(deviceId).toBeTruthy()
+      expect([afterIdentify, afterReset]).toEqual([deviceId, deviceId])
     })
 
-    it('should send the same $device_id after identify()', async () => {
+    it('should send a new $device_id after reset() with explicit propertiesToKeep omitting DeviceId', async () => {
+      posthog = new PostHog('test-token', { customStorage: mockStorage, captureAppLifecycleEvents: false })
+      await waitForExpect(200, () => expect(sentDeviceIds()).toHaveLength(1))
+
+      posthog.reset([PostHogPersistedProperty.InstalledAppBuild, PostHogPersistedProperty.InstalledAppVersion])
+      await waitForExpect(200, () => expect(sentDeviceIds()).toHaveLength(2))
+
+      const [deviceId, afterReset] = sentDeviceIds()
+      expect(afterReset).toBeTruthy()
+      expect(afterReset).not.toEqual(deviceId)
+    })
+
+    it('should store no ID at start-up when no flags are loaded', async () => {
       posthog = new PostHog('test-token', {
         customStorage: mockStorage,
         captureAppLifecycleEvents: false,
@@ -1973,17 +2016,8 @@ describe('PostHog React Native', () => {
       })
       await posthog.ready()
 
-      const deviceId = posthog.getDeviceId()
-      posthog.identify('user-123')
-      await posthog.reloadFeatureFlagsAsync()
-
-      expect((globalThis as any).window.fetch).toHaveBeenCalledWith(
-        expect.stringContaining('/flags/'),
-        expect.objectContaining({
-          method: 'POST',
-          body: expect.stringContaining(`"$device_id":"${deviceId}"`),
-        })
-      )
+      expect(posthog.getPersistedProperty(PostHogPersistedProperty.AnonymousId)).toBeUndefined()
+      expect(posthog.getPersistedProperty(PostHogPersistedProperty.DeviceId)).toBeUndefined()
     })
 
     it('should lazy-init device_id for upgrades via getDeviceId()', async () => {
@@ -2002,7 +2036,7 @@ describe('PostHog React Native', () => {
       })
       await posthog.ready()
 
-      // device_id should be set to the existing anonymous_id during initAfterStorage
+      // getDeviceId() stores the existing anonymous_id as the device_id
       expect(posthog.getDeviceId()).toEqual('existing-anon-id')
       expect(posthog.getAnonymousId()).toEqual('existing-anon-id')
     })
