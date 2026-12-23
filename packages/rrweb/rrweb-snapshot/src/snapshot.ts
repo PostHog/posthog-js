@@ -27,6 +27,7 @@ import {
   isShadowRoot,
   maskInputValue,
   maskAttributeValue,
+  shouldMaskInputValue,
   isNativeShadowDom,
   stringifyStylesheet,
   hasEmptyShorthandLonghand,
@@ -1110,21 +1111,25 @@ function serializeElementNode(
         })?.value || ''
       : (n as HTMLInputElement | HTMLTextAreaElement).value;
     const checked = (n as HTMLInputElement).checked;
+    const inputType = getInputType(n as HTMLElement);
     const ignored = tagName !== 'select' && !!ignoreInputFn?.(n);
+    const masked =
+      ignored || shouldMaskInputValue(n, inputMaskOptions, tagName, inputType);
     if (
       attributes.type !== 'radio' &&
       attributes.type !== 'checkbox' &&
       attributes.type !== 'submit' &&
       attributes.type !== 'button' &&
-      // Without a value here, a cleared ignored field records its default value or child text instead.
+      // Without a value here, a cleared masked field records its default value or child text instead.
       (selectedOptions ||
         value ||
-        (ignored && (tagName === 'textarea' || 'value' in attributes)))
+        (masked &&
+          (tagName === 'textarea' ? n.firstChild : 'value' in attributes)))
     ) {
       attributes.value = value
         ? maskInputValue({
             element: n as HTMLElement,
-            type: getInputType(n as HTMLElement),
+            type: inputType,
             tagName,
             value,
             maskInputOptions: inputMaskOptions,

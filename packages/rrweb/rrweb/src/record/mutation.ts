@@ -901,7 +901,9 @@ export default class MutationBuffer {
             type,
             value,
             maskInputFn: this.maskInputFn,
-            ignored: tagNameLower === 'input' && this.ignoreInputFn(htmlTarget),
+            ignored:
+              (tagNameLower === 'input' || tagNameLower === 'textarea') &&
+              this.ignoreInputFn(htmlTarget),
           });
         }
         if (

@@ -100,25 +100,42 @@ describe('ignored and credential input masking', () => {
   });
 
   it.each([
-    ['input', `<input class="${ignoreClass}" value="marker-default">`],
     [
-      'textarea',
+      'an ignored input',
+      `<input class="${ignoreClass}" value="marker-default">`,
+    ],
+    [
+      'an ignored textarea',
       `<textarea class="${ignoreClass}">marker-default</textarea>`,
     ],
-  ])(
-    'does not record the default value of an ignored %s that was cleared',
-    (_, html) => {
-      const events: eventWithTime[] = [];
-      document.body.innerHTML = html;
-      document.querySelector<HTMLInputElement>('input, textarea')!.value = '';
-      stop = record({
-        emit: (event) => events.push(event),
-        maskAllInputs: false,
-        ignoreClass,
-      });
-      expect(JSON.stringify(events)).not.toContain('marker-default');
-    },
-  );
+    [
+      'a one-time code',
+      '<input autocomplete="one-time-code" value="marker-default">',
+    ],
+  ])('does not record the default value of %s that was cleared', (_, html) => {
+    const events: eventWithTime[] = [];
+    document.body.innerHTML = html;
+    document.querySelector<HTMLInputElement>('input, textarea')!.value = '';
+    stop = record({
+      emit: (event) => events.push(event),
+      maskAllInputs: false,
+      ignoreClass,
+    });
+    expect(JSON.stringify(events)).not.toContain('marker-default');
+  });
+
+  it('does not record a value attribute set on an ignored textarea', async () => {
+    const events: eventWithTime[] = [];
+    document.body.innerHTML = `<textarea class="${ignoreClass}"></textarea>`;
+    stop = record({
+      emit: (event) => events.push(event),
+      maskAllInputs: false,
+      ignoreClass,
+    });
+    document.querySelector('textarea')!.setAttribute('value', 'marker-set');
+    await settle();
+    expect(JSON.stringify(events)).not.toContain('marker-set');
+  });
 
   it('does not record text set on the empty text node of an ignored textarea', async () => {
     const events: eventWithTime[] = [];
