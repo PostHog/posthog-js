@@ -20,11 +20,13 @@ Keep each changeset description to one short, user-facing line, similar to a PR 
 
 Changes to `.changeset/` on `main` trigger the [`Release` workflow](https://github.com/PostHog/posthog-js/actions/workflows/release.yml). It can also be started through workflow dispatch. The workflow:
 
-1. Waits for approval and creates the version-bump commit on `main`.
-2. If the version of the `posthog-js` browser package changed, builds and uploads its immutable browser and toolbar assets to the US and EU S3 buckets. Only after both regions verify successfully does a second phase promote the major-version and compatibility aliases, using the same build artifacts.
-3. Publishes the changed packages to npm.
-4. Creates package tags and GitHub releases.
-5. Dispatches downstream dependency upgrades and reports the result in Slack.
+1. Stops if a package version on `main` was never released (see [Unfinished releases](#unfinished-releases)).
+2. Applies the pending version bump in a separate checkout, without release credentials, and builds and packs the packages it would publish. A failure here stops the release before approval and before anything reaches `main`.
+3. Waits for approval and creates the version-bump commit on `main`.
+4. If the version of the `posthog-js` browser package changed, builds and uploads its immutable browser and toolbar assets to the US and EU S3 buckets. Only after both regions verify successfully does a second phase promote the major-version and compatibility aliases, using the same build artifacts.
+5. Publishes the changed packages to npm.
+6. Creates package tags and GitHub releases. The release notes include the changelog sections of skipped versions, back to the last tag.
+7. Dispatches downstream dependency upgrades and reports the result in Slack.
 
 ### Electron releases
 
@@ -103,6 +105,22 @@ Cancelled runs with no jobs are ignored, including superseded queued runs and ma
 Job inspection retries transient GitHub API failures up to three times. If inspection still fails, it logs the HTTP status or error type and message, then posts a fallback alert with the overall run status and logs link so the release can be checked manually. Error diagnostics stay in the run log, not in the Slack message.
 
 Alerts reply to the approval thread in the release approvals Slack channel. The release workflow preserves the thread timestamp in a run artifact for 30 days, independently of release approval. Failed-job reruns reuse the latest available thread from the same or an earlier attempt. If the timestamp is missing, invalid, or unavailable, the alert falls back to a new channel message, so it does not depend on the approval notification succeeding. The failure message surfaces Slack API errors rather than silently ignoring them. The notification workflow must be present on the default branch to run.
+
+### Unfinished releases
+
+The version-bump commit reaches `main` before npm publishing. If publishing then fails, `main` holds versions that npm doesn't have. Until those versions have tags, every new `Release` run fails in **Check for changesets** and names them. This includes the run that the version-bump commit itself starts. A maintenance branch only checks its own package.
+
+To finish the release:
+
+1. Open the `Release` run that created the version-bump commit and select **Re-run failed jobs**. It keeps the commit, publishes only what npm doesn't have, and creates missing tags and GitHub releases. Don't use **Re-run all jobs**: it starts again from the current `main`, so it stops at the same check.
+2. Re-run the failed jobs of the blocked run, if it had changesets to release.
+
+If re-running the failed jobs isn't possible:
+
+- **The `posthog-js` S3 upload can't be resumed**, for example because the toolbar artifacts expired after one day. Use [Manual S3 recovery](#manual-s3-recovery) with `publish_to_npm=true`. The other packages of that release are still unpublished. To publish them, open the original run and re-run only the **Check posthog-js version for S3** job. It now finds `posthog-js` on npm, and the publish jobs that depend on it run again.
+- **The version is on npm, but the tag is missing.** Create the `<package>@<version>` tag on the version-bump commit, and its GitHub release, by hand. Never abandon a version that is on npm.
+
+As a last resort, abandon the version. Merge a changeset for every package that the check names, then run the `Release` workflow manually from the same branch with `allow_untagged=true`. The run fails before it commits if a named package isn't bumped. The next GitHub release includes the notes of the abandoned version.
 
 ## Manual S3 recovery
 
