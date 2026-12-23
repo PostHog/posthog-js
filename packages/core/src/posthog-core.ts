@@ -31,7 +31,6 @@ import {
   isEnabledFlagValue,
   getFeatureFlagValue,
   getFlagValuesFromFlags,
-  getPayloadsFromFlags,
   getVariantFromValue,
   normalizeFlagsResponse,
   parsePayload,
@@ -335,8 +334,8 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
 
   /**
    * Whether flag values keep the legacy semantics: a flag whose variant is an empty string reads as enabled,
-   * `$active_feature_flags` lists every loaded flag, bootstrapped string payloads are parsed as JSON, and every
-   * `$feature_flag_called` event carries `$used_bootstrap_value`. {@link PostHogCore} keeps them for posthog-js-lite.
+   * bootstrapped string payloads are parsed as JSON, and every `$feature_flag_called` event carries
+   * `$used_bootstrap_value`. {@link PostHogCore} keeps them for posthog-js-lite.
    */
   protected usesLegacyFlagValues(): boolean {
     return false
@@ -356,14 +355,6 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
       }
     }
     return {
-      ...maybeAdd(
-        '$active_feature_flags',
-        featureFlags
-          ? Object.keys(featureFlags).filter(
-              (key) => this.usesLegacyFlagValues() || isEnabledFlagValue(featureFlags[key])
-            )
-          : undefined
-      ),
       ...featureVariantProperties,
       ...super.getCommonEventProperties(),
     }
@@ -1421,14 +1412,6 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
     return getFlagValuesFromFlags(details.flags)
   }
 
-  private getBootstrappedFeatureFlagPayloads(): PostHogFlagsResponse['featureFlagPayloads'] | undefined {
-    const details = this.getBootstrappedFeatureFlagDetails()
-    if (!details) {
-      return undefined
-    }
-    return getPayloadsFromFlags(details.flags, (payload) => this.decodeFeatureFlagPayload(payload))
-  }
-
   /**
    * Returns the current evaluation result for a feature flag. `enabled: false` is a conclusive
    * off result; `undefined` means no evaluation is available for the key.
@@ -1537,7 +1520,6 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
       }
 
       const bootstrappedResponse = this.getBootstrappedFeatureFlags()?.[key]
-      const bootstrappedPayload = this.getBootstrappedFeatureFlagPayloads()?.[key]
       const featureFlagError = errors.length > 0 ? errors.join(',') : undefined
 
       this.flagCallReported[key] = this.flagCallReported[key] ?? new Set()
@@ -1550,7 +1532,6 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
         ...maybeAdd('$feature_flag_version', featureFlag?.metadata?.version),
         ...maybeAdd('$feature_flag_reason', featureFlag?.reason?.description ?? featureFlag?.reason?.code),
         ...maybeAdd('$feature_flag_bootstrapped_response', bootstrappedResponse),
-        ...maybeAdd('$feature_flag_bootstrapped_payload', bootstrappedPayload),
         // If we haven't yet received a response from the /flags endpoint, we must have used the bootstrapped value.
         // Only a bootstrapped flag gets it, as in posthog-ios and posthog-android, unless legacy flag values are kept.
         ...(this.usesLegacyFlagValues() || bootstrappedResponse !== undefined

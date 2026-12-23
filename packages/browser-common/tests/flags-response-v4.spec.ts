@@ -599,6 +599,7 @@ describe('the /flags?v=4 response', () => {
                 repeatedCalls: repeated.length,
                 response: called?.$feature_flag_response,
                 error: called?.$feature_flag_error,
+                // Events never carry the payload or the flag list, which PostHog does not store.
                 eventPayload: called?.$feature_flag_payload,
                 onOtherEvents: {
                     value: other[`$feature/${KEY}`],
@@ -621,8 +622,8 @@ describe('the /flags?v=4 response', () => {
             tracked: [undefined, undefined],
             repeatedCalls: 0,
             response: undefined,
-            eventPayload: null,
-            onOtherEvents: { value: undefined, active: ['sibling'], payloads: { sibling: null } },
+            eventPayload: undefined,
+            onOtherEvents: { value: undefined, active: undefined, payloads: undefined },
         }
 
         const KINDS: [string, () => Record<string, any>, FlagsResponseFormat | null][] = [
@@ -686,7 +687,7 @@ describe('the /flags?v=4 response', () => {
                         tracked: ['wide', 'wide'],
                         response: 'wide',
                         error: 'errors_while_computing_flags',
-                        onOtherEvents: { value: 'wide', active: [KEY, 'sibling'] },
+                        onOtherEvents: { value: 'wide', active: undefined, payloads: undefined },
                     })
                 } else {
                     // A failed flag alone does not keep a value that an earlier response supplied.
@@ -739,8 +740,8 @@ describe('the /flags?v=4 response', () => {
             tracked: [false, false],
             repeatedCalls: 0,
             response: false,
-            eventPayload: null,
-            onOtherEvents: { value: false, active: ['sibling'], payloads: { sibling: null } },
+            eventPayload: undefined,
+            onOtherEvents: { value: false, active: undefined, payloads: undefined },
         }
         const disabledV2 = (): Record<string, any> => olderRecord({ enabled: false, variant: null })
         const ERROR_BITS = [[true], [false], [undefined]]
@@ -1174,7 +1175,6 @@ describe('the /flags?v=4 response', () => {
 
             const storedKeys = (client: TestClient): string[] =>
                 [
-                    '$active_feature_flags',
                     '$enabled_feature_flags',
                     '$feature_flag_details',
                     '$feature_flag_errors',
@@ -1189,7 +1189,7 @@ describe('the /flags?v=4 response', () => {
                 metadata: { config_version: 2, rule_type: 'experiment', rule_id: RULE_ID, variant_key: 'arm-b' },
             })
             expect(storedKeys(typed.client)).toEqual(storedKeys(older.client))
-            for (const key of ['$active_feature_flags', '$enabled_feature_flags', '$feature_flag_payloads']) {
+            for (const key of ['$enabled_feature_flags', '$feature_flag_payloads']) {
                 expect(typed.client.kv.get(key)).toEqual(older.client.kv.get(key))
             }
         })
@@ -1311,7 +1311,6 @@ describe('the /flags?v=4 response', () => {
             const { flags, client } = await setup()
             const record = olderRecord({ key: 'split', variant: 'arm-b' })
             client.kv.set({
-                $active_feature_flags: ['split'],
                 $enabled_feature_flags: { split: 'arm-b' },
                 $feature_flag_payloads: { split: null },
                 $feature_flag_details: { split: record },
@@ -1469,7 +1468,6 @@ describe('the /flags?v=4 response', () => {
             // The next page reads the stored flags before its own response arrives.
             const { flags, client } = await setup()
             client.kv.set({
-                $active_feature_flags: ['garden-layout'],
                 $enabled_feature_flags: { 'garden-layout': 'compact' },
                 $feature_flag_payloads: { 'garden-layout': null },
                 $feature_flag_details: JSON.parse(JSON.stringify(stored)),

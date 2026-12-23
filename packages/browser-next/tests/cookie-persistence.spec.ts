@@ -292,6 +292,22 @@ describe('cookie persistence', () => {
         expect(posthog.kv.get('$enabled_feature_flags')).toBeUndefined()
     })
 
+    it('drops the flag list and payloads an earlier version stored for the local user', async () => {
+        const storage = new MemoryStorage()
+        const local = await create(storage)
+        local.kv.set({
+            $active_feature_flags: ['beta'],
+            $feature_flag_payloads: { beta: '{"cta":"Try now"}' },
+        })
+        await local.shutdown()
+        jar.write({ distinct_id: 'user-2', $device_id: 'device-2', $user_state: 'identified' })
+
+        const posthog = await create(storage)
+        expect(posthog.distinctId).toBe('user-2')
+        expect(posthog.kv.get('$active_feature_flags')).toBeUndefined()
+        expect(posthog.kv.get('$feature_flag_payloads')).toBeUndefined()
+    })
+
     it('carries a reset to another subdomain', async () => {
         const wwwStorage = new MemoryStorage()
         const www = await create(wwwStorage)

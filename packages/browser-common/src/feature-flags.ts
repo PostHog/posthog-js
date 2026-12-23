@@ -23,7 +23,6 @@ import type { FeatureFlagsConfigSource } from './feature-flags-config'
 
 import {
     PERSISTENCE_EARLY_ACCESS_FEATURES,
-    PERSISTENCE_ACTIVE_FEATURE_FLAGS,
     PERSISTENCE_FEATURE_FLAG_DETAILS,
     PERSISTENCE_FEATURE_FLAG_ERRORS,
     PERSISTENCE_FEATURE_FLAG_EVALUATED_AT,
@@ -91,7 +90,6 @@ const MAX_IDLE_REFRESH_INTERVAL_MS = 60 * 60 * 1000
 const USER_INTERACTION_EVENTS = ['click', 'keydown', 'wheel', 'touchstart', 'pointerdown']
 
 type FeatureFlagsState = {
-    [PERSISTENCE_ACTIVE_FEATURE_FLAGS]?: string[]
     [ENABLED_FEATURE_FLAGS]?: Record<string, string | boolean>
     [PERSISTENCE_FEATURE_FLAG_DETAILS]?: Record<string, FeatureFlagDetail>
     [PERSISTENCE_FEATURE_FLAG_PAYLOADS]?: Record<string, JsonType>
@@ -204,7 +202,6 @@ export const parseFlagsResponse = (
             }
         }
         return {
-            [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: featureFlags,
             [ENABLED_FEATURE_FLAGS]: $enabled_feature_flags,
             [PERSISTENCE_FEATURE_FLAG_DETAILS]: withoutFailedDetails(currentFlagDetails, featureFlags),
             // A recovered key must not inherit a failed placeholder's payload.
@@ -245,7 +242,6 @@ export const parseFlagsResponse = (
     }
 
     return {
-        [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: Object.keys(filterActiveFeatureFlags(newFeatureFlags)),
         [ENABLED_FEATURE_FLAGS]: newFeatureFlags || {},
         [PERSISTENCE_FEATURE_FLAG_PAYLOADS]: newFeatureFlagPayloads || {},
         [PERSISTENCE_FEATURE_FLAG_DETAILS]: newFeatureFlagDetails || {},
@@ -736,7 +732,6 @@ export class PostHogFeatureFlags implements Extension {
         const flagOwnership = ownsCompleteSnapshot ? true : ownedFlagKeys
         const payloadOwnership = ownsCompleteSnapshot ? true : ownedPayloadKeys
         const changes: Record<string, readonly string[] | true> = {
-            [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: flagOwnership,
             [ENABLED_FEATURE_FLAGS]: flagOwnership,
             [PERSISTENCE_FEATURE_FLAG_PAYLOADS]: payloadOwnership,
         }
@@ -776,14 +771,6 @@ export class PostHogFeatureFlags implements Extension {
             if (!isUndefined(value)) {
                 common[key] = value
             }
-        }
-        const activeFlags = this._prop(PERSISTENCE_ACTIVE_FEATURE_FLAGS)
-        if (activeFlags) {
-            common[PERSISTENCE_ACTIVE_FEATURE_FLAGS] = activeFlags.filter((key) => !flagDetails?.[key]?.failed)
-        }
-        const payloads = this._prop(PERSISTENCE_FEATURE_FLAG_PAYLOADS)
-        if (payloads) {
-            common[PERSISTENCE_FEATURE_FLAG_PAYLOADS] = filterFailedFlagValues(payloads, flagDetails)
         }
         this._baseEventProperties = common
         const withFlagValues = { ...common }
@@ -1651,9 +1638,7 @@ export class PostHogFeatureFlags implements Extension {
                         [FLAG_CALL_REPORTED_SESSION_ID]: sessionIdToPersist,
                     })
                 }
-                const events = flagEvents.build(
-                    this._flagCalledProperties(key, flagValue, payload, requestId, evaluatedAt)
-                )
+                const events = flagEvents.build(this._flagCalledProperties(key, flagValue, requestId, evaluatedAt))
                 // Each event is attempted on its own, so a failed capture of one does not stop the other.
                 const callIdentity = callIsNew
                     ? this._captureFlagEventOnce(key, reportKey, events.called, hold)
@@ -1674,7 +1659,7 @@ export class PostHogFeatureFlags implements Extension {
                     ...(sessionIdToPersist ? { [FLAG_CALL_REPORTED_SESSION_ID]: sessionIdToPersist } : {}),
                 })
 
-                const properties = this._flagCalledProperties(key, flagValue, payload, requestId, evaluatedAt)
+                const properties = this._flagCalledProperties(key, flagValue, requestId, evaluatedAt)
                 if (!this._captureFeatureFlagCalled(properties)) {
                     // The client rate limit dropped the event. Remove the mark so the next capture sends the exposure.
                     this._unmarkFlagCallReported(key, flagReportValue)
@@ -1709,7 +1694,6 @@ export class PostHogFeatureFlags implements Extension {
     private _flagCalledProperties(
         key: string,
         flagValue: string | boolean | undefined,
-        payload: JsonType,
         requestId: string | undefined,
         evaluatedAt: number | undefined
     ): Record<string, any | undefined> {
@@ -1722,11 +1706,9 @@ export class PostHogFeatureFlags implements Extension {
         const properties: Record<string, any | undefined> = {
             $feature_flag: key,
             $feature_flag_response: flagValue,
-            $feature_flag_payload: payload ?? null,
             $feature_flag_request_id: requestId,
             $feature_flag_evaluated_at: evaluatedAt,
             $feature_flag_bootstrapped_response: this._config.bootstrap?.featureFlags?.[key] ?? null,
-            $feature_flag_bootstrapped_payload: this._config.bootstrap?.featureFlagPayloads?.[key] ?? null,
             // If we haven't yet received a response from the /flags endpoint, we must have used the bootstrapped value
             $used_bootstrap_value: !this._flagsLoadedFromRemote,
         }
@@ -1755,10 +1737,6 @@ export class PostHogFeatureFlags implements Extension {
             properties.$feature_flag_original_response = !isUndefined(flagDetails.original_variant)
                 ? flagDetails.original_variant
                 : flagDetails.original_enabled
-        }
-
-        if (flagDetails?.metadata?.original_payload) {
-            properties.$feature_flag_original_payload = flagDetails?.metadata?.original_payload
         }
 
         if (errors.length) {
@@ -2289,7 +2267,6 @@ export class PostHogFeatureFlags implements Extension {
             delete payloads[key]
         }
         this._crossTabPersistence?.markCrossTabFeatureFlagChanges({
-            [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: [key],
             [ENABLED_FEATURE_FLAGS]: [key],
             ...(replacesFailure
                 ? { [PERSISTENCE_FEATURE_FLAG_DETAILS]: [key], [PERSISTENCE_FEATURE_FLAG_PAYLOADS]: [key] }
@@ -2297,7 +2274,6 @@ export class PostHogFeatureFlags implements Extension {
             [STORED_PERSON_PROPERTIES_KEY]: Object.keys(enrollmentPersonProp),
         })
         this._set({
-            [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: Object.keys(filterActiveFeatureFlags(newFlags)),
             [ENABLED_FEATURE_FLAGS]: newFlags,
             ...(replacesFailure
                 ? { [PERSISTENCE_FEATURE_FLAG_DETAILS]: flagDetails, [PERSISTENCE_FEATURE_FLAG_PAYLOADS]: payloads }

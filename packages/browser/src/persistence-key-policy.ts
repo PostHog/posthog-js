@@ -23,9 +23,9 @@ import {
     INITIAL_CAMPAIGN_PARAMS,
     INITIAL_PERSON_INFO,
     INITIAL_REFERRER_INFO,
+    LEGACY_ACTIVE_FEATURE_FLAGS,
     LOGS_CAPTURE_ENABLED_SERVER_SIDE,
     PEOPLE_DISTINCT_ID_KEY,
-    PERSISTENCE_ACTIVE_FEATURE_FLAGS,
     PERSISTENCE_EARLY_ACCESS_FEATURES,
     PERSISTENCE_FEATURE_FLAG_DETAILS,
     PERSISTENCE_FEATURE_FLAG_ERRORS,
@@ -82,8 +82,8 @@ import {
     WEB_VITALS_ALLOWED_METRICS,
     WEB_VITALS_ENABLED_SERVER_SIDE,
 } from './constants'
-import type { Property } from './types'
-import { isNull } from '@posthog/core'
+import type { Properties, Property } from './types'
+import { isNull, isObject } from '@posthog/core'
 
 /**
  * - `event`: include the stored key/value on captured events as-is.
@@ -170,6 +170,7 @@ const RUNTIME_PERSISTENCE_KEY_POLICY: Record<string, PersistenceKeyPolicyEntry> 
                     PERSISTENCE_OVERRIDE_FEATURE_FLAG_PAYLOADS,
                     STORED_PERSON_PROPERTIES_KEY,
                     STORED_GROUP_PROPERTIES_KEY,
+                    SURVEYS_ACTIVATED,
                     SURVEYS_ACTIVATED_SESSION,
                     SURVEYS_ACTIVATED_TIMESTAMPS,
                     PRODUCT_TOURS,
@@ -201,7 +202,7 @@ const RUNTIME_PERSISTENCE_KEY_POLICY: Record<string, PersistenceKeyPolicyEntry> 
                 FLAGS_GROUP_POLICY,
                 [
                     ENABLED_FEATURE_FLAGS,
-                    PERSISTENCE_ACTIVE_FEATURE_FLAGS,
+                    LEGACY_ACTIVE_FEATURE_FLAGS,
                     PERSISTENCE_FEATURE_FLAG_DETAILS,
                     PERSISTENCE_FEATURE_FLAG_PAYLOADS,
                     // Server gate for minimal $feature_flag_called events — internal state that must never
@@ -239,7 +240,6 @@ export const PERSISTENCE_KEY_POLICY: Record<string, PersistenceKeyPolicyEntry> =
                     SESSION_RECORDING_URL_TRIGGER_ACTIVATED_SESSION,
                     SESSION_RECORDING_EVENT_TRIGGER_ACTIVATED_SESSION,
                     SESSION_RECORDING_FIRST_FULL_SNAPSHOT_TIMESTAMP,
-                    SURVEYS_ACTIVATED,
                     CONVERSATIONS_LEGACY_WIDGET_SESSION_ID,
                     CONVERSATIONS_LEGACY_TICKET_ID,
                     CONVERSATIONS_LEGACY_WIDGET_STATE,
@@ -276,3 +276,48 @@ export const getRuntimePersistenceKeyPolicy = (key: string): PersistenceKeyPolic
 
 export const getPersistenceKeyPolicy = (key: string): PersistenceKeyPolicyEntry | undefined =>
     lookupPersistenceKeyPolicy(PERSISTENCE_KEY_POLICY, key)
+
+// Storage can hold SDK state under these names, written by this version or an earlier one. This version keeps that
+// state off events. A value the caller registers under one of them is stored under CALLER_PROPERTY_KEY_PREFIX and
+// the name, so that no version mistakes it for SDK state or SDK state for it, and is sent under the name.
+const SDK_STATE_EVENT_PROPERTY_NAMES: readonly string[] = [
+    LEGACY_ACTIVE_FEATURE_FLAGS,
+    PERSISTENCE_FEATURE_FLAG_PAYLOADS,
+    SURVEYS_ACTIVATED,
+    PRODUCT_TOURS,
+    PRODUCT_TOURS_ACTIVATED,
+    PRODUCT_TOURS_ENABLED_SERVER_SIDE,
+]
+const CALLER_PROPERTY_KEY_PREFIX = '$caller_property/'
+
+// A name is stored with the prefix when it is one of those names or is the prefix and such a name, so every stored key
+// decodes to exactly one name. Any other name, including one that starts with the prefix, is stored as it is.
+const isStoredWithPrefix = (name: string): boolean => {
+    let rest = name
+    while (rest.indexOf(CALLER_PROPERTY_KEY_PREFIX) === 0) {
+        rest = rest.slice(CALLER_PROPERTY_KEY_PREFIX.length)
+    }
+    return SDK_STATE_EVENT_PROPERTY_NAMES.indexOf(rest) !== -1
+}
+
+/** The persistence key of a property the caller registers. */
+export const callerPropertyKey = (name: string): string =>
+    isStoredWithPrefix(name) ? CALLER_PROPERTY_KEY_PREFIX + name : name
+
+/** The properties the caller registers, keyed by their persistence keys. */
+export const callerPropertyKeys = (properties: Properties): Properties => {
+    if (!isObject(properties)) {
+        return properties
+    }
+    const keyed: Properties = {}
+    Object.keys(properties).forEach((name) => {
+        keyed[callerPropertyKey(name)] = properties[name]
+    })
+    return keyed
+}
+
+/** The event property name of a persistence key. */
+export const eventPropertyName = (key: string): string => {
+    const name = key.slice(CALLER_PROPERTY_KEY_PREFIX.length)
+    return key.indexOf(CALLER_PROPERTY_KEY_PREFIX) === 0 && isStoredWithPrefix(name) ? name : key
+}

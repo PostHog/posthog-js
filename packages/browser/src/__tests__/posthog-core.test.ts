@@ -1489,6 +1489,24 @@ describe('posthog core', () => {
             expect(posthog.sessionPersistence?.props['flow']).toBeUndefined()
         })
 
+        it('clears a session-registered prop named like SDK state when the session rotates due to activity timeout', async () => {
+            const posthog = await createPosthogInstance(uuidv7(), { persistence: 'localStorage' })
+            const sessionKeys = (): string[] => Object.keys(posthog.sessionPersistence?.props || {})
+            const keysBefore = sessionKeys()
+
+            posthog.register_for_session({ $active_feature_flags: ['caller'] })
+            expect(sessionKeys()).not.toEqual(keysBefore)
+
+            emitSessionChange(posthog, {
+                noSessionId: false,
+                activityTimeout: true,
+                sessionPastMaximumLength: false,
+                crossTabAdoption: false,
+            })
+
+            expect(sessionKeys().filter((key) => key.indexOf('$active_feature_flags') !== -1)).toEqual([])
+        })
+
         it('clears debounced session properties on activity timeout without replacing the store', async () => {
             vi.useFakeTimers()
             try {

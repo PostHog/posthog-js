@@ -11,9 +11,6 @@ exports[`PostHog React Native event and request snapshots > snapshots complete e
           "process_person_profile": false,
         },
         "properties": {
-          "$active_feature_flags": [
-            "checkout-flow",
-          ],
           "$app_build": "42",
           "$app_name": "Snapshot App",
           "$app_namespace": "com.posthog.snapshot",
@@ -46,9 +43,6 @@ exports[`PostHog React Native event and request snapshots > snapshots complete e
         "event": "$identify",
         "options": {},
         "properties": {
-          "$active_feature_flags": [
-            "checkout-flow",
-          ],
           "$anon_distinct_id": "anonymous-snapshot-id",
           "$app_build": "42",
           "$app_name": "Snapshot App",
@@ -85,9 +79,6 @@ exports[`PostHog React Native event and request snapshots > snapshots complete e
         "event": "$groupidentify",
         "options": {},
         "properties": {
-          "$active_feature_flags": [
-            "checkout-flow",
-          ],
           "$app_build": "42",
           "$app_name": "Snapshot App",
           "$app_namespace": "com.posthog.snapshot",
@@ -126,9 +117,6 @@ exports[`PostHog React Native event and request snapshots > snapshots complete e
         "event": "$feature_flag_called",
         "options": {},
         "properties": {
-          "$active_feature_flags": [
-            "checkout-flow",
-          ],
           "$app_build": "42",
           "$app_name": "Snapshot App",
           "$app_namespace": "com.posthog.snapshot",
@@ -166,9 +154,6 @@ exports[`PostHog React Native event and request snapshots > snapshots complete e
         "event": "$exception",
         "options": {},
         "properties": {
-          "$active_feature_flags": [
-            "checkout-flow",
-          ],
           "$app_build": "42",
           "$app_name": "Snapshot App",
           "$app_namespace": "com.posthog.snapshot",

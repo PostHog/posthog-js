@@ -477,7 +477,6 @@ describe('evaluateFlags', () => {
       expect(pageViewed.properties).toMatchObject({
         '$feature/boolean-flag': true,
         '$feature/variant-flag': 'variant-value',
-        $active_feature_flags: ['boolean-flag', 'variant-flag'],
       })
       expect(flagCalledKeys()).toEqual([])
     })
@@ -545,7 +544,7 @@ describe('evaluateFlags', () => {
       setup()
     })
 
-    it('capture({ flags }) attaches $feature/* and $active_feature_flags from the snapshot', async () => {
+    it('capture({ flags }) attaches $feature/* but no $active_feature_flags from the snapshot', async () => {
       const flags = await posthog.evaluateFlags('user-1')
       posthog.capture({ distinctId: 'user-1', event: 'page_viewed', flags })
       await waitForPromises()
@@ -556,7 +555,24 @@ describe('evaluateFlags', () => {
         '$feature/variant-flag': 'variant-value',
         '$feature/boolean-flag': true,
         '$feature/disabled-flag': false,
-        $active_feature_flags: ['boolean-flag', 'variant-flag'],
+      })
+      expect(pageViewed.properties).not.toHaveProperty('$active_feature_flags')
+    })
+
+    it('capture({ flags }) sends a caller-supplied $active_feature_flags unchanged', async () => {
+      const flags = await posthog.evaluateFlags('user-1')
+      posthog.capture({
+        distinctId: 'user-1',
+        event: 'page_viewed',
+        flags,
+        properties: { $active_feature_flags: ['custom'] },
+      })
+      await waitForPromises()
+
+      const pageViewed = captures.find((m) => m.event === 'page_viewed')
+      expect(pageViewed.properties).toMatchObject({
+        '$feature/boolean-flag': true,
+        $active_feature_flags: ['custom'],
       })
     })
 
@@ -569,7 +585,6 @@ describe('evaluateFlags', () => {
       const pageViewed = captures.find((m) => m.event === 'page_viewed')
       expect(pageViewed.properties).toMatchObject({
         '$feature/boolean-flag': true,
-        $active_feature_flags: ['boolean-flag'],
       })
       expect(pageViewed.properties['$feature/variant-flag']).toBeUndefined()
       expect(pageViewed.properties['$feature/disabled-flag']).toBeUndefined()
@@ -610,7 +625,6 @@ describe('evaluateFlags', () => {
       const pageViewed = captures.find((m) => m.event === 'page_viewed')
       expect(pageViewed.properties).toMatchObject({
         '$feature/boolean-flag': true,
-        $active_feature_flags: ['boolean-flag'],
       })
       expect(pageViewed.properties['$feature/variant-flag']).toBeUndefined()
       expect(warnSpy).toHaveBeenCalledWith(
@@ -631,7 +645,6 @@ describe('evaluateFlags', () => {
       expect(exception).toBeDefined()
       expect(exception.properties).toMatchObject({
         '$feature/boolean-flag': true,
-        $active_feature_flags: ['boolean-flag'],
       })
       expect(exception.properties['$feature/variant-flag']).toBeUndefined()
     })

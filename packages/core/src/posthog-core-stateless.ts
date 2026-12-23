@@ -165,13 +165,13 @@ const FLAG_CALLED_OPTION_PROPERTIES: readonly string[] = Object.values(EVENT_OPT
 export const maybeAdd = (key: string, value: JsonType | undefined): Record<string, JsonType> =>
   value !== undefined ? { [key]: value } : {}
 
-// Caller-supplied `$feature/*` and `$active_feature_flags` win over the SDK's cached flag values.
+// Caller-supplied `$feature/*` values win over the SDK's cached flag values.
 export const applyCallerFeatureFlagOverrides = (
   target: PostHogEventProperties,
   callerProperties: PostHogEventProperties
 ): void => {
   for (const key of Object.keys(callerProperties)) {
-    if (key.startsWith('$feature/') || key === '$active_feature_flags') {
+    if (key.startsWith('$feature/')) {
       target[key] = callerProperties[key]
     }
   }

@@ -142,6 +142,15 @@ const hasPropertyName = (expression: ts.Expression | undefined, names: string[])
     return !!expression && isPropertyAccessLike(expression) && names.includes(expression.name.text)
 }
 
+// A caller-supplied property name or properties, keyed by `callerPropertyKey` or `callerPropertyKeys`.
+const isCallerPropertyKeyCall = (expression: ts.Expression, helper: string): boolean =>
+    ts.isCallExpression(expression) &&
+    ts.isIdentifier(expression.expression) &&
+    expression.expression.text === helper &&
+    expression.arguments.length === 1 &&
+    ts.isIdentifier(expression.arguments[0]) &&
+    ['property', 'properties'].includes(expression.arguments[0].text)
+
 const isPersistenceReceiver = (expression: ts.Expression | undefined): boolean => {
     return isIdentifierNamed(expression, 'persistence') || hasPropertyName(expression, ['persistence', '_persistence'])
 }
@@ -474,8 +483,8 @@ const collectPersistenceKeyIdentifiers = (sources: SourceInput[] = productionSou
             if (
                 !enforceResolvedKey &&
                 expression &&
-                ts.isIdentifier(expression) &&
-                ['property', 'prop'].includes(expression.text)
+                (isCallerPropertyKeyCall(expression, 'callerPropertyKey') ||
+                    (ts.isIdentifier(expression) && ['property', 'prop'].includes(expression.text)))
             ) {
                 return
             }
@@ -554,7 +563,10 @@ const collectPersistenceKeyIdentifiers = (sources: SourceInput[] = productionSou
                 return
             }
 
-            if (ts.isIdentifier(argument) && argument.text === 'properties') {
+            if (
+                (ts.isIdentifier(argument) && argument.text === 'properties') ||
+                isCallerPropertyKeyCall(argument, 'callerPropertyKeys')
+            ) {
                 return
             }
 
@@ -893,10 +905,12 @@ describe('persistence key policy', () => {
     it('matches legacy exact-key event visibility from before the policy migration', () => {
         const extensionOwnedFeatureFlagKeys = new Set([
             constants.ENABLED_FEATURE_FLAGS,
-            constants.PERSISTENCE_ACTIVE_FEATURE_FLAGS,
+            constants.LEGACY_ACTIVE_FEATURE_FLAGS,
             constants.PERSISTENCE_FEATURE_FLAG_PAYLOADS,
             constants.PERSISTENCE_FEATURE_FLAG_REQUEST_ID,
             constants.PERSISTENCE_OVERRIDE_FEATURE_FLAGS,
+            // Event-visible before; hidden now because PostHog does not store the event property of that name.
+            constants.SURVEYS_ACTIVATED,
         ])
         const compatibilitySnapshot = Object.entries(PERSISTENCE_KEY_POLICY)
             .map(([key, policy]) => [
@@ -1237,7 +1251,7 @@ describe('persistence key policy', () => {
             expect(keysInGroup('flags')).toEqual(
                 [
                     constants.ENABLED_FEATURE_FLAGS,
-                    constants.PERSISTENCE_ACTIVE_FEATURE_FLAGS,
+                    constants.LEGACY_ACTIVE_FEATURE_FLAGS,
                     constants.PERSISTENCE_FEATURE_FLAG_DETAILS,
                     constants.PERSISTENCE_FEATURE_FLAG_PAYLOADS,
                     constants.PERSISTENCE_FEATURE_FLAG_REQUEST_ID,

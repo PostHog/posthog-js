@@ -10,7 +10,7 @@ import {
     INITIAL_CAMPAIGN_PARAMS,
     INITIAL_PERSON_INFO,
     INITIAL_REFERRER_INFO,
-    PERSISTENCE_ACTIVE_FEATURE_FLAGS,
+    LEGACY_ACTIVE_FEATURE_FLAGS,
     PERSISTENCE_FEATURE_FLAG_DETAILS,
     PERSISTENCE_FEATURE_FLAG_EVALUATED_AT,
     PERSISTENCE_FEATURE_FLAG_PAYLOADS,
@@ -120,15 +120,21 @@ const REPLAY_DEBUG_SESSION_KEYS = new Set([
     '$sdk_debug_replay_url_trigger_status',
 ])
 
-const LEGACY_HIDDEN_SDK_PERSISTENCE_KEYS = [...LEGACY_RESERVED_PERSISTENCE_KEYS, ...REPLAY_DEBUG_SESSION_KEYS].filter(
-    (key) => key !== ENABLED_FEATURE_FLAGS
-)
+// were event-visible before; now hidden because PostHog does not store the event property of that name
+const SDK_STATE_EVENT_PROPERTY_KEYS = new Set(['$surveys_activated'])
+
+const LEGACY_HIDDEN_SDK_PERSISTENCE_KEYS = [
+    ...LEGACY_RESERVED_PERSISTENCE_KEYS,
+    ...REPLAY_DEBUG_SESSION_KEYS,
+    ...SDK_STATE_EVENT_PROPERTY_KEYS,
+].filter((key) => key !== ENABLED_FEATURE_FLAGS)
 
 const LEGACY_EVENT_VISIBLE_SDK_PERSISTENCE_KEYS = Object.keys(PERSISTENCE_KEY_POLICY).filter(
     (key) =>
         key !== ENABLED_FEATURE_FLAGS &&
         !LEGACY_RESERVED_PERSISTENCE_KEYS.has(key) &&
-        !REPLAY_DEBUG_SESSION_KEYS.has(key)
+        !REPLAY_DEBUG_SESSION_KEYS.has(key) &&
+        !SDK_STATE_EVENT_PROPERTY_KEYS.has(key)
 )
 
 function makePostHogConfig(name: string, persistenceMode: string): PostHogConfig {
@@ -409,6 +415,8 @@ describe('persistence', () => {
         it.each([
             [PRODUCT_TOURS, [{ id: 1, name: 'tour' }]],
             [PRODUCT_TOURS_ACTIVATED, ['tour-1']],
+            [SURVEYS_ACTIVATED, ['survey-1']],
+            [PERSISTENCE_FEATURE_FLAG_PAYLOADS, { 'flag-a': '{"key":"value"}' }],
             [SESSION_RECORDING_REMOTE_CONFIG, { endpoint: '/s/' }],
             [PERSISTENCE_OVERRIDE_FEATURE_FLAG_PAYLOADS, { 'flag-a': '{"key":"value"}' }],
         ])('should not include reserved property %s in event properties', (key, value) => {
@@ -416,14 +424,6 @@ describe('persistence', () => {
             expect(library.props[key]).toEqual(value)
             expect(library.properties()).toEqual({})
         })
-
-        it.each([[SURVEYS_ACTIVATED, ['survey-1']]])(
-            'should include explicitly event-visible SDK property %s in event properties',
-            (key, value) => {
-                library.register({ [key]: value })
-                expect(library.properties()).toEqual({ [key]: value })
-            }
-        )
 
         it.each(LEGACY_EVENT_VISIBLE_SDK_PERSISTENCE_KEYS)(
             'keeps legacy event-visible SDK persistence property %s visible in event properties',
@@ -2237,7 +2237,7 @@ describe('flag and survey storage split', () => {
 
     const FLAG_CLUSTER: Record<string, any> = {
         [ENABLED_FEATURE_FLAGS]: { beta: true, exp: 'control' },
-        [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: ['beta', 'exp'],
+        [LEGACY_ACTIVE_FEATURE_FLAGS]: ['beta', 'exp'],
         [PERSISTENCE_FEATURE_FLAG_DETAILS]: { flags: { beta: { enabled: true } } },
         [PERSISTENCE_FEATURE_FLAG_PAYLOADS]: { beta: { k: 'v' } },
         [PERSISTENCE_FEATURE_FLAG_REQUEST_ID]: 'req-123',

@@ -11,9 +11,20 @@ import { FAILED_FLAG, PARITY_FLAGS, runAll, Shape } from './released-flags-scena
 
 type Results = Record<string, Record<string, any>>
 
-const RELEASED: Results = JSON.parse(
-  readFileSync(fileURLToPath(new URL('./fixtures/released-flags-5.61.2.json', import.meta.url)), 'utf8')
-).results
+// 5.61.2 also sent `$active_feature_flags`, which events no longer carry because PostHog does not store it.
+function withoutActiveFeatureFlags(results: Results): Results {
+  for (const scenario of Object.values(results)) {
+    for (const [, , properties] of scenario.events ?? []) {
+      delete properties.$active_feature_flags
+    }
+  }
+  return results
+}
+
+const RELEASED: Results = withoutActiveFeatureFlags(
+  JSON.parse(readFileSync(fileURLToPath(new URL('./fixtures/released-flags-5.61.2.json', import.meta.url)), 'utf8'))
+    .results
+)
 
 // The distinct IDs the scenarios use for single-flag getters that send `$feature_flag_called`.
 const SINGLE_FLAG_READERS = new Set(['getter-user', 'enabled-user', 'result-user'])

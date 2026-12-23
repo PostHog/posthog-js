@@ -84,6 +84,10 @@ test.describe('event capture', () => {
         }
     })
 
+    // Released versions send the bootstrapped payload, which PostHog does not store. Check that it is left out only on
+    // the current build, so a release before this change ships does not break the compatibility run.
+    const isCurrentBuild = process.env.COMPAT_VERSION === undefined
+
     test('captures $feature_flag_called event', async ({ page, context }) => {
         await start(startOptions, page, context)
         await page.click('[data-cy-feature-flag-button]')
@@ -93,7 +97,9 @@ test.describe('event capture', () => {
             .then((events) => events.find((e) => e.event === '$feature_flag_called'))
         expect(featureFlagCalledEvent).toBeTruthy()
         expect(featureFlagCalledEvent?.properties.$feature_flag_bootstrapped_response).toBeNull()
-        expect(featureFlagCalledEvent?.properties.$feature_flag_bootstrapped_payload).toBeNull()
+        if (isCurrentBuild) {
+            expect(featureFlagCalledEvent?.properties).not.toHaveProperty('$feature_flag_bootstrapped_payload')
+        }
         expect(featureFlagCalledEvent?.properties.$used_bootstrap_value).toEqual(false)
     })
 
@@ -126,7 +132,9 @@ test.describe('event capture', () => {
             .then((events) => events.find((e) => e.event === '$feature_flag_called'))
         expect(featureFlagCalledEvent).toBeTruthy()
         expect(featureFlagCalledEvent?.properties.$feature_flag_bootstrapped_response).toEqual('some-value')
-        expect(featureFlagCalledEvent?.properties.$feature_flag_bootstrapped_payload).toEqual('some-payload')
+        if (isCurrentBuild) {
+            expect(featureFlagCalledEvent?.properties).not.toHaveProperty('$feature_flag_bootstrapped_payload')
+        }
         expect(featureFlagCalledEvent?.properties.$used_bootstrap_value).toEqual(true)
     })
 

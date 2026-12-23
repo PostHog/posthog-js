@@ -531,13 +531,13 @@ describe('PostHog Feature Flags v1', () => {
 
         await waitForPromises()
 
-        expect(parseBody(mocks.fetch.mock.calls[1])).toMatchObject({
+        const body = parseBody(mocks.fetch.mock.calls[1])
+        expect(body).toMatchObject({
           batch: [
             {
               event: 'test-event',
               distinct_id: posthog.getDistinctId(),
               properties: {
-                $active_feature_flags: ['feature-1', 'feature-2', 'feature-variant', 'json-payload'],
                 '$feature/feature-1': true,
                 '$feature/feature-2': true,
                 '$feature/json-payload': true,
@@ -546,6 +546,7 @@ describe('PostHog Feature Flags v1', () => {
             },
           ],
         })
+        expect(body.batch[0].properties).not.toHaveProperty('$active_feature_flags')
       })
 
       it('should override flags', () => {
@@ -709,12 +710,14 @@ describe('PostHog Feature Flags v1', () => {
               $feature_flag_response: 'variant-1',
               '$feature/bootstrap-1': 'variant-1',
               $feature_flag_bootstrapped_response: 'variant-1',
-              $feature_flag_bootstrapped_payload: { some: 'key' },
               $used_bootstrap_value: true,
             },
           },
         ],
       })
+      expect(parseBody(mocks.fetch.mock.calls[0]).batch[0].properties).not.toHaveProperty(
+        '$feature_flag_bootstrapped_payload'
+      )
     })
 
     it('isFeatureEnabled should return true/false for bootstrapped flags', () => {
@@ -856,12 +859,14 @@ describe('PostHog Feature Flags v1', () => {
                 $feature_flag_response: true,
                 '$feature/feature-1': true,
                 $feature_flag_bootstrapped_response: 'feature-1-bootstrap-value',
-                $feature_flag_bootstrapped_payload: { color: 'feature-1-bootstrap-color' },
                 $used_bootstrap_value: false,
               },
             },
           ],
         })
+        expect(parseBody(mocks.fetch.mock.calls[1]).batch[0].properties).not.toHaveProperty(
+          '$feature_flag_bootstrapped_payload'
+        )
       })
     })
   })

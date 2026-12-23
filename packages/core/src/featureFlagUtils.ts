@@ -201,7 +201,7 @@ export const flagDetailsToResults = (
  * on the local-evaluation definitions) and the evaluated flag is not linked to an
  * experiment (`has_experiment === false`), the event is rebuilt from this list.
  * Everything else — super properties, `$set`/`$set_once`, the `$feature/<key>`
- * enumeration, `$active_feature_flags`, and the context envelope — is dropped.
+ * enumeration, and the context envelope — is dropped.
  *
  * The list holds the keys every SDK keeps. Client SDKs also keep
  * {@link MINIMAL_FLAG_CALLED_EVENT_CLIENT_PROPERTIES}. Entries are inert where an

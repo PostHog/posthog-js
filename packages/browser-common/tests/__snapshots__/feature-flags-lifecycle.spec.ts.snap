@@ -2,10 +2,6 @@
 
 exports[`PostHogFeatureFlags extension lifecycle > snapshots feature flag persistence after loading a v2 response 1`] = `
 {
-  "$active_feature_flags": [
-    "boolean-flag",
-    "variant-flag",
-  ],
   "$enabled_feature_flags": {
     "boolean-flag": true,
     "disabled-flag": false,

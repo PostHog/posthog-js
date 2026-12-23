@@ -518,15 +518,17 @@ describe('PostHog RN onFeatureFlags', () => {
       expect(posthog.isFeatureEnabled('empty')).toBe(false)
     })
 
-    it('are left out of $active_feature_flags, like disabled flags', async () => {
+    it('keep their empty-string $feature/<key> value on events, which carry no $active_feature_flags', async () => {
       posthog = newPostHog()
       await posthog.ready()
       await posthog.reloadFeatureFlagsAsync()
 
       const properties = (posthog as any).getCommonEventProperties()
 
-      expect(properties.$active_feature_flags).toEqual(['beta-ui', 'checkout'])
       expect(properties['$feature/empty']).toBe('')
+      expect(properties['$feature/checkout']).toBe('test')
+      expect(properties).not.toHaveProperty('$active_feature_flags')
+      expect(properties).not.toHaveProperty('$feature_flag_payloads')
     })
   })
 

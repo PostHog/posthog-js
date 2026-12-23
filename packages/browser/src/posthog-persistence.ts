@@ -24,7 +24,7 @@ import {
     INITIAL_CAMPAIGN_PARAMS,
     INITIAL_PERSON_INFO,
     INITIAL_REFERRER_INFO,
-    PERSISTENCE_ACTIVE_FEATURE_FLAGS,
+    LEGACY_ACTIVE_FEATURE_FLAGS,
     PERSISTENCE_FEATURE_FLAG_DETAILS,
     PERSISTENCE_FEATURE_FLAG_ERRORS,
     PERSISTENCE_FEATURE_FLAG_EVALUATED_AT,
@@ -41,6 +41,8 @@ import {
     USER_STATE_IDENTIFIED,
 } from './constants'
 import {
+    callerPropertyKey,
+    eventPropertyName,
     getRuntimePersistenceKeyPolicy,
     PERSISTENCE_STORAGE_GROUPS,
     PersistenceStorageGroup,
@@ -129,7 +131,6 @@ const MAIN_STORAGE_SLOT = 'main'
 // flag update when it next writes the persistence blob.
 const CROSS_TAB_FEATURE_FLAG_KEYS = [
     ENABLED_FEATURE_FLAGS,
-    PERSISTENCE_ACTIVE_FEATURE_FLAGS,
     PERSISTENCE_FEATURE_FLAG_DETAILS,
     PERSISTENCE_FEATURE_FLAG_PAYLOADS,
     PERSISTENCE_FEATURE_FLAG_REQUEST_ID,
@@ -137,6 +138,20 @@ const CROSS_TAB_FEATURE_FLAG_KEYS = [
     PERSISTENCE_MINIMAL_FLAG_CALLED_EVENTS,
     STORED_PERSON_PROPERTIES_KEY,
 ] as const
+
+// The persistence keys of the properties the caller lists in `cookie_persisted_properties`. A listed name that is also
+// SDK state, such as `$feature_flag_payloads`, shares both the SDK state and the caller's value.
+const customCookiePersistedKeys = (config: PostHogConfig): string[] => {
+    const keys: string[] = []
+    for (const name of (config.cookie_persisted_properties || []).filter(isString)) {
+        for (const key of [name, callerPropertyKey(name)]) {
+            if (keys.indexOf(key) === -1) {
+                keys.push(key)
+            }
+        }
+    }
+    return keys
+}
 
 const isCrossTabFeatureFlagKey = (key: string): boolean =>
     (CROSS_TAB_FEATURE_FLAG_KEYS as readonly string[]).indexOf(key) !== -1
@@ -521,7 +536,7 @@ export class PostHogPersistence {
     private _mergeMetaIdentifierProperties(nextEntry: Properties): void {
         const cookieOwnedKeys =
             this._storesIdentityInCookie && this._config.cookieWinsOnConflict
-                ? [...COOKIE_PERSISTED_PROPERTIES, ...(this._config.cookie_persisted_properties || [])]
+                ? [...COOKIE_PERSISTED_PROPERTIES, ...customCookiePersistedKeys(this._config)]
                 : []
         META_IDENTIFIER_PERSISTENCE_KEYS.forEach((prop) => {
             if (this._metaIdentifierChangePending.has(prop) || cookieOwnedKeys.indexOf(prop) !== -1) {
@@ -577,7 +592,7 @@ export class PostHogPersistence {
             return
         }
         try {
-            const cookieProperties = getCookiePersistedProperties(props, this._config.cookie_persisted_properties || [])
+            const cookieProperties = getCookiePersistedProperties(props, customCookiePersistedKeys(this._config))
             // The store writes no cookie for an empty set, so there is nothing of ours to read back.
             if (isEmptyObject(cookieProperties)) {
                 return
@@ -725,13 +740,6 @@ export class PostHogPersistence {
             return this.props[key]
         }
 
-        if (key === PERSISTENCE_ACTIVE_FEATURE_FLAGS) {
-            const merged = new Set<string>(isArray(nextValue) ? nextValue : [])
-            const local = new Set<string>(isArray(this.props[key]) ? this.props[key] : [])
-            pendingChanges.forEach((flag) => (local.has(flag) ? merged.add(flag) : merged.delete(flag)))
-            return Array.from(merged)
-        }
-
         const merged: Properties = isObject(nextValue) ? { ...nextValue } : {}
         const local: Properties = isObject(this.props[key]) ? this.props[key] : {}
         pendingChanges.forEach((property) => {
@@ -766,29 +774,7 @@ export class PostHogPersistence {
         }
 
         const pendingChanges = new Set<string>(existingPendingChanges || [])
-        if (key === PERSISTENCE_ACTIVE_FEATURE_FLAGS) {
-            if (
-                (!isUndefined(previousValue) && !isArray(previousValue)) ||
-                (!isUndefined(durableValue) && !isArray(durableValue)) ||
-                !isArray(nextValue)
-            ) {
-                this._setCrossTabFeatureFlagChangesPending(key, true)
-                return
-            }
-            const previous = new Set<string>(previousValue || [])
-            const durable = new Set<string>(durableValue || [])
-            const next = new Set<string>(nextValue)
-            new Set([...previous, ...next]).forEach((flag) => {
-                if (previous.has(flag) !== next.has(flag)) {
-                    pendingChanges.add(flag)
-                }
-            })
-            pendingChanges.forEach((flag) => {
-                if (durable.has(flag) === next.has(flag)) {
-                    pendingChanges.delete(flag)
-                }
-            })
-        } else if (isObject(nextValue)) {
+        if (isObject(nextValue)) {
             if (
                 (!isUndefined(previousValue) && !isObject(previousValue)) ||
                 (isUndefined(previousValue) && isEmptyObject(nextValue) && isUndefined(durableValue))
@@ -844,11 +830,8 @@ export class PostHogPersistence {
             // shared cookie. A sibling can update the cookie immediately after our
             // write; recording that later value here would hide an unseen update.
             try {
-                const cookieProperties = getCookiePersistedProperties(
-                    props,
-                    this._config.cookie_persisted_properties || []
-                )
-                const customCookieProperties = this._config.cookie_persisted_properties || []
+                const customCookieProperties = customCookiePersistedKeys(this._config)
+                const cookieProperties = getCookiePersistedProperties(props, customCookieProperties)
                 const metadata = getCookiePersistedPropertiesMetadata(cookieProperties, customCookieProperties)
                 const expectedFingerprint = JSON.stringify(cookieProperties) + '|' + JSON.stringify(metadata)
                 // `localStorage+cookie._set` reports localStorage success even if
@@ -948,10 +931,7 @@ export class PostHogPersistence {
         const previousDistinctId = previousProps[DISTINCT_ID]
         const previousUserState = previousProps[USER_STATE]
         const nextProps = extend({}, previousProps)
-        const cookiePersistedProperties = [
-            ...COOKIE_PERSISTED_PROPERTIES,
-            ...(config.cookie_persisted_properties || []),
-        ]
+        const cookiePersistedProperties = [...COOKIE_PERSISTED_PROPERTIES, ...customCookiePersistedKeys(config)]
         cookiePersistedProperties.forEach((key) => {
             if (
                 authoritativeCookieProperties.indexOf(key) !== -1 &&
@@ -994,7 +974,7 @@ export class PostHogPersistence {
             this._cookieIdentityChangePending = true
             sessionStore._set(getCookieIdentityChangePendingName(this._name), true)
             this._deleteProp(STORED_PERSON_PROPERTIES_KEY)
-            this._deleteProp(PERSISTENCE_ACTIVE_FEATURE_FLAGS)
+            this._deleteProp(LEGACY_ACTIVE_FEATURE_FLAGS)
             this._deleteProp(ENABLED_FEATURE_FLAGS)
             this._deleteProp(PERSISTENCE_FEATURE_FLAG_DETAILS)
             this._deleteProp(PERSISTENCE_FEATURE_FLAG_PAYLOADS)
@@ -1107,7 +1087,7 @@ export class PostHogPersistence {
         // Creating it inside each individual condition below is too complicated and will break backwards compatibility
         // so create it once for this specific config and use it if necessary
         const localPlusCookieStore = createLocalPlusCookieStore(
-            config['cookie_persisted_properties'] || [],
+            customCookiePersistedKeys(config),
             config.cookieWinsOnConflict,
             () => !!this._disabled
         )
@@ -1184,7 +1164,7 @@ export class PostHogPersistence {
                 }
 
                 // Unknown keys are treated as user-defined super properties and remain event-visible.
-                p[k] = v
+                p[eventPropertyName(k)] = v
             }
         })
         return p
@@ -1989,8 +1969,8 @@ export class PostHogPersistence {
     update_config(config: PostHogConfig, oldConfig: PostHogConfig, isDisabled?: boolean): void {
         const persistenceModeChanged = config.persistence !== oldConfig.persistence
         const cookiePersistedPropertiesChanged = !isArrayContentsEqual(
-            config.cookie_persisted_properties || [],
-            oldConfig.cookie_persisted_properties || []
+            customCookiePersistedKeys(config),
+            customCookiePersistedKeys(oldConfig)
         )
         const persistenceChanged = persistenceModeChanged || cookiePersistedPropertiesChanged
         const cookiePrecedenceChanged = config.cookieWinsOnConflict !== oldConfig.cookieWinsOnConflict

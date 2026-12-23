@@ -123,7 +123,7 @@ describe('v4 flags in persistence', () => {
     })
 
     it('keeps updated legacy values within the cookie budget and readable on the next page', async () => {
-        const specs = Array.from({ length: 6 }, (_, i) => ({
+        const specs = Array.from({ length: 7 }, (_, i) => ({
             ...LEGACY,
             key: `existing-flag-${i}`,
             id: 100 + i,

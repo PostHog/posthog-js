@@ -5,7 +5,6 @@ import type { ApiResponse } from '../src/client'
 import { PostHogFeatureFlags, PostHogFeatureFlags as SharedFeatureFlags, FeatureFlagError } from '../src/feature-flags'
 import {
     ENABLED_FEATURE_FLAGS,
-    PERSISTENCE_ACTIVE_FEATURE_FLAGS,
     PERSISTENCE_FEATURE_FLAG_DETAILS,
     PERSISTENCE_FEATURE_FLAG_ERRORS,
     PERSISTENCE_FEATURE_FLAG_EVALUATED_AT,
@@ -465,7 +464,6 @@ describe('PostHogFeatureFlags extension lifecycle', () => {
     it('keeps persisted flags as an offline fallback when bootstrap flags are provided', async () => {
         const client = createFlagsClient()
         client.kv.set({
-            [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: ['persisted-flag'],
             [ENABLED_FEATURE_FLAGS]: { 'persisted-flag': true },
             [PERSISTENCE_FEATURE_FLAG_PAYLOADS]: { 'persisted-flag': { source: 'persistence' } },
         })
@@ -539,7 +537,7 @@ describe('PostHogFeatureFlags extension lifecycle', () => {
         const updated = producer()
 
         expect(updated).not.toBe(first)
-        expect(updated).toMatchObject({ '$feature/changed': true, $active_feature_flags: ['changed'] })
+        expect(updated).toEqual({ '$feature/changed': true })
 
         featureFlags.getFeatureFlag('changed')
         expect(producer()).toBe(updated)
@@ -598,7 +596,6 @@ describe('PostHogFeatureFlags extension lifecycle', () => {
         })
 
         expect({
-            [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: client.kv.get(PERSISTENCE_ACTIVE_FEATURE_FLAGS),
             [ENABLED_FEATURE_FLAGS]: client.kv.get(ENABLED_FEATURE_FLAGS),
             [PERSISTENCE_FEATURE_FLAG_DETAILS]: client.kv.get(PERSISTENCE_FEATURE_FLAG_DETAILS),
             [PERSISTENCE_FEATURE_FLAG_PAYLOADS]: client.kv.get(PERSISTENCE_FEATURE_FLAG_PAYLOADS),
@@ -609,6 +606,23 @@ describe('PostHogFeatureFlags extension lifecycle', () => {
         featureFlags.dispose()
     })
 
+    it('keeps $feature/<key> values, including an empty-string variant, on events without the flag list or payloads', () => {
+        const client = createFlagsClient()
+        client.kv.set({
+            [ENABLED_FEATURE_FLAGS]: { checkout: 'blue', 'legacy-ui': '' },
+            [PERSISTENCE_FEATURE_FLAG_PAYLOADS]: { checkout: '{"cta":"Try now"}' },
+        })
+        const registerProperties = vi.spyOn(client, 'registerDynamicEventProperties')
+        const featureFlags = new SharedFeatureFlags({ get: () => createConfig() })
+        featureFlags.setup(client)
+
+        const properties = registerProperties.mock.calls[0][0]()
+
+        expect(properties).toEqual({ '$feature/checkout': 'blue', '$feature/legacy-ui': '' })
+        expect(featureFlags.getFeatureFlagPayload('checkout')).toEqual({ cta: 'Try now' })
+        featureFlags.dispose()
+    })
+
     it.each([
         ['fresh', () => Date.now() - 30 * 60 * 1000, true],
         ['expired', () => Date.now() - 2 * 60 * 60 * 1000, false],
@@ -616,7 +630,6 @@ describe('PostHogFeatureFlags extension lifecycle', () => {
     ])('uses %s persisted cache state for dynamic event properties', async (_, evaluatedAt, includesFlag) => {
         const client = createFlagsClient()
         client.kv.set({
-            [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: ['cached-flag'],
             [ENABLED_FEATURE_FLAGS]: { 'cached-flag': 'control' },
             [PERSISTENCE_FEATURE_FLAG_PAYLOADS]: { 'cached-flag': { source: 'cache' } },
             [PERSISTENCE_FEATURE_FLAG_REQUEST_ID]: 'cached-request-id',
@@ -630,11 +643,10 @@ describe('PostHogFeatureFlags extension lifecycle', () => {
         featureFlags.setup(client)
 
         const properties = registerProperties.mock.calls[0][0]()
-        expect(properties).toMatchObject({
-            [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: ['cached-flag'],
-            [PERSISTENCE_FEATURE_FLAG_PAYLOADS]: { 'cached-flag': { source: 'cache' } },
-            [PERSISTENCE_FEATURE_FLAG_REQUEST_ID]: 'cached-request-id',
-        })
+        expect(properties).toMatchObject({ [PERSISTENCE_FEATURE_FLAG_REQUEST_ID]: 'cached-request-id' })
+        for (const dropped of ['$active_feature_flags', '$feature_flag_payloads']) {
+            expect(properties).not.toHaveProperty(dropped)
+        }
         if (includesFlag) {
             expect(properties).toHaveProperty('$feature/cached-flag', 'control')
         } else {
@@ -871,7 +883,6 @@ describe('PostHogFeatureFlags extension lifecycle', () => {
         expect(featureFlags.getFlagVariants()).toEqual({ 'test-flag': true })
         expect(setPersistence).toHaveBeenCalledTimes(1)
         expect(setPersistence).toHaveBeenCalledWith({
-            [PERSISTENCE_ACTIVE_FEATURE_FLAGS]: ['test-flag'],
             [ENABLED_FEATURE_FLAGS]: { 'test-flag': true },
             [STORED_PERSON_PROPERTIES_KEY]: { '$feature_enrollment/test-flag': true },
         })
