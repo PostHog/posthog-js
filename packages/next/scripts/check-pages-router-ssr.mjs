@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { useFeatureFlag } from '@posthog/next'
-import { PostHogProvider } from '@posthog/next/pages'
+import { getClientPostHog, useFeatureFlag } from '@posthog/next'
+import { PostHogProvider, getClientPostHog as getPagesClientPostHog } from '@posthog/next/pages'
 
 const flagKey = 'node-esm-pages-ssr'
 let flagResult
@@ -11,6 +11,9 @@ function FlagResult() {
     flagResult = useFeatureFlag(flagKey)
     return React.createElement('span', null, JSON.stringify(flagResult))
 }
+
+assert.equal(getClientPostHog(), undefined)
+assert.equal(getPagesClientPostHog(), undefined)
 
 renderToStaticMarkup(
     React.createElement(
@@ -32,3 +35,5 @@ renderToStaticMarkup(
 
 assert.equal(flagResult?.enabled, true)
 assert.equal(flagResult?.variant, 'variant-a')
+assert.equal(getClientPostHog(), undefined)
+assert.equal(getPagesClientPostHog(), undefined)
