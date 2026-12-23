@@ -132,9 +132,19 @@ const CROSS_TAB_FEATURE_FLAG_KEYS = [
     STORED_PERSON_PROPERTIES_KEY,
 ] as const
 
-// The persistence keys of the properties the caller lists in `cookie_persisted_properties`.
-const customCookiePersistedKeys = (config: PostHogConfig): string[] =>
-    (config.cookie_persisted_properties || []).map(callerPropertyKey)
+// The persistence keys of the properties the caller lists in `cookie_persisted_properties`. A listed name that is also
+// SDK state, such as `$feature_flag_payloads`, shares both the SDK state and the caller's value.
+const customCookiePersistedKeys = (config: PostHogConfig): string[] => {
+    const keys: string[] = []
+    for (const name of (config.cookie_persisted_properties || []).filter(isString)) {
+        for (const key of [name, callerPropertyKey(name)]) {
+            if (keys.indexOf(key) === -1) {
+                keys.push(key)
+            }
+        }
+    }
+    return keys
+}
 
 const isCrossTabFeatureFlagKey = (key: string): boolean =>
     (CROSS_TAB_FEATURE_FLAG_KEYS as readonly string[]).indexOf(key) !== -1
@@ -813,8 +823,8 @@ export class PostHogPersistence {
             // shared cookie. A sibling can update the cookie immediately after our
             // write; recording that later value here would hide an unseen update.
             try {
-                const cookieProperties = getCookiePersistedProperties(props, customCookiePersistedKeys(this._config))
                 const customCookieProperties = customCookiePersistedKeys(this._config)
+                const cookieProperties = getCookiePersistedProperties(props, customCookieProperties)
                 const metadata = getCookiePersistedPropertiesMetadata(cookieProperties, customCookieProperties)
                 const expectedFingerprint = JSON.stringify(cookieProperties) + '|' + JSON.stringify(metadata)
                 // `localStorage+cookie._set` reports localStorage success even if

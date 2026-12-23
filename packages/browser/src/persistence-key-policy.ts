@@ -83,7 +83,7 @@ import {
     WEB_VITALS_ENABLED_SERVER_SIDE,
 } from './constants'
 import type { Properties, Property } from './types'
-import { isNull } from '@posthog/core'
+import { isNull, isObject } from '@posthog/core'
 
 /**
  * - `event`: include the stored key/value on captured events as-is.
@@ -277,8 +277,8 @@ export const getRuntimePersistenceKeyPolicy = (key: string): PersistenceKeyPolic
 export const getPersistenceKeyPolicy = (key: string): PersistenceKeyPolicyEntry | undefined =>
     lookupPersistenceKeyPolicy(PERSISTENCE_KEY_POLICY, key)
 
-// This and earlier versions store SDK state under these event property names, which PostHog does not store, and keep
-// them off events. A value the caller registers under one of them is stored under CALLER_PROPERTY_KEY_PREFIX and
+// Storage can hold SDK state under these names, written by this version or an earlier one. This version keeps that
+// state off events. A value the caller registers under one of them is stored under CALLER_PROPERTY_KEY_PREFIX and
 // the name, so that no version mistakes it for SDK state or SDK state for it, and is sent under the name.
 const SDK_STATE_EVENT_PROPERTY_NAMES: readonly string[] = [
     LEGACY_ACTIVE_FEATURE_FLAGS,
@@ -306,6 +306,9 @@ export const callerPropertyKey = (name: string): string =>
 
 /** The properties the caller registers, keyed by their persistence keys. */
 export const callerPropertyKeys = (properties: Properties): Properties => {
+    if (!isObject(properties)) {
+        return properties
+    }
     const keyed: Properties = {}
     Object.keys(properties).forEach((name) => {
         keyed[callerPropertyKey(name)] = properties[name]

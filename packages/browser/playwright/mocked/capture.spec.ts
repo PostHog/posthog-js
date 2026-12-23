@@ -84,9 +84,9 @@ test.describe('event capture', () => {
         }
     })
 
-    // Versions up to 1.467.3 sent the bootstrapped payload, which PostHog does not store.
-    const sendsBootstrappedPayload =
-        process.env.COMPAT_VERSION !== undefined && satisfies(process.env.COMPAT_VERSION, '<=1.467.3')
+    // Released versions send the bootstrapped payload, which PostHog does not store. Check that it is left out only on
+    // the current build, so a release before this change ships does not break the compatibility run.
+    const isCurrentBuild = process.env.COMPAT_VERSION === undefined
 
     test('captures $feature_flag_called event', async ({ page, context }) => {
         await start(startOptions, page, context)
@@ -97,9 +97,9 @@ test.describe('event capture', () => {
             .then((events) => events.find((e) => e.event === '$feature_flag_called'))
         expect(featureFlagCalledEvent).toBeTruthy()
         expect(featureFlagCalledEvent?.properties.$feature_flag_bootstrapped_response).toBeNull()
-        expect(featureFlagCalledEvent?.properties.$feature_flag_bootstrapped_payload).toEqual(
-            sendsBootstrappedPayload ? null : undefined
-        )
+        if (isCurrentBuild) {
+            expect(featureFlagCalledEvent?.properties).not.toHaveProperty('$feature_flag_bootstrapped_payload')
+        }
         expect(featureFlagCalledEvent?.properties.$used_bootstrap_value).toEqual(false)
     })
 
@@ -132,9 +132,9 @@ test.describe('event capture', () => {
             .then((events) => events.find((e) => e.event === '$feature_flag_called'))
         expect(featureFlagCalledEvent).toBeTruthy()
         expect(featureFlagCalledEvent?.properties.$feature_flag_bootstrapped_response).toEqual('some-value')
-        expect(featureFlagCalledEvent?.properties.$feature_flag_bootstrapped_payload).toEqual(
-            sendsBootstrappedPayload ? 'some-payload' : undefined
-        )
+        if (isCurrentBuild) {
+            expect(featureFlagCalledEvent?.properties).not.toHaveProperty('$feature_flag_bootstrapped_payload')
+        }
         expect(featureFlagCalledEvent?.properties.$used_bootstrap_value).toEqual(true)
     })
 

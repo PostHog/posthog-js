@@ -137,20 +137,59 @@ describe('SDK state under event property names', () => {
         }
     )
 
-    it.each(['localStorage', 'localStorage+cookie', 'cookie', 'sessionStorage'] as const)(
-        'sends values the caller registers under those names after a reload (%s)',
-        async (persistence) => {
-            const token = uuidv7()
-            const callerValues = Object.fromEntries(SDK_STATE_NAMES.map((name) => [name, [`caller-${name}`]]))
-            const first = await startClient(token, { persistence })
-            first.posthog.register(callerValues)
-            first.posthog.persistence!.flush?.()
-
-            const reloaded = await startClient(token, { persistence })
-
-            expect(capturedProperties(reloaded)).toMatchObject(callerValues)
+    it('shares cached flag payloads with a fresh subdomain when the caller lists them in cookie_persisted_properties', async () => {
+        const token = uuidv7()
+        const config: Partial<PostHogConfig> = {
+            persistence: 'localStorage+cookie',
+            cookie_persisted_properties: ['$enabled_feature_flags', '$feature_flag_payloads'],
         }
-    )
+        const first = await startClient(token, config)
+        first.posthog.persistence!.register({
+            $enabled_feature_flags: { beta: true },
+            $feature_flag_payloads: { beta: '{"cta":"Try now"}' },
+        })
+        first.posthog.persistence!.flush?.()
+
+        // A sibling subdomain shares the cookie but not localStorage.
+        localStorage.clear()
+        const sibling = await startClient(token, config)
+
+        expect(sibling.posthog.getFeatureFlagPayload('beta')).toEqual({ cta: 'Try now' })
+        expect(capturedProperties(sibling)).not.toHaveProperty('$feature_flag_payloads')
+    })
+
+    it('ignores entries of cookie_persisted_properties that are not strings', async () => {
+        const client = await startClient(uuidv7(), {
+            persistence: 'localStorage+cookie',
+            cookie_persisted_properties: [false as unknown as string, 'plan'],
+        })
+        client.posthog.register({ plan: 'pro' })
+
+        expect(capturedProperties(client).plan).toBe('pro')
+    })
+
+    it.each([undefined, null])('ignores register calls without properties (%s)', async (properties) => {
+        const client = await startClient(uuidv7(), { persistence: 'localStorage' })
+
+        expect(() => client.posthog.register(properties as any)).not.toThrow()
+        expect(() => client.posthog.register_once(properties as any)).not.toThrow()
+    })
+
+    it.each(
+        (['localStorage', 'localStorage+cookie', 'cookie', 'sessionStorage'] as const).flatMap((persistence) =>
+            (['register', 'register_once'] as const).map((method) => [persistence, method] as const)
+        )
+    )('sends values the caller registers under those names after a reload (%s, %s)', async (persistence, method) => {
+        const token = uuidv7()
+        const callerValues = Object.fromEntries(SDK_STATE_NAMES.map((name) => [name, [`caller-${name}`]]))
+        const first = await startClient(token, { persistence })
+        first.posthog[method](callerValues)
+        first.posthog.persistence!.flush?.()
+
+        const reloaded = await startClient(token, { persistence })
+
+        expect(capturedProperties(reloaded)).toMatchObject(callerValues)
+    })
 
     it('sends a value the caller registers for the session under those names', async () => {
         const client = await startClient(uuidv7(), { persistence: 'localStorage' })

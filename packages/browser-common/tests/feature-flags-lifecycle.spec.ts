@@ -644,7 +644,7 @@ describe('PostHogFeatureFlags extension lifecycle', () => {
 
         const properties = registerProperties.mock.calls[0][0]()
         expect(properties).toMatchObject({ [PERSISTENCE_FEATURE_FLAG_REQUEST_ID]: 'cached-request-id' })
-        for (const dropped of ['$active_feature_flags', '$feature_flag_payloads', PERSISTENCE_FEATURE_FLAG_PAYLOADS]) {
+        for (const dropped of ['$active_feature_flags', '$feature_flag_payloads']) {
             expect(properties).not.toHaveProperty(dropped)
         }
         if (includesFlag) {

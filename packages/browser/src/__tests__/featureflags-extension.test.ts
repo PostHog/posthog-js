@@ -771,11 +771,7 @@ describe('PostHogFeatureFlags extension lifecycle', () => {
             })
         )
         for (const properties of [ordinaryData.properties, segmentProperties]) {
-            for (const dropped of [
-                '$active_feature_flags',
-                '$feature_flag_payloads',
-                PERSISTENCE_FEATURE_FLAG_PAYLOADS,
-            ]) {
+            for (const dropped of ['$active_feature_flags', '$feature_flag_payloads']) {
                 expect(properties).not.toHaveProperty(dropped)
             }
         }

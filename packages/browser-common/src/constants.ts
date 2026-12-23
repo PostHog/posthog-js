@@ -6,6 +6,8 @@ export const PERSISTENCE_EARLY_ACCESS_FEATURES = '$early_access_features'
 // Earlier versions store the enabled flag keys here. This version no longer writes it, but clears it with the other
 // caches of a person, because an earlier version that reads it adds it to every event.
 export const LEGACY_ACTIVE_FEATURE_FLAGS = '$active_feature_flags'
+/** @deprecated Released versions of `@posthog/browser` import this name. */
+export const PERSISTENCE_ACTIVE_FEATURE_FLAGS = LEGACY_ACTIVE_FEATURE_FLAGS
 export const PERSISTENCE_FEATURE_FLAG_DETAILS = '$feature_flag_details'
 export const PERSISTENCE_FEATURE_FLAG_ERRORS = '$feature_flag_errors'
 export const PERSISTENCE_FEATURE_FLAG_EVALUATED_AT = '$feature_flag_evaluated_at'

@@ -37,7 +37,7 @@ Read the checklist first, then the sections that apply to you.
 - [ ] You call `getAllFeatureFlags()`, which returns `undefined` until flags are cached → [Check getAllFeatureFlags results](#check-getallfeatureflags-results)
 - [ ] You check `getFeatureFlag(key) === false`, `isFeatureEnabled(key) === undefined`, or `isFeatureEnabled(key) ?? fallback` for a flag that isn't in the loaded flags → [Check missing flags](#check-missing-flags)
 - [ ] You read a feature flag payload that isn't valid JSON, or bootstrap string payloads → [Check flag payloads](#check-flag-payloads)
-- [ ] You filter insights, cohorts, or actions on `$used_bootstrap_value` or `$active_feature_flags` → [Update flag filters](#update-flag-filters)
+- [ ] You filter insights, cohorts, or actions on `$used_bootstrap_value`, or read `$active_feature_flags` outside PostHog Cloud insights → [Update flag filters](#update-flag-filters)
 - [ ] You rely on `flush()` or `shutdown()` rejecting when delivery fails, or on `posthog.on('error')` firing for network errors → [Update error handling](#update-error-handling)
 - [ ] You rely on the default `flushInterval` (10 seconds) or `maxBatchSize` (100), or on `fetchRetryCount` or `fetchRetryDelay` for events → [Check retries and batches](#check-retries-and-batches)
 - [ ] You set `$process_person_profile`, `$cookieless_mode`, `$ignore_sent_at`, or `$product_tour_id` to a value PostHog can't read, such as `'maybe'` → [Check event values](#check-event-values)
@@ -290,7 +290,7 @@ To tell a flag that's off from one with no value, use `getFeatureFlagResult(key)
 ### Update flag filters
 
 - **`$used_bootstrap_value`.** `$feature_flag_called` events carry `$used_bootstrap_value` only for a flag set in `bootstrap.featureFlags`, as posthog-ios and posthog-android send it. In 4.x.x every `$feature_flag_called` event carried it. To find flag calls for bootstrapped flags, filter on `$feature_flag_bootstrapped_response` being set.
-- **`$active_feature_flags`.** Captured events don't carry `$active_feature_flags`, because PostHog doesn't store it. Filter on `$feature/<key>` instead.
+- **`$active_feature_flags`.** Captured events don't carry `$active_feature_flags`. Insights on PostHog Cloud that filter on it keep working. Everywhere else, such as self-hosted PostHog, destinations, and `before_send`, use `$feature/<key>`. A flag is on when its value is neither `false` nor an empty string.
 
 ### Update error handling
 
