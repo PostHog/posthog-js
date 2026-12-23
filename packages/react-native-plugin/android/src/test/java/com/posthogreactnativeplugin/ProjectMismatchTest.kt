@@ -14,6 +14,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.util.UUID
 
 /** A JS reload that brings another project leaves the running instance alone, except for an opt-out. */
 class ProjectMismatchTest {
@@ -50,6 +51,7 @@ class ProjectMismatchTest {
   @After
   fun tearDown() {
     PosthogReactNativePlugin.bridgesIdentity = true
+    PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry = true
     PosthogReactNativePluginModule.pushModule = null
     PosthogReactNativePluginModule.pushIdentityCompletions.clear()
     PostHog.close()
@@ -116,5 +118,68 @@ class ProjectMismatchTest {
 
     assertNull(token)
     assertFalse(PosthogReactNativePluginModule.pushIdentityCompletions.containsKey("request"))
+  }
+
+  @Test
+  fun `turns network capture off on project mismatch, but never back on`() {
+    PosthogReactNativePlugin.bridgesIdentity = true
+    PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry = true
+
+    module.setupNativeSdkOnUiThread(
+      sessionId = UUID.randomUUID().toString(),
+      sdkOptions = JavaOnlyMap.of("projectToken", "phc_other", "host", "http://localhost:1"),
+      sessionReplayEnabled = true,
+      sdkReplayConfig = JavaOnlyMap.of("captureNetworkTelemetry", false),
+      decideReplayConfig = null,
+      nativeErrorTrackingAutocapture = false,
+      androidNdkCrashes = false,
+      fatalExceptionMarker = false,
+      exceptionStepsConfig = null,
+      pushConfig = null,
+      promise = FakePromise(),
+    )
+
+    assertFalse(PosthogReactNativePlugin.bridgesIdentity)
+    assertFalse(PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry)
+
+    module.setupNativeSdkOnUiThread(
+      sessionId = UUID.randomUUID().toString(),
+      sdkOptions = JavaOnlyMap.of("projectToken", "phc_other", "host", "http://localhost:1"),
+      sessionReplayEnabled = true,
+      sdkReplayConfig = JavaOnlyMap.of("captureNetworkTelemetry", true),
+      decideReplayConfig = null,
+      nativeErrorTrackingAutocapture = false,
+      androidNdkCrashes = false,
+      fatalExceptionMarker = false,
+      exceptionStepsConfig = null,
+      pushConfig = null,
+      promise = FakePromise(),
+    )
+
+    assertFalse(PosthogReactNativePlugin.bridgesIdentity)
+    assertFalse(PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry)
+  }
+
+  @Test
+  fun `leaves network capture on when sdkReplayConfig is null on project mismatch`() {
+    PosthogReactNativePlugin.bridgesIdentity = true
+    PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry = true
+
+    module.setupNativeSdkOnUiThread(
+      sessionId = UUID.randomUUID().toString(),
+      sdkOptions = JavaOnlyMap.of("projectToken", "phc_other", "host", "http://localhost:1"),
+      sessionReplayEnabled = true,
+      sdkReplayConfig = null,
+      decideReplayConfig = null,
+      nativeErrorTrackingAutocapture = false,
+      androidNdkCrashes = false,
+      fatalExceptionMarker = false,
+      exceptionStepsConfig = null,
+      pushConfig = null,
+      promise = FakePromise(),
+    )
+
+    assertFalse(PosthogReactNativePlugin.bridgesIdentity)
+    assertTrue(PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry)
   }
 }

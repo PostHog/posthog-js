@@ -246,8 +246,14 @@ export type PostHogSessionReplayConfig = {
    */
   throttleDelayMs?: number
   /**
-   * Enable capturing network telemetry
-   * iOS only
+   * Enable capturing network telemetry in session replay.
+   * Android and iOS only. Requires `@posthog/react-native-plugin` (`3.2.0` or later on Android;
+   * older plugin versions ignore this option on Android) and project-level network recording
+   * enabled in PostHog session replay settings.
+   *
+   * On Android, automatic capture covers React Native's `NetworkingModule`. Expo SDK 56+ apps
+   * using `expo/fetch` require manual setup (see the `@posthog/react-native-plugin` README).
+   * Recorded URLs include query strings and fragments.
    *
    * @default true
    */
