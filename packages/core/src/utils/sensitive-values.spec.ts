@@ -66,6 +66,9 @@ describe('sensitive-values', () => {
     it.each([
       ['Visa 16-digit', '{"card":"4242 4242 4242 4242"}'],
       ['Visa 13-digit', '{"card":"4222222222222"}'],
+      ['Visa 19-digit compact', '{"card":"4479667352342682672"}'],
+      ['Visa 19-digit spaced', '{"card":"4479 6673 5234 2682 672"}'],
+      ['Visa 19-digit hyphenated', '{"card":"4479-6673-5234-2682-672"}'],
       ['Mastercard 5-series', '{"card":"5500-0000-0000-0004"}'],
       ['Amex 15-digit', '{"card":"3782 822463 10005"}'],
       ['Discover 16-digit', '{"card":"6011 1111 1111 1117"}'],
@@ -82,6 +85,7 @@ describe('sensitive-values', () => {
 
     it.each([
       ['invalid Luhn', '{"id":"4242 4242 4242 4241"}'],
+      ['Visa 19-digit invalid Luhn', '{"card":"4479667352342682673"}'],
       ['identifier-attached digits', '{"id":"prefix4242424242424242suffix"}'],
       ['identifier prefix without separator', 'abc4242424242424242'],
       ['identifier suffix without separator', '4242424242424242xyz'],

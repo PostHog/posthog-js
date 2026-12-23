@@ -320,6 +320,10 @@ describe('network-payload-cleaner pure rules', () => {
     expect(containsPaymentCardNumber('{"note":"card1 4242 4242 4242 4242 3rd floor"}')).toBe(true)
     expect(containsPaymentCardNumber('{"pan":"2223003122003222"}')).toBe(true)
     expect(containsPaymentCardNumber('{"pan":"2223 0031 2200 3222"}')).toBe(true)
+    expect(containsPaymentCardNumber('{"pan":"4479667352342682672"}')).toBe(true)
+    expect(containsPaymentCardNumber('{"pan":"4479 6673 5234 2682 672"}')).toBe(true)
+    expect(containsPaymentCardNumber('{"pan":"4479-6673-5234-2682-672"}')).toBe(true)
+    expect(containsPaymentCardNumber('{"pan":"4479667352342682673"}')).toBe(false)
     expect(containsPaymentCardNumber('{"createdAt":1760000000008}')).toBe(false)
 
     expect(containsUsSsn('{"ssn":"123456789"}')).toBe(true)
@@ -329,6 +333,14 @@ describe('network-payload-cleaner pure rules', () => {
     expect(scrubBodyText('{"note":"card1 4242 4242 4242 4242 3rd floor"}', 'Request')).toBe(
       '[SessionRecording] Request body redacted'
     )
+    expect(scrubBodyText('{"pan":"4479667352342682672"}', 'Request')).toBe('[SessionRecording] Request body redacted')
+    expect(scrubBodyText('{"pan":"4479 6673 5234 2682 672"}', 'Response')).toBe(
+      '[SessionRecording] Response body redacted'
+    )
+    expect(scrubBodyText('{"pan":"4479-6673-5234-2682-672"}', 'Response')).toBe(
+      '[SessionRecording] Response body redacted'
+    )
+    expect(scrubBodyText('{"pan":"4479667352342682673"}', 'Request')).toBe('{"pan":"4479667352342682673"}')
     expect(scrubBodyText('{"accessToken":"abc"}', 'Response')).toBe(
       '[SessionRecording] Response body redacted as might contain: token'
     )
