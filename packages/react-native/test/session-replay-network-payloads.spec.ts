@@ -156,6 +156,58 @@ class FakeXMLHttpRequest {
   }
 }
 
+// Minimal fake FileReader for deterministic testing of XHR responseType='blob' reads in Node vitest.
+class FakeFileReader {
+  public static instances: FakeFileReader[] = []
+  public static mode: 'normal' | 'error' | 'deferred' = 'normal'
+
+  public result: string | ArrayBuffer | null = null
+  public onload: (() => void) | null = null
+  public onerror: (() => void) | null = null
+  public onabort: (() => void) | null = null
+
+  private _pendingResolve?: () => void
+
+  constructor() {
+    FakeFileReader.instances.push(this)
+  }
+
+  readAsText(blob: Blob): void {
+    const mode = FakeFileReader.mode
+    if (mode === 'error') {
+      queueMicrotask(() => {
+        this.onerror?.()
+      })
+      return
+    }
+    const finish = async (): Promise<void> => {
+      const buf = await blob.arrayBuffer()
+      this.result = new TextDecoder('utf-8').decode(buf)
+      this.onload?.()
+    }
+    if (mode === 'deferred') {
+      this._pendingResolve = () => {
+        void finish()
+      }
+      return
+    }
+    void finish()
+  }
+
+  flushDeferred(): void {
+    this._pendingResolve?.()
+  }
+
+  triggerLoad(result: string): void {
+    this.result = result
+    this.onload?.()
+  }
+
+  triggerError(): void {
+    this.onerror?.()
+  }
+}
+
 Linking.getInitialURL = vi.fn(() => Promise.resolve(null))
 AppState.addEventListener = vi.fn()
 
@@ -359,6 +411,9 @@ describe('React Native JS network headers & bodies capture', () => {
   const originalPlatform = Platform.OS
   const originalFetch = globalThis.fetch
   const originalXhr = globalThis.XMLHttpRequest
+  const originalFileReader = globalThis.FileReader
+  const originalTextDecoder = globalThis.TextDecoder
+  const originalBlob = globalThis.Blob
   let posthog: PostHog | undefined
 
   const seedStorage = (remoteConfig?: object): PostHogCustomStorage => {
@@ -435,6 +490,8 @@ describe('React Native JS network headers & bodies capture', () => {
     mockState.current = null
     stateListeners.clear()
     FakeXMLHttpRequest.nextResponder = undefined
+    FakeFileReader.instances = []
+    FakeFileReader.mode = 'normal'
     vi.clearAllMocks()
   })
 
@@ -444,6 +501,9 @@ describe('React Native JS network headers & bodies capture', () => {
     Platform.OS = originalPlatform
     globalThis.fetch = originalFetch
     globalThis.XMLHttpRequest = originalXhr
+    globalThis.FileReader = originalFileReader
+    globalThis.TextDecoder = originalTextDecoder
+    globalThis.Blob = originalBlob
   })
 
   describe('static local ownership at setup()', () => {
@@ -1324,6 +1384,738 @@ describe('React Native JS network headers & bodies capture', () => {
       )
       expect(maskWarnings).toHaveLength(1)
       expect(String(maskWarnings[0][0])).not.toContain('/broken')
+    })
+
+    it('drops a record whose maskCapturedNetworkRequest returns a revoked Proxy or throwing getter without stalling subsequent queued records', async () => {
+      const client = await createClient({
+        sessionReplayConfig: {
+          captureNetworkHeaders: true,
+          captureNetworkBodies: true,
+          maskCapturedNetworkRequest: (req) => {
+            if (req.url.includes('/revoked')) {
+              const { proxy, revoke } = Proxy.revocable(req, {})
+              revoke()
+              return proxy
+            }
+            if (req.url.includes('/throwing-getter')) {
+              return {
+                ...req,
+                get responseHeaders(): Record<string, string> {
+                  throw new Error('getter-boom')
+                },
+              }
+            }
+            return req
+          },
+        },
+      })
+      const warnSpy = vi.spyOn((client as any)._logger, 'warn')
+      pushNativeState(ACTIVE_STATE)
+
+      FakeXMLHttpRequest.nextResponder = ({ xhr }) => {
+        xhr.status = 200
+        xhr._responseHeaders = 'content-type: application/json\r\n'
+        xhr._responseText = '{"ok":true}'
+        xhr._dispatch('load')
+        xhr._dispatch('loadend')
+      }
+
+      // Queue all three in the same turn so they drain in a single _drainQueue() loop.
+      for (const path of ['/revoked', '/throwing-getter', '/valid-after']) {
+        const xhr = new XMLHttpRequest()
+        xhr.open('GET', `https://api.example.com${path}`)
+        xhr.send()
+      }
+
+      await flushMacrotasks()
+
+      expect(pluginMock.captureNetworkEvent).toHaveBeenCalledTimes(1)
+      expect(pluginMock.captureNetworkEvent.mock.calls[0][0]).toMatchObject({
+        name: 'https://api.example.com/valid-after',
+        responseBody: '{"ok":true}',
+      })
+      const maskWarnings = warnSpy.mock.calls.filter((args) =>
+        String(args[0]).includes('maskCapturedNetworkRequest threw')
+      )
+      expect(maskWarnings).toHaveLength(1)
+    })
+
+    it('drops locally without invoking maskCapturedNetworkRequest while mirror is unknown, but still captures requests started while unknown that complete after native pushes active', async () => {
+      const maskSpy = vi.fn((req: PostHogCapturedNetworkRequest) => req)
+      await createClient({
+        sessionReplayConfig: {
+          captureNetworkHeaders: true,
+          captureNetworkBodies: true,
+          maskCapturedNetworkRequest: maskSpy,
+        },
+      })
+      // Mirror is still 'unknown'.
+
+      // 1. Request that starts and completes while mirror is unknown -> dropped locally, callback never called.
+      const resWhileUnknown = await fetch('https://api.example.com/completes-while-unknown')
+      await resWhileUnknown.text()
+      await flushMacrotasks()
+
+      expect(maskSpy).not.toHaveBeenCalled()
+      expect(pluginMock.captureNetworkEvent).not.toHaveBeenCalled()
+
+      // 2. Request that starts while mirror is unknown, then completes AFTER native pushes ACTIVE_STATE.
+      let finishXhr!: () => void
+      FakeXMLHttpRequest.nextResponder = ({ xhr }) => {
+        finishXhr = () => {
+          xhr.status = 200
+          xhr._responseHeaders = 'content-type: application/json\r\n'
+          xhr._responseText = '{"late":true}'
+          xhr._dispatch('load')
+          xhr._dispatch('loadend')
+        }
+      }
+      const xhr = new XMLHttpRequest()
+      xhr.open('GET', 'https://api.example.com/completes-after-active')
+      xhr.send()
+
+      pushNativeState(ACTIVE_STATE)
+      finishXhr()
+      await flushMacrotasks()
+
+      expect(maskSpy).toHaveBeenCalledTimes(1)
+      expect(maskSpy.mock.calls[0][0].url).toBe('https://api.example.com/completes-after-active')
+      expect(pluginMock.captureNetworkEvent).toHaveBeenCalledTimes(1)
+      expect(pluginMock.captureNetworkEvent.mock.calls[0][0].name).toBe(
+        'https://api.example.com/completes-after-active'
+      )
+      expect(pluginMock.captureNetworkEvent.mock.calls[0][2]).toMatchObject({
+        startMirrorState: 'unknown',
+      })
+    })
+  })
+
+  describe('PR #6353 review fixes: blob FileReader, async pre-wrapped fetch dedupe, fast size cap, and missing TextDecoder/Blob guards', () => {
+    it('reads eligible XHR responseType="blob" bodies via FileReader without touching xhr.responseText and preserves loadend duration', async () => {
+      globalThis.FileReader = FakeFileReader as unknown as typeof FileReader
+      FakeFileReader.mode = 'deferred'
+
+      // Simulate RN whatwg-fetch: sets xhr.responseType = 'blob' and populates xhr.response = new Blob(...)
+      const rnWhatwgFetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : String(input)
+        if (url.includes('/config')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                capturePerformance: true,
+                sessionRecording: { endpoint: '/s/', networkPayloadCapture: { recordHeaders: true, recordBody: true } },
+                hasFeatureFlags: false,
+              }),
+              { status: 200, headers: { 'content-type': 'application/json' } }
+            )
+          )
+        }
+        return new Promise<Response>((resolve) => {
+          const xhr = new XMLHttpRequest()
+          xhr.responseType = 'blob'
+          xhr.open(init?.method ?? 'GET', url)
+          xhr.addEventListener('loadend', () => {
+            resolve(new Response(xhr.response, { status: xhr.status }))
+          })
+          xhr.send((init?.body as any) ?? null)
+        })
+      }) as typeof fetch
+
+      await createClient({
+        sessionReplayConfig: { captureNetworkHeaders: true, captureNetworkBodies: true },
+        baseFetch: rnWhatwgFetch,
+      })
+      pushNativeState(ACTIVE_STATE)
+
+      let capturedXhr!: FakeXMLHttpRequest
+      const nowSpy = vi.spyOn(Date, 'now')
+      let currentTime = 10_000
+      nowSpy.mockImplementation(() => currentTime)
+
+      try {
+        FakeXMLHttpRequest.nextResponder = ({ xhr }) => {
+          capturedXhr = xhr
+          currentTime = 10_045
+          xhr.status = 200
+          xhr._responseHeaders = 'content-type: application/json\r\n'
+          xhr.response = new Blob(['{"blobOk":true}'], { type: 'application/json' })
+          xhr._dispatch('load')
+          xhr._dispatch('loadend')
+        }
+
+        const res = await fetch('https://api.example.com/whatwg-blob')
+        expect(await res.text()).toBe('{"blobOk":true}')
+        expect(capturedXhr._responseTextGetterCalled).toBe(false)
+        expect(FakeFileReader.instances).toHaveLength(1)
+
+        // Advance clock by 500ms before FileReader finishes: duration must still reflect loadend (45ms).
+        currentTime = 10_545
+        FakeFileReader.instances[0].flushDeferred()
+        await flushMacrotasks()
+
+        expect(pluginMock.captureNetworkEvent).toHaveBeenCalledTimes(1)
+        expect(pluginMock.captureNetworkEvent.mock.calls[0][0]).toMatchObject({
+          name: 'https://api.example.com/whatwg-blob',
+          responseStatus: 200,
+          duration: 45,
+          responseBody: '{"blobOk":true}',
+          responseHeaders: { 'content-type': 'application/json' },
+        })
+      } finally {
+        nowSpy.mockRestore()
+      }
+    })
+
+    it('handles >1MB blobs synchronously without FileReader, omits 0-byte blobs, falls back on FileReader error/missing, rejects lossy \\uFFFD, and respects lifecycle/remote-flag changes while pending', async () => {
+      globalThis.FileReader = FakeFileReader as unknown as typeof FileReader
+
+      const client = await createClient({
+        sessionReplayConfig: { captureNetworkHeaders: true, captureNetworkBodies: true },
+      })
+      pushNativeState(ACTIVE_STATE)
+
+      const sendBlobXhr = (url: string, blob: Blob, headers = 'content-type: application/json\r\n'): void => {
+        FakeXMLHttpRequest.nextResponder = ({ xhr }) => {
+          xhr.status = 200
+          xhr._responseHeaders = headers
+          xhr.response = blob
+          xhr._dispatch('load')
+          xhr._dispatch('loadend')
+        }
+        const xhr = new XMLHttpRequest()
+        xhr.responseType = 'blob'
+        xhr.open('GET', url)
+        xhr.send()
+      }
+
+      // 1. >1MB blob -> synchronous too-large marker without creating FileReader, transferSize uses blob.size.
+      sendBlobXhr('https://api.example.com/blob-too-large', new Blob(['x'.repeat(1_000_001)]))
+      // 2. 0-byte blob -> omitted synchronously without creating FileReader.
+      sendBlobXhr('https://api.example.com/blob-empty', new Blob([]))
+      expect(FakeFileReader.instances).toHaveLength(0)
+
+      // 3. Invalid UTF-8 bytes -> FileReader produces \uFFFD -> body dropped, timing + headers kept.
+      sendBlobXhr('https://api.example.com/blob-invalid-utf8', new Blob([new Uint8Array([0xff, 0xfe, 0x41])]))
+
+      // 4. FileReader onerror -> body dropped, timing + headers kept.
+      FakeFileReader.mode = 'error'
+      sendBlobXhr('https://api.example.com/blob-reader-error', new Blob(['{"err":1}']))
+
+      // 5. Missing FileReader global -> body dropped, timing + headers kept.
+      globalThis.FileReader = undefined as unknown as typeof FileReader
+      sendBlobXhr('https://api.example.com/blob-no-reader', new Blob(['{"noReader":1}']))
+
+      await flushMacrotasks()
+
+      const byUrl = new Map(pluginMock.captureNetworkEvent.mock.calls.map(([item]) => [item.name, item]))
+      expect(byUrl.get('https://api.example.com/blob-too-large')).toMatchObject({
+        responseBody: BODY_TOO_LARGE_MARKER,
+        transferSize: 1_000_001,
+      })
+      expect(byUrl.get('https://api.example.com/blob-empty').responseBody).toBeUndefined()
+      expect(byUrl.get('https://api.example.com/blob-invalid-utf8')).toMatchObject({
+        responseStatus: 200,
+        responseHeaders: { 'content-type': 'application/json' },
+      })
+      expect(byUrl.get('https://api.example.com/blob-invalid-utf8').responseBody).toBeUndefined()
+      expect(byUrl.get('https://api.example.com/blob-reader-error')).toMatchObject({
+        responseStatus: 200,
+        responseHeaders: { 'content-type': 'application/json' },
+      })
+      expect(byUrl.get('https://api.example.com/blob-reader-error').responseBody).toBeUndefined()
+      expect(byUrl.get('https://api.example.com/blob-no-reader')).toMatchObject({
+        responseStatus: 200,
+        responseHeaders: { 'content-type': 'application/json' },
+      })
+      expect(byUrl.get('https://api.example.com/blob-no-reader').responseBody).toBeUndefined()
+
+      // 6. Remote recordBody turned off while FileReader is pending -> body dropped, timing + headers kept.
+      pluginMock.captureNetworkEvent.mockClear()
+      globalThis.FileReader = FakeFileReader as unknown as typeof FileReader
+      FakeFileReader.instances = []
+      FakeFileReader.mode = 'deferred'
+      sendBlobXhr('https://api.example.com/blob-remote-off', new Blob(['{"secret":"nope"}']))
+      expect(FakeFileReader.instances).toHaveLength(1)
+      pushNativeState({ ...ACTIVE_STATE, remoteRecordBody: false })
+      FakeFileReader.instances[0].flushDeferred()
+      await flushMacrotasks()
+
+      expect(pluginMock.captureNetworkEvent).toHaveBeenCalledTimes(1)
+      expect(pluginMock.captureNetworkEvent.mock.calls[0][0]).toMatchObject({
+        name: 'https://api.example.com/blob-remote-off',
+        responseHeaders: { 'content-type': 'application/json' },
+      })
+      expect(pluginMock.captureNetworkEvent.mock.calls[0][0].responseBody).toBeUndefined()
+
+      // 7. Lifecycle stop while FileReader is pending -> entire record dropped.
+      pluginMock.captureNetworkEvent.mockClear()
+      pushNativeState(ACTIVE_STATE)
+      FakeFileReader.instances = []
+      sendBlobXhr('https://api.example.com/blob-stopped', new Blob(['{"stopped":true}']))
+      expect(FakeFileReader.instances).toHaveLength(1)
+      void client.stopSessionRecording()
+      FakeFileReader.instances[0].flushDeferred()
+      await flushMacrotasks()
+
+      expect(pluginMock.captureNetworkEvent).not.toHaveBeenCalled()
+    })
+
+    it('deduplicates async pre-wrapped fetch + whatwg-fetch 1-to-1 while preserving unrelated token-refresh XHRs, concurrent identical fetches, and non-XHR expo/fetch', async () => {
+      const rawWhatwgFetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : String(input)
+        return new Promise<Response>((resolve, reject) => {
+          const xhr = new XMLHttpRequest()
+          xhr.open(init?.method ?? 'GET', url)
+          if (init?.headers && typeof init.headers === 'object') {
+            for (const [k, v] of Object.entries(init.headers as Record<string, string>)) {
+              xhr.setRequestHeader(k, v)
+            }
+          }
+          xhr.addEventListener('error', () => {
+            reject(new TypeError('Network request failed'))
+          })
+          xhr.addEventListener('load', () => {
+            // RN's whatwg-fetch Response does not expose a ReadableStream `.body`.
+            const text = xhr.responseText
+            resolve({
+              ok: xhr.status >= 200 && xhr.status < 300,
+              status: xhr.status,
+              headers: new Headers(),
+              body: undefined,
+              text: async () => text,
+              json: async () => JSON.parse(text),
+            } as unknown as Response)
+          })
+          xhr.send((init?.body as any) ?? null)
+        })
+      }) as typeof fetch
+
+      const sendRefreshXhr = (): Promise<string> =>
+        new Promise((resolve) => {
+          const xhr = new XMLHttpRequest()
+          xhr.open('POST', 'https://api.example.com/auth/refresh')
+          xhr.addEventListener('loadend', () => resolve('fresh-token'))
+          xhr.send('{"grant":"refresh"}')
+        })
+
+      // App installs an async fetch wrapper BEFORE PostHog patches globalThis.fetch.
+      const asyncAppFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : String(input)
+        if (url.includes('/config')) {
+          return new Response(
+            JSON.stringify({
+              capturePerformance: true,
+              sessionRecording: { endpoint: '/s/', networkPayloadCapture: { recordHeaders: true, recordBody: true } },
+              hasFeatureFlags: false,
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          )
+        }
+        if (url.includes('/expo-direct')) {
+          // Non-XHR fetch path (e.g. expo/fetch)
+          await Promise.resolve()
+          return new Response('{"expo":true}', { status: 200, headers: { 'content-type': 'application/json' } })
+        }
+        // Await across a microtask (and optionally trigger an unrelated XHR to /auth/refresh) before delegating to whatwg-fetch.
+        await Promise.resolve()
+        let token = 'cached-token'
+        if (url.includes('/profile')) {
+          token = await sendRefreshXhr()
+        }
+        return rawWhatwgFetch(input, {
+          ...init,
+          headers: {
+            ...(init?.headers as Record<string, string> | undefined),
+            Authorization: `Bearer ${token}`,
+          },
+        })
+      }) as typeof fetch
+
+      await createClient({
+        sessionReplayConfig: { captureNetworkHeaders: true, captureNetworkBodies: true },
+        baseFetch: asyncAppFetch,
+      })
+      pushNativeState(ACTIVE_STATE)
+
+      FakeXMLHttpRequest.nextResponder = ({ url, xhr }) => {
+        if (url.includes('/fail-xhr')) {
+          xhr.status = 0
+          xhr._dispatch('error')
+          xhr._dispatch('loadend')
+          return
+        }
+        xhr.status = 200
+        xhr._responseHeaders = 'content-type: application/json\r\n'
+        xhr._responseText = `{"url":"${url}"}`
+        xhr._dispatch('load')
+        xhr._dispatch('loadend')
+      }
+
+      // (a) Single async pre-wrapped fetch -> recorded once with wrapper-added Authorization redacted.
+      await fetch('https://api.example.com/single')
+      // (a2) Rejected async pre-wrapped fetch whose XHR errors -> recorded once.
+      await expect(fetch('https://api.example.com/fail-xhr')).rejects.toThrow('Network request failed')
+      // (b) Async pre-wrapped fetch doing a token-refresh XHR to another URL -> both recorded once each.
+      await fetch('https://api.example.com/profile')
+      // (c) Two concurrent identical async pre-wrapped fetches -> recorded twice (once each).
+      await Promise.all([fetch('https://api.example.com/same'), fetch('https://api.example.com/same')])
+      // (d) Two concurrent non-XHR expo/fetch calls -> unaffected, recorded once each.
+      const [expo1, expo2] = await Promise.all([
+        fetch('https://api.example.com/expo-direct'),
+        fetch('https://api.example.com/expo-direct'),
+      ])
+      await Promise.all([expo1.text(), expo2.text()])
+
+      await flushMacrotasks()
+
+      const calls = pluginMock.captureNetworkEvent.mock.calls.map(([item]) => item)
+      const countByUrl = (url: string): number => calls.filter((c) => c.name === url).length
+
+      expect(countByUrl('https://api.example.com/single')).toBe(1)
+      expect(calls.find((c) => c.name === 'https://api.example.com/single')?.requestHeaders).toMatchObject({
+        authorization: 'redacted',
+      })
+      expect(countByUrl('https://api.example.com/fail-xhr')).toBe(1)
+      expect(countByUrl('https://api.example.com/auth/refresh')).toBe(1)
+      expect(countByUrl('https://api.example.com/profile')).toBe(1)
+      expect(countByUrl('https://api.example.com/same')).toBe(2)
+      expect(countByUrl('https://api.example.com/expo-direct')).toBe(2)
+    })
+
+    it('skips TextEncoder.prototype.encode when text.length exceeds 1,000,000 across XHR request, XHR text, XHR json, and non-streaming fetch', async () => {
+      const largeString = 'a'.repeat(1_000_001)
+      const customFetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : String(input)
+        if (url.includes('/config')) {
+          return new Response(
+            JSON.stringify({
+              capturePerformance: true,
+              sessionRecording: { endpoint: '/s/', networkPayloadCapture: { recordHeaders: true, recordBody: true } },
+              hasFeatureFlags: false,
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          )
+        }
+        // Non-streaming Response mock (no `.body`) returning a >1MB text body.
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          text: async () => largeString,
+        } as unknown as Response
+      }) as unknown as typeof fetch
+
+      await createClient({
+        sessionReplayConfig: { captureNetworkBodies: true },
+        baseFetch: customFetch,
+      })
+      pushNativeState(ACTIVE_STATE)
+
+      const encodeSpy = vi.spyOn(TextEncoder.prototype, 'encode')
+      try {
+        // 1. >1MB XHR string request body + >1MB XHR responseText.
+        FakeXMLHttpRequest.nextResponder = ({ xhr }) => {
+          xhr.status = 200
+          xhr._responseHeaders = 'content-type: application/json\r\n'
+          xhr._responseText = largeString
+          xhr._dispatch('load')
+          xhr._dispatch('loadend')
+        }
+        const xhrText = new XMLHttpRequest()
+        xhrText.open('POST', 'https://api.example.com/large-xhr-text')
+        xhrText.setRequestHeader('Content-Type', 'text/plain')
+        xhrText.send(largeString)
+
+        // 2. >1MB XHR json response + >1MB URLSearchParams request body.
+        FakeXMLHttpRequest.nextResponder = ({ xhr }) => {
+          xhr.status = 200
+          xhr._responseHeaders = 'content-type: application/json\r\n'
+          xhr.response = { big: largeString }
+          xhr._dispatch('load')
+          xhr._dispatch('loadend')
+        }
+        const xhrJson = new XMLHttpRequest()
+        xhrJson.responseType = 'json'
+        xhrJson.open('POST', 'https://api.example.com/large-xhr-json')
+        const largeParams = new URLSearchParams({ payload: largeString })
+        xhrJson.send(largeParams)
+
+        // 3. >1MB non-streaming fetch text().
+        const fetchRes = await fetch('https://api.example.com/large-fetch-text')
+        expect((await fetchRes.text()).length).toBe(1_000_001)
+
+        await flushMacrotasks()
+
+        expect(encodeSpy).not.toHaveBeenCalled()
+        const byUrl = new Map(pluginMock.captureNetworkEvent.mock.calls.map(([item]) => [item.name, item]))
+        expect(byUrl.get('https://api.example.com/large-xhr-text')).toMatchObject({
+          requestBody: BODY_TOO_LARGE_MARKER,
+          responseBody: BODY_TOO_LARGE_MARKER,
+        })
+        expect(byUrl.get('https://api.example.com/large-xhr-json')).toMatchObject({
+          requestBody: BODY_TOO_LARGE_MARKER,
+          responseBody: BODY_TOO_LARGE_MARKER,
+        })
+        expect(byUrl.get('https://api.example.com/large-fetch-text')).toMatchObject({
+          responseBody: BODY_TOO_LARGE_MARKER,
+        })
+      } finally {
+        encodeSpy.mockRestore()
+      }
+    })
+
+    it('falls back to non-streaming fetch wrapping when TextDecoder is absent and guards blob() when Blob is absent', async () => {
+      const encoder = new TextEncoder()
+      const streamingFetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : String(input)
+        if (url.includes('/config')) {
+          return new Response(
+            JSON.stringify({
+              capturePerformance: true,
+              sessionRecording: { endpoint: '/s/', networkPayloadCapture: { recordHeaders: true, recordBody: true } },
+              hasFeatureFlags: false,
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          )
+        }
+        if (url.includes('/no-blob')) {
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(encoder.encode('custom-blob-body'))
+              controller.close()
+            },
+          })
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ 'content-type': 'application/json' }),
+            body: stream,
+            bodyUsed: false,
+            blob: async () => ({ text: async () => 'custom-blob-body' }),
+          } as unknown as Response
+        }
+        const bodyText = url.includes('json') ? '{"decoded":true}' : 'plain-text-body'
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode(bodyText))
+            controller.close()
+          },
+        })
+        return new Response(stream, { status: 200, headers: { 'content-type': 'application/json' } })
+      }) as unknown as typeof fetch
+
+      await createClient({
+        sessionReplayConfig: { captureNetworkBodies: true },
+        baseFetch: streamingFetch,
+      })
+      pushNativeState(ACTIVE_STATE)
+
+      // 1. Delete globalThis.TextDecoder -> streaming responses fall back to non-streaming wrapper; text() & json() resolve and capture body.
+      Reflect.deleteProperty(globalThis, 'TextDecoder')
+      try {
+        const textRes = await fetch('https://api.example.com/no-td-text')
+        expect(await textRes.text()).toBe('plain-text-body')
+
+        const jsonRes = await fetch('https://api.example.com/no-td-json')
+        expect(await jsonRes.json()).toEqual({ decoded: true })
+      } finally {
+        globalThis.TextDecoder = originalTextDecoder
+      }
+
+      // 2. Delete globalThis.Blob while TextDecoder exists -> res.blob() delegates to target Response without ReferenceError.
+      Reflect.deleteProperty(globalThis, 'Blob')
+      try {
+        const blobRes = await fetch('https://api.example.com/no-blob')
+        const rawBlob = await blobRes.blob()
+        expect(await rawBlob.text()).toBe('custom-blob-body')
+      } finally {
+        globalThis.Blob = originalBlob
+      }
+
+      await flushMacrotasks()
+
+      const byUrl = new Map(pluginMock.captureNetworkEvent.mock.calls.map(([item]) => [item.name, item]))
+      expect(byUrl.get('https://api.example.com/no-td-text')?.responseBody).toBe('plain-text-body')
+      expect(byUrl.get('https://api.example.com/no-td-json')?.responseBody).toBe('{"decoded":true}')
+    })
+
+    it('uses cached blobSize when an RN-like Blob is closed while FileReader is pending across onload and onerror paths', async () => {
+      globalThis.FileReader = FakeFileReader as unknown as typeof FileReader
+      FakeFileReader.mode = 'deferred'
+
+      class ClosableRnBlob extends Blob {
+        private _closed = false
+        private readonly _cachedSize: number
+
+        constructor(parts: BlobPart[], options?: BlobPropertyBag) {
+          super(parts, options)
+          this._cachedSize = super.size
+        }
+
+        override get size(): number {
+          if (this._closed) {
+            throw new Error('Blob has been closed and is no longer available')
+          }
+          return this._cachedSize
+        }
+
+        close(): void {
+          this._closed = true
+        }
+      }
+
+      await createClient({
+        sessionReplayConfig: { captureNetworkHeaders: true, captureNetworkBodies: true },
+      })
+      pushNativeState(ACTIVE_STATE)
+
+      const sendBlobXhr = (url: string, blob: Blob): void => {
+        FakeXMLHttpRequest.nextResponder = ({ xhr }) => {
+          xhr.status = 200
+          xhr._responseHeaders = 'content-type: application/json\r\n'
+          xhr.response = blob
+          xhr._dispatch('load')
+          xhr._dispatch('loadend')
+        }
+        const xhr = new XMLHttpRequest()
+        xhr.responseType = 'blob'
+        xhr.open('GET', url)
+        xhr.send()
+      }
+
+      // 1. onload \uFFFD path after blob.close()
+      const blobLossy = new ClosableRnBlob([new Uint8Array([0xff, 0xfe, 0x41])], { type: 'application/json' })
+      sendBlobXhr('https://api.example.com/closed-blob-lossy', blobLossy)
+      blobLossy.close()
+      expect(() => blobLossy.size).toThrow('Blob has been closed and is no longer available')
+      expect(() => FakeFileReader.instances[0].triggerLoad('\uFFFD\uFFFDa')).not.toThrow()
+
+      // 2. onload !_canStillCopyBody path after blob.close()
+      const blobRemoteOff = new ClosableRnBlob(['{"secret":"abc"}'], { type: 'application/json' })
+      sendBlobXhr('https://api.example.com/closed-blob-remote-off', blobRemoteOff)
+      blobRemoteOff.close()
+      pushNativeState({ ...ACTIVE_STATE, remoteRecordBody: false })
+      expect(() => FakeFileReader.instances[1].triggerLoad('{"secret":"abc"}')).not.toThrow()
+
+      // 3. onerror path after blob.close()
+      pushNativeState(ACTIVE_STATE)
+      const blobError = new ClosableRnBlob(['{"err":"blob"}'], { type: 'application/json' })
+      sendBlobXhr('https://api.example.com/closed-blob-error', blobError)
+      blobError.close()
+      expect(() => FakeFileReader.instances[2].triggerError()).not.toThrow()
+
+      await flushMacrotasks()
+
+      expect(pluginMock.captureNetworkEvent).toHaveBeenCalledTimes(3)
+      const byUrl = new Map(pluginMock.captureNetworkEvent.mock.calls.map(([item]) => [item.name, item]))
+
+      expect(byUrl.get('https://api.example.com/closed-blob-lossy')).toMatchObject({
+        responseStatus: 200,
+        responseHeaders: { 'content-type': 'application/json' },
+        transferSize: 3,
+      })
+      expect(byUrl.get('https://api.example.com/closed-blob-lossy')?.responseBody).toBeUndefined()
+
+      expect(byUrl.get('https://api.example.com/closed-blob-remote-off')).toMatchObject({
+        responseStatus: 200,
+        responseHeaders: { 'content-type': 'application/json' },
+        transferSize: 16,
+      })
+      expect(byUrl.get('https://api.example.com/closed-blob-remote-off')?.responseBody).toBeUndefined()
+
+      expect(byUrl.get('https://api.example.com/closed-blob-error')).toMatchObject({
+        responseStatus: 200,
+        responseHeaders: { 'content-type': 'application/json' },
+        transferSize: 14,
+      })
+      expect(byUrl.get('https://api.example.com/closed-blob-error')?.responseBody).toBeUndefined()
+    })
+
+    it('records both an expo/fetch streaming response and a concurrent independent XMLHttpRequest hitting the same method and URL', async () => {
+      const encoder = new TextEncoder()
+      let releaseExpoFetch!: () => void
+      const expoFetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : String(input)
+        if (url.includes('/config')) {
+          return new Response(
+            JSON.stringify({
+              capturePerformance: true,
+              sessionRecording: { endpoint: '/s/', networkPayloadCapture: { recordHeaders: true, recordBody: true } },
+              hasFeatureFlags: false,
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          )
+        }
+        await new Promise<void>((resolve) => {
+          releaseExpoFetch = resolve
+        })
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode('{"source":"expo"}'))
+            controller.close()
+          },
+        })
+        return new Response(stream, {
+          status: 201,
+          headers: { 'content-type': 'application/json' },
+        })
+      }) as unknown as typeof fetch
+
+      await createClient({
+        sessionReplayConfig: { captureNetworkHeaders: true, captureNetworkBodies: true },
+        baseFetch: expoFetch,
+      })
+      pushNativeState(ACTIVE_STATE)
+
+      // Start an expo/fetch request and leave it in flight so its entry sits in _inFlightFetches.
+      const expoPromise = fetch('https://api.example.com/shared-endpoint', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{"from":"expo"}',
+      })
+
+      // Fire an unrelated XMLHttpRequest (e.g. Axios) concurrently to the exact same (method, cleanUrl).
+      FakeXMLHttpRequest.nextResponder = ({ xhr }) => {
+        xhr.status = 200
+        xhr._responseHeaders = 'content-type: application/json\r\n'
+        xhr._responseText = '{"source":"xhr"}'
+        xhr._dispatch('load')
+        xhr._dispatch('loadend')
+      }
+      const xhr = new XMLHttpRequest()
+      xhr.open('POST', 'https://api.example.com/shared-endpoint')
+      xhr.setRequestHeader('Content-Type', 'application/json')
+      xhr.send('{"from":"xhr"}')
+
+      // Complete the streaming expo/fetch request and consume its body.
+      releaseExpoFetch()
+      const expoRes = await expoPromise
+      expect(await expoRes.text()).toBe('{"source":"expo"}')
+
+      await flushMacrotasks()
+
+      const records = pluginMock.captureNetworkEvent.mock.calls
+        .map(([item]) => item)
+        .filter((item) => item.name === 'https://api.example.com/shared-endpoint')
+
+      expect(records).toHaveLength(2)
+      const xhrRecord = records.find((r) => r.responseStatus === 200)
+      const expoRecord = records.find((r) => r.responseStatus === 201)
+
+      expect(xhrRecord).toMatchObject({
+        name: 'https://api.example.com/shared-endpoint',
+        method: 'POST',
+        responseStatus: 200,
+        requestBody: '{"from":"xhr"}',
+        responseBody: '{"source":"xhr"}',
+      })
+      expect(expoRecord).toMatchObject({
+        name: 'https://api.example.com/shared-endpoint',
+        method: 'POST',
+        responseStatus: 201,
+        requestBody: '{"from":"expo"}',
+        responseBody: '{"source":"expo"}',
+      })
     })
   })
 })

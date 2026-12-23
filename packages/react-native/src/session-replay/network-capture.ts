@@ -72,11 +72,13 @@ interface XhrTrackState {
   skip?: boolean
   abortedOrErrored?: boolean
   completed?: boolean
+  claimedSyncFetch?: boolean
 }
 
 export interface NetworkCaptureHost {
   getHost: () => string
   getSnapshotEndpoint: () => string
+  /** Passive read of the current session ID; must not touch session activity or rotate the session. */
   getSessionId: () => string
   isOptedOut: () => boolean
   isDisabled: () => boolean
@@ -164,10 +166,17 @@ const measureRequestBodyBytes = (body: unknown): number | undefined => {
     return 0
   }
   if (typeof body === 'string') {
+    if (body.length > MAX_NETWORK_BODY_BYTES) {
+      return undefined
+    }
     return utf8ByteLength(body)
   }
   if (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams) {
-    return utf8ByteLength(body.toString())
+    const serialized = body.toString()
+    if (serialized.length > MAX_NETWORK_BODY_BYTES) {
+      return undefined
+    }
+    return utf8ByteLength(serialized)
   }
   if (body instanceof ArrayBuffer) {
     return body.byteLength
@@ -179,6 +188,25 @@ const measureRequestBodyBytes = (body: unknown): number | undefined => {
     return body.size
   }
   return undefined
+}
+
+const classifyCapturedTextBody = (text: string): { payload: CapturedBodyPayload; byteLength?: number } | undefined => {
+  if (text.length === 0) {
+    return undefined
+  }
+  // Every UTF-16 code unit encodes to at least 1 UTF-8 byte, so `text.length > MAX_NETWORK_BODY_BYTES`
+  // guarantees the UTF-8 byte length also exceeds the cap without allocating via TextEncoder.
+  if (text.length > MAX_NETWORK_BODY_BYTES) {
+    return { payload: { kind: 'too-large', byteLength: 0 } }
+  }
+  const byteLength = utf8ByteLength(text)
+  if (byteLength === 0) {
+    return undefined
+  }
+  if (byteLength > MAX_NETWORK_BODY_BYTES) {
+    return { payload: { kind: 'too-large', byteLength: 0 }, byteLength }
+  }
+  return { payload: { kind: 'text', value: text, byteLength }, byteLength }
 }
 
 const isOneShotOrBinaryRequestBody = (body: unknown): boolean => {
@@ -238,14 +266,7 @@ const captureRequestBody = (
   }
 
   // Step 4: UTF-8 byte length check.
-  const byteLength = utf8ByteLength(text)
-  if (byteLength === 0) {
-    return undefined
-  }
-  if (byteLength > MAX_NETWORK_BODY_BYTES) {
-    return { kind: 'too-large', byteLength: 0 }
-  }
-  return { kind: 'text', value: text, byteLength }
+  return classifyCapturedTextBody(text)?.payload
 }
 
 const evaluateResponseBodyPreCheck = (
@@ -326,8 +347,10 @@ export class PostHogReplayNetworkCapture {
   private _drainTimer: ReturnType<typeof setTimeout> | undefined
   private _hasLoggedMaskFailure = false
 
-  // Active fetch call stack used to detect synchronous XHR spawning by `whatwg-fetch`.
+  // Active fetch call stack used to detect synchronous XHR spawning by `whatwg-fetch`,
+  // plus in-flight fetch entries used to deduplicate async pre-wrapped `fetch` calls that spawn XHR later.
   private _activeFetchFrames: Array<{ spawnedXhr: boolean }> = []
+  private _inFlightFetches: Array<{ method: string; cleanUrl: string; claimedByXhr: boolean }> = []
   private _bypassDepth = 0
   private _xhrStates = new WeakMap<XMLHttpRequest, XhrTrackState>()
 
@@ -360,6 +383,7 @@ export class PostHogReplayNetworkCapture {
       return
     }
     this._installed = false
+    this._inFlightFetches = []
     this._clearPendingQueue()
     this._uninstallFetchPatch()
     this._uninstallXhrPatch()
@@ -610,6 +634,10 @@ export class PostHogReplayNetworkCapture {
       if (this._hasRemoteConfig && !this._remoteNetworkTimingEnabled) {
         return false
       }
+      // Never invoke maskCapturedNetworkRequest or forward when mirror state is still unknown.
+      if (typeof this._host.getConfig()?.maskCapturedNetworkRequest === 'function') {
+        return false
+      }
       return true
     }
 
@@ -705,6 +733,8 @@ export class PostHogReplayNetworkCapture {
       this._inFlightBytes = next.copiedBodyBytes
       try {
         this._processPendingRecord(next)
+      } catch {
+        // Drop the failing record so a per-record error never escapes into the host app or stalls the queue.
       } finally {
         this._inFlightRecords = 0
         this._inFlightBytes = 0
@@ -768,9 +798,6 @@ export class PostHogReplayNetworkCapture {
       if (masked === null || masked === undefined) {
         return
       }
-      if (typeof masked !== 'object' || typeof masked.url !== 'string') {
-        return
-      }
       requestObj = masked
     }
 
@@ -797,40 +824,52 @@ export class PostHogReplayNetworkCapture {
       }
       return count > 0 ? cleaned : undefined
     }
-    const finalRequestHeaders = postGates.headers ? sanitizeStringHeaders(requestObj.requestHeaders) : undefined
-    const finalResponseHeaders = postGates.headers ? sanitizeStringHeaders(requestObj.responseHeaders) : undefined
-    const finalRequestBody =
-      postGates.bodies && typeof requestObj.requestBody === 'string' ? requestObj.requestBody : undefined
-    const finalResponseBody =
-      postGates.bodies && typeof requestObj.responseBody === 'string' ? requestObj.responseBody : undefined
 
-    const wireItem: Record<string, unknown> = {
-      name: requestObj.url,
-      method: requestObj.method ?? record.method,
-      timestamp: requestObj.timestamp ?? record.timestamp,
-      initiatorType: 'fetch',
-      entryType: 'resource',
-    }
-    if (requestObj.statusCode !== undefined) {
-      wireItem['responseStatus'] = requestObj.statusCode
-    }
-    if (requestObj.duration !== undefined) {
-      wireItem['duration'] = Math.max(0, Math.round(requestObj.duration))
-    }
-    if (requestObj.transferSize !== undefined) {
-      wireItem['transferSize'] = requestObj.transferSize
-    }
-    if (finalRequestHeaders !== undefined) {
-      wireItem['requestHeaders'] = finalRequestHeaders
-    }
-    if (finalResponseHeaders !== undefined) {
-      wireItem['responseHeaders'] = finalResponseHeaders
-    }
-    if (finalRequestBody !== undefined) {
-      wireItem['requestBody'] = finalRequestBody
-    }
-    if (finalResponseBody !== undefined) {
-      wireItem['responseBody'] = finalResponseBody
+    let wireItem: Record<string, unknown>
+    try {
+      if (typeof requestObj !== 'object' || requestObj === null || typeof requestObj.url !== 'string') {
+        return
+      }
+      const finalRequestHeaders = postGates.headers ? sanitizeStringHeaders(requestObj.requestHeaders) : undefined
+      const finalResponseHeaders = postGates.headers ? sanitizeStringHeaders(requestObj.responseHeaders) : undefined
+      const finalRequestBody =
+        postGates.bodies && typeof requestObj.requestBody === 'string' ? requestObj.requestBody : undefined
+      const finalResponseBody =
+        postGates.bodies && typeof requestObj.responseBody === 'string' ? requestObj.responseBody : undefined
+
+      wireItem = {
+        name: requestObj.url,
+        method: requestObj.method ?? record.method,
+        timestamp: requestObj.timestamp ?? record.timestamp,
+        initiatorType: 'fetch',
+        entryType: 'resource',
+      }
+      if (requestObj.statusCode !== undefined) {
+        wireItem['responseStatus'] = requestObj.statusCode
+      }
+      if (requestObj.duration !== undefined) {
+        wireItem['duration'] = Math.max(0, Math.round(requestObj.duration))
+      }
+      if (requestObj.transferSize !== undefined) {
+        wireItem['transferSize'] = requestObj.transferSize
+      }
+      if (finalRequestHeaders !== undefined) {
+        wireItem['requestHeaders'] = finalRequestHeaders
+      }
+      if (finalResponseHeaders !== undefined) {
+        wireItem['responseHeaders'] = finalResponseHeaders
+      }
+      if (finalRequestBody !== undefined) {
+        wireItem['requestBody'] = finalRequestBody
+      }
+      if (finalResponseBody !== undefined) {
+        wireItem['responseBody'] = finalResponseBody
+      }
+    } catch {
+      if (typeof maskCallback === 'function') {
+        this._logMaskFailureOnce()
+      }
+      return
     }
 
     const meta: PostHogCapturedNetworkEventMeta = {
@@ -875,13 +914,16 @@ export class PostHogReplayNetworkCapture {
           // If called synchronously inside globalThis.fetch (e.g. React Native's whatwg-fetch),
           // claim ownership here so the fetch wrapper does not record a duplicate.
           const currentFetch = self._activeFetchFrames[self._activeFetchFrames.length - 1]
+          let claimedSyncFetch = false
           if (currentFetch) {
             currentFetch.spawnedXhr = true
+            claimedSyncFetch = true
           }
           self._xhrStates.set(this, {
             method: String(method || 'GET').toUpperCase(),
             rawUrl: String(url),
             requestHeaders: {},
+            claimedSyncFetch,
           })
         } catch {
           // Never interfere with the app's XHR.open call.
@@ -913,6 +955,16 @@ export class PostHogReplayNetworkCapture {
           const state = self._xhrStates.get(this)
           if (state) {
             const urlInfo = self._shouldCaptureRequestUrl(state.rawUrl, state.requestHeaders)
+            if (urlInfo && !state.claimedSyncFetch) {
+              // Claim the oldest matching in-flight fetch (e.g. an async pre-wrapped fetch that
+              // awaited before delegating to whatwg-fetch) so wrappedFetch does not double-record.
+              const match = self._inFlightFetches.find(
+                (entry) => !entry.claimedByXhr && entry.method === state.method && entry.cleanUrl === urlInfo.cleanUrl
+              )
+              if (match) {
+                match.claimedByXhr = true
+              }
+            }
             const start = urlInfo ? self._captureStartSnapshot() : null
             if (!urlInfo || !start) {
               state.skip = true
@@ -1022,6 +1074,37 @@ export class PostHogReplayNetworkCapture {
         ? parseRawResponseHeaders(xhr.getAllResponseHeaders())
         : undefined
 
+    const enqueueXhr = (
+      responseBody: CapturedBodyPayload | undefined,
+      responseBodyByteCount: number | undefined
+    ): void => {
+      const transferSize = this._computeTransferSize(
+        state.method,
+        statusCode,
+        incomplete,
+        state.requestBodySize,
+        rawResponseHeaders,
+        responseBodyByteCount
+      )
+
+      const copiedBodyBytes = (state.requestBody?.byteLength ?? 0) + (responseBody?.byteLength ?? 0)
+
+      this._enqueueRecord({
+        start,
+        urlInfo,
+        method: state.method,
+        statusCode,
+        timestamp: startTime,
+        duration,
+        transferSize,
+        rawRequestHeaders: state.requestHeaders,
+        rawResponseHeaders,
+        requestBody: state.requestBody,
+        responseBody,
+        copiedBodyBytes,
+      })
+    }
+
     let responseBody: CapturedBodyPayload | undefined
     let responseBodyByteCount: number | undefined
 
@@ -1036,12 +1119,10 @@ export class PostHogReplayNetworkCapture {
             try {
               const text = xhr.responseText
               if (typeof text === 'string' && text.length > 0) {
-                const byteLength = utf8ByteLength(text)
-                responseBodyByteCount = byteLength
-                if (byteLength > MAX_NETWORK_BODY_BYTES) {
-                  responseBody = { kind: 'too-large', byteLength: 0 }
-                } else {
-                  responseBody = { kind: 'text', value: text, byteLength }
+                const classified = classifyCapturedTextBody(text)
+                if (classified) {
+                  responseBody = classified.payload
+                  responseBodyByteCount = classified.byteLength
                 }
               }
             } catch {
@@ -1052,49 +1133,96 @@ export class PostHogReplayNetworkCapture {
               if (xhr.response !== null && xhr.response !== undefined) {
                 const text = JSON.stringify(xhr.response)
                 if (typeof text === 'string' && text.length > 0) {
-                  const byteLength = utf8ByteLength(text)
-                  responseBodyByteCount = byteLength
-                  if (byteLength > MAX_NETWORK_BODY_BYTES) {
-                    responseBody = { kind: 'too-large', byteLength: 0 }
-                  } else {
-                    responseBody = { kind: 'text', value: text, byteLength }
+                  const classified = classifyCapturedTextBody(text)
+                  if (classified) {
+                    responseBody = classified.payload
+                    responseBodyByteCount = classified.byteLength
                   }
                 }
               }
             } catch {
               // Omit failed JSON serialization without failing the request record.
             }
+          } else if (responseType === 'blob') {
+            // Never touch xhr.responseText for 'blob' (InvalidStateError).
+            // React Native's whatwg-fetch uses xhr.responseType = 'blob', so read eligible blobs off-path via FileReader.
+            try {
+              const blob = xhr.response
+              if (typeof Blob === 'function' && blob instanceof Blob) {
+                const blobSize = blob.size
+                if (typeof blobSize === 'number' && Number.isFinite(blobSize)) {
+                  if (blob.type && isExcludedBodyContentType(blob.type, true)) {
+                    enqueueXhr(undefined, blobSize)
+                    return
+                  }
+                  if (blobSize <= 0) {
+                    enqueueXhr(undefined, 0)
+                    return
+                  }
+                  if (blobSize > MAX_NETWORK_BODY_BYTES) {
+                    enqueueXhr({ kind: 'too-large', byteLength: 0 }, blobSize)
+                    return
+                  }
+                  if (typeof FileReader !== 'function') {
+                    enqueueXhr(undefined, blobSize)
+                    return
+                  }
+                  const reader = new FileReader()
+                  let settled = false
+                  const finishBlob = (
+                    bodyPayload: CapturedBodyPayload | undefined,
+                    byteCount: number | undefined
+                  ): void => {
+                    if (settled) {
+                      return
+                    }
+                    settled = true
+                    if (!this._installed) {
+                      return
+                    }
+                    try {
+                      enqueueXhr(bodyPayload, byteCount)
+                    } catch {
+                      // Never throw uncaught from async FileReader callbacks into the host app.
+                    }
+                  }
+                  reader.onload = () => {
+                    try {
+                      if (!this._canStillCopyBody(start)) {
+                        finishBlob(undefined, blobSize)
+                        return
+                      }
+                      const result = reader.result
+                      if (typeof result !== 'string' || result.length === 0 || result.includes('\uFFFD')) {
+                        finishBlob(undefined, blobSize)
+                        return
+                      }
+                      const classified = classifyCapturedTextBody(result)
+                      finishBlob(classified?.payload, classified?.byteLength ?? blobSize)
+                    } catch {
+                      finishBlob(undefined, blobSize)
+                    }
+                  }
+                  reader.onerror = () => {
+                    finishBlob(undefined, blobSize)
+                  }
+                  reader.onabort = () => {
+                    finishBlob(undefined, blobSize)
+                  }
+                  reader.readAsText(blob)
+                  return
+                }
+              }
+            } catch {
+              // Omit failed blob response body read without failing the request record.
+            }
           }
-          // Never touch xhr.responseText for 'blob', 'arraybuffer', or 'document' (InvalidStateError).
+          // Never touch xhr.responseText for 'arraybuffer' or 'document' (InvalidStateError).
         }
       }
     }
 
-    const transferSize = this._computeTransferSize(
-      state.method,
-      statusCode,
-      incomplete,
-      state.requestBodySize,
-      rawResponseHeaders,
-      responseBodyByteCount
-    )
-
-    const copiedBodyBytes = (state.requestBody?.byteLength ?? 0) + (responseBody?.byteLength ?? 0)
-
-    this._enqueueRecord({
-      start,
-      urlInfo,
-      method: state.method,
-      statusCode,
-      timestamp: startTime,
-      duration,
-      transferSize,
-      rawRequestHeaders: state.requestHeaders,
-      rawResponseHeaders,
-      requestBody: state.requestBody,
-      responseBody,
-      copiedBodyBytes,
-    })
+    enqueueXhr(responseBody, responseBodyByteCount)
   }
 
   // MARK: - globalThis.fetch patching (composes with patchFetchForTracingHeaders, captures expo/fetch)
@@ -1193,10 +1321,33 @@ export class PostHogReplayNetworkCapture {
 
       const capturedUrlInfo = urlInfo
       const capturedStart = start
+      const inFlightEntry = {
+        method,
+        cleanUrl: capturedUrlInfo.cleanUrl,
+        claimedByXhr: false,
+      }
+      self._inFlightFetches.push(inFlightEntry)
+
+      const removeInFlight = (): void => {
+        const idx = self._inFlightFetches.indexOf(inFlightEntry)
+        if (idx !== -1) {
+          self._inFlightFetches.splice(idx, 1)
+        }
+      }
 
       return fetchPromise.then(
         (response) => {
+          removeInFlight()
           try {
+            const isStreamingResponse = Boolean(
+              response &&
+              typeof response === 'object' &&
+              response.body &&
+              typeof (response.body as ReadableStream<Uint8Array>).getReader === 'function'
+            )
+            if (inFlightEntry.claimedByXhr && !isStreamingResponse) {
+              return response
+            }
             return self._handleFetchResponse(
               response,
               capturedUrlInfo,
@@ -1212,6 +1363,10 @@ export class PostHogReplayNetworkCapture {
           }
         },
         (error) => {
+          removeInFlight()
+          if (inFlightEntry.claimedByXhr) {
+            throw error
+          }
           try {
             const endTime = Date.now()
             self._enqueueRecord({
@@ -1312,7 +1467,12 @@ export class PostHogReplayNetworkCapture {
 
     // Step 4: Eligible response body — passively copy only as the app reads it (never read ahead).
     const rawBody = response.body as ReadableStream<Uint8Array> | null | undefined
-    if (rawBody && typeof rawBody.getReader === 'function' && typeof ReadableStream === 'function') {
+    if (
+      rawBody &&
+      typeof rawBody.getReader === 'function' &&
+      typeof ReadableStream === 'function' &&
+      typeof TextDecoder === 'function'
+    ) {
       return this._wrapStreamingFetchResponse(
         response,
         rawBody,
@@ -1525,7 +1685,7 @@ export class PostHogReplayNetworkCapture {
         if (prop === 'bytes') {
           return async () => readAllBytes()
         }
-        if (prop === 'blob') {
+        if (prop === 'blob' && typeof Blob === 'function') {
           return async () => {
             const bytes = await readAllBytes()
             return new Blob([bytes as any], {
@@ -1566,12 +1726,10 @@ export class PostHogReplayNetworkCapture {
       let responseBody: CapturedBodyPayload | undefined
       let resBytes: number | undefined
       if (!incomplete && typeof text === 'string' && text.length > 0 && self._canStillCopyBody(start)) {
-        const byteLength = utf8ByteLength(text)
-        resBytes = byteLength
-        if (byteLength > MAX_NETWORK_BODY_BYTES) {
-          responseBody = { kind: 'too-large', byteLength: 0 }
-        } else {
-          responseBody = { kind: 'text', value: text, byteLength }
+        const classified = classifyCapturedTextBody(text)
+        if (classified) {
+          responseBody = classified.payload
+          resBytes = classified.byteLength
         }
       }
       const transferSize = self._computeTransferSize(

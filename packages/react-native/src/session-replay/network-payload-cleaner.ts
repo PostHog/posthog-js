@@ -29,6 +29,9 @@ export {
 }
 
 const INTEGER_REGEX = /^\s*(\d+)\s*$/
+const HTTP_SCHEME_PREFIX_REGEX = /^(https?):\/\//i
+const PORT_DIGITS_REGEX = /^\d+$/
+const IPV6_LITERAL_REGEX = /^[0-9a-fA-F:.]+$/
 const DEFAULT_OWN_INGESTION_PATHS = ['/s/', '/batch', '/e/', '/i/', '/api/conversations/v1/widget/']
 
 const MOBILE_HEADER_OPTIONS = {
@@ -78,11 +81,162 @@ export const parseRemoteNetworkCaptureConfig = (remoteConfig: unknown): RemoteNe
   }
 }
 
-const effectivePort = (protocol: string, port: string): string => {
+interface ParsedHttpUrl {
+  protocol: 'http:' | 'https:'
+  hostname: string
+  port: string
+  pathname: string
+}
+
+const effectivePort = (protocol: 'http:' | 'https:', port: string): string => {
   if (port) {
     return port
   }
-  return protocol === 'https:' ? '443' : protocol === 'http:' ? '80' : ''
+  return protocol === 'https:' ? '443' : '80'
+}
+
+const hasInvalidHostChar = (host: string): boolean => {
+  for (let i = 0; i < host.length; i++) {
+    const ch = host.charCodeAt(i)
+    if (
+      ch <= 0x20 ||
+      ch === 0x7f ||
+      ch === 35 || // #
+      ch === 47 || // /
+      ch === 58 || // :
+      ch === 60 || // <
+      ch === 62 || // >
+      ch === 63 || // ?
+      ch === 64 || // @
+      ch === 91 || // [
+      ch === 92 || // \
+      ch === 93 || // ]
+      ch === 94 || // ^
+      ch === 124 // |
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+const parseExplicitPort = (rawPort: string): string | null => {
+  if (!rawPort) {
+    return ''
+  }
+  if (!PORT_DIGITS_REGEX.test(rawPort)) {
+    return null
+  }
+  const portNum = Number(rawPort)
+  if (!Number.isSafeInteger(portNum) || portNum < 1 || portNum > 65535) {
+    return null
+  }
+  return String(portNum)
+}
+
+/**
+ * Pure string-based `http:` / `https:` URL parser. Avoids `URL` property getters
+ * (`.protocol`, `.hostname`, `.port`, `.pathname`), which throw `URL.<prop> is not implemented`
+ * on React Native's built-in `URL` (`Libraries/Blob/URL.js` on RN 0.75–0.79).
+ */
+const parseHttpUrl = (rawUrl: string): ParsedHttpUrl | null => {
+  if (!rawUrl || typeof rawUrl !== 'string') {
+    return null
+  }
+  const trimmed = rawUrl.trim()
+  const schemeMatch = HTTP_SCHEME_PREFIX_REGEX.exec(trimmed)
+  if (!schemeMatch) {
+    return null
+  }
+
+  const protocol = `${schemeMatch[1].toLowerCase()}:` as 'http:' | 'https:'
+  const authorityStart = schemeMatch[0].length
+
+  let authorityEnd = trimmed.length
+  for (let i = authorityStart; i < trimmed.length; i++) {
+    const ch = trimmed.charCodeAt(i)
+    // '/', '?', '#', '\' terminate the authority component
+    if (ch === 47 || ch === 63 || ch === 35 || ch === 92) {
+      authorityEnd = i
+      break
+    }
+  }
+
+  if (authorityEnd <= authorityStart) {
+    return null
+  }
+
+  const authority = trimmed.slice(authorityStart, authorityEnd)
+  const atIndex = authority.lastIndexOf('@')
+  const hostPort = atIndex === -1 ? authority : authority.slice(atIndex + 1)
+  if (!hostPort) {
+    return null
+  }
+
+  let rawHost: string
+  let rawPort = ''
+  if (hostPort.charCodeAt(0) === 91) {
+    // IPv6 literal: [::1] or [2001:db8::1]:8080
+    const closeBracket = hostPort.indexOf(']')
+    if (closeBracket <= 1) {
+      return null
+    }
+    const ipv6Inner = hostPort.slice(1, closeBracket)
+    if (!IPV6_LITERAL_REGEX.test(ipv6Inner) || !ipv6Inner.includes(':')) {
+      return null
+    }
+    rawHost = hostPort.slice(0, closeBracket + 1)
+    const rest = hostPort.slice(closeBracket + 1)
+    if (rest.length > 0) {
+      if (rest.charCodeAt(0) !== 58) {
+        return null
+      }
+      rawPort = rest.slice(1)
+    }
+  } else {
+    const colonIndex = hostPort.indexOf(':')
+    if (colonIndex === -1) {
+      rawHost = hostPort
+    } else {
+      if (hostPort.indexOf(':', colonIndex + 1) !== -1) {
+        return null
+      }
+      rawHost = hostPort.slice(0, colonIndex)
+      rawPort = hostPort.slice(colonIndex + 1)
+    }
+    if (!rawHost || hasInvalidHostChar(rawHost)) {
+      return null
+    }
+  }
+
+  const normalizedPort = parseExplicitPort(rawPort)
+  if (normalizedPort === null) {
+    return null
+  }
+
+  let pathname = '/'
+  if (authorityEnd < trimmed.length) {
+    const delim = trimmed.charCodeAt(authorityEnd)
+    if (delim === 47 || delim === 92) {
+      let pathEnd = trimmed.length
+      for (let i = authorityEnd; i < trimmed.length; i++) {
+        const ch = trimmed.charCodeAt(i)
+        if (ch === 63 || ch === 35) {
+          pathEnd = i
+          break
+        }
+      }
+      const rawPath = trimmed.slice(authorityEnd, pathEnd)
+      pathname = rawPath ? rawPath.replace(/\\/g, '/') : '/'
+    }
+  }
+
+  return {
+    protocol,
+    hostname: rawHost.toLowerCase(),
+    port: effectivePort(protocol, normalizedPort),
+    pathname,
+  }
 }
 
 /**
@@ -90,27 +244,17 @@ const effectivePort = (protocol: string, port: string): string => {
  * via `@posthog/core`'s `stripUrlCredentialsAndFragment`, and returns normalized metadata.
  */
 export const cleanRecordedUrl = (rawUrl: string): CleanedUrlInfo | null => {
-  if (!rawUrl || typeof rawUrl !== 'string') {
-    return null
-  }
-  let parsed: URL
-  try {
-    parsed = new URL(rawUrl)
-  } catch {
-    return null
-  }
-
-  const protocol = parsed.protocol.toLowerCase()
-  if (protocol !== 'http:' && protocol !== 'https:') {
+  const parsed = parseHttpUrl(rawUrl)
+  if (!parsed) {
     return null
   }
 
   return {
-    cleanUrl: stripUrlCredentialsAndFragment(rawUrl),
-    hostname: parsed.hostname.toLowerCase(),
-    protocol,
-    port: effectivePort(protocol, parsed.port),
-    pathname: parsed.pathname || '/',
+    cleanUrl: stripUrlCredentialsAndFragment(rawUrl.trim()),
+    hostname: parsed.hostname,
+    protocol: parsed.protocol,
+    port: parsed.port,
+    pathname: parsed.pathname,
   }
 }
 
@@ -148,19 +292,12 @@ export const isOwnIngestionRequest = (
   if (!configuredHost) {
     return false
   }
-  let hostUrl: URL
-  try {
-    hostUrl = new URL(configuredHost)
-  } catch {
+  const hostUrl = parseHttpUrl(configuredHost)
+  if (!hostUrl) {
     return false
   }
 
-  const hostProtocol = hostUrl.protocol.toLowerCase()
-  if (
-    urlInfo.protocol !== hostProtocol ||
-    urlInfo.hostname !== hostUrl.hostname.toLowerCase() ||
-    urlInfo.port !== effectivePort(hostProtocol, hostUrl.port)
-  ) {
+  if (urlInfo.protocol !== hostUrl.protocol || urlInfo.hostname !== hostUrl.hostname || urlInfo.port !== hostUrl.port) {
     return false
   }
 

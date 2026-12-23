@@ -604,6 +604,7 @@ export class PostHog extends PostHogCoreBase {
   private _sessionReplayRecordingActive?: boolean
   private _replayNetworkCapture?: PostHogReplayNetworkCapture
   private _replayNetworkStateUnsubscribe?: () => void
+  private _replayNetworkBridgeUnsupportedWarned = false
   // True when the last evaluation wanted to record but the native start failed, so the next
   // matching trigger-group event retries it.
   private _sessionReplayStartFailed = false
@@ -4812,13 +4813,54 @@ export class PostHog extends PostHogCoreBase {
     )
   }
 
-  private _jsOwnsSessionReplayNetworkCapture(config?: PostHogSessionReplayConfig): boolean {
+  private _hasJsReplayNetworkCaptureConfig(config?: PostHogSessionReplayConfig): boolean {
     const replayConfig = config ?? this._sessionReplayOptions?.sessionReplayConfig
     return (
       replayConfig?.captureNetworkHeaders === true ||
       replayConfig?.captureNetworkBodies === true ||
       typeof replayConfig?.maskCapturedNetworkRequest === 'function'
     )
+  }
+
+  private _hasReplayNetworkCaptureBridge(): boolean {
+    const plugin = OptionalReactNativePlugin
+    if (
+      !plugin ||
+      typeof plugin.captureNetworkEvent !== 'function' ||
+      typeof plugin.getSessionReplayNetworkState !== 'function'
+    ) {
+      return false
+    }
+    if (typeof plugin.isReplayNetworkCaptureSupported === 'function') {
+      try {
+        return plugin.isReplayNetworkCaptureSupported() === true
+      } catch {
+        return false
+      }
+    }
+    return true
+  }
+
+  private _jsOwnsSessionReplayNetworkCapture(config?: PostHogSessionReplayConfig): boolean {
+    return this._hasJsReplayNetworkCaptureConfig(config) && this._hasReplayNetworkCaptureBridge()
+  }
+
+  private _warnReplayNetworkBridgeUnsupported(hasMaskCallback: boolean): void {
+    if (this._replayNetworkBridgeUnsupportedWarned) {
+      return
+    }
+    this._replayNetworkBridgeUnsupportedWarned = true
+    try {
+      console.warn(
+        hasMaskCallback
+          ? '[PostHog] Session replay network capture options (captureNetworkHeaders, captureNetworkBodies, maskCapturedNetworkRequest) require a newer @posthog/react-native-plugin native build. ' +
+              'Native network telemetry is disabled so maskCapturedNetworkRequest is not bypassed; upgrade @posthog/react-native-plugin and rebuild your app.'
+          : '[PostHog] Session replay network capture options (captureNetworkHeaders, captureNetworkBodies) require a newer @posthog/react-native-plugin native build. ' +
+              'Headers and bodies will not be captured; upgrade @posthog/react-native-plugin and rebuild your app.'
+      )
+    } catch {
+      // A throwing console must not stop setup from finishing.
+    }
   }
 
   private _getSessionReplaySnapshotEndpoint(): string {
@@ -4840,19 +4882,22 @@ export class PostHog extends PostHogCoreBase {
     options?: PostHogOptions,
     cachedRemoteConfig?: Omit<PostHogRemoteConfig, 'surveys'>
   ): void {
-    if (
-      isWeb() ||
-      isMacOS() ||
-      this.isDisabled ||
-      !OptionalReactNativePlugin ||
-      !this._jsOwnsSessionReplayNetworkCapture(options?.sessionReplayConfig)
-    ) {
+    if (isWeb() || isMacOS() || this.isDisabled || !OptionalReactNativePlugin) {
+      return
+    }
+    const replayConfig = options?.sessionReplayConfig ?? this._sessionReplayOptions?.sessionReplayConfig
+    if (!this._hasJsReplayNetworkCaptureConfig(replayConfig)) {
+      return
+    }
+    if (!this._hasReplayNetworkCaptureBridge()) {
+      this._warnReplayNetworkBridgeUnsupported(typeof replayConfig?.maskCapturedNetworkRequest === 'function')
       return
     }
     const capture = new PostHogReplayNetworkCapture({
       getHost: () => this.host,
       getSnapshotEndpoint: () => this._getSessionReplaySnapshotEndpoint(),
-      getSessionId: () => this.getSessionId(),
+      // Read passively so background polling requests do not advance session activity timestamps.
+      getSessionId: () => this.getPersistedProperty<string>(PostHogPersistedProperty.SessionId) ?? '',
       isOptedOut: () => this.optedOut,
       isDisabled: () => this.isDisabled,
       isShutDown: () => this._isShutDown,
@@ -5051,11 +5096,23 @@ export class PostHog extends PostHogCoreBase {
 
     const captureLog = localCaptureLog && remoteConsoleLogEnabled
     // Static local ownership (sdk-specs#338): when local headers, bodies, or maskCapturedNetworkRequest
-    // is configured, JS owns all network request recording and native network recording is turned off once at setup().
-    const jsOwnsNetworkCapture = this._jsOwnsSessionReplayNetworkCapture(options?.sessionReplayConfig)
+    // is configured and the native plugin supports the JS network bridge, JS owns all network request
+    // recording and native network recording is turned off once at setup(). If the native build lacks
+    // the bridge, keep native timing unless maskCapturedNetworkRequest is configured (so native never
+    // bypasses the masking callback).
+    const replayConfig = options?.sessionReplayConfig ?? this._sessionReplayOptions?.sessionReplayConfig
+    const hasJsNetworkCaptureConfig = this._hasJsReplayNetworkCaptureConfig(replayConfig)
+    const hasMaskNetworkRequestCallback = typeof replayConfig?.maskCapturedNetworkRequest === 'function'
+    const jsOwnsNetworkCapture = this._jsOwnsSessionReplayNetworkCapture(replayConfig)
+    if (hasJsNetworkCaptureConfig && !jsOwnsNetworkCapture) {
+      this._warnReplayNetworkBridgeUnsupported(hasMaskNetworkRequestCallback)
+    }
     // On Android the native SDK applies the remote value itself.
     const networkTimingAllowed = Platform.OS === 'android' || remoteNetworkTimingEnabled
-    const captureNetworkTelemetry = jsOwnsNetworkCapture ? false : localCaptureNetworkTelemetry && networkTimingAllowed
+    const suppressNativeNetworkTelemetry = jsOwnsNetworkCapture || hasMaskNetworkRequestCallback
+    const captureNetworkTelemetry = suppressNativeNetworkTelemetry
+      ? false
+      : localCaptureNetworkTelemetry && networkTimingAllowed
 
     const localSampleRateValid =
       localSampleRate === undefined ? undefined : isValidSampleRate(localSampleRate) ? localSampleRate : undefined
@@ -5075,7 +5132,7 @@ export class PostHog extends PostHogCoreBase {
     if (localCaptureLog && !remoteConsoleLogEnabled) {
       this._logger.info('captureLog disabled by remote config (consoleLogRecordingEnabled=false).')
     }
-    if (!jsOwnsNetworkCapture && localCaptureNetworkTelemetry && !networkTimingAllowed) {
+    if (!suppressNativeNetworkTelemetry && localCaptureNetworkTelemetry && !networkTimingAllowed) {
       this._logger.info('captureNetworkTelemetry disabled by remote config (capturePerformance.network_timing=false).')
     }
     if (localSampleRate !== undefined && localSampleRateValid === undefined) {
