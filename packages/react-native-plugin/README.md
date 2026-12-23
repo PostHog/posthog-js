@@ -71,14 +71,15 @@ SDK usage examples and code snippets live in the official documentation so they 
 
 The plugin records network requests in session replay on Android. It adds one OkHttp interceptor to React Native's `NetworkingModule` client automatically, covering `fetch` and `XMLHttpRequest` on bare React Native and Expo SDK 55 or earlier, and `XMLHttpRequest` on Expo SDK 56+. You don't need to set anything up for those requests.
 
-Each recorded request includes the URL (with its query string and fragment), HTTP method, status code, duration, and transfer size. `user:password@` credentials in the URL, headers, and request or response bodies are not recorded. Because query strings and fragments are kept as-is, presigned URLs and URLs carrying tokens in query strings or fragments are recorded. To drop or redact them, use `PosthogReactNativePlugin.addBeforeSend`, or set `sessionReplayConfig.captureNetworkTelemetry: false`.
+Each request recorded by the native OkHttp interceptor includes the URL (with its query string and fragment), HTTP method, status code, duration, and transfer size. The native interceptor does not record `user:password@` credentials in the URL, headers, or request and response bodies. To record headers or bodies, enable `sessionReplayConfig.captureNetworkHeaders` or `sessionReplayConfig.captureNetworkBodies` in `posthog-react-native`, which hands network capture to JavaScript instead of the native interceptor. Because query strings and fragments are kept as-is, presigned URLs and URLs carrying tokens in query strings or fragments are recorded. To drop or redact them, use `PosthogReactNativePlugin.addBeforeSend`, or set `sessionReplayConfig.captureNetworkTelemetry: false`.
 
 It does not automatically record `expo/fetch` (Expo SDK 56+'s default `fetch`), image loaders, `HttpURLConnection`, Cronet, or private OkHttp clients inside other native libraries.
 
-Two settings turn it off:
+The native Android interceptor is turned off when any of these apply:
 
 - `sessionReplayConfig.captureNetworkTelemetry: false` in `posthog-react-native`.
-- Network capture in your project's session replay settings. When it is off, nothing is recorded.
+- `sessionReplayConfig.captureNetworkHeaders: true`, `sessionReplayConfig.captureNetworkBodies: true`, or `sessionReplayConfig.maskCapturedNetworkRequest` is set in `posthog-react-native`, which turns native network recording off at setup and hands network capture to JavaScript.
+- Network capture is off in your project's session replay settings. When it is off, nothing is recorded.
 
 `duration` ends when the response body is fully read. A response with no body is recorded when the headers arrive. A body that the app never reads or closes is not recorded.
 

@@ -72,16 +72,32 @@ describe('session replay network event bridge methods', () => {
     )
 
     expect(await plugin.getSessionReplayNetworkState()).toEqual(state)
+    expect(plugin.isReplayNetworkCaptureSupported()).toBe(true)
+    expect(plugin.default.isReplayNetworkCaptureSupported()).toBe(true)
   })
 
   it('degrades safely on older native builds lacking the new methods or when unlinked', async () => {
     const olderPlugin = await loadPlugin({})
+    expect(olderPlugin.isReplayNetworkCaptureSupported()).toBe(false)
+    expect(olderPlugin.default.isReplayNetworkCaptureSupported()).toBe(false)
     expect(await olderPlugin.captureNetworkEvent({ name: 'https://api.example.com' }, 123)).toBe(false)
     expect(await olderPlugin.getSessionReplayNetworkState()).toBeNull()
     const unsubOld = olderPlugin.addSessionReplayNetworkStateListener(() => {})
     expect(() => unsubOld()).not.toThrow()
 
+    const partialPluginOnlyCapture = await loadPlugin({
+      captureNetworkEvent: vi.fn(async () => true),
+    })
+    expect(partialPluginOnlyCapture.isReplayNetworkCaptureSupported()).toBe(false)
+
+    const partialPluginOnlyState = await loadPlugin({
+      getSessionReplayNetworkState: vi.fn(async () => null),
+    })
+    expect(partialPluginOnlyState.isReplayNetworkCaptureSupported()).toBe(false)
+
     const unlinkedPlugin = await loadPlugin(null)
+    expect(unlinkedPlugin.isReplayNetworkCaptureSupported()).toBe(false)
+    expect(unlinkedPlugin.default.isReplayNetworkCaptureSupported()).toBe(false)
     expect(await unlinkedPlugin.captureNetworkEvent({ name: 'https://api.example.com' }, 123)).toBe(false)
     expect(await unlinkedPlugin.getSessionReplayNetworkState()).toBeNull()
     const unsubUnlinked = unlinkedPlugin.addSessionReplayNetworkStateListener(() => {})

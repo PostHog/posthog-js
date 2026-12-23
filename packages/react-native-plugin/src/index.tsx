@@ -217,6 +217,28 @@ export function getSessionReplayDebugProperties(): Promise<PostHogReactNativePlu
 }
 
 /**
+ * Returns `true` when the linked native build implements the session replay network capture
+ * bridge methods (`captureNetworkEvent` and `getSessionReplayNetworkState`). Returns `false`
+ * when an OTA-updated JS bundle runs on an older native build or when the plugin is not linked.
+ *
+ * @internal Used by `posthog-react-native`'s JS network capture. Not part of the public API.
+ */
+export function isReplayNetworkCaptureSupported(): boolean {
+  try {
+    if (
+      typeof PosthogReactNativePlugin.captureNetworkEvent !== 'function' ||
+      typeof PosthogReactNativePlugin.getSessionReplayNetworkState !== 'function'
+    ) {
+      return false
+    }
+    return true
+  } catch {
+    // An unlinked plugin throws on every property read.
+    return false
+  }
+}
+
+/**
  * Hands a cleaned `rrweb/network@1` request record from JS to the native SDK for synchronous
  * gate/generation validation and replay queueing. Resolves `false` when dropped, when the native
  * build predates this method, or when the plugin is not linked.
@@ -443,6 +465,8 @@ export interface PostHogReactNativePluginModule {
 
   getSessionReplayDebugProperties: () => Promise<PostHogReactNativePluginMap>
 
+  isReplayNetworkCaptureSupported: () => boolean
+
   captureNetworkEvent: (
     request: PostHogReactNativePluginMap,
     timestampMs: number,
@@ -484,6 +508,7 @@ const PostHogReactNativePlugin: PostHogReactNativePluginModule = {
   captureFatalException,
   markFatalExceptionHandled,
   getSessionReplayDebugProperties,
+  isReplayNetworkCaptureSupported,
   captureNetworkEvent,
   getSessionReplayNetworkState,
   addSessionReplayNetworkStateListener,
