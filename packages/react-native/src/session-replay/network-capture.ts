@@ -331,12 +331,15 @@ export class PostHogReplayNetworkCapture {
   private _bypassDepth = 0
   private _xhrStates = new WeakMap<XMLHttpRequest, XhrTrackState>()
 
-  // Original globals for clean uninstall on _shutdown().
+  // Original & wrapped globals for clean, non-clobbering uninstall on _shutdown().
   private _originalFetch: FetchFn | undefined
   private _wrappedFetch: PatchedFetch | undefined
   private _originalXhrOpen: typeof XMLHttpRequest.prototype.open | undefined
   private _originalXhrSetRequestHeader: typeof XMLHttpRequest.prototype.setRequestHeader | undefined
   private _originalXhrSend: typeof XMLHttpRequest.prototype.send | undefined
+  private _wrappedXhrOpen: typeof XMLHttpRequest.prototype.open | undefined
+  private _wrappedXhrSetRequestHeader: typeof XMLHttpRequest.prototype.setRequestHeader | undefined
+  private _wrappedXhrSend: typeof XMLHttpRequest.prototype.send | undefined
   private _patchedXhrProto: (typeof XMLHttpRequest.prototype & { [XHR_PATCH_MARKER]?: boolean }) | undefined
 
   constructor(host: NetworkCaptureHost) {
@@ -378,8 +381,10 @@ export class PostHogReplayNetworkCapture {
   public applyNativeState(state: PostHogSessionReplayNetworkState): void {
     const pendingMin = this._pendingLocalStopMinStopGen
     if (pendingMin !== null) {
-      if (state.stopGeneration >= pendingMin) {
-        // Native has observed our synchronous JS stop; lift the local guard.
+      const lifecycleAdvanced =
+        this._lifecycleGeneration !== null && state.lifecycleGeneration > this._lifecycleGeneration
+      if (state.stopGeneration >= pendingMin || lifecycleAdvanced) {
+        // Native has observed our synchronous JS stop or moved to a newer setup/lifecycle; lift the local guard.
         this._pendingLocalStopMinStopGen = null
       } else {
         // Stale native push from before our synchronous stopSessionRecording(): keep stopped state
@@ -466,6 +471,11 @@ export class PostHogReplayNetworkCapture {
       return
     }
     this._explicitlyStopped = false
+    this._pendingLocalStopMinStopGen = null
+  }
+
+  /** Clears the pending local-stop guard when a stop did not execute on native (e.g. before native setup). */
+  public clearPendingLocalStop(): void {
     this._pendingLocalStopMinStopGen = null
   }
 
@@ -758,6 +768,9 @@ export class PostHogReplayNetworkCapture {
       if (masked === null || masked === undefined) {
         return
       }
+      if (typeof masked !== 'object' || typeof masked.url !== 'string') {
+        return
+      }
       requestObj = masked
     }
 
@@ -770,10 +783,26 @@ export class PostHogReplayNetworkCapture {
     }
 
     const postGates = this._resolvedPayloadGates(record.start)
-    const finalRequestHeaders = postGates.headers ? requestObj.requestHeaders : undefined
-    const finalResponseHeaders = postGates.headers ? requestObj.responseHeaders : undefined
-    const finalRequestBody = postGates.bodies ? requestObj.requestBody : undefined
-    const finalResponseBody = postGates.bodies ? requestObj.responseBody : undefined
+    const sanitizeStringHeaders = (raw: unknown): Record<string, string> | undefined => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return undefined
+      }
+      const cleaned: Record<string, string> = {}
+      let count = 0
+      for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+        if (typeof v === 'string') {
+          cleaned[k] = v
+          count++
+        }
+      }
+      return count > 0 ? cleaned : undefined
+    }
+    const finalRequestHeaders = postGates.headers ? sanitizeStringHeaders(requestObj.requestHeaders) : undefined
+    const finalResponseHeaders = postGates.headers ? sanitizeStringHeaders(requestObj.responseHeaders) : undefined
+    const finalRequestBody =
+      postGates.bodies && typeof requestObj.requestBody === 'string' ? requestObj.requestBody : undefined
+    const finalResponseBody =
+      postGates.bodies && typeof requestObj.responseBody === 'string' ? requestObj.responseBody : undefined
 
     const wireItem: Record<string, unknown> = {
       name: requestObj.url,
@@ -840,7 +869,7 @@ export class PostHogReplayNetworkCapture {
     const origSetHeader = this._originalXhrSetRequestHeader
     const origSend = this._originalXhrSend
 
-    proto.open = function (this: XMLHttpRequest, method: string, url: string | URL, ...rest: any[]) {
+    const wrappedOpen = function (this: XMLHttpRequest, method: string, url: string | URL, ...rest: any[]) {
       if (self._installed && self._bypassDepth === 0) {
         try {
           // If called synchronously inside globalThis.fetch (e.g. React Native's whatwg-fetch),
@@ -861,7 +890,7 @@ export class PostHogReplayNetworkCapture {
       return (origOpen as (...args: any[]) => void).apply(this, [method, url, ...rest])
     } as typeof XMLHttpRequest.prototype.open
 
-    proto.setRequestHeader = function (this: XMLHttpRequest, name: string, value: string) {
+    const wrappedSetHeader = function (this: XMLHttpRequest, name: string, value: string) {
       if (self._installed) {
         try {
           const state = self._xhrStates.get(this)
@@ -878,7 +907,7 @@ export class PostHogReplayNetworkCapture {
       return origSetHeader.call(this, name, value)
     }
 
-    proto.send = function (this: XMLHttpRequest, body?: any) {
+    const wrappedSend = function (this: XMLHttpRequest, body?: any) {
       if (self._installed) {
         try {
           const state = self._xhrStates.get(this)
@@ -905,6 +934,13 @@ export class PostHogReplayNetworkCapture {
       return origSend.call(this, body)
     }
 
+    this._wrappedXhrOpen = wrappedOpen
+    this._wrappedXhrSetRequestHeader = wrappedSetHeader
+    this._wrappedXhrSend = wrappedSend
+    proto.open = wrappedOpen
+    proto.setRequestHeader = wrappedSetHeader
+    proto.send = wrappedSend
+
     Object.defineProperty(proto, XHR_PATCH_MARKER, {
       value: true,
       configurable: true,
@@ -917,13 +953,13 @@ export class PostHogReplayNetworkCapture {
     if (!proto) {
       return
     }
-    if (this._originalXhrOpen) {
+    if (this._originalXhrOpen && proto.open === this._wrappedXhrOpen) {
       proto.open = this._originalXhrOpen
     }
-    if (this._originalXhrSetRequestHeader) {
+    if (this._originalXhrSetRequestHeader && proto.setRequestHeader === this._wrappedXhrSetRequestHeader) {
       proto.setRequestHeader = this._originalXhrSetRequestHeader
     }
-    if (this._originalXhrSend) {
+    if (this._originalXhrSend && proto.send === this._wrappedXhrSend) {
       proto.send = this._originalXhrSend
     }
     try {
@@ -935,6 +971,9 @@ export class PostHogReplayNetworkCapture {
     this._originalXhrOpen = undefined
     this._originalXhrSetRequestHeader = undefined
     this._originalXhrSend = undefined
+    this._wrappedXhrOpen = undefined
+    this._wrappedXhrSetRequestHeader = undefined
+    this._wrappedXhrSend = undefined
   }
 
   private _attachXhrListeners(xhr: XMLHttpRequest, state: XhrTrackState): void {
@@ -942,6 +981,12 @@ export class PostHogReplayNetworkCapture {
       state.abortedOrErrored = true
     }
     const onLoadEnd = (): void => {
+      if (typeof xhr.removeEventListener === 'function') {
+        xhr.removeEventListener('abort', markIncomplete)
+        xhr.removeEventListener('error', markIncomplete)
+        xhr.removeEventListener('timeout', markIncomplete)
+        xhr.removeEventListener('loadend', onLoadEnd)
+      }
       if (state.completed || state.skip || !state.urlInfo || !state.start || state.startTime === undefined) {
         return
       }
@@ -1363,59 +1408,78 @@ export class PostHogReplayNetworkCapture {
       })
     }
 
-    const teedStream = new ReadableStream<Uint8Array>({
-      start() {
-        reader = sourceStream.getReader()
-      },
-      async pull(controller) {
-        try {
-          const { done, value } = await reader!.read()
-          if (done) {
-            finalize(false)
-            controller.close()
-            return
-          }
-          if (value && value.byteLength > 0) {
-            try {
-              if (!copyDisabled && !overflowed) {
-                if (!self._canStillCopyBody(start)) {
-                  // Replay stopped or body capture turned off mid-stream: discard partial buffer.
+    let bodyDisturbed = false
+
+    const ensureReader = (): ReadableStreamDefaultReader<Uint8Array> => {
+      if (!reader) {
+        bodyDisturbed = true
+        // Read `response.body` dynamically in case `response.clone()` teed the original stream before first read.
+        const currentStream = (response.body as ReadableStream<Uint8Array> | null) ?? sourceStream
+        reader = currentStream.getReader()
+      }
+      return reader
+    }
+
+    const teedStream = new ReadableStream<Uint8Array>(
+      {
+        async pull(controller) {
+          try {
+            const activeReader = ensureReader()
+            // Loop over legal zero-length chunks so pull() never returns without enqueueing or closing.
+            while (true) {
+              const { done, value } = await activeReader.read()
+              if (done) {
+                finalize(false)
+                controller.close()
+                return
+              }
+              if (value && value.byteLength > 0) {
+                try {
+                  if (!copyDisabled && !overflowed) {
+                    if (!self._canStillCopyBody(start)) {
+                      // Replay stopped or body capture turned off mid-stream: discard partial buffer.
+                      copyDisabled = true
+                      chunks = []
+                    } else if (totalBytes + value.byteLength > MAX_NETWORK_BODY_BYTES) {
+                      overflowed = true
+                      chunks = []
+                      totalBytes += value.byteLength
+                    } else {
+                      chunks.push(new Uint8Array(value))
+                      totalBytes += value.byteLength
+                    }
+                  } else {
+                    totalBytes += value.byteLength
+                  }
+                } catch {
                   copyDisabled = true
                   chunks = []
-                } else if (totalBytes + value.byteLength > MAX_NETWORK_BODY_BYTES) {
-                  overflowed = true
-                  chunks = []
-                  totalBytes += value.byteLength
-                } else {
-                  chunks.push(new Uint8Array(value))
-                  totalBytes += value.byteLength
                 }
-              } else {
-                totalBytes += value.byteLength
+                controller.enqueue(value)
+                return
               }
-            } catch {
-              copyDisabled = true
-              chunks = []
             }
-            controller.enqueue(value)
+          } catch (err) {
+            // Forward the underlying transport error to the app unchanged while dropping partial body.
+            chunks = []
+            finalize(true)
+            controller.error(err)
           }
-        } catch (err) {
-          // Forward the underlying transport error to the app unchanged while dropping partial body.
+        },
+        async cancel(reason) {
           chunks = []
           finalize(true)
-          controller.error(err)
-        }
+          const activeReader = ensureReader()
+          await activeReader.cancel(reason)
+        },
       },
-      async cancel(reason) {
-        chunks = []
-        finalize(true)
-        if (reader) {
-          await reader.cancel(reason)
-        }
-      },
-    })
+      // `highWaterMark: 0` keeps pull() strictly lazy until the app actually reads, preserving
+      // `response.bodyUsed === false` and `response.clone()` before consumption.
+      { highWaterMark: 0 }
+    )
 
     const readAllBytes = async (): Promise<Uint8Array> => {
+      bodyDisturbed = true
       const streamReader = teedStream.getReader()
       const parts: Uint8Array[] = []
       let len = 0
@@ -1433,9 +1497,12 @@ export class PostHogReplayNetworkCapture {
     }
 
     return new Proxy(response, {
-      get(target, prop, receiver) {
+      get(target, prop) {
         if (prop === 'body') {
           return teedStream
+        }
+        if (prop === 'bodyUsed') {
+          return bodyDisturbed || teedStream.locked || target.bodyUsed
         }
         if (prop === 'text') {
           return async () => {
@@ -1467,7 +1534,9 @@ export class PostHogReplayNetworkCapture {
             })
           }
         }
-        const value = Reflect.get(target, prop, receiver)
+        // Pass `target` (never `receiver`) so WHATWG Response private-slot getters (`ok`, `status`,
+        // `headers`, `url`, `type`, `redirected`) pass brand checks.
+        const value = Reflect.get(target, prop, target)
         return typeof value === 'function' ? value.bind(target) : value
       },
     })
@@ -1530,7 +1599,7 @@ export class PostHogReplayNetworkCapture {
     }
 
     return new Proxy(response, {
-      get(target, prop, receiver) {
+      get(target, prop) {
         if (prop === 'text' && typeof target.text === 'function') {
           return async () => {
             try {
@@ -1561,7 +1630,22 @@ export class PostHogReplayNetworkCapture {
             }
           }
         }
-        const value = Reflect.get(target, prop, receiver)
+        if (
+          (prop === 'arrayBuffer' || prop === 'blob' || prop === 'bytes') &&
+          typeof (target as unknown as Record<string, unknown>)[prop] === 'function'
+        ) {
+          return async () => {
+            try {
+              const result = await (target as unknown as Record<string, () => Promise<unknown>>)[prop]()
+              finalizeText(undefined, false)
+              return result
+            } catch (err) {
+              finalizeText(undefined, true)
+              throw err
+            }
+          }
+        }
+        const value = Reflect.get(target, prop, target)
         return typeof value === 'function' ? value.bind(target) : value
       },
     })

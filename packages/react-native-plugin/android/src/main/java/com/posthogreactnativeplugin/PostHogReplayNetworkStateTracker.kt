@@ -67,10 +67,8 @@ internal class PostHogReplayNetworkStateTracker(
   private var stateSequence = 0L
   private var lastDeliveredSequence = 0L
 
-  fun recordSetup(): ReplayNetworkCaptureState {
-    val currentlyActive = computeReplayActive()
-    val flags = readRemoteFlags()
-    return commitTransition {
+  fun recordSetup(): ReplayNetworkCaptureState =
+    commitTransition { currentlyActive, flags ->
       wasReplayActive = currentlyActive
       explicitlyStopped = false
       replayActivationGeneration = if (currentlyActive) 1 else 0
@@ -78,12 +76,9 @@ internal class PostHogReplayNetworkStateTracker(
       lifecycleGeneration += 1
       makeStateLocked(flags)
     }
-  }
 
-  fun recordExplicitStart(): ReplayNetworkCaptureState {
-    val currentlyActive = computeReplayActive()
-    val flags = readRemoteFlags()
-    return commitTransition {
+  fun recordExplicitStart(): ReplayNetworkCaptureState =
+    commitTransition { currentlyActive, flags ->
       explicitlyStopped = false
       if (!wasReplayActive && currentlyActive) {
         wasReplayActive = true
@@ -91,22 +86,17 @@ internal class PostHogReplayNetworkStateTracker(
       }
       makeStateLocked(flags)
     }
-  }
 
-  fun recordExplicitStop(): ReplayNetworkCaptureState {
-    val flags = readRemoteFlags()
-    return commitTransition {
+  fun recordExplicitStop(): ReplayNetworkCaptureState =
+    commitTransition { _, flags ->
       explicitlyStopped = true
       wasReplayActive = false
       stopGeneration += 1
       makeStateLocked(flags)
     }
-  }
 
-  fun recordReset(): ReplayNetworkCaptureState {
-    val currentlyActive = computeReplayActive()
-    val flags = readRemoteFlags()
-    return commitTransition {
+  fun recordReset(): ReplayNetworkCaptureState =
+    commitTransition { currentlyActive, flags ->
       lifecycleGeneration += 1
       if (wasReplayActive) {
         wasReplayActive = false
@@ -119,11 +109,9 @@ internal class PostHogReplayNetworkStateTracker(
       }
       makeStateLocked(flags)
     }
-  }
 
-  fun recordOptOut(): ReplayNetworkCaptureState {
-    val flags = readRemoteFlags()
-    return commitTransition {
+  fun recordOptOut(): ReplayNetworkCaptureState =
+    commitTransition { _, flags ->
       lifecycleGeneration += 1
       if (wasReplayActive) {
         wasReplayActive = false
@@ -131,12 +119,9 @@ internal class PostHogReplayNetworkStateTracker(
       }
       makeStateLocked(flags)
     }
-  }
 
-  fun recordOptIn(): ReplayNetworkCaptureState {
-    val currentlyActive = computeReplayActive()
-    val flags = readRemoteFlags()
-    return commitTransition {
+  fun recordOptIn(): ReplayNetworkCaptureState =
+    commitTransition { currentlyActive, flags ->
       lifecycleGeneration += 1
       if (!wasReplayActive && currentlyActive) {
         wasReplayActive = true
@@ -148,12 +133,9 @@ internal class PostHogReplayNetworkStateTracker(
       }
       makeStateLocked(flags)
     }
-  }
 
-  fun reconcile(): ReplayNetworkCaptureState {
-    val currentlyActive = computeReplayActive()
-    val flags = readRemoteFlags()
-    return commitTransition {
+  fun reconcile(): ReplayNetworkCaptureState =
+    commitTransition { currentlyActive, flags ->
       if (!wasReplayActive && currentlyActive) {
         wasReplayActive = true
         explicitlyStopped = false
@@ -164,7 +146,6 @@ internal class PostHogReplayNetworkStateTracker(
       }
       makeStateLocked(flags)
     }
-  }
 
   fun validateAndCaptureWrapperRecord(
     requestItem: Map<String, Any>,
@@ -287,12 +268,14 @@ internal class PostHogReplayNetworkStateTracker(
       remoteRecordBody = flags.body,
     )
 
-  private fun commitTransition(update: () -> ReplayNetworkCaptureState): ReplayNetworkCaptureState {
+  private fun commitTransition(update: (Boolean, RemoteFlags) -> ReplayNetworkCaptureState): ReplayNetworkCaptureState {
     var stateToEmit: ReplayNetworkCaptureState? = null
     var seq = 0L
     val state =
       synchronized(lock) {
-        val next = update()
+        val currentlyActive = computeReplayActive()
+        val flags = readRemoteFlags()
+        val next = update(currentlyActive, flags)
         if (next != lastEmittedState) {
           lastEmittedState = next
           stateSequence += 1

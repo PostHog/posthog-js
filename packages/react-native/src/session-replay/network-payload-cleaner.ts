@@ -315,13 +315,22 @@ export const decodeStrictBodyBytes = (bytes: Uint8Array, contentType?: string): 
 
   if (charset === 'utf-8' || charset === 'utf8') {
     if (typeof TextDecoder === 'function') {
+      let decoder: { decode(input: Uint8Array): string } | undefined
       try {
-        decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+        decoder = new TextDecoder('utf-8', { fatal: true })
       } catch {
-        return undefined
-      }
-      if (decoded.includes('\uFFFD')) {
+        // Minimal polyfills (e.g. Hermes) may reject the `{ fatal: true }` option: fall back to strict JS decoder.
         decoded = decodeStrictUtf8Bytes(bytes)
+      }
+      if (decoder) {
+        try {
+          decoded = decoder.decode(bytes)
+        } catch {
+          return undefined
+        }
+        if (decoded && decoded.includes('\uFFFD')) {
+          decoded = decodeStrictUtf8Bytes(bytes)
+        }
       }
     } else {
       decoded = decodeStrictUtf8Bytes(bytes)

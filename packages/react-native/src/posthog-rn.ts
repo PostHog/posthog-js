@@ -1038,6 +1038,7 @@ export class PostHog extends PostHogCoreBase {
           void this._evaluateAndStartSessionReplay()
         }
         this._refreshNativeSessionReplayDebugProperties()
+        void this._syncNativeReplayNetworkState()
       })
 
       this._setupReplayNetworkCapture(options, cachedRemoteConfig ?? undefined)
@@ -3976,6 +3977,9 @@ export class PostHog extends PostHogCoreBase {
       .catch(() => {})
       .then(async () => {
         const stopped = await this._stopSessionRecording(true)
+        if (!stopped) {
+          this._replayNetworkCapture?.clearPendingLocalStop()
+        }
         // With replay off the groups only followed the app's recording, which has ended.
         if (!this._isEnableSessionReplay()) {
           this._sessionReplayTriggerGroups = null
@@ -4836,7 +4840,13 @@ export class PostHog extends PostHogCoreBase {
     options?: PostHogOptions,
     cachedRemoteConfig?: Omit<PostHogRemoteConfig, 'surveys'>
   ): void {
-    if (isWeb() || this.isDisabled || !this._jsOwnsSessionReplayNetworkCapture(options?.sessionReplayConfig)) {
+    if (
+      isWeb() ||
+      isMacOS() ||
+      this.isDisabled ||
+      !OptionalReactNativePlugin ||
+      !this._jsOwnsSessionReplayNetworkCapture(options?.sessionReplayConfig)
+    ) {
       return
     }
     const capture = new PostHogReplayNetworkCapture({
@@ -4980,6 +4990,7 @@ export class PostHog extends PostHogCoreBase {
       this._sessionReplayNativeInitialized = true
       try {
         await OptionalReactNativePlugin.startRecording(true)
+        void this._syncNativeReplayNetworkState()
       } catch (e) {
         // Left uninitialized, so the next evaluation tries the start again.
         this._sessionReplayNativeInitialized = false

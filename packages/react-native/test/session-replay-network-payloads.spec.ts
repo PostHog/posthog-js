@@ -703,6 +703,122 @@ describe('React Native JS network headers & bodies capture', () => {
       expect(byUrl.get('https://api.example.com/drop').responseBody).toBeUndefined()
     })
 
+    it('preserves standard Response getters (ok, status, headers, url, bodyUsed), clone(), empty stream chunks, non-streaming arrayBuffer/blob, transport errors, and Step 1 request body omissions', async () => {
+      const encoder = new TextEncoder()
+      const customFetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : String(input)
+        if (url.includes('/config')) {
+          return new Response(
+            JSON.stringify({
+              capturePerformance: true,
+              sessionRecording: { endpoint: '/s/', networkPayloadCapture: { recordHeaders: true, recordBody: true } },
+              hasFeatureFlags: false,
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          )
+        }
+        if (url.includes('/empty-chunk')) {
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new Uint8Array(0))
+              controller.enqueue(encoder.encode('{"afterEmpty":true}'))
+              controller.close()
+            },
+          })
+          return new Response(stream, { status: 201, headers: { 'content-type': 'application/json' } })
+        }
+        if (url.includes('/non-streaming-ab')) {
+          // Minimal non-streaming Response mock with no `.body`.
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ 'content-type': 'application/json' }),
+            arrayBuffer: async () => encoder.encode('{"ab":1}').buffer,
+          } as unknown as Response
+        }
+        if (url.includes('/network-fail')) {
+          throw new Error('offline-boom')
+        }
+        return new Response('{"cloned":true}', { status: 200, headers: { 'content-type': 'application/json' } })
+      }) as unknown as typeof fetch
+
+      await createClient({
+        sessionReplayConfig: { captureNetworkHeaders: true, captureNetworkBodies: true },
+        baseFetch: customFetch,
+      })
+      pushNativeState(ACTIVE_STATE)
+
+      // 1. Standard Response getters + clone() must not throw private-slot or disturbed-body errors.
+      const res = await fetch('https://api.example.com/getters')
+      expect(res.ok).toBe(true)
+      expect(res.status).toBe(200)
+      expect(res.headers.get('content-type')).toBe('application/json')
+      expect(res.bodyUsed).toBe(false)
+      const cloned = res.clone()
+      expect(await cloned.text()).toBe('{"cloned":true}')
+      expect(await res.text()).toBe('{"cloned":true}')
+      expect(res.bodyUsed).toBe(true)
+
+      // 2. Zero-length Uint8Array(0) stream chunk must not deadlock.
+      const emptyChunkRes = await fetch('https://api.example.com/empty-chunk')
+      expect(emptyChunkRes.status).toBe(201)
+      expect(await emptyChunkRes.text()).toBe('{"afterEmpty":true}')
+
+      // 3. Non-streaming arrayBuffer() still emits timing + headers.
+      const abRes = await fetch('https://api.example.com/non-streaming-ab')
+      expect(abRes.ok).toBe(true)
+      expect((await abRes.arrayBuffer()).byteLength).toBeGreaterThan(0)
+
+      // 4. Rejected fetch forwards original error unchanged and records status-less timing.
+      await expect(fetch('https://api.example.com/network-fail')).rejects.toThrow('offline-boom')
+
+      // 5. Step 1 request body omissions: ArrayBuffer, Blob, FormData, and Content-Encoding: gzip.
+      const abReq = await fetch('https://api.example.com/req-ab', {
+        method: 'POST',
+        body: new Uint8Array([1, 2, 3]),
+      })
+      await abReq.text()
+      const gzipReq = await fetch('https://api.example.com/req-gzip', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' },
+        body: '{"raw":"compressed"}',
+      })
+      await gzipReq.text()
+
+      // 6. XHR error event omits responseStatus, transferSize, and responseBody.
+      FakeXMLHttpRequest.nextResponder = ({ xhr }) => {
+        xhr.status = 0
+        xhr._dispatch('error')
+        xhr._dispatch('loadend')
+      }
+      const errXhr = new XMLHttpRequest()
+      errXhr.open('GET', 'https://api.example.com/xhr-error')
+      errXhr.send()
+
+      await flushMacrotasks()
+
+      const byUrl = new Map(pluginMock.captureNetworkEvent.mock.calls.map(([item]) => [item.name, item]))
+      expect(byUrl.get('https://api.example.com/getters')).toMatchObject({
+        responseStatus: 200,
+        responseBody: '{"cloned":true}',
+      })
+      expect(byUrl.get('https://api.example.com/empty-chunk')).toMatchObject({
+        responseStatus: 201,
+        responseBody: '{"afterEmpty":true}',
+      })
+      expect(byUrl.get('https://api.example.com/non-streaming-ab')).toMatchObject({
+        responseStatus: 200,
+        responseHeaders: { 'content-type': 'application/json' },
+      })
+      expect(byUrl.get('https://api.example.com/network-fail').responseStatus).toBeUndefined()
+      expect(byUrl.get('https://api.example.com/network-fail').transferSize).toBeUndefined()
+      expect(byUrl.get('https://api.example.com/req-ab').requestBody).toBeUndefined()
+      expect(byUrl.get('https://api.example.com/req-gzip').requestBody).toBeUndefined()
+      expect(byUrl.get('https://api.example.com/xhr-error').responseStatus).toBeUndefined()
+      expect(byUrl.get('https://api.example.com/xhr-error').transferSize).toBeUndefined()
+      expect(byUrl.get('https://api.example.com/xhr-error').responseBody).toBeUndefined()
+    })
+
     it('composes cleanly with patchFetchForTracingHeaders and uninstalls on shutdown()', async () => {
       const seenHeaders: Record<string, string>[] = []
       const baseFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -903,6 +1019,15 @@ describe('React Native JS network headers & bodies capture', () => {
         requestHeaders: { accept: 'application/json' },
         responseBody: '{"ok":true}',
       })
+
+      // Queue an XHR request, then call optOut() before macrotask drains -> dropped!
+      pluginMock.captureNetworkEvent.mockClear()
+      const xhrBeforeOptOut = new XMLHttpRequest()
+      xhrBeforeOptOut.open('GET', 'https://api.example.com/before-opt-out')
+      xhrBeforeOptOut.send()
+      await client.optOut()
+      await flushMacrotasks()
+      expect(pluginMock.captureNetworkEvent).not.toHaveBeenCalled()
     })
   })
 

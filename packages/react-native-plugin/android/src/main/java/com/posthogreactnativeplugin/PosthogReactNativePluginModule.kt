@@ -358,6 +358,7 @@ class PosthogReactNativePluginModule(
       val uuid = UUID.fromString(sessionId)
       PostHogSessionManager.setSessionId(uuid)
       PostHog.startSession()
+      replayNetworkStateTracker.reconcile()
     } catch (e: Throwable) {
       logError("startSession", e)
     } finally {
@@ -368,7 +369,11 @@ class PosthogReactNativePluginModule(
   @ReactMethod
   override fun isEnabled(promise: Promise) {
     try {
-      promise.resolve(PosthogReactNativePlugin.bridgesIdentity && PostHog.isSessionReplayActive())
+      val active = PosthogReactNativePlugin.bridgesIdentity && PostHog.isSessionReplayActive()
+      if (PosthogReactNativePlugin.bridgesIdentity && isSharedInstanceSetUp()) {
+        replayNetworkStateTracker.reconcile()
+      }
+      promise.resolve(active)
     } catch (e: Throwable) {
       logError("isEnabled", e)
       promise.resolve(false)
@@ -480,6 +485,7 @@ class PosthogReactNativePluginModule(
     try {
       if (!PosthogReactNativePlugin.bridgesIdentity) return
       PostHog.endSession()
+      replayNetworkStateTracker.reconcile()
     } catch (e: Throwable) {
       logError("endSession", e)
     } finally {

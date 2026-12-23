@@ -1141,7 +1141,19 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             }
             var cleanedItem: [String: Any] = [:]
             for (key, value) in request where !(value is NSNull) {
-                cleanedItem[key] = value
+                if key == "requestHeaders" || key == "responseHeaders" {
+                    if let rawHeaders = value as? [String: Any] {
+                        var stringHeaders: [String: String] = [:]
+                        for (hk, hv) in rawHeaders {
+                            if let str = hv as? String {
+                                stringHeaders[hk] = str
+                            }
+                        }
+                        cleanedItem[key] = stringHeaders
+                    }
+                } else {
+                    cleanedItem[key] = value
+                }
             }
             let rawMirror = stateMeta?["startMirrorState"] as? String ?? "unknown"
             let startMirrorState = PostHogWrapperNetworkStartMirrorState(rawValue: rawMirror) ?? .unknown
@@ -1186,9 +1198,6 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             return
         }
         setIdentify(storageManager, distinctId: distinctId, anonymousId: anonymousId)
-        #if os(iOS)
-            installReplayNetworkStateSubscription()
-        #endif
 
         resolve(nil)
     }
