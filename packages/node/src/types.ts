@@ -333,6 +333,17 @@ export type PostHogOptions = Omit<
   /** Storage backend for client opt-out state and super properties. Node holds state in memory only, so it resets on restart. */
   persistence?: 'memory'
   /**
+   * Properties added to every event from the moment the client is created. They go into the same store as
+   * `register()`, so a later `register()` overrides a key and `unregister()` removes it. Values set on the
+   * event or in context win over them.
+   *
+   * @example
+   * ```ts
+   * new PostHog('<ph_project_api_key>', { superProperties: { environment: 'production' } })
+   * ```
+   */
+  superProperties?: PostHogEventProperties
+  /**
    * Whether to strip URL fragments (`#...`) from automatically captured request URLs.
    *
    * @default false

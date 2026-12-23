@@ -662,6 +662,11 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     super(normalizedApiKey, normalizedOptions)
 
     this.options = normalizedOptions
+    if (normalizedOptions.superProperties) {
+      // Set here and not through register(), which applies later, so the first capture() already has them.
+      this.props = { ...normalizedOptions.superProperties }
+      this.setPersistedProperty(PostHogPersistedProperty.Props, this.props)
+    }
     if (keyProblem) {
       // console.error, not this._logger: the logger only prints in debug mode, and the client sends nothing.
       console.error(`[PostHog] ${keyProblem}, so the client is disabled.`)
