@@ -1,6 +1,7 @@
 ---
 '@posthog/core': patch
 '@posthog/browser-common': patch
+'@posthog/browser': patch
 'posthog-js': patch
 'posthog-react-native': patch
 ---

@@ -130,13 +130,23 @@ describe('replay/network-privacy', () => {
       })
     })
 
-    it('handles nullish, empty, and prototype-named headers safely', () => {
+    it('handles nullish, empty, non-record, and prototype-named headers safely', () => {
       expect(redactDeniedHeaders(undefined)).toBeUndefined()
       expect(redactDeniedHeaders(null)).toBeUndefined()
+      expect(
+        redactDeniedHeaders([['authorization', 'Bearer abc']] as unknown as Record<string, string>)
+      ).toBeUndefined()
+      expect(redactDeniedHeaders('secret' as unknown as Record<string, string>)).toBeUndefined()
       expect(redactDeniedHeaders({})).toEqual({})
 
       const cleaned = redactDeniedHeaders({ constructor: 'val', toString: 'ok' })
       expect(cleaned).toEqual({ constructor: 'val', tostring: 'ok' })
+
+      const protoInput = JSON.parse('{"__proto__":"a","__PROTO__":"b"}') as Record<string, string>
+      const protoCleaned = redactDeniedHeaders(protoInput)
+      expect(Object.getPrototypeOf(protoCleaned)).toBe(Object.prototype)
+      expect(Object.prototype.hasOwnProperty.call(protoCleaned, '__proto__')).toBe(true)
+      expect(protoCleaned?.['__proto__']).toBe('a, b')
     })
   })
 
@@ -244,10 +254,12 @@ describe('replay/network-privacy', () => {
       }
     })
 
-    it('falls back cleanly on React Native URL implementations where hostname throws', async () => {
+    it('falls back cleanly and caches the URL probe on React Native URL implementations where hostname throws', async () => {
+      let ctorCalls = 0
       class ReactNativeURL {
         readonly href: string
         constructor(rawUrl: string) {
+          ctorCalls++
           this.href = rawUrl
         }
         get hostname(): string {
@@ -263,6 +275,11 @@ describe('replay/network-privacy', () => {
         hostname: 'api.segment.io',
         isHostDenied: true,
       })
+      expect(mod.isHostOnDenyList('https://api.mixpanel.com/track')).toEqual({
+        hostname: 'api.mixpanel.com',
+        isHostDenied: true,
+      })
+      expect(ctorCalls).toBe(1)
       expect(mod.isHostOnDenyList(new ReactNativeURL('https://api.segment.io/v1/batch'))).toEqual({
         hostname: 'api.segment.io',
         isHostDenied: true,
@@ -303,6 +320,8 @@ describe('replay/network-privacy', () => {
       expect(isHostDenyListMarker('password.example.com is in deny list')).toBe(false)
       expect(isHostDenyListMarker('{"password":"x"} is in deny list')).toBe(false)
       expect(isHostDenyListMarker('{"password":"x"}segment.io is in deny list')).toBe(false)
+      expect(isHostDenyListMarker('api.segment.io is in deny list', null as unknown as string[])).toBe(false)
+      expect(isHostDenyListMarker('api.segment.io is in deny list', 'segment.io' as unknown as string[])).toBe(false)
     })
   })
 
@@ -438,6 +457,12 @@ describe('replay/network-privacy', () => {
         'https:\\\\api.example.com\\v1',
       ],
       ['triple-slash https:/// with credentials', 'https:///user:pw@api.example.com/v1', 'https:///api.example.com/v1'],
+      [
+        'tab-embedded special-scheme with credentials',
+        'https:\t//user:pw@api.example.com/v1',
+        'https:\t//api.example.com/v1',
+      ],
+      ['protocol-relative with credentials', '//user:pw@api.example.com/v1#frag', '//api.example.com/v1'],
       ['relative URL fragment stripped', '/v1/items?page=2#secret', '/v1/items?page=2'],
       ['non-authority scheme keeps @', 'mailto:ada@example.com#frag', 'mailto:ada@example.com'],
       ['empty string', '', ''],
@@ -522,6 +547,18 @@ describe('replay/network-privacy', () => {
       expect(scrubPayload('auth.example.com is in deny list', 'Request', { preserveMarkers: true })).toBe(
         '[SessionRecording] Request body redacted as might contain: auth'
       )
+      expect(scrubPayload('4242424242424242.segment.io is in deny list', 'Request', { preserveMarkers: true })).toBe(
+        '[SessionRecording] Request body redacted'
+      )
+      expect(scrubPayload('123-45-6789.segment.io is in deny list', 'Response', { preserveMarkers: true })).toBe(
+        '[SessionRecording] Response body redacted'
+      )
+      expect(
+        scrubPayload('api.segment.io is in deny list', 'Request', {
+          preserveMarkers: true,
+          hostDenyList: null as unknown as string[],
+        })
+      ).toBe('api.segment.io is in deny list')
 
       // Without preserveMarkers (web default), auth.segment.io marker still hits the keyword rule
       expect(scrubPayload('auth.segment.io is in deny list', 'Request')).toBe(

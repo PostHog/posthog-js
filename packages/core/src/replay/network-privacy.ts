@@ -260,8 +260,8 @@ function matchesSubstringList(lowerHeader: string, list: readonly string[], isLo
 function isDeniedHeaderLower(lower: string, options?: HeaderDenyOptions): boolean {
   const denyList = options?.denyList ?? HEADER_DENY_LIST
   const denySubstrings = options?.denySubstrings ?? HEADER_DENY_SUBSTRINGS
-  const exactIsLower = denyList === HEADER_DENY_LIST || denyList === MOBILE_HEADER_DENY_LIST
-  const subIsLower = denySubstrings === HEADER_DENY_SUBSTRINGS || denySubstrings === MOBILE_HEADER_DENY_SUBSTRINGS
+  const exactIsLower = denyList === HEADER_DENY_LIST
+  const subIsLower = denySubstrings === HEADER_DENY_SUBSTRINGS
 
   if (matchesExactList(lower, denyList, exactIsLower) || matchesSubstringList(lower, denySubstrings, subIsLower)) {
     return true
@@ -306,7 +306,7 @@ export function redactDeniedHeaders(
   headers: Record<string, string | readonly string[]> | null | undefined,
   options?: RedactDeniedHeadersOptions
 ): Record<string, string> | undefined {
-  if (isNullish(headers)) {
+  if (isNullish(headers) || typeof headers !== 'object' || Array.isArray(headers)) {
     return undefined
   }
 
@@ -336,32 +336,41 @@ export function redactDeniedHeaders(
   return result
 }
 
-function findAuthorityRange(rawUrl: string): { start: number; end: number } | null {
+function findAuthorityRange(rawUrl: string, allowProtocolRelative = false): { start: number; end: number } | null {
   let prefixStart = 0
   while (prefixStart < rawUrl.length && rawUrl.charCodeAt(prefixStart) <= 0x20) {
     prefixStart++
   }
 
-  const slice = prefixStart === 0 ? rawUrl : rawUrl.slice(prefixStart)
-  const schemeMatch = SCHEME_COLON_REGEX.exec(slice)
-  if (!schemeMatch) {
-    return null
-  }
-
-  const afterColon = prefixStart + schemeMatch[0].length
   let start: number
-  if (SPECIAL_AUTHORITY_SCHEME_REGEX.test(schemeMatch[0])) {
-    // Special HTTP(S)/WS(S) schemes accept zero or more '/' or '\' before the authority
-    start = afterColon
-    while (start < rawUrl.length && (rawUrl.charCodeAt(start) === 47 || rawUrl.charCodeAt(start) === 92)) {
-      start++
-    }
+  if (allowProtocolRelative && rawUrl.charCodeAt(prefixStart) === 47 && rawUrl.charCodeAt(prefixStart + 1) === 47) {
+    start = prefixStart + 2
   } else {
-    // Non-special schemes require '//' so opaque schemes like mailto:ada@example.com stay intact
-    if (rawUrl.charCodeAt(afterColon) !== 47 || rawUrl.charCodeAt(afterColon + 1) !== 47) {
+    const slice = prefixStart === 0 ? rawUrl : rawUrl.slice(prefixStart)
+    const schemeMatch = SCHEME_COLON_REGEX.exec(slice)
+    if (!schemeMatch) {
       return null
     }
-    start = afterColon + 2
+
+    const afterColon = prefixStart + schemeMatch[0].length
+    if (SPECIAL_AUTHORITY_SCHEME_REGEX.test(schemeMatch[0])) {
+      // Special HTTP(S)/WS(S) schemes accept zero or more '/', '\', or WHATWG-ignored tabs/newlines before authority
+      start = afterColon
+      while (start < rawUrl.length) {
+        const ch = rawUrl.charCodeAt(start)
+        if (ch === 47 || ch === 92 || ch === 9 || ch === 10 || ch === 13) {
+          start++
+        } else {
+          break
+        }
+      }
+    } else {
+      // Non-special schemes require '//' so opaque schemes like mailto:ada@example.com stay intact
+      if (rawUrl.charCodeAt(afterColon) !== 47 || rawUrl.charCodeAt(afterColon + 1) !== 47) {
+        return null
+      }
+      start = afterColon + 2
+    }
   }
 
   let end = rawUrl.length
@@ -377,26 +386,32 @@ function findAuthorityRange(rawUrl: string): { start: number; end: number } | nu
   return end > start ? { start, end } : null
 }
 
+let cachedUrlCtor: typeof URL | undefined
+let cachedUrlHostnameSupported = false
+
 function supportsNativeUrlHostname(): boolean {
   if (typeof URL === 'undefined') {
     return false
   }
-  try {
-    return new URL('https://a.b').hostname === 'a.b'
-  } catch {
-    return false
+  if (URL === cachedUrlCtor) {
+    return cachedUrlHostnameSupported
   }
+  cachedUrlCtor = URL
+  try {
+    cachedUrlHostnameSupported = new URL('https://u:p@a.b:8443/x').hostname === 'a.b'
+  } catch {
+    cachedUrlHostnameSupported = false
+  }
+  return cachedUrlHostnameSupported
 }
 
 function extractHostnameFromString(rawUrl: string): string | null {
-  if (typeof URL !== 'undefined') {
+  if (supportsNativeUrlHostname()) {
     try {
       const hostname = new URL(rawUrl).hostname
       return hostname ? hostname.toLowerCase() : null
     } catch {
-      if (supportsNativeUrlHostname()) {
-        return null
-      }
+      return null
     }
   }
 
@@ -471,6 +486,9 @@ function hostnameFromUrlLike(url: NetworkUrlLike | null | undefined): string | n
 }
 
 function matchesHostDenyList(lowerHost: string, denyList: readonly string[]): boolean {
+  if (!Array.isArray(denyList)) {
+    return false
+  }
   const isLowercased = denyList === DEFAULT_PAYLOAD_HOST_DENY_LIST
   for (let i = 0; i < denyList.length; i++) {
     const raw = denyList[i]
@@ -585,7 +603,7 @@ export function hasDisallowedControlCharacters(value: string): boolean {
  * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
  */
 export function stripUrlCredentials(url: string): string {
-  const authority = findAuthorityRange(url)
+  const authority = findAuthorityRange(url, true)
   if (!authority) {
     return url
   }
@@ -632,15 +650,16 @@ export function scrubPayload(
     return payload
   }
 
-  if (
-    options?.preserveMarkers &&
-    (isBodyTooLargeMarker(payload) || isHostDenyListMarker(payload, options.hostDenyList))
-  ) {
+  if (options?.preserveMarkers && isBodyTooLargeMarker(payload)) {
     return payload
   }
 
   if (containsCreditCardNumberInText(payload) || containsSSNInText(payload)) {
     return `${SESSION_RECORDING_PREFIX} ${label} body ${REDACTED_HEADER_VALUE}`
+  }
+
+  if (options?.preserveMarkers && isHostDenyListMarker(payload, options.hostDenyList)) {
+    return payload
   }
 
   const lower = payload.toLowerCase()
