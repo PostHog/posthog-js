@@ -19,6 +19,7 @@
     "test:otel-consumers": "node tests/otel-consumers.mjs",
     "test:gemini-consumers": "node tests/gemini-consumer-types.mjs",
     "test:openai-consumers": "node tests/openai-consumers.mjs",
+    "test:anthropic-consumers": "node tests/anthropic-consumers.mjs",
     "test:cassettes": "vitest run --config harness/vitest.config.ts",
     "test:cassettes:offline": "node harness/run-offline.mjs",
     "cassette:record": "node harness/record.mjs",

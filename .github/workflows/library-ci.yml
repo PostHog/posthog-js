@@ -180,6 +180,30 @@ jobs:
       - name: Test installed OTel consumers and Workers bundles
         run: pnpm --filter @posthog/ai test:otel-consumers
 
+  ai-sdk-consumers:
+    permissions:
+      contents: read
+    name: AI SDK consumers (${{ matrix.script }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [test:openai-consumers, test:anthropic-consumers, test:gemini-consumers]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup environment
+        uses: ./.github/actions/setup
+        with:
+          build: false
+
+      - name: Build AI SDK and dependencies
+        run: pnpm turbo run build --filter=@posthog/ai
+
+      - name: Test installed provider SDK consumers
+        run: pnpm --filter @posthog/ai ${{ matrix.script }}
+
   integration:
     permissions:
       contents: read
