@@ -1046,6 +1046,8 @@ describe('capture() hot path', () => {
             'matches non-debounced events and stored state across opt-out, reset, identify, and reload (persistence: %s, opt_out_persistence_by_default: %s)',
             (persistence, optOutPersistenceByDefault) => {
                 vi.useFakeTimers()
+                // Extension init time is persisted, so real timings would differ between runs.
+                vi.spyOn(performance, 'now').mockReturnValue(0)
                 try {
                     const runSequence = (debounceMs: number, flushBetweenSteps: boolean) => {
                         vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'))
