@@ -157,12 +157,14 @@ describe('ignored input masking in a browser', () => {
     expect(recorded).not.toContain('marker');
   });
 
-  it('leaves ARIA state out of ignored choices', async () => {
+  it('leaves ARIA state out of ignored fields', async () => {
     await page.setContent(`
       <input class="ignored" type="checkbox" aria-checked="true" checked>
+      <input id="number" class="ignored" type="number" value="1" aria-valuenow="1" aria-valuetext="one">
       <select class="ignored"><option aria-selected="true" selected>A</option></select>`);
     const recorded = await recordedWhile(() => {
       document.querySelector('input')!.setAttribute('aria-checked', 'false');
+      document.querySelector('#number')!.setAttribute('aria-valuenow', '2');
       document.querySelector('option')!.setAttribute('aria-selected', 'false');
     });
     expect(recorded).toContain('"tagName":"option"');

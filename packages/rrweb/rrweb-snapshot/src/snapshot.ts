@@ -38,7 +38,7 @@ import {
   recompressBase64Image,
   absolutifyURLs,
   SCRIPT_PLACEHOLDER,
-  CHOICE_ATTRIBUTES,
+  IGNORED_STATE_ATTRIBUTES,
 } from './utils';
 import {
   getInputMaskOptions,
@@ -1177,7 +1177,7 @@ function serializeElementNode(
   }
 
   if (ignored) {
-    for (const name of CHOICE_ATTRIBUTES) delete attributes[name];
+    for (const name of IGNORED_STATE_ATTRIBUTES) delete attributes[name];
   }
 
   if (tagName === 'dialog' && (n as HTMLDialogElement).open) {

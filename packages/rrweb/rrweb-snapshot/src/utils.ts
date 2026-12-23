@@ -912,12 +912,14 @@ export function restoreSelectState(node: Node | null, mirror: Mirror): void {
   }
 }
 
-// Attributes that show the choice in an ignored radio button, checkbox or select.
-export const CHOICE_ATTRIBUTES: string[] = [
+// Attributes that show the value or the choice of an ignored field.
+export const IGNORED_STATE_ATTRIBUTES: string[] = [
   'checked',
   'selected',
   'aria-checked',
   'aria-selected',
+  'aria-valuenow',
+  'aria-valuetext',
 ];
 
 const CREDENTIAL_AUTOCOMPLETE =

@@ -7,7 +7,7 @@ import {
   needMaskingText,
   maskInputValue,
   getInputMaskOptions,
-  CHOICE_ATTRIBUTES,
+  IGNORED_STATE_ATTRIBUTES,
   getHtmlTagName,
   getOptionOwner,
   isIgnoredSelectedContent,
@@ -894,7 +894,7 @@ export default class MutationBuffer {
         // Even the length of a masked value can reveal the choice in a select.
         if (
           ignored &&
-          (CHOICE_ATTRIBUTES.includes(attributeName) ||
+          (IGNORED_STATE_ATTRIBUTES.includes(attributeName) ||
             (tagNameLower === 'select' && attributeName === 'value'))
         )
           return;
