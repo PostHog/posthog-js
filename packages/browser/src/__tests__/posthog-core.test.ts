@@ -1196,7 +1196,11 @@ describe('posthog core', () => {
                     posthog.set_config({ persistence })
                     expect(localStorage.getItem(key)).toBeNull()
 
+                    // Another instance on the page can keep its own survey state in localStorage.
+                    localStorage.setItem(`${SURVEY_SEEN_PREFIX}otherInstance`, 'true')
                     posthog.reset()
+                    expect(localStorage.getItem(`${SURVEY_SEEN_PREFIX}otherInstance`)).toBe('true')
+                    localStorage.clear()
                 }
             )
 

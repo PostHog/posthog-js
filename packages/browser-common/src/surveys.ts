@@ -187,7 +187,7 @@ export class PostHogSurveys implements Extension {
             // reset() has already cleared), so without this an armed-but-unshown survey would
             // survive a logout/account switch that doesn't reload the page.
             this._surveyEventReceiver?.reset()
-            clearSurveyStorage()
+            clearSurveyStorage(this._config.persistence)
         } catch {
             // Resetting survey state is best-effort.
         }

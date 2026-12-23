@@ -1,3 +1,4 @@
+import { isNull } from '@posthog/core'
 import { getSurveyIterationKey } from '@posthog/core/surveys'
 
 import type { DisplaySurveyOptions, Survey } from '../types/surveys'
@@ -81,9 +82,9 @@ const getSurveyKeys = (storage: SurveyStorage, includeAbandoned?: boolean): stri
     return keys
 }
 
-/** Removes survey state from both stores, as `persistence` may have changed since it was written. */
-export const clearSurveyStorage = (): void => {
-    for (const mode of ['memory', 'localStorage']) {
+/** Clears the in-memory store, and localStorage only if `persistence` keeps survey state there. */
+export const clearSurveyStorage = (persistence?: string): void => {
+    for (const mode of ['memory', persistence]) {
         try {
             const storage = getSurveyStorage(mode)
             getSurveyKeys(storage).forEach((key) => storage.removeItem(key))
@@ -102,8 +103,15 @@ export const migrateSurveyStorage = (from?: string, to?: string): void => {
             return
         }
         getSurveyKeys(source, true).forEach((key) => {
-            target.setItem(key, source.getItem(key) as string)
-            source.removeItem(key)
+            try {
+                const value = source.getItem(key)
+                if (!isNull(value)) {
+                    target.setItem(key, value)
+                    source.removeItem(key)
+                }
+            } catch {
+                // Best-effort per key, so a quota error on one entry doesn't stop the rest.
+            }
         })
     } catch {
         // localStorage is not always available (e.g. in cross-origin iframes); this is best-effort.
