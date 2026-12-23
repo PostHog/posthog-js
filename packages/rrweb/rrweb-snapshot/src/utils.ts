@@ -915,10 +915,19 @@ export function restoreSelectState(node: Node | null, mirror: Mirror): void {
 const CREDENTIAL_AUTOCOMPLETE =
   /(?:^|\s)(?:current-password|new-password|one-time-code)(?:\s|$)/i;
 
-function hasCredentialAutocomplete(element: Element): boolean {
+// Reads from the element itself, because `type` stays `password` after a password input changes type.
+function shouldMaskElement(
+  element: Element,
+  maskInputOptions: MaskInputOptions,
+): boolean {
   try {
-    return CREDENTIAL_AUTOCOMPLETE.test(
-      element.getAttribute('autocomplete') || '',
+    const liveType = toLowerCase((element as HTMLInputElement).type || '');
+    return !!(
+      maskInputOptions[liveType as keyof MaskInputOptions] ||
+      (maskInputOptions.password &&
+        CREDENTIAL_AUTOCOMPLETE.test(
+          element.getAttribute('autocomplete') || '',
+        ))
     );
   } catch {
     // 'Illegal invocation', as in getInputType
@@ -939,7 +948,7 @@ export function shouldMaskInputValue(
   return !!(
     maskInputOptions[toLowerCase(tagName) as keyof MaskInputOptions] ||
     (type && maskInputOptions[toLowerCase(type) as keyof MaskInputOptions]) ||
-    (maskInputOptions.password && hasCredentialAutocomplete(element))
+    shouldMaskElement(element, maskInputOptions)
   );
 }
 

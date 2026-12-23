@@ -293,9 +293,12 @@ export function ignoreAttribute(
   name: string,
   _value: unknown,
 ): boolean {
+  const attributeName = toLowerCase(name);
   return (
-    (tagName === 'video' || tagName === 'audio') &&
-    toLowerCase(name) === 'autoplay'
+    ((tagName === 'video' || tagName === 'audio') &&
+      attributeName === 'autoplay') ||
+    // Raw markup skips every masking rule. The frame's own document is recorded separately.
+    (tagName === 'iframe' && attributeName === 'srcdoc')
   );
 }
 
@@ -397,11 +400,16 @@ export function createIgnoreInputFn(
   ignoreClass: string | RegExp,
   ignoreSelector: string | null,
 ): IgnoreInputFn {
+  // Untyped callers can pass a list, or several names in one string.
+  const ignoreClasses = ([] as (string | RegExp)[]).concat(ignoreClass);
   return (element) =>
-    // Untyped callers can pass a one-item list, which `contains` stringifies.
-    ((ignoreClass as RegExp)?.test
-      ? classMatchesRegex(element, ignoreClass as RegExp, false)
-      : element.classList.contains(ignoreClass as string)) ||
+    ignoreClasses.some((item) =>
+      (item as RegExp)?.test
+        ? classMatchesRegex(element, item as RegExp, false)
+        : String(item)
+            .split(/\s+/)
+            .some((name) => element.classList.contains(name)),
+    ) ||
     (!!ignoreSelector && element.matches(ignoreSelector));
 }
 
@@ -993,14 +1001,15 @@ function serializeElementNode(
       ? localName
       : getValidTagName(n);
   let inputMaskOptions = maskInputOptions;
-  if (
-    selectMaskingFn &&
-    !needBlock &&
-    (tagName === 'select' || tagName === 'option')
-  ) {
+  let ignored =
+    (tagName === 'input' || tagName === 'textarea') && !!ignoreInputFn?.(n);
+  if (!needBlock && (tagName === 'select' || tagName === 'option')) {
     const owner =
       tagName === 'option' ? getOptionOwner(n, selectMaskingCache) : n;
-    if (owner) {
+    ignored = !!owner && !!ignoreInputFn?.(owner);
+    if (ignored) {
+      inputMaskOptions = { ...maskInputOptions, select: true };
+    } else if (owner && selectMaskingFn) {
       inputMaskOptions = getInputMaskOptions(
         owner,
         maskInputOptions,
@@ -1101,7 +1110,9 @@ function serializeElementNode(
         ? (n as HTMLSelectElement).selectedOptions
         : undefined;
     const value = selectedOptions
-      ? Array.from(selectedOptions).find((option) => {
+      ? // The options are recorded, so even the length of a masked value can reveal the choice.
+        !ignored &&
+        Array.from(selectedOptions).find((option) => {
           let ancestor: Element | null = option;
           while (ancestor && ancestor !== n) {
             if (_isBlockedElement(ancestor, blockClass, blockSelector))
@@ -1113,7 +1124,6 @@ function serializeElementNode(
       : (n as HTMLInputElement | HTMLTextAreaElement).value;
     const checked = (n as HTMLInputElement).checked;
     const inputType = getInputType(n as HTMLElement);
-    const ignored = tagName !== 'select' && !!ignoreInputFn?.(n);
     const masked =
       ignored || shouldMaskInputValue(n, inputMaskOptions, tagName, inputType);
     // A cleared field records its default value, child text or `value` attribute, so mask that instead.
@@ -1124,10 +1134,11 @@ function serializeElementNode(
           n.getAttribute('value')
         : '');
     if (
-      attributes.type !== 'radio' &&
-      attributes.type !== 'checkbox' &&
       (ignored ||
-        (attributes.type !== 'submit' && attributes.type !== 'button')) &&
+        (attributes.type !== 'radio' &&
+          attributes.type !== 'checkbox' &&
+          attributes.type !== 'submit' &&
+          attributes.type !== 'button')) &&
       (selectedOptions || recordedValue)
     ) {
       attributes.value = recordedValue
@@ -1145,11 +1156,14 @@ function serializeElementNode(
     } else if (checked) {
       attributes.checked = checked;
     }
+    if (ignored) delete attributes.checked;
   }
   // Legacy callbacks do not encode selection-masking intent.
   if (
     tagName === 'select' &&
-    (selectMaskingFn || (inputMaskOptions['select'] && !maskInputFn))
+    (ignored ||
+      selectMaskingFn ||
+      (inputMaskOptions['select'] && !maskInputFn))
   ) {
     // Null tags explicit unmasking so later inputs can update the policy.
     attributes.rr_maskedSelect = inputMaskOptions['select'] ? true : null;

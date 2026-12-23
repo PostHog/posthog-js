@@ -7,6 +7,7 @@ import {
   needMaskingText,
   maskInputValue,
   getInputMaskOptions,
+  getOptionOwner,
   isMaskedSelectedContent,
   maskAttributeValue,
   Mirror,
@@ -63,6 +64,10 @@ export function registerSelectMutationObserver(
     }
   };
 }
+
+// `tagName` is lowercase in XHTML documents.
+const isTextarea = (node: Node | null): node is HTMLTextAreaElement =>
+  !!node && toLowerCase(node.nodeName) === 'textarea';
 
 const moveKey = (id: number, parentId: number) => `${id}@${parentId}`;
 
@@ -359,7 +364,7 @@ export default class MutationBuffer {
     // for this emission (the pending set is cleared at the end of emit()).
     const pushAdd = (n: Node): boolean => {
       const parent = dom.parentNode(n);
-      if (!parent || !inDom(n) || (parent as Element).tagName === 'TEXTAREA') {
+      if (!parent || !inDom(n) || isTextarea(parent)) {
         return true;
       }
       // A blocked node itself still needs a placeholder, but its descendants
@@ -567,10 +572,12 @@ export default class MutationBuffer {
         .map((text) => {
           const n = text.node;
           const parent = dom.parentNode(n);
-          if (parent && (parent as Element).tagName === 'TEXTAREA') {
+          if (isTextarea(parent)) {
             // the node is being ignored as it isn't in the mirror, so shift mutation to attributes on parent textarea
-            this.genTextAreaValueMutation(parent as HTMLTextAreaElement);
-            // An empty textarea records its text node, so drop the unmasked text here
+            this.genTextAreaValueMutation(parent);
+          }
+          // An empty textarea records its text node, so drop unmasked text here, also after the node is removed
+          if (isTextarea(parent) || !inDom(n)) {
             return { id: -1, value: null };
           }
           return {
@@ -863,6 +870,18 @@ export default class MutationBuffer {
           ? target.getAttributeNS(attributeNamespace, sourceAttributeName)
           : (m.target as Element).getAttribute(sourceAttributeName);
 
+        const ignored =
+          (tagNameLower === 'input' ||
+            tagNameLower === 'textarea' ||
+            tagNameLower === 'select') &&
+          this.ignoreInputFn(target);
+        if (ignored && attributeName === 'checked') return;
+
+        if (tagNameLower === 'option' && attributeName === 'selected') {
+          const owner = getOptionOwner(target);
+          if (owner && this.ignoreInputFn(owner)) return;
+        }
+
         if (
           tagNameLower === 'option' &&
           attributeName === 'selected' &&
@@ -903,9 +922,7 @@ export default class MutationBuffer {
             type,
             value,
             maskInputFn: this.maskInputFn,
-            ignored:
-              (tagNameLower === 'input' || tagNameLower === 'textarea') &&
-              this.ignoreInputFn(htmlTarget),
+            ignored,
           });
         }
         if (
@@ -1033,12 +1050,10 @@ export default class MutationBuffer {
         if (isBlocked(m.target, this.blockClass, this.blockSelector, true))
           return;
 
-        if ((m.target as Element).tagName === 'TEXTAREA') {
+        if (isTextarea(m.target)) {
           // children would be ignored in genAdds as they aren't in the mirror
-          this.genTextAreaValueMutation(m.target as HTMLTextAreaElement);
-          // An empty textarea records its text node, so drop unmasked text pending for a removed one
-          m.removedNodes.forEach((n) => this.texts.delete(n as Text));
-          return;
+          this.genTextAreaValueMutation(m.target);
+          return; // text of any removedNodes is dropped at emission
         }
 
         m.addedNodes.forEach((n) => this.genAdds(n, m.target));

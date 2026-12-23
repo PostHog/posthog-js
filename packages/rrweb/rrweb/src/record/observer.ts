@@ -633,6 +633,7 @@ function initInputObserver({
         .forEach((el) => {
           if (
             el !== target &&
+            !ignoreInputFn(el) &&
             !isBlocked(el, blockClass, blockSelector, true)
           ) {
             const text = (el as HTMLInputElement).value;

@@ -28,6 +28,7 @@ export * from './utils';
 export * from './snapshot-cost';
 export {
   getInputMaskOptions,
+  getOptionOwner,
   isMaskedSelectedContent,
   type SelectMaskingCache,
 } from './select-masking';
