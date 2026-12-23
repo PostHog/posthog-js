@@ -925,6 +925,27 @@ export function createIgnoreInputFn(
     (!!ignoreSelector && element.matches(ignoreSelector));
 }
 
+const CREDENTIAL_AUTOCOMPLETE =
+  /(?:^|\s)(?:current-password|new-password|one-time-code)(?:\s|$)/i;
+
+/**
+ * Whether the mask options cover an input.
+ * The `password` option also covers an input whose `autocomplete` names a password or a one-time code.
+ */
+export function shouldMaskInputValue(
+  element: Element,
+  maskInputOptions: MaskInputOptions,
+  tagName: string,
+  type: string | null,
+): boolean {
+  return !!(
+    maskInputOptions[toLowerCase(tagName) as keyof MaskInputOptions] ||
+    (type && maskInputOptions[toLowerCase(type) as keyof MaskInputOptions]) ||
+    (maskInputOptions.password &&
+      CREDENTIAL_AUTOCOMPLETE.test(element.getAttribute('autocomplete') || ''))
+  );
+}
+
 export function maskInputValue({
   element,
   maskInputOptions,
@@ -945,12 +966,8 @@ export function maskInputValue({
   let text = value || '';
   // maskInputFn can return the value unchanged, so it does not apply to an ignored input.
   if (ignored) return '*'.repeat(text.length);
-  const actualType = type && toLowerCase(type);
 
-  if (
-    maskInputOptions[tagName.toLowerCase() as keyof MaskInputOptions] ||
-    (actualType && maskInputOptions[actualType as keyof MaskInputOptions])
-  ) {
+  if (shouldMaskInputValue(element, maskInputOptions, tagName, type)) {
     if (maskInputFn) {
       text = maskInputFn(text, element);
     } else {
@@ -1084,23 +1101,18 @@ export function isNodeMetaEqual(a: serializedNode, b: serializedNode): boolean {
   return false;
 }
 
-const CREDENTIAL_AUTOCOMPLETE =
-  /(?:^|\s)(?:current-password|new-password|one-time-code)(?:\s|$)/i;
-
 /**
  * Get the type of an input element.
  * This takes care of the case where a password input is changed to a text input.
  * In this case, we continue to consider this of type password, in order to avoid leaking sensitive data
  * where passwords should be masked.
- * An input whose `autocomplete` names a password or a one-time code counts as a password too, whatever its type.
  */
 export function getInputType(element: HTMLElement): Lowercase<string> | null {
   try {
     // when omitting the type of input element(e.g. <input />), the type is treated as text
     const type = (element as HTMLInputElement).type;
 
-    return element.hasAttribute('data-rr-is-password') ||
-      CREDENTIAL_AUTOCOMPLETE.test(element.getAttribute('autocomplete') || '')
+    return element.hasAttribute('data-rr-is-password')
       ? 'password'
       : type
       ?

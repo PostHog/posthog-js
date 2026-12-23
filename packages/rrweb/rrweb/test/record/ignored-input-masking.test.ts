@@ -83,6 +83,11 @@ describe('ignored and credential input masking', () => {
       '<input autocomplete="new-password" value="VALUE">',
       {},
     ],
+    [
+      'a one-time code whose own type is masked when password masking is off',
+      '<input type="tel" autocomplete="one-time-code" value="VALUE">',
+      { maskInputOptions: { password: false, tel: true } },
+    ],
   ])('never records the value of %s', async (_, html, options) => {
     expect(await recordedMarkers(html, { ignoreClass, ...options })).toEqual(
       [],
