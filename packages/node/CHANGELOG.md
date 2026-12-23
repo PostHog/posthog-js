@@ -1,5 +1,12 @@
 # posthog-node
 
+## 6.13.5
+
+### Patch Changes
+
+- [#6349](https://github.com/PostHog/posthog-js/pull/6349) [`8a8ac18`](https://github.com/PostHog/posthog-js/commit/8a8ac1812adcb0c425c88077496e049c6e9c9122) Thanks [@andehen](https://github.com/andehen)! - Local evaluation again accepts a group key that is an object, such as a MongoDB `ObjectId`, and uses the text that a request sends for it. Since 6.4.0, flags that target groups were `false` for such a key, without a request to PostHog. A `BigInt` key now also counts as its text. Before, some reads with a `BigInt` key threw an error. Until you upgrade, pass the key as text, for example `id.toString()`.
+  (2026-12-23)
+
 ## 6.13.4
 
 ### Patch Changes
