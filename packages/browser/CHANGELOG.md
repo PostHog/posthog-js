@@ -1,5 +1,15 @@
 # posthog-js
 
+## 1.467.8
+
+### Patch Changes
+
+- [#6306](https://github.com/PostHog/posthog-js/pull/6306) [`525426c`](https://github.com/PostHog/posthog-js/commit/525426cb6dcc00b2991664be2e6b50c40108a884) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Cache static environment properties (timezone and user-agent/device detection) across event captures to reduce per-capture CPU overhead.
+  (2026-12-23)
+- Updated dependencies [[`525426c`](https://github.com/PostHog/posthog-js/commit/525426cb6dcc00b2991664be2e6b50c40108a884), [`93cdc31`](https://github.com/PostHog/posthog-js/commit/93cdc310d08e714a4494147f751985ed5379bf16)]:
+  - @posthog/browser-common@0.16.17
+  - @posthog/core@1.74.3
+
 ## 1.467.7
 
 ### Patch Changes

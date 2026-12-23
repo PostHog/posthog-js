@@ -1,5 +1,12 @@
 # @posthog/core
 
+## 1.74.3
+
+### Patch Changes
+
+- [#6293](https://github.com/PostHog/posthog-js/pull/6293) [`93cdc31`](https://github.com/PostHog/posthog-js/commit/93cdc310d08e714a4494147f751985ed5379bf16) Thanks [@ayannabansal](https://github.com/ayannabansal)! - Exceptions thrown from a file whose path contains a literal % sign keep their stack trace
+  (2026-12-23)
+
 ## 1.74.2
 
 ### Patch Changes
