@@ -398,9 +398,10 @@ export function createIgnoreInputFn(
   ignoreSelector: string | null,
 ): IgnoreInputFn {
   return (element) =>
-    (typeof ignoreClass === 'string'
-      ? element.classList.contains(ignoreClass)
-      : classMatchesRegex(element, ignoreClass, false)) ||
+    // Untyped callers can pass a list, which `contains` stringifies.
+    ((ignoreClass as RegExp)?.test
+      ? classMatchesRegex(element, ignoreClass as RegExp, false)
+      : element.classList.contains(ignoreClass as string)) ||
     (!!ignoreSelector && element.matches(ignoreSelector));
 }
 
@@ -1115,21 +1116,19 @@ function serializeElementNode(
     const ignored = tagName !== 'select' && !!ignoreInputFn?.(n);
     const masked =
       ignored || shouldMaskInputValue(n, inputMaskOptions, tagName, inputType);
-    // A cleared field records its default value or child text, so a masked field must mask that instead.
+    // A cleared field records its default value, child text or `value` attribute, so mask that instead.
     const recordedValue =
       value ||
       (masked && !selectedOptions
-        ? (n as HTMLInputElement | HTMLTextAreaElement).defaultValue
+        ? (n as HTMLInputElement | HTMLTextAreaElement).defaultValue ||
+          n.getAttribute('value')
         : '');
     if (
       attributes.type !== 'radio' &&
       attributes.type !== 'checkbox' &&
       attributes.type !== 'submit' &&
       attributes.type !== 'button' &&
-      // A value on a textarea leaves its child text nodes out, so text added to an empty one later stays masked.
-      (selectedOptions ||
-        recordedValue ||
-        (masked && tagName === 'textarea' && n.firstChild))
+      (selectedOptions || recordedValue)
     ) {
       attributes.value = recordedValue
         ? maskInputValue({

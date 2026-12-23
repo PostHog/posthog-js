@@ -570,6 +570,8 @@ export default class MutationBuffer {
           if (parent && (parent as Element).tagName === 'TEXTAREA') {
             // the node is being ignored as it isn't in the mirror, so shift mutation to attributes on parent textarea
             this.genTextAreaValueMutation(parent as HTMLTextAreaElement);
+            // An empty textarea records its text node, so drop the unmasked text here
+            return { id: -1, value: null };
           }
           return {
             id: this.mirror.getId(n),

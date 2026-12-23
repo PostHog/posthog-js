@@ -915,6 +915,17 @@ export function restoreSelectState(node: Node | null, mirror: Mirror): void {
 const CREDENTIAL_AUTOCOMPLETE =
   /(?:^|\s)(?:current-password|new-password|one-time-code)(?:\s|$)/i;
 
+function hasCredentialAutocomplete(element: Element): boolean {
+  try {
+    return CREDENTIAL_AUTOCOMPLETE.test(
+      element.getAttribute('autocomplete') || '',
+    );
+  } catch {
+    // 'Illegal invocation', as in getInputType
+    return false;
+  }
+}
+
 /**
  * Whether the mask options cover an input.
  * The `password` option also covers an input whose `autocomplete` names a password or a one-time code.
@@ -928,8 +939,7 @@ export function shouldMaskInputValue(
   return !!(
     maskInputOptions[toLowerCase(tagName) as keyof MaskInputOptions] ||
     (type && maskInputOptions[toLowerCase(type) as keyof MaskInputOptions]) ||
-    (maskInputOptions.password &&
-      CREDENTIAL_AUTOCOMPLETE.test(element.getAttribute('autocomplete') || ''))
+    (maskInputOptions.password && hasCredentialAutocomplete(element))
   );
 }
 

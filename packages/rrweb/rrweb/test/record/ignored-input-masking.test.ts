@@ -113,6 +113,14 @@ describe('ignored and credential input masking', () => {
       '<input autocomplete="one-time-code" value="marker-default">',
     ],
     ['a masked type', '<input type="email" value="marker-default">'],
+    [
+      'an ignored textarea with a value attribute',
+      `<textarea class="${ignoreClass}" value="marker-default"></textarea>`,
+    ],
+    [
+      'a masked textarea with a value attribute',
+      '<textarea value="marker-default"></textarea>',
+    ],
   ])('masks the default value of %s that was cleared', (_, html) => {
     const events: eventWithTime[] = [];
     document.body.innerHTML = html;
@@ -120,7 +128,7 @@ describe('ignored and credential input masking', () => {
     stop = record({
       emit: (event) => events.push(event),
       maskAllInputs: false,
-      maskInputOptions: { password: true, email: true },
+      maskInputOptions: { password: true, email: true, textarea: true },
       ignoreClass,
     });
     const recorded = JSON.stringify(events);
@@ -154,6 +162,36 @@ describe('ignored and credential input masking', () => {
     text.data = 'marker-filled';
     await settle();
     expect(JSON.stringify(events)).not.toContain('marker-filled');
+  });
+
+  it('masks text set in a recorded textarea that becomes ignored', async () => {
+    const events: eventWithTime[] = [];
+    document.body.innerHTML = '<textarea></textarea>';
+    const textarea = document.querySelector('textarea')!;
+    const text = document.createTextNode('');
+    textarea.appendChild(text);
+    stop = record({
+      emit: (event) => events.push(event),
+      maskAllInputs: false,
+      ignoreClass,
+    });
+    textarea.classList.add(ignoreClass);
+    text.data = 'marker-filled';
+    await settle();
+    expect(JSON.stringify(events)).not.toContain('marker-filled');
+  });
+
+  it('keeps recording when ignoreClass is an array', () => {
+    const events: eventWithTime[] = [];
+    document.body.innerHTML = `<input class="${ignoreClass}" value="marker-default">`;
+    stop = record({
+      emit: (event) => events.push(event),
+      maskAllInputs: false,
+      ignoreClass: [ignoreClass] as unknown as string,
+    });
+    const recorded = JSON.stringify(events);
+    expect(recorded).toContain('"tagName":"input"');
+    expect(recorded).not.toContain('marker-default');
   });
 
   it.each<[string, string, recordOptions<eventWithTime>]>([
