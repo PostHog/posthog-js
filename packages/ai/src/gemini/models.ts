@@ -239,7 +239,7 @@ async function openMonitoredStream(
               stopReason = candidate.finishReason
             }
 
-            // Handle function calls from candidates
+            // tool-calls
             if (candidate.content && candidate.content.parts) {
               for (const part of candidate.content.parts) {
                 // Type-safe check for functionCall
