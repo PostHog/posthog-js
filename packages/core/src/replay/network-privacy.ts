@@ -1,13 +1,10 @@
 import { containsCreditCardNumberInText, containsSSNInText } from '../utils/sensitive-values'
 import { isNullish } from '../utils/type-utils'
-import { utf8Length } from '../utils/utf8'
 
 const SESSION_RECORDING_PREFIX = '[SessionRecording]'
 const HOST_DENY_LIST_MARKER_SUFFIX = ' is in deny list'
-const SCHEME_AUTHORITY_PREFIX_REGEX = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//
-const MARKER_HOSTNAME_REGEX = /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/i
-const PORT_DIGITS_REGEX = /^\d+$/
-const IPV6_LITERAL_REGEX = /^[0-9a-fA-F:.]+$/
+const SPECIAL_AUTHORITY_SCHEMES: readonly string[] = ['http', 'https', 'ws', 'wss', 'ftp']
+const MARKER_HOSTNAME_REGEX = /^(?:[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?|\[[0-9a-f:.]+\])$/i
 
 /** @internal Exposed for cross-package use within this SDK; not part of the stable public API. */
 export const REDACTED_HEADER_VALUE = 'redacted'
@@ -42,14 +39,7 @@ export function isBodyTooLargeMarker(value: string): boolean {
 }
 
 /**
- * UTF-8 byte length of `value`. Works across Hermes, JSC, Node, and browser runtimes without
- * relying on `Blob`.
- * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
- */
-export const utf8ByteLength: (value: string) => number = utf8Length
-
-/**
- * Default exact header names redacted from browser network replay payloads (12 entries).
+ * Default exact header names redacted from browser network replay payloads.
  * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
  */
 export const HEADER_DENY_LIST: readonly string[] = [
@@ -68,7 +58,7 @@ export const HEADER_DENY_LIST: readonly string[] = [
 ]
 
 /**
- * Substrings that mark a header name as credential-bearing in browser network replay (13 entries).
+ * Substrings that mark a header name as credential-bearing in browser network replay.
  * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
  */
 export const HEADER_DENY_SUBSTRINGS: readonly string[] = [
@@ -88,15 +78,13 @@ export const HEADER_DENY_SUBSTRINGS: readonly string[] = [
 ]
 
 /**
- * Exact header names redacted from mobile network replay payloads (13 entries: browser defaults
- * plus `location`).
+ * Exact header names redacted from mobile network replay payloads.
  * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
  */
 export const MOBILE_HEADER_DENY_LIST: readonly string[] = /* @__PURE__ */ (() => [...HEADER_DENY_LIST, 'location'])()
 
 /**
- * Substrings that mark a header name as sensitive in mobile network replay (15 entries: browser
- * defaults plus `appcheck` and `jwt`).
+ * Substrings that mark a header name as sensitive in mobile network replay.
  * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
  */
 export const MOBILE_HEADER_DENY_SUBSTRINGS: readonly string[] = /* @__PURE__ */ (() => [
@@ -106,7 +94,7 @@ export const MOBILE_HEADER_DENY_SUBSTRINGS: readonly string[] = /* @__PURE__ */ 
 ])()
 
 /**
- * Default host suffixes whose request and response bodies are never recorded (16 entries).
+ * Default host suffixes whose request and response bodies are never recorded.
  * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
  */
 export const DEFAULT_PAYLOAD_HOST_DENY_LIST: readonly string[] = [
@@ -136,7 +124,7 @@ export const DEFAULT_PAYLOAD_HOST_DENY_LIST: readonly string[] = [
 ]
 
 /**
- * Binary/asset content types whose bodies are never recorded in browser or mobile replay (8 entries).
+ * Binary/asset content types whose bodies are never recorded in browser or mobile replay.
  * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
  */
 export const NEVER_RECORD_BODY_CONTENT_TYPES: readonly string[] = [
@@ -151,7 +139,7 @@ export const NEVER_RECORD_BODY_CONTENT_TYPES: readonly string[] = [
 ]
 
 /**
- * Protobuf, ConnectRPC, and gRPC content-type patterns excluded from mobile replay body capture (7 entries).
+ * Protobuf, ConnectRPC, and gRPC content-type patterns excluded from mobile replay body capture.
  * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
  */
 export const MOBILE_PROTOBUF_BODY_CONTENT_TYPES: readonly string[] = [
@@ -171,8 +159,7 @@ export const MOBILE_PROTOBUF_BODY_CONTENT_TYPES: readonly string[] = [
 export const EVENT_STREAM_CONTENT_TYPE = 'text/event-stream'
 
 /**
- * Combined content-type patterns excluded from both request and response body capture on mobile
- * (8 binary/asset types + 7 protobuf/ConnectRPC/gRPC patterns).
+ * Combined content-type patterns excluded from both request and response body capture on mobile.
  * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
  */
 export const MOBILE_NEVER_RECORD_BODY_CONTENT_TYPES: readonly string[] = /* @__PURE__ */ (() => [
@@ -181,7 +168,7 @@ export const MOBILE_NEVER_RECORD_BODY_CONTENT_TYPES: readonly string[] = /* @__P
 ])()
 
 /**
- * Case-insensitive body keywords checked by the default body scrubber, in precedence order (11 entries).
+ * Case-insensitive body keywords checked by the default body scrubber, in precedence order.
  * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
  */
 export const PAYLOAD_CONTENT_DENY_LIST: readonly string[] = [
@@ -241,21 +228,48 @@ export interface ScrubPayloadOptions {
   hostDenyList?: readonly string[]
 }
 
-function matchesExactList(lowerHeader: string, list: readonly string[]): boolean {
+function matchesExactList(lowerHeader: string, list: readonly string[], isLowercased: boolean): boolean {
   for (let i = 0; i < list.length; i++) {
-    if (lowerHeader === list[i].toLowerCase()) {
+    const raw = list[i]
+    if (typeof raw !== 'string') {
+      continue
+    }
+    const entry = isLowercased ? raw : raw.toLowerCase()
+    if (lowerHeader === entry) {
       return true
     }
   }
   return false
 }
 
-function matchesSubstringList(lowerHeader: string, list: readonly string[]): boolean {
+function matchesSubstringList(lowerHeader: string, list: readonly string[], isLowercased: boolean): boolean {
   for (let i = 0; i < list.length; i++) {
-    const pattern = list[i].toLowerCase()
+    const raw = list[i]
+    if (typeof raw !== 'string') {
+      continue
+    }
+    const pattern = isLowercased ? raw : raw.toLowerCase()
     if (pattern.length > 0 && lowerHeader.includes(pattern)) {
       return true
     }
+  }
+  return false
+}
+
+function isDeniedHeaderLower(lower: string, options?: HeaderDenyOptions): boolean {
+  const denyList = options?.denyList ?? HEADER_DENY_LIST
+  const denySubstrings = options?.denySubstrings ?? HEADER_DENY_SUBSTRINGS
+  const exactIsLower = denyList === HEADER_DENY_LIST
+  const subIsLower = denySubstrings === HEADER_DENY_SUBSTRINGS
+
+  if (matchesExactList(lower, denyList, exactIsLower) || matchesSubstringList(lower, denySubstrings, subIsLower)) {
+    return true
+  }
+  if (options?.extraDenyList && matchesExactList(lower, options.extraDenyList, false)) {
+    return true
+  }
+  if (options?.extraDenySubstrings && matchesSubstringList(lower, options.extraDenySubstrings, false)) {
+    return true
   }
   return false
 }
@@ -265,20 +279,7 @@ function matchesSubstringList(lowerHeader: string, list: readonly string[]): boo
  * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
  */
 export function isDeniedHeader(header: string, options?: HeaderDenyOptions): boolean {
-  const lower = header.toLowerCase()
-  const denyList = options?.denyList ?? HEADER_DENY_LIST
-  const denySubstrings = options?.denySubstrings ?? HEADER_DENY_SUBSTRINGS
-
-  if (matchesExactList(lower, denyList) || matchesSubstringList(lower, denySubstrings)) {
-    return true
-  }
-  if (options?.extraDenyList && matchesExactList(lower, options.extraDenyList)) {
-    return true
-  }
-  if (options?.extraDenySubstrings && matchesSubstringList(lower, options.extraDenySubstrings)) {
-    return true
-  }
-  return false
+  return isDeniedHeaderLower(header.toLowerCase(), options)
 }
 
 function setHeaderProperty(target: Record<string, string>, key: string, value: string): void {
@@ -304,16 +305,20 @@ export function redactDeniedHeaders(
   headers: Record<string, string | readonly string[]> | null | undefined,
   options?: RedactDeniedHeadersOptions
 ): Record<string, string> | undefined {
-  if (isNullish(headers)) {
+  if (isNullish(headers) || typeof headers !== 'object' || Array.isArray(headers)) {
     return undefined
   }
 
   const lowercaseKeys = options?.lowercaseKeys ?? true
   const result: Record<string, string> = {}
 
-  for (const key of Object.keys(headers)) {
-    const outKey = lowercaseKeys ? key.toLowerCase() : key
-    if (isDeniedHeader(key, options)) {
+  for (const key in headers) {
+    if (!Object.prototype.hasOwnProperty.call(headers, key)) {
+      continue
+    }
+    const lowerKey = key.toLowerCase()
+    const outKey = lowercaseKeys ? lowerKey : key
+    if (isDeniedHeaderLower(lowerKey, options)) {
       setHeaderProperty(result, outKey, REDACTED_HEADER_VALUE)
       continue
     }
@@ -330,78 +335,179 @@ export function redactDeniedHeaders(
   return result
 }
 
-function hasInvalidHostChar(host: string): boolean {
-  for (let i = 0; i < host.length; i++) {
-    const ch = host.charCodeAt(i)
-    if (
-      ch <= 0x20 ||
-      ch === 0x7f ||
-      ch === 35 || // #
-      ch === 47 || // /
-      ch === 58 || // :
-      ch === 60 || // <
-      ch === 62 || // >
-      ch === 63 || // ?
-      ch === 64 || // @
-      ch === 91 || // [
-      ch === 92 || // \
-      ch === 93 || // ]
-      ch === 94 || // ^
-      ch === 124 // |
-    ) {
-      return true
-    }
-  }
-  return false
+function isUrlIgnoredWhitespace(code: number): boolean {
+  return code === 9 || code === 10 || code === 13
 }
 
-function isValidPortString(rawPort: string): boolean {
-  if (!rawPort) {
-    return true
+function skipIgnoredWhitespace(str: string, idx: number): number {
+  let cursor = idx
+  while (cursor < str.length && isUrlIgnoredWhitespace(str.charCodeAt(cursor))) {
+    cursor++
   }
-  if (!PORT_DIGITS_REGEX.test(rawPort)) {
-    return false
-  }
-  const port = Number(rawPort)
-  return port >= 0 && port <= 65535
+  return cursor
 }
 
-function extractHostnameFromString(rawUrl: string): string | null {
-  const match = SCHEME_AUTHORITY_PREFIX_REGEX.exec(rawUrl)
-  if (!match) {
+function isSlashOrBackslash(code: number): boolean {
+  return code === 47 || code === 92
+}
+
+function isAsciiAlpha(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
+}
+
+function isSchemeChar(code: number): boolean {
+  return isAsciiAlpha(code) || (code >= 48 && code <= 57) || code === 43 || code === 45 || code === 46
+}
+
+function findAuthorityRange(rawUrl: string, allowProtocolRelative = false): { start: number; end: number } | null {
+  let prefixStart = 0
+  while (prefixStart < rawUrl.length && rawUrl.charCodeAt(prefixStart) <= 0x20) {
+    prefixStart++
+  }
+  if (prefixStart >= rawUrl.length) {
     return null
   }
 
-  if (typeof URL !== 'undefined') {
-    try {
-      const hostname = new URL(rawUrl).hostname
-      if (typeof hostname === 'string') {
-        return hostname ? hostname.toLowerCase() : null
+  let start: number
+  let backslashTerminatesAuthority = false
+  const firstCode = rawUrl.charCodeAt(prefixStart)
+
+  if (allowProtocolRelative && isSlashOrBackslash(firstCode)) {
+    const secondSlash = skipIgnoredWhitespace(rawUrl, prefixStart + 1)
+    if (secondSlash >= rawUrl.length || !isSlashOrBackslash(rawUrl.charCodeAt(secondSlash))) {
+      return null
+    }
+    start = secondSlash + 1
+    while (start < rawUrl.length) {
+      const ch = rawUrl.charCodeAt(start)
+      if (isSlashOrBackslash(ch) || isUrlIgnoredWhitespace(ch)) {
+        start++
+      } else {
+        break
       }
-    } catch {
-      // Fall through to string-based parsing (e.g. React Native's built-in URL throws
-      // `URL.hostname is not implemented` on getter access).
+    }
+    backslashTerminatesAuthority = true
+  } else {
+    if (!isAsciiAlpha(firstCode)) {
+      return null
+    }
+
+    let scheme = String.fromCharCode(firstCode | 32)
+    let cursor = prefixStart + 1
+    let colonIndex = -1
+
+    while (cursor < rawUrl.length) {
+      const ch = rawUrl.charCodeAt(cursor)
+      if (isUrlIgnoredWhitespace(ch)) {
+        cursor++
+        continue
+      }
+      if (ch === 58) {
+        colonIndex = cursor
+        break
+      }
+      if (!isSchemeChar(ch)) {
+        return null
+      }
+      if (scheme.length <= 5) {
+        scheme += String.fromCharCode(isAsciiAlpha(ch) ? ch | 32 : ch)
+      }
+      cursor++
+    }
+
+    if (colonIndex === -1) {
+      return null
+    }
+
+    const isSpecial = SPECIAL_AUTHORITY_SCHEMES.includes(scheme)
+    backslashTerminatesAuthority = isSpecial || scheme === 'file'
+    if (isSpecial) {
+      // Special HTTP(S)/WS(S)/FTP schemes accept zero or more '/', '\', or WHATWG-ignored tabs/newlines before authority
+      start = colonIndex + 1
+      while (start < rawUrl.length) {
+        const ch = rawUrl.charCodeAt(start)
+        if (isSlashOrBackslash(ch) || isUrlIgnoredWhitespace(ch)) {
+          start++
+        } else {
+          break
+        }
+      }
+    } else {
+      // Non-special schemes require '//' so opaque schemes like mailto:ada@example.com stay intact
+      const firstSlash = skipIgnoredWhitespace(rawUrl, colonIndex + 1)
+      if (firstSlash >= rawUrl.length || rawUrl.charCodeAt(firstSlash) !== 47) {
+        return null
+      }
+      const secondSlash = skipIgnoredWhitespace(rawUrl, firstSlash + 1)
+      if (secondSlash >= rawUrl.length || rawUrl.charCodeAt(secondSlash) !== 47) {
+        return null
+      }
+      start = skipIgnoredWhitespace(rawUrl, secondSlash + 1)
     }
   }
 
-  const authorityStart = match[0].length
-  let authorityEnd = rawUrl.length
-  for (let i = authorityStart; i < rawUrl.length; i++) {
+  let end = rawUrl.length
+  for (let i = start; i < rawUrl.length; i++) {
     const ch = rawUrl.charCodeAt(i)
-    if (ch === 47 || ch === 63 || ch === 35 || ch === 92) {
-      authorityEnd = i
+    if (ch === 47 || ch === 63 || ch === 35 || (backslashTerminatesAuthority && ch === 92)) {
+      end = i
       break
     }
   }
 
-  if (authorityEnd <= authorityStart) {
+  return end > start ? { start, end } : null
+}
+
+let cachedUrlCtor: typeof URL | undefined
+let cachedUrlHostnameSupported = false
+
+function supportsNativeUrlHostname(): boolean {
+  if (typeof URL === 'undefined') {
+    return false
+  }
+  if (URL === cachedUrlCtor) {
+    return cachedUrlHostnameSupported
+  }
+  cachedUrlCtor = URL
+  try {
+    // Rejects React Native's regex URL.hostname (case-sensitive scheme and greedy '@' across path/query)
+    cachedUrlHostnameSupported = new URL('HTTPS://u:p@a.b:8443/x@c.d?e=f@g.h').hostname === 'a.b'
+  } catch {
+    cachedUrlHostnameSupported = false
+  }
+  return cachedUrlHostnameSupported
+}
+
+function extractHostnameFromString(rawUrl: string): string | null {
+  if (supportsNativeUrlHostname()) {
+    try {
+      const hostname = new URL(rawUrl).hostname
+      return hostname ? hostname.toLowerCase() : null
+    } catch {
+      return null
+    }
+  }
+
+  const authority = findAuthorityRange(rawUrl)
+  if (!authority) {
     return null
   }
 
-  let hostPort = rawUrl.slice(authorityStart, authorityEnd)
+  let hostPort = rawUrl.slice(authority.start, authority.end)
+  let trimEnd = hostPort.length
+  while (trimEnd > 0 && hostPort.charCodeAt(trimEnd - 1) <= 0x20) {
+    trimEnd--
+  }
+  if (trimEnd !== hostPort.length) {
+    hostPort = hostPort.slice(0, trimEnd)
+  }
+
   const atIndex = hostPort.lastIndexOf('@')
   if (atIndex !== -1) {
     hostPort = hostPort.slice(atIndex + 1)
+  }
+  if (hostPort.indexOf('\t') !== -1 || hostPort.indexOf('\n') !== -1 || hostPort.indexOf('\r') !== -1) {
+    hostPort = hostPort.replace(/[\t\n\r]+/g, '')
   }
   if (!hostPort) {
     return null
@@ -413,36 +519,43 @@ function extractHostnameFromString(rawUrl: string): string | null {
     if (closeBracket <= 1) {
       return null
     }
-    const ipv6Inner = hostPort.slice(1, closeBracket)
-    if (!IPV6_LITERAL_REGEX.test(ipv6Inner) || !ipv6Inner.includes(':')) {
+    if (closeBracket + 1 < hostPort.length && hostPort.charCodeAt(closeBracket + 1) !== 58) {
       return null
-    }
-    const rest = hostPort.slice(closeBracket + 1)
-    if (rest.length > 0) {
-      if (rest.charCodeAt(0) !== 58 || !isValidPortString(rest.slice(1))) {
-        return null
-      }
     }
     return hostPort.slice(0, closeBracket + 1).toLowerCase()
   }
 
   const colonIndex = hostPort.indexOf(':')
-  let host: string
-  if (colonIndex === -1) {
-    host = hostPort
-  } else {
-    if (hostPort.indexOf(':', colonIndex + 1) !== -1) {
-      return null
+  const host = colonIndex === -1 ? hostPort : hostPort.slice(0, colonIndex)
+  return host ? host.toLowerCase() : null
+}
+
+function readObjectHostname(url: object): string | null | undefined {
+  try {
+    if ('hostname' in url) {
+      const raw = (url as { hostname?: unknown }).hostname
+      if (typeof raw === 'string') {
+        return raw ? raw.toLowerCase() : null
+      }
     }
-    if (!isValidPortString(hostPort.slice(colonIndex + 1))) {
-      return null
+  } catch {
+    // React Native's built-in URL can throw 'URL.hostname is not implemented'
+  }
+  return undefined
+}
+
+function readObjectHrefHostname(url: object): string | null | undefined {
+  try {
+    if ('href' in url) {
+      const raw = (url as { href?: unknown }).href
+      if (typeof raw === 'string') {
+        return extractHostnameFromString(raw)
+      }
     }
-    host = hostPort.slice(0, colonIndex)
+  } catch {
+    return undefined
   }
-  if (!host || hasInvalidHostChar(host)) {
-    return null
-  }
-  return host.toLowerCase()
+  return undefined
 }
 
 function hostnameFromUrlLike(url: NetworkUrlLike | null | undefined): string | null {
@@ -452,13 +565,49 @@ function hostnameFromUrlLike(url: NetworkUrlLike | null | undefined): string | n
   if (typeof url === 'string') {
     return extractHostnameFromString(url)
   }
-  if ('url' in url && typeof url.url === 'string') {
-    return extractHostnameFromString(url.url)
+  if (typeof url !== 'object') {
+    return null
   }
-  if ('hostname' in url && typeof url.hostname === 'string') {
-    return url.hostname ? url.hostname.toLowerCase() : null
+  try {
+    if ('url' in url) {
+      const rawUrl = (url as { url?: unknown }).url
+      if (typeof rawUrl === 'string') {
+        return extractHostnameFromString(rawUrl)
+      }
+    }
+  } catch {
+    // fall through to hostname/href
   }
-  return null
+  if (supportsNativeUrlHostname()) {
+    const hostname = readObjectHostname(url)
+    if (hostname !== undefined) {
+      return hostname
+    }
+    return readObjectHrefHostname(url) ?? null
+  }
+  const hrefHostname = readObjectHrefHostname(url)
+  if (hrefHostname !== undefined) {
+    return hrefHostname
+  }
+  return readObjectHostname(url) ?? null
+}
+
+function matchesHostDenyList(lowerHost: string, denyList: readonly string[]): boolean {
+  if (!Array.isArray(denyList)) {
+    return false
+  }
+  const isLowercased = denyList === DEFAULT_PAYLOAD_HOST_DENY_LIST
+  for (let i = 0; i < denyList.length; i++) {
+    const raw = denyList[i]
+    if (typeof raw !== 'string') {
+      continue
+    }
+    const deny = isLowercased ? raw : raw.toLowerCase()
+    if (deny.length > 0 && lowerHost.endsWith(deny)) {
+      return true
+    }
+  }
+  return false
 }
 
 /**
@@ -472,18 +621,11 @@ export function isHostOnDenyList(
   const hostname = hostnameFromUrlLike(url)
   const defaultNotDenied: HostDenyListResult = { hostname, isHostDenied: false }
 
-  if (!denyList.length || !hostname?.trim().length) {
+  if (!Array.isArray(denyList) || !denyList.length || !hostname?.trim().length) {
     return defaultNotDenied
   }
 
-  for (let i = 0; i < denyList.length; i++) {
-    const deny = denyList[i].toLowerCase()
-    if (deny.length > 0 && hostname.endsWith(deny)) {
-      return { hostname, isHostDenied: true }
-    }
-  }
-
-  return defaultNotDenied
+  return matchesHostDenyList(hostname, denyList) ? { hostname, isHostDenied: true } : defaultNotDenied
 }
 
 /**
@@ -510,25 +652,22 @@ export function isHostDenyListMarker(
   if (!hostname || !MARKER_HOSTNAME_REGEX.test(hostname)) {
     return false
   }
-  const lowerHost = hostname.toLowerCase()
-  for (let i = 0; i < denyList.length; i++) {
-    const deny = denyList[i].toLowerCase()
-    if (deny.length > 0 && lowerHost.endsWith(deny)) {
-      return true
-    }
-  }
-  return false
+  return matchesHostDenyList(hostname.toLowerCase(), denyList)
 }
 
 /**
  * Checks whether a `Content-Type` header value matches an excluded body type. When `mobile` is
  * true, protobuf/ConnectRPC/gRPC types are excluded in both directions and `text/event-stream` is
- * excluded for responses.
+ * excluded when `direction` is `'response'` (default `'response'`).
  * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
  */
 export function isNeverRecordBodyContentType(
   contentType: string | null | undefined,
-  options?: { direction?: 'request' | 'response'; mobile?: boolean }
+  options?: {
+    /** @default 'response' */
+    direction?: 'request' | 'response'
+    mobile?: boolean
+  }
 ): boolean {
   if (!contentType) {
     return false
@@ -551,9 +690,7 @@ export function isNeverRecordBodyContentType(
 }
 
 /**
- * Returns true if `value` contains any ASCII control character other than `\t` (U+0009),
- * `\n` (U+000A), or `\r` (U+000D) — specifically U+0000–U+0008, U+000B–U+000C, U+000E–U+001F,
- * or U+007F.
+ * Returns true if `value` contains any ASCII control character other than `\t`, `\n`, or `\r`.
  * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
  */
 export function hasDisallowedControlCharacters(value: string): boolean {
@@ -573,32 +710,17 @@ export function hasDisallowedControlCharacters(value: string): boolean {
  * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
  */
 export function stripUrlCredentials(url: string): string {
-  const match = SCHEME_AUTHORITY_PREFIX_REGEX.exec(url)
-  if (!match) {
+  const authority = findAuthorityRange(url, true)
+  if (!authority) {
     return url
   }
 
-  const authorityStart = match[0].length
-  let authorityEnd = url.length
-  for (let i = authorityStart; i < url.length; i++) {
-    const ch = url.charCodeAt(i)
-    // '/', '?', '#', '\' terminate the authority component
-    if (ch === 47 || ch === 63 || ch === 35 || ch === 92) {
-      authorityEnd = i
-      break
-    }
-  }
-
-  if (authorityEnd <= authorityStart) {
+  const atIndex = url.lastIndexOf('@', authority.end - 1)
+  if (atIndex < authority.start) {
     return url
   }
 
-  const atIndex = url.lastIndexOf('@', authorityEnd - 1)
-  if (atIndex < authorityStart) {
-    return url
-  }
-
-  return url.slice(0, authorityStart) + url.slice(atIndex + 1)
+  return url.slice(0, authority.start) + url.slice(atIndex + 1)
 }
 
 /**
@@ -614,7 +736,7 @@ export function stripUrlCredentialsAndFragment(url: string): string {
 /**
  * Applies the default body-content scrubber to a captured request or response body:
  * 1. Checks payment-card numbers (Luhn + BIN prefix) and US SSNs.
- * 2. Checks the 11 case-insensitive credential keywords in `PAYLOAD_CONTENT_DENY_LIST` order.
+ * 2. Checks the case-insensitive credential keywords in `PAYLOAD_CONTENT_DENY_LIST` order.
  *
  * When `options.preserveMarkers` is true, `<hostname> is in deny list` and `BODY_TOO_LARGE_MARKER`
  * placeholders are returned untouched.
@@ -635,16 +757,16 @@ export function scrubPayload(
     return payload
   }
 
-  if (
-    options?.preserveMarkers &&
-    (isBodyTooLargeMarker(payload) || isHostDenyListMarker(payload, options.hostDenyList))
-  ) {
+  if (options?.preserveMarkers && isBodyTooLargeMarker(payload)) {
     return payload
   }
 
-  const trimmed = payload.trim()
-  if (containsCreditCardNumberInText(trimmed) || containsSSNInText(trimmed)) {
+  if (containsCreditCardNumberInText(payload) || containsSSNInText(payload)) {
     return `${SESSION_RECORDING_PREFIX} ${label} body ${REDACTED_HEADER_VALUE}`
+  }
+
+  if (options?.preserveMarkers && isHostDenyListMarker(payload, options.hostDenyList)) {
+    return payload
   }
 
   const lower = payload.toLowerCase()

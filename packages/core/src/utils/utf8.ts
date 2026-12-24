@@ -10,7 +10,11 @@ function getTextEncoder(): TextEncoder | null {
 // TextEncoder where the runtime has it, as it's faster on large payloads. It is missing on Hermes before
 // React Native 0.74 and on JSC, so the bytes are counted by hand there. A lone surrogate counts 3 bytes,
 // the U+FFFD it becomes when encoded.
-/** UTF-8 size of `value`. */
+/**
+ * UTF-8 size of `value` in bytes. Works across Hermes, JSC, Node, and browser runtimes without
+ * relying on `Blob`.
+ * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
+ */
 export function utf8Length(value: string): number {
   const encoder = getTextEncoder()
   return encoder ? encoder.encode(value).length : countUtf8Bytes(value)

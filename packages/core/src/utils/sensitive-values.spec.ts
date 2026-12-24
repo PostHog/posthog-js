@@ -57,8 +57,69 @@ describe('sensitive-values', () => {
       const badLuhn = '2223003122003221'
       expect(anchoredCCRegex.test(badLuhn)).toBe(true)
       expect(passesLuhnCheck(badLuhn)).toBe(false)
+      expect(containsAnyCreditCardNumber(badLuhn)).toBe(false)
       expect(containsCreditCardNumberInText(`{"pan":"${badLuhn}"}`)).toBe(false)
       expect(removeCreditCardNumbers(`Ref ${badLuhn} ok`)).toBe(`Ref ${badLuhn} ok`)
+    })
+  })
+
+  describe('19-digit Visa PANs', () => {
+    it.each([
+      ['compact', '4479667352342682672'],
+      ['spaced', '4479 6673 5234 2682 672'],
+      ['hyphenated', '4479-6673-5234-2682-672'],
+    ])('detects and removes valid Luhn 19-digit Visa PAN (%s)', (_label, formatted) => {
+      const compact = formatted.replace(/[- ]/g, '')
+      expect(passesLuhnCheck(compact)).toBe(true)
+      expect(anchoredCCRegex.test(compact)).toBe(true)
+      expect(containsAnyCreditCardNumber(formatted)).toBe(true)
+      expect(containsCreditCardNumberInText(`{"pan":"${formatted}"}`)).toBe(true)
+      expect(removeCreditCardNumbers(`Card ${formatted} ok`)).toBe('Card  ok')
+    })
+
+    it('preserves Luhn-invalid 19-digit Visa-prefixed number', () => {
+      const badLuhn = '4479667352342682673'
+      expect(anchoredCCRegex.test(badLuhn)).toBe(true)
+      expect(passesLuhnCheck(badLuhn)).toBe(false)
+      expect(containsAnyCreditCardNumber(badLuhn)).toBe(false)
+      expect(containsCreditCardNumberInText(`{"pan":"${badLuhn}"}`)).toBe(false)
+      expect(removeCreditCardNumbers(`Ref ${badLuhn} ok`)).toBe(`Ref ${badLuhn} ok`)
+    })
+
+    it('still excludes UUIDs after widening maxCCLength to 19', () => {
+      const uuidPath = '/projects/586aea1f-baa4-4111-8111-1118abcdefab/settings'
+      expect(removeCreditCardNumbers(uuidPath)).toBe(uuidPath)
+    })
+  })
+
+  describe('containsAnyCreditCardNumber', () => {
+    it.each([
+      ['19-digit Visa', '4479667352342682673'],
+      ['hyphenated 19-digit Visa', '4479-6673-5234-2682-673'],
+      ['spaced 19-digit Visa', '4479 6673 5234 2682 673'],
+      ['Mastercard 2-series', '2223003122003221'],
+      ['hyphenated Mastercard 2-series', '2223-0031-2200-3221'],
+      ['hyphenated 16-digit Visa', '4111-1111-1111-1112'],
+      ['compact 16-digit Visa', '4111111111111112'],
+      ['>5-group 16-digit Visa', '41-11-11-11-11-11-11-12'],
+      ['empty value', ''],
+    ])('returns false for Luhn-invalid or non-card values (%s)', (_label, value) => {
+      expect(containsAnyCreditCardNumber(value)).toBe(false)
+    })
+
+    it.each([
+      ['>5-group 16-digit Visa', '41-11-11-11-11-11-11-11'],
+      ['compact 19-digit Visa', '4479667352342682672'],
+      ['hyphenated 19-digit Visa', '4479-6673-5234-2682-672'],
+      ['embedded 19-digit Visa in text', 'Order 4479-6673-5234-2682-672'],
+    ])('returns true for Luhn-valid card numbers across groupings (%s)', (_label, value) => {
+      expect(containsAnyCreditCardNumber(value)).toBe(true)
+    })
+
+    it('still catches Luhn-valid cards split into more than 5 groups that removeCreditCardNumbers skips', () => {
+      const manyGroups = '41-11-11-11-11-11-11-11'
+      expect(removeCreditCardNumbers(manyGroups)).toBe(manyGroups)
+      expect(containsAnyCreditCardNumber(manyGroups)).toBe(true)
     })
   })
 
@@ -66,45 +127,56 @@ describe('sensitive-values', () => {
     it.each([
       ['Visa 16-digit', '{"card":"4242 4242 4242 4242"}'],
       ['Visa 13-digit', '{"card":"4222222222222"}'],
-      ['Visa 19-digit compact', '{"card":"4479667352342682672"}'],
-      ['Visa 19-digit spaced', '{"card":"4479 6673 5234 2682 672"}'],
-      ['Visa 19-digit hyphenated', '{"card":"4479-6673-5234-2682-672"}'],
       ['Mastercard 5-series', '{"card":"5500-0000-0000-0004"}'],
       ['Amex 15-digit', '{"card":"3782 822463 10005"}'],
       ['Discover 16-digit', '{"card":"6011 1111 1111 1117"}'],
       ['next to numeric metadata', '{"note":"card1 4242 4242 4242 4242 3rd floor"}'],
-      ['standalone card spanning full string', '4242 4242 4242 4242'],
-      ['inner run between identifier-attached digit groups', 'abc123 4242-4242-4242-4242-99abc'],
-      ['hyphen-delimited inner run between identifier-attached digits', 'a1-4242-4242-4242-4242-1a'],
-      ['hyphen-delimited run directly next to letters', 'a-4242-4242-4242-4242-b'],
-      ['underscore-bounded outer digits with delimited inner card', '_1 4242 4242 4242 4242 1_'],
-      ['punctuation-delimited runs', '12,4242 4242 4242 4242,34'],
+      ['bare card at string boundaries', '4242 4242 4242 4242'],
+      ['surrounded by leading and trailing hyphens/spaces', ' - 4242 - 4242 - 4242 - 4242 - '],
+      ['after identifier-prefixed digit and space', 'a0 4242 4242 4242 4242'],
+      ['before trailing identifier-suffixed group', '4242 4242 4242 4242 1234a'],
+      ['after failed identifier-terminated run', '0 4242424242424242a 4242 4242 4242 4242'],
+      ['after split alphanumeric groups', '12 34a 56 78, pan 4242 4242 4242 4242'],
+      ...['/', ':', '@', '[', '^', '`', '{'].map((d): [string, string] => [
+        `delimited by ${d} between identifiers`,
+        `a${d}4242424242424242${d}a`,
+      ]),
     ])('detects %s in body text', (_label, body) => {
       expect(containsCreditCardNumberInText(body)).toBe(true)
     })
 
     it.each([
+      ['empty text', ''],
+      ['single digit', '4'],
+      ['spaces and hyphens only', '   ---   '],
       ['invalid Luhn', '{"id":"4242 4242 4242 4241"}'],
-      ['Visa 19-digit invalid Luhn', '{"card":"4479667352342682673"}'],
       ['identifier-attached digits', '{"id":"prefix4242424242424242suffix"}'],
-      ['identifier prefix without separator', 'abc4242424242424242'],
-      ['identifier suffix without separator', '4242424242424242xyz'],
-      ['underscore prefix without separator', '_4242424242424242'],
-      ['underscore suffix without separator', '4242424242424242_'],
-      ['leading card group attached to identifier', 'abc4242 4242 4242 4242'],
-      ['trailing card group attached to identifier', '4242 4242 4242 4242xyz'],
+      ['leading uppercase identifier', 'A4242424242424242'],
+      ['leading lowercase identifier', 'z4242424242424242'],
+      ['leading underscore identifier', '_4242424242424242'],
+      ['leading digit-in-identifier attachment', 'x04242424242424242'],
+      ['trailing uppercase identifier', '4242424242424242Z'],
+      ['trailing lowercase identifier', '4242424242424242z'],
+      ['trailing underscore identifier', '4242424242424242_'],
+      ['trailing digit-in-identifier attachment', '42424242424242420x'],
+      ['spaced prefix with trailing identifier on last card group', '0 4242 4242 4242 4242a'],
+      ['single-digit prefix before identifier-suffixed card digits', '0 4242424242424242a'],
+      ['card split across identifier character', '4242 4242a 4242 4242'],
+      ['short groups split by letter', '12 34a 56 78'],
+      ['tab-separated groups (only space and hyphen join a run)', '4242\t4242\t4242\t4242'],
+      ['newline-separated groups', '4242\n4242\n4242\n4242'],
+      ['NBSP-separated groups', '4242\u00a04242\u00a04242\u00a04242'],
       ['timestamp', '{"createdAt":1760000000008}'],
       ['UUID', '{"optionId":"a2086e30-2564-40d2-b260-074641cd3b89"}'],
     ])('does not flag %s', (_label, body) => {
       expect(containsCreditCardNumberInText(body)).toBe(false)
     })
 
-    it('handles long repeated " 0" inputs in linear time without regex backtracking', () => {
-      const repeatedRun = '0' + ' 0'.repeat(50_000)
-
-      expect(containsCreditCardNumberInText(repeatedRun + 'a')).toBe(false)
-      expect(containsCreditCardNumberInText(repeatedRun + '!')).toBe(false)
-      expect(containsCreditCardNumberInText(repeatedRun + ' 4242 4242 4242 4242')).toBe(true)
+    it('handles large repeated space-zero runs without false positives or missed trailing cards', () => {
+      const repeatedZeroes = '0' + ' 0'.repeat(50_000)
+      expect(containsCreditCardNumberInText(repeatedZeroes)).toBe(false)
+      expect(containsCreditCardNumberInText(`${repeatedZeroes}a`)).toBe(false)
+      expect(containsCreditCardNumberInText(`${'0' + ' 0'.repeat(25_000)} 4242 4242 4242 4242`)).toBe(true)
     })
   })
 

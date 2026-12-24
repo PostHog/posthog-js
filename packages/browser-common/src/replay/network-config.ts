@@ -10,7 +10,7 @@ import {
     MAX_PAYLOAD_SIZE_BYTES,
     REDACTED_HEADER_VALUE,
     scrubPayload,
-    utf8ByteLength,
+    utf8Length,
 } from '@posthog/core'
 import { convertToURL } from '../utils/request-utils'
 import { logger } from '../utils/logger'
@@ -123,7 +123,7 @@ function enforcePayloadSizeLimit(
         return payload
     }
 
-    let requestContentLength: string | number = headers?.['content-length'] || utf8ByteLength(payload)
+    let requestContentLength: string | number = headers?.['content-length'] || utf8Length(payload)
     if (isString(requestContentLength)) {
         requestContentLength = parseInt(requestContentLength)
     }

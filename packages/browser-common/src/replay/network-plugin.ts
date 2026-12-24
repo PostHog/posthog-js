@@ -610,10 +610,6 @@ function bodyReadFailedMessage(reason: unknown): string {
     return `${BODY_READ_FAILED_MESSAGE}: ${reason}`
 }
 
-function bodyTooLargeMessage(limitBytes: number): string {
-    return bodyTooLargeMarker(limitBytes)
-}
-
 // when the body declares a content-length over the limit we can skip reading it entirely.
 // this trusts content-length the same way config.ts enforcePayloadSizeLimit does.
 // known accepted risk: for a compressed response content-length is the compressed size while the
@@ -639,7 +635,7 @@ export function _readBody(r: Request | Response, options: NetworkRecordOptions):
     const limitBytes = effectivePayloadLimitBytes(options)
     // skip the read for bodies the headers already tell us are over the limit
     if (_contentLengthExceedsLimit(r, limitBytes)) {
-        return Promise.resolve(bodyTooLargeMessage(limitBytes))
+        return Promise.resolve(bodyTooLargeMarker(limitBytes))
     }
     return _tryReadBodyStreaming(r, limitBytes)
 }
@@ -753,7 +749,7 @@ export function _tryReadBodyStreaming(r: Request | Response, limitBytes: number)
 
                     if (value) {
                         if (received + value.byteLength > limitBytes) {
-                            done(bodyTooLargeMessage(limitBytes))
+                            done(bodyTooLargeMarker(limitBytes))
                             return
                         }
                         received += value.byteLength
