@@ -188,6 +188,24 @@ describe.each(providerCases)('$provider OpenAI-compatible telemetry parity', ({ 
     expect(JSON.stringify(properties)).not.toContain(binary)
   })
 
+  test('captures the tools passed to responses.parse', async () => {
+    const posthog = createPostHogMock()
+    const client = createClient(providerFetch(), posthog)
+
+    await client.responses.parse({ model: 'gpt-4o', input: 'Weather?', tools } as any)
+
+    expect(posthog.capture.mock.calls[0][0].properties).toMatchObject({ $ai_provider: provider, $ai_tools: tools })
+  })
+
+  test('omits $ai_tools when responses.parse is called without tools', async () => {
+    const posthog = createPostHogMock()
+    const client = createClient(providerFetch(), posthog)
+
+    await client.responses.parse({ model: 'gpt-4o', input: 'Weather?' })
+
+    expect(posthog.capture.mock.calls[0][0].properties).not.toHaveProperty('$ai_tools')
+  })
+
   test('sanitizes Responses instructions on success', async () => {
     const posthog = createPostHogMock()
     const client = createClient(providerFetch(), posthog)

@@ -153,7 +153,6 @@ export function responsesHandlers(
                           ? undefined
                           : (accumulated.firstTokenTime - startTime) / 1000,
                       usage: accumulated.usage,
-                      includeTools: true,
                     }
                   )
                 )
@@ -242,7 +241,6 @@ export function responsesHandlers(
                     response: result,
                     output: formatResponseOpenAI({ output: result.output }),
                     latency: (Date.now() - startTime) / 1000,
-                    includeTools: true,
                     includeRequestId: true,
                   }
                 )

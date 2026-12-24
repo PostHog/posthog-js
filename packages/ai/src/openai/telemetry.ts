@@ -219,7 +219,6 @@ export function buildResponsesSuccessOptions(
     latency?: number
     timeToFirstToken?: number
     usage?: TokenUsage
-    includeTools?: boolean
     includeRequestId?: boolean
   }
 ): CaptureAiGenerationOptions {
@@ -238,7 +237,7 @@ export function buildResponsesSuccessOptions(
     httpStatus: 200,
     usage: result.usage ?? buildResponsesUsage(response.usage, response),
     stopReason: responsesStopReason(response),
-    tools: result.includeTools ? extractAvailableToolCalls('openai', context.params) : undefined,
+    tools: extractAvailableToolCalls('openai', context.params),
     completionId: response.id,
     providerMetadata: buildProviderMetadata({
       requestId: result.includeRequestId ? extractRequestId(response) : undefined,
@@ -256,7 +255,6 @@ export function buildBackgroundResponseOptions(
     response,
     output: formatResponseOpenAI({ output: response.output }),
     latency: getBackgroundResponseLatency(response),
-    includeTools: true,
     includeRequestId: true,
   })
 }
