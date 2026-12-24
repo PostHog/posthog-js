@@ -38,6 +38,27 @@ describe('PostHog Core', () => {
       expect(posthog.getPersistedProperty(PostHogPersistedProperty.OptedOut)).toEqual(false)
     })
 
+    it('should report the opt-out state from isOptOut()', async () => {
+      expect(posthog.isOptOut()).toEqual(false)
+      posthog.optOut()
+      expect(posthog.isOptOut()).toEqual(true)
+      posthog.optIn()
+      expect(posthog.isOptOut()).toEqual(false)
+    })
+
+    it('should report an initial opt-out from isOptOut()', async () => {
+      ;[posthog, mocks] = createTestClient('TEST_API_KEY', { defaultOptIn: false })
+      expect(posthog.isOptOut()).toEqual(true)
+    })
+
+    it('should report a persisted opt-out from isOptOut()', async () => {
+      ;[posthog, mocks] = createTestClient('TEST_API_KEY', {}, (mocks) => {
+        mocks.storage.setItem(PostHogPersistedProperty.OptedOut, true)
+      })
+
+      expect(posthog.isOptOut()).toEqual(true)
+    })
+
     it('should start in the correct state', async () => {
       ;[posthog, mocks] = createTestClient('TEST_API_KEY', { defaultOptIn: false }, (mocks) => {
         mocks.storage.setItem(PostHogPersistedProperty.OptedOut, true)
