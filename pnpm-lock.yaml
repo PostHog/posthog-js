@@ -341,7 +341,7 @@ importers:
         version: 10.29.3
       react:
         specifier: '>=16.8.0'
-        version: 19.3.1
+        version: 19.2.7
       web-vitals:
         specifier: ^6.2.1
         version: 6.2.1
@@ -786,7 +786,7 @@ importers:
         version: 4.25.0(@cfworker/json-schema@4.1.1)(@valibot/to-json-schema@1.7.1(valibot@1.4.2(typescript@7.0.2)))(ajv-formats@3.0.1(ajv@8.20.0))(ajv@8.20.0)(jose@6.2.12)(openapi-types@12.1.3)(supports-color@10.2.2)
       mcp-handler:
         specifier: 2.3.1
-        version: 2.3.1(@modelcontextprotocol/server@2.3.1)(next@15.5.29(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.9.0)(@playwright/test@1.52.0)(react-dom@19.2.7(react@19.3.1))(react@19.3.1))
+        version: 2.3.1(@modelcontextprotocol/server@2.3.1)(next@15.5.29(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.9.0)(@playwright/test@1.52.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7))
       mcp-sdk-v1-31:
         specifier: npm:@modelcontextprotocol/sdk@1.31.0
         version: '@modelcontextprotocol/sdk@1.31.0(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@3.25.76)'
@@ -926,7 +926,7 @@ importers:
         version: 7.7.1
       next:
         specifier: ^15.5.29
-        version: 15.5.29(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.9.0)(@playwright/test@1.52.0)(react-dom@19.2.7(react@19.3.1))(react@19.2.7)
+        version: 15.5.29(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.9.0)(@playwright/test@1.52.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
       typescript:
         specifier: catalog:native
         version: 7.0.2
@@ -1024,7 +1024,7 @@ importers:
     devDependencies:
       '@nuxt/devtools':
         specifier: ^3.3.1
-        version: 3.4.0(@vercel/functions@3.4.3(@aws-sdk/credential-provider-web-identity@3.972.79))(db0@0.3.4)(ioredis@5.11.1(supports-color@10.2.2))(magic-string@1.1.0)(oxc-parser@0.140.0)(rolldown@1.2.4)(supports-color@10.2.2)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2))
+        version: 3.4.0(@vercel/functions@3.4.3(@aws-sdk/credential-provider-web-identity@3.972.79))(db0@0.3.4)(ioredis@5.11.1(supports-color@10.2.2))(magic-string@1.1.0)(oxc-parser@0.140.0)(rolldown@1.2.4)(supports-color@10.2.2)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2))
       '@nuxt/module-builder':
         specifier: ^1.0.2
         version: 1.0.2(@nuxt/cli@3.37.0(@nuxt/schema@4.1.3)(@parcel/watcher@2.5.6)(cac@6.7.14)(magicast@0.5.3)(supports-color@10.2.2))(@vue/compiler-core@3.5.40)(esbuild@0.25.12)(typescript@5.8.2)(vue@3.5.40(typescript@5.8.2))
@@ -1048,13 +1048,13 @@ importers:
         version: 2.10.0
       nitro:
         specifier: 3.0.260610-beta
-        version: 3.0.260610-beta(@vercel/functions@3.4.3(@aws-sdk/credential-provider-web-identity@3.972.79))(chokidar@5.0.0)(dotenv@17.4.2)(giget@3.3.1)(ioredis@5.11.1(supports-color@10.2.2))(jiti@2.7.0)(lru-cache@11.5.2)(miniflare@4.20260730.0)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))
+        version: 3.0.260610-beta(@vercel/functions@3.4.3(@aws-sdk/credential-provider-web-identity@3.972.79))(chokidar@5.0.0)(dotenv@17.4.2)(giget@3.3.1)(ioredis@5.11.1(supports-color@10.2.2))(jiti@2.7.0)(lru-cache@11.5.2)(miniflare@4.20260730.0)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))
       nitropack:
         specifier: 2.13.4
-        version: 2.13.4(@parcel/watcher@2.5.6)(@rspack/core@2.1.10(@swc/helpers@0.5.23))(@vercel/functions@3.4.3(@aws-sdk/credential-provider-web-identity@3.972.79))(oxc-parser@0.140.0)(rolldown@1.2.4)(srvx@0.11.22)(supports-color@10.2.2)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+        version: 2.13.4(@parcel/watcher@2.5.6)(@rspack/core@2.1.10(@swc/helpers@0.5.23))(@vercel/functions@3.4.3(@aws-sdk/credential-provider-web-identity@3.972.79))(oxc-parser@0.140.0)(rolldown@1.2.4)(srvx@0.11.22)(supports-color@10.2.2)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
       nuxt:
         specifier: ^4.5.1
-        version: 4.5.1(662f9cc6615bd117348e136a5ba83a4a)
+        version: 4.5.1(70fe4e782b7d795d1184fbe30c4f8205)
       typescript:
         specifier: 'catalog:'
         version: 5.8.2
@@ -12172,6 +12172,7 @@ packages:
 
   fontfaceobserver@2.3.0:
     resolution: {integrity: sha512-6FPvD/IVyT4ZlNe7Wcn5Fb/4ChigpucKYSvD6a+0iMoLn2inpo711eyIcKjmDtE5XNcgAkSH9uN/nfAeZzHEfg==}
+    deprecated: No longer maintained. All modern browsers support the CSS Font Loading API (document.fonts and FontFace); use that instead.
 
   for-each@0.3.5:
     resolution: {integrity: sha512-dKx12eRCVIzqCxFGplyFKJMPvLEWgmNtUrpTiJIR5u97zEhRG8ySrtboPHZXx7daLxQVrl643cTzbab2tkQjxg==}
@@ -13638,8 +13639,8 @@ packages:
   jju@1.4.0:
     resolution: {integrity: sha512-8wb9Yw966OSxApiCt0K3yNJL8pnNeIv+OEq2YMidz4FKP6nonSRoOXc80iXY4JaN2FC11B9qsNmDsm+ZOfMROA==}
 
-  joi@17.13.3:
-    resolution: {integrity: sha512-otDA4ldcIx+ZXsKHWmp0YizCweVRZG96J10b0FevjfuncLO1oX59THoAmHkNubYJ+9gWsYsp5k8v4ib6oDv1fA==}
+  joi@17.13.9:
+    resolution: {integrity: sha512-llFCT2rVtfwgBCaIqxtjim+iHqrgss4ONiGSYiiGH9jnjWq90ppSRffqmqKvwpa8W+YfILyQV6XyGcegXX2T4g==}
 
   join-component@1.1.0:
     resolution: {integrity: sha512-bF7vcQxbODoGK1imE2P9GS9aw4zD0Sd+Hni68IMZLj7zRnquH7dXUmMw9hDI5S/Jzt7q+IyTXN0rSg2GI0IKhQ==}
@@ -16616,10 +16617,6 @@ packages:
 
   react@19.2.7:
     resolution: {integrity: sha512-HNe9WslTbXmFK8o8cmwgAeJFSBvt1bPdHCVKtaaV+WlAN36mpT4hcRpwbf3fY56ar2oIXzsBpOAiIRHAdY0OlQ==}
-    engines: {node: '>=0.10.0'}
-
-  react@19.3.1:
-    resolution: {integrity: sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw==}
     engines: {node: '>=0.10.0'}
 
   read-file-relative@1.2.0:
@@ -22891,17 +22888,17 @@ snapshots:
     optionalDependencies:
       '@devframes/hub': 0.7.15(devframe@0.7.15(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(cac@6.7.14)(srvx@0.11.22)(typescript@5.8.2))
 
-  '@dxup/nuxt@0.5.5(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))':
+  '@dxup/nuxt@0.5.5(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))':
     dependencies:
       '@dxup/unimport': 0.1.2
-      '@nuxt/kit': 4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))
+      '@nuxt/kit': 4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))
       '@vue/compiler-dom': 3.5.40
       chokidar: 5.0.0
       knitwork: 1.3.0
       magic-string: 1.1.0
       pathe: 2.0.3
       tinyglobby: 0.2.17
-      unplugin: 3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      unplugin: 3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
     transitivePeerDependencies:
       - '@farmfe/core'
       - '@rspack/core'
@@ -25080,11 +25077,11 @@ snapshots:
 
   '@nuxt/devalue@2.0.2': {}
 
-  '@nuxt/devtools-kit@3.4.0(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))':
+  '@nuxt/devtools-kit@3.4.0(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))':
     dependencies:
-      '@nuxt/kit': 4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))
+      '@nuxt/kit': 4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))
       execa: 8.0.1
-      vite: 8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0)
+      vite: 7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0)
     transitivePeerDependencies:
       - magic-string
       - magicast
@@ -25103,11 +25100,11 @@ snapshots:
       pkg-types: 2.3.1
       semver: 7.8.6
 
-  '@nuxt/devtools@3.4.0(@vercel/functions@3.4.3(@aws-sdk/credential-provider-web-identity@3.972.79))(db0@0.3.4)(ioredis@5.11.1(supports-color@10.2.2))(magic-string@1.1.0)(oxc-parser@0.140.0)(rolldown@1.2.4)(supports-color@10.2.2)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2))':
+  '@nuxt/devtools@3.4.0(@vercel/functions@3.4.3(@aws-sdk/credential-provider-web-identity@3.972.79))(db0@0.3.4)(ioredis@5.11.1(supports-color@10.2.2))(magic-string@1.1.0)(oxc-parser@0.140.0)(rolldown@1.2.4)(supports-color@10.2.2)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2))':
     dependencies:
-      '@nuxt/devtools-kit': 3.4.0(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))
+      '@nuxt/devtools-kit': 3.4.0(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))
       '@nuxt/devtools-wizard': 3.4.0
-      '@nuxt/kit': 4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))
+      '@nuxt/kit': 4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))
       '@vue/devtools-core': 8.2.1(vue@3.5.40(typescript@5.8.2))
       '@vue/devtools-kit': 8.2.1
       birpc: 4.0.0
@@ -25134,9 +25131,9 @@ snapshots:
       structured-clone-es: 2.0.1
       tinyglobby: 0.2.17
       unstorage: 1.17.5(@vercel/functions@3.4.3(@aws-sdk/credential-provider-web-identity@3.972.79))(db0@0.3.4)(ioredis@5.11.1(supports-color@10.2.2))
-      vite: 8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0)
-      vite-plugin-inspect: 11.3.3(@nuxt/kit@4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))))(supports-color@10.2.2)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))
-      vite-plugin-vue-tracer: 1.4.0(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2))
+      vite: 7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0)
+      vite-plugin-inspect: 11.3.3(@nuxt/kit@4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))))(supports-color@10.2.2)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))
+      vite-plugin-vue-tracer: 1.4.0(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2))
       which: 6.0.1
       ws: 8.21.1
     transitivePeerDependencies:
@@ -25195,7 +25192,7 @@ snapshots:
     transitivePeerDependencies:
       - magicast
 
-  '@nuxt/kit@4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))':
+  '@nuxt/kit@4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))':
     dependencies:
       c12: 3.3.4(magicast@0.5.3)
       consola: 3.4.2
@@ -25215,7 +25212,7 @@ snapshots:
       scule: 1.3.0
       tinyglobby: 0.2.17
       ufo: 1.6.4
-      unctx: 3.0.0(magic-string@1.1.0)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))
+      unctx: 3.0.0(magic-string@1.1.0)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))
       untyped: 2.0.0
       verkit: 0.2.0
     transitivePeerDependencies:
@@ -25248,11 +25245,11 @@ snapshots:
       - vue
       - vue-tsc
 
-  '@nuxt/nitro-server@4.5.1(b4b89dfbb20dba9511c3b176e794c431)':
+  '@nuxt/nitro-server@4.5.1(9de6b610e9d9cd98506ae177e0cb3160)':
     dependencies:
       '@nuxt/devalue': 2.0.2
-      '@nuxt/kit': 4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))
-      '@unhead/vue': 3.2.3(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(@rspack/core@2.1.10(@swc/helpers@0.5.23))(cac@6.7.14)(esbuild@0.25.12)(lightningcss@1.33.0)(rolldown@1.2.4)(rollup@4.62.3)(srvx@0.11.22)(typescript@5.8.2)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      '@nuxt/kit': 4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))
+      '@unhead/vue': 3.2.3(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(@rspack/core@2.1.10(@swc/helpers@0.5.23))(cac@6.7.14)(esbuild@0.25.12)(lightningcss@1.33.0)(rolldown@1.2.4)(rollup@4.62.3)(srvx@0.11.22)(typescript@5.8.2)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
       '@vue/shared': 3.5.40
       consola: 3.4.2
       defu: 6.1.7
@@ -25262,19 +25259,19 @@ snapshots:
       escape-string-regexp: 5.0.0
       exsolve: 1.1.0
       h3: 1.15.11
-      impound: 1.1.6(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      impound: 1.1.6(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
       klona: 2.0.6
       mocked-exports: 0.1.1
-      nitropack: 2.13.4(@parcel/watcher@2.5.6)(@rspack/core@2.1.10(@swc/helpers@0.5.23))(@vercel/functions@3.4.3(@aws-sdk/credential-provider-web-identity@3.972.79))(oxc-parser@0.140.0)(rolldown@1.2.4)(srvx@0.11.22)(supports-color@10.2.2)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      nitropack: 2.13.4(@parcel/watcher@2.5.6)(@rspack/core@2.1.10(@swc/helpers@0.5.23))(@vercel/functions@3.4.3(@aws-sdk/credential-provider-web-identity@3.972.79))(oxc-parser@0.140.0)(rolldown@1.2.4)(srvx@0.11.22)(supports-color@10.2.2)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
       nostics: 1.2.0
-      nuxt: 4.5.1(662f9cc6615bd117348e136a5ba83a4a)
+      nuxt: 4.5.1(70fe4e782b7d795d1184fbe30c4f8205)
       nypm: 0.6.8
       ohash: 2.0.11
       pathe: 2.0.3
       rou3: 0.9.1
       std-env: 4.2.0
       ufo: 1.6.4
-      unctx: 3.0.0(magic-string@1.1.0)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))
+      unctx: 3.0.0(magic-string@1.1.0)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))
       unstorage: 1.17.5(@vercel/functions@3.4.3(@aws-sdk/credential-provider-web-identity@3.972.79))(db0@0.3.4)(ioredis@5.11.1(supports-color@10.2.2))
       vue: 3.5.40(typescript@5.8.2)
       vue-bundle-renderer: 2.3.1
@@ -25353,18 +25350,18 @@ snapshots:
       pkg-types: 2.3.1
       std-env: 4.2.0
 
-  '@nuxt/telemetry@2.8.0(@nuxt/kit@4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))))':
+  '@nuxt/telemetry@2.8.0(@nuxt/kit@4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))))':
     dependencies:
-      '@nuxt/kit': 4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))
+      '@nuxt/kit': 4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))
       citty: 0.2.2
       consola: 3.4.2
       ofetch: 2.0.0-alpha.3
       rc9: 3.0.1
       std-env: 4.2.0
 
-  '@nuxt/vite-builder@4.5.1(@babel/plugin-proposal-decorators@7.28.0(@babel/core@7.29.7(supports-color@10.2.2))(supports-color@10.2.2))(@babel/plugin-syntax-jsx@7.29.7(@babel/core@7.29.7(supports-color@10.2.2)))(@rspack/core@2.1.10(@swc/helpers@0.5.23))(@types/node@22.20.5)(esbuild@0.25.12)(magic-string@1.1.0)(magicast@0.5.3)(nuxt@4.5.1(662f9cc6615bd117348e136a5ba83a4a))(optionator@0.9.4)(oxc-parser@0.140.0)(oxlint@1.80.0)(rolldown@1.2.4)(rollup-plugin-visualizer@7.1.1(rolldown@1.2.4)(rollup@4.62.3))(rollup@4.62.3)(supports-color@10.2.2)(terser@5.51.3)(typescript@5.8.2)(vue@3.5.40(typescript@5.8.2))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))(yaml@2.9.0)':
+  '@nuxt/vite-builder@4.5.1(@babel/plugin-proposal-decorators@7.28.0(@babel/core@7.29.7(supports-color@10.2.2))(supports-color@10.2.2))(@babel/plugin-syntax-jsx@7.29.7(@babel/core@7.29.7(supports-color@10.2.2)))(@rspack/core@2.1.10(@swc/helpers@0.5.23))(@types/node@22.20.5)(esbuild@0.25.12)(magic-string@1.1.0)(magicast@0.5.3)(nuxt@4.5.1(70fe4e782b7d795d1184fbe30c4f8205))(optionator@0.9.4)(oxc-parser@0.140.0)(oxlint@1.80.0)(rolldown@1.2.4)(rollup-plugin-visualizer@7.1.1(rolldown@1.2.4)(rollup@4.62.3))(rollup@4.62.3)(supports-color@10.2.2)(terser@5.51.3)(typescript@5.8.2)(vue@3.5.40(typescript@5.8.2))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))(yaml@2.9.0)':
     dependencies:
-      '@nuxt/kit': 4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))
+      '@nuxt/kit': 4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))
       '@vitejs/plugin-vue': 6.0.8(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2))
       '@vitejs/plugin-vue-jsx': 5.1.6(supports-color@10.2.2)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2))
       autoprefixer: 10.5.4(postcss@8.5.29)
@@ -25380,7 +25377,7 @@ snapshots:
       knitwork: 1.3.0
       mlly: 1.8.2
       mocked-exports: 0.1.1
-      nuxt: 4.5.1(662f9cc6615bd117348e136a5ba83a4a)
+      nuxt: 4.5.1(70fe4e782b7d795d1184fbe30c4f8205)
       nypm: 0.6.8
       pathe: 2.0.3
       pkg-types: 2.3.1
@@ -26418,7 +26415,7 @@ snapshots:
       cosmiconfig: 9.0.1(typescript@7.0.2)
       deepmerge: 4.3.1
       fast-glob: 3.3.3
-      joi: 17.13.3
+      joi: 17.13.9
     transitivePeerDependencies:
       - typescript
 
@@ -26429,7 +26426,7 @@ snapshots:
       cosmiconfig: 9.0.1(typescript@7.0.2)
       deepmerge: 4.3.1
       fast-glob: 3.3.3
-      joi: 17.13.3
+      joi: 17.13.9
     transitivePeerDependencies:
       - typescript
 
@@ -26439,7 +26436,7 @@ snapshots:
       cosmiconfig: 5.2.1
       deepmerge: 3.3.0
       glob: 7.2.3
-      joi: 17.13.3
+      joi: 17.13.9
     transitivePeerDependencies:
       - encoding
 
@@ -26708,15 +26705,15 @@ snapshots:
 
   '@react-native-community/cli-types@14.1.0':
     dependencies:
-      joi: 17.13.3
+      joi: 17.13.9
 
   '@react-native-community/cli-types@20.0.0':
     dependencies:
-      joi: 17.13.3
+      joi: 17.13.9
 
   '@react-native-community/cli-types@8.0.0':
     dependencies:
-      joi: 17.13.3
+      joi: 17.13.9
 
   '@react-native-community/cli@14.1.0(supports-color@10.2.2)(typescript@7.0.2)':
     dependencies:
@@ -28694,20 +28691,20 @@ snapshots:
   '@typescript/typescript-win32-x64@7.0.2':
     optional: true
 
-  '@unhead/bundler@3.2.3(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(@rspack/core@2.1.10(@swc/helpers@0.5.23))(cac@6.7.14)(esbuild@0.25.12)(lightningcss@1.33.0)(rolldown@1.2.4)(rollup@4.62.3)(srvx@0.11.22)(typescript@5.8.2)(unhead@3.2.3(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))':
+  '@unhead/bundler@3.2.3(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(@rspack/core@2.1.10(@swc/helpers@0.5.23))(cac@6.7.14)(esbuild@0.25.12)(lightningcss@1.33.0)(rolldown@1.2.4)(rollup@4.62.3)(srvx@0.11.22)(typescript@5.8.2)(unhead@3.2.3(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))':
     dependencies:
-      '@vitejs/devtools-kit': 0.4.10(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(cac@6.7.14)(srvx@0.11.22)(typescript@5.8.2)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))
+      '@vitejs/devtools-kit': 0.4.10(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(cac@6.7.14)(srvx@0.11.22)(typescript@5.8.2)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))
       magic-string: 1.1.0
       oxc-parser: 0.140.0
-      oxc-walker: 1.0.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(oxc-parser@0.140.0)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      oxc-walker: 1.0.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(oxc-parser@0.140.0)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
       ufo: 1.6.4
-      unhead: 3.2.3(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
-      unplugin: 3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      unhead: 3.2.3(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      unplugin: 3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
     optionalDependencies:
       esbuild: 0.25.12
       lightningcss: 1.33.0
       rolldown: 1.2.4
-      vite: 8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0)
+      vite: 7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0)
       webpack: 5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)
     transitivePeerDependencies:
       - '@farmfe/core'
@@ -28720,15 +28717,15 @@ snapshots:
       - typescript
       - unloader
 
-  '@unhead/vue@3.2.3(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(@rspack/core@2.1.10(@swc/helpers@0.5.23))(cac@6.7.14)(esbuild@0.25.12)(lightningcss@1.33.0)(rolldown@1.2.4)(rollup@4.62.3)(srvx@0.11.22)(typescript@5.8.2)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))':
+  '@unhead/vue@3.2.3(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(@rspack/core@2.1.10(@swc/helpers@0.5.23))(cac@6.7.14)(esbuild@0.25.12)(lightningcss@1.33.0)(rolldown@1.2.4)(rollup@4.62.3)(srvx@0.11.22)(typescript@5.8.2)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))':
     dependencies:
-      '@unhead/bundler': 3.2.3(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(@rspack/core@2.1.10(@swc/helpers@0.5.23))(cac@6.7.14)(esbuild@0.25.12)(lightningcss@1.33.0)(rolldown@1.2.4)(rollup@4.62.3)(srvx@0.11.22)(typescript@5.8.2)(unhead@3.2.3(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      '@unhead/bundler': 3.2.3(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(@rspack/core@2.1.10(@swc/helpers@0.5.23))(cac@6.7.14)(esbuild@0.25.12)(lightningcss@1.33.0)(rolldown@1.2.4)(rollup@4.62.3)(srvx@0.11.22)(typescript@5.8.2)(unhead@3.2.3(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
       hookable: 6.1.1
-      unhead: 3.2.3(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
-      unplugin: 3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      unhead: 3.2.3(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      unplugin: 3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
       vue: 3.5.40(typescript@5.8.2)
     optionalDependencies:
-      vite: 8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0)
+      vite: 7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0)
       webpack: 5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)
     transitivePeerDependencies:
       - '@farmfe/core'
@@ -28800,7 +28797,7 @@ snapshots:
 
   '@vercel/oidc@3.2.0': {}
 
-  '@vitejs/devtools-kit@0.4.10(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(cac@6.7.14)(srvx@0.11.22)(typescript@5.8.2)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))':
+  '@vitejs/devtools-kit@0.4.10(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(cac@6.7.14)(srvx@0.11.22)(typescript@5.8.2)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))':
     dependencies:
       '@devframes/hub': 0.7.15(devframe@0.7.15(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(cac@6.7.14)(srvx@0.11.22)(typescript@5.8.2))
       '@devframes/json-render': 0.7.15(@devframes/hub@0.7.15(devframe@0.7.15(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(cac@6.7.14)(srvx@0.11.22)(typescript@5.8.2)))(devframe@0.7.15(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(cac@6.7.14)(srvx@0.11.22)(typescript@5.8.2))
@@ -28809,7 +28806,7 @@ snapshots:
       mlly: 1.8.2
       nostics: 1.2.0
       nypm: 0.6.9
-      vite: 8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0)
+      vite: 7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0)
     transitivePeerDependencies:
       - '@modelcontextprotocol/sdk'
       - cac
@@ -33436,12 +33433,12 @@ snapshots:
 
   import-without-cache@0.4.0: {}
 
-  impound@1.1.6(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)):
+  impound@1.1.6(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)):
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       es-module-lexer: 2.3.2
       pathe: 2.0.3
-      unplugin: 3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      unplugin: 3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
       unplugin-utils: 0.3.1
     transitivePeerDependencies:
       - '@farmfe/core'
@@ -34382,7 +34379,7 @@ snapshots:
   jju@1.4.0:
     optional: true
 
-  joi@17.13.3:
+  joi@17.13.9:
     dependencies:
       '@hapi/hoek': 9.3.0
       '@hapi/topo': 5.1.0
@@ -35070,12 +35067,12 @@ snapshots:
       ufo: 1.6.4
       unplugin: 2.3.10
 
-  magic-regexp@0.11.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)):
+  magic-regexp@0.11.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)):
     dependencies:
       magic-string: 0.30.21
       regexp-tree: 0.1.27
       type-level-regexp: 0.1.17
-      unplugin: 3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      unplugin: 3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
     transitivePeerDependencies:
       - '@farmfe/core'
       - '@rspack/core'
@@ -35159,13 +35156,13 @@ snapshots:
 
   math-intrinsics@1.1.0: {}
 
-  mcp-handler@2.3.1(@modelcontextprotocol/server@2.3.1)(next@15.5.29(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.9.0)(@playwright/test@1.52.0)(react-dom@19.2.7(react@19.3.1))(react@19.3.1)):
+  mcp-handler@2.3.1(@modelcontextprotocol/server@2.3.1)(next@15.5.29(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.9.0)(@playwright/test@1.52.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)):
     dependencies:
       '@modelcontextprotocol/server': 2.3.1
       chalk: 5.6.2
       commander: 11.1.0
     optionalDependencies:
-      next: 15.5.29(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.9.0)(@playwright/test@1.52.0)(react-dom@19.2.7(react@19.3.1))(react@19.3.1)
+      next: 15.5.29(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.9.0)(@playwright/test@1.52.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
 
   mcp-proxy@6.10.0:
     dependencies:
@@ -36235,57 +36232,6 @@ snapshots:
       - '@babel/core'
       - babel-plugin-macros
 
-  next@15.5.29(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.9.0)(@playwright/test@1.52.0)(react-dom@19.2.7(react@19.3.1))(react@19.2.7):
-    dependencies:
-      '@next/env': 15.5.29
-      '@swc/helpers': 0.5.15
-      caniuse-lite: 1.0.30001815
-      postcss: 8.4.31
-      react: 19.2.7
-      react-dom: 19.2.7(react@19.3.1)
-      styled-jsx: 5.1.6(@babel/core@7.29.7(supports-color@10.2.2))(react@19.2.7)
-    optionalDependencies:
-      '@next/swc-darwin-arm64': 15.5.29
-      '@next/swc-darwin-x64': 15.5.29
-      '@next/swc-linux-arm64-gnu': 15.5.29
-      '@next/swc-linux-arm64-musl': 15.5.29
-      '@next/swc-linux-x64-gnu': 15.5.29
-      '@next/swc-linux-x64-musl': 15.5.29
-      '@next/swc-win32-arm64-msvc': 15.5.29
-      '@next/swc-win32-x64-msvc': 15.5.29
-      '@opentelemetry/api': 1.9.0
-      '@playwright/test': 1.52.0
-      sharp: 0.34.5
-    transitivePeerDependencies:
-      - '@babel/core'
-      - babel-plugin-macros
-
-  next@15.5.29(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.9.0)(@playwright/test@1.52.0)(react-dom@19.2.7(react@19.3.1))(react@19.3.1):
-    dependencies:
-      '@next/env': 15.5.29
-      '@swc/helpers': 0.5.15
-      caniuse-lite: 1.0.30001815
-      postcss: 8.4.31
-      react: 19.3.1
-      react-dom: 19.2.7(react@19.3.1)
-      styled-jsx: 5.1.6(@babel/core@7.29.7(supports-color@10.2.2))(react@19.3.1)
-    optionalDependencies:
-      '@next/swc-darwin-arm64': 15.5.29
-      '@next/swc-darwin-x64': 15.5.29
-      '@next/swc-linux-arm64-gnu': 15.5.29
-      '@next/swc-linux-arm64-musl': 15.5.29
-      '@next/swc-linux-x64-gnu': 15.5.29
-      '@next/swc-linux-x64-musl': 15.5.29
-      '@next/swc-win32-arm64-msvc': 15.5.29
-      '@next/swc-win32-x64-msvc': 15.5.29
-      '@opentelemetry/api': 1.9.0
-      '@playwright/test': 1.52.0
-      sharp: 0.34.5
-    transitivePeerDependencies:
-      - '@babel/core'
-      - babel-plugin-macros
-    optional: true
-
   nf3@0.3.24: {}
 
   nice-try@1.0.5: {}
@@ -36298,7 +36244,7 @@ snapshots:
       just-extend: 4.1.0
       path-to-regexp: 1.8.0
 
-  nitro@3.0.260610-beta(@vercel/functions@3.4.3(@aws-sdk/credential-provider-web-identity@3.972.79))(chokidar@5.0.0)(dotenv@17.4.2)(giget@3.3.1)(ioredis@5.11.1(supports-color@10.2.2))(jiti@2.7.0)(lru-cache@11.5.2)(miniflare@4.20260730.0)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0)):
+  nitro@3.0.260610-beta(@vercel/functions@3.4.3(@aws-sdk/credential-provider-web-identity@3.972.79))(chokidar@5.0.0)(dotenv@17.4.2)(giget@3.3.1)(ioredis@5.11.1(supports-color@10.2.2))(jiti@2.7.0)(lru-cache@11.5.2)(miniflare@4.20260730.0)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0)):
     dependencies:
       consola: 3.4.2
       crossws: 0.4.12(srvx@0.11.22)
@@ -36319,7 +36265,7 @@ snapshots:
       giget: 3.3.1
       jiti: 2.7.0
       rollup: 4.62.3
-      vite: 8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0)
+      vite: 7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0)
     transitivePeerDependencies:
       - '@azure/app-configuration'
       - '@azure/cosmos'
@@ -36352,7 +36298,7 @@ snapshots:
       - uploadthing
       - wrangler
 
-  nitropack@2.13.4(@parcel/watcher@2.5.6)(@rspack/core@2.1.10(@swc/helpers@0.5.23))(@vercel/functions@3.4.3(@aws-sdk/credential-provider-web-identity@3.972.79))(oxc-parser@0.140.0)(rolldown@1.2.4)(srvx@0.11.22)(supports-color@10.2.2)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)):
+  nitropack@2.13.4(@parcel/watcher@2.5.6)(@rspack/core@2.1.10(@swc/helpers@0.5.23))(@vercel/functions@3.4.3(@aws-sdk/credential-provider-web-identity@3.972.79))(oxc-parser@0.140.0)(rolldown@1.2.4)(srvx@0.11.22)(supports-color@10.2.2)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)):
     dependencies:
       '@cloudflare/kv-asset-handler': 0.4.2
       '@rollup/plugin-alias': 6.0.0(rollup@4.62.3)
@@ -36417,7 +36363,7 @@ snapshots:
       uncrypto: 0.1.3
       unctx: 2.5.0
       unenv: 2.0.0-rc.24
-      unimport: 6.4.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.28.1)(oxc-parser@0.140.0)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      unimport: 6.4.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.28.1)(oxc-parser@0.140.0)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
       unplugin-utils: 0.3.2
       unstorage: 1.17.5(@vercel/functions@3.4.3(@aws-sdk/credential-provider-web-identity@3.972.79))(db0@0.3.4)(ioredis@5.11.1(supports-color@10.2.2))
       untyped: 2.0.0
@@ -36566,17 +36512,17 @@ snapshots:
 
   nullthrows@1.1.1: {}
 
-  nuxt@4.5.1(662f9cc6615bd117348e136a5ba83a4a):
+  nuxt@4.5.1(70fe4e782b7d795d1184fbe30c4f8205):
     dependencies:
-      '@dxup/nuxt': 0.5.5(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      '@dxup/nuxt': 0.5.5(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
       '@nuxt/cli': 3.37.0(@nuxt/schema@4.5.1)(@parcel/watcher@2.5.6)(cac@6.7.14)(magicast@0.5.3)(supports-color@10.2.2)
-      '@nuxt/devtools': 3.4.0(@vercel/functions@3.4.3(@aws-sdk/credential-provider-web-identity@3.972.79))(db0@0.3.4)(ioredis@5.11.1(supports-color@10.2.2))(magic-string@1.1.0)(oxc-parser@0.140.0)(rolldown@1.2.4)(supports-color@10.2.2)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2))
-      '@nuxt/kit': 4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))
-      '@nuxt/nitro-server': 4.5.1(b4b89dfbb20dba9511c3b176e794c431)
+      '@nuxt/devtools': 3.4.0(@vercel/functions@3.4.3(@aws-sdk/credential-provider-web-identity@3.972.79))(db0@0.3.4)(ioredis@5.11.1(supports-color@10.2.2))(magic-string@1.1.0)(oxc-parser@0.140.0)(rolldown@1.2.4)(supports-color@10.2.2)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2))
+      '@nuxt/kit': 4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))
+      '@nuxt/nitro-server': 4.5.1(9de6b610e9d9cd98506ae177e0cb3160)
       '@nuxt/schema': 4.5.1
-      '@nuxt/telemetry': 2.8.0(@nuxt/kit@4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))))
-      '@nuxt/vite-builder': 4.5.1(@babel/plugin-proposal-decorators@7.28.0(@babel/core@7.29.7(supports-color@10.2.2))(supports-color@10.2.2))(@babel/plugin-syntax-jsx@7.29.7(@babel/core@7.29.7(supports-color@10.2.2)))(@rspack/core@2.1.10(@swc/helpers@0.5.23))(@types/node@22.20.5)(esbuild@0.25.12)(magic-string@1.1.0)(magicast@0.5.3)(nuxt@4.5.1(662f9cc6615bd117348e136a5ba83a4a))(optionator@0.9.4)(oxc-parser@0.140.0)(oxlint@1.80.0)(rolldown@1.2.4)(rollup-plugin-visualizer@7.1.1(rolldown@1.2.4)(rollup@4.62.3))(rollup@4.62.3)(supports-color@10.2.2)(terser@5.51.3)(typescript@5.8.2)(vue@3.5.40(typescript@5.8.2))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))(yaml@2.9.0)
-      '@unhead/vue': 3.2.3(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(@rspack/core@2.1.10(@swc/helpers@0.5.23))(cac@6.7.14)(esbuild@0.25.12)(lightningcss@1.33.0)(rolldown@1.2.4)(rollup@4.62.3)(srvx@0.11.22)(typescript@5.8.2)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      '@nuxt/telemetry': 2.8.0(@nuxt/kit@4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))))
+      '@nuxt/vite-builder': 4.5.1(@babel/plugin-proposal-decorators@7.28.0(@babel/core@7.29.7(supports-color@10.2.2))(supports-color@10.2.2))(@babel/plugin-syntax-jsx@7.29.7(@babel/core@7.29.7(supports-color@10.2.2)))(@rspack/core@2.1.10(@swc/helpers@0.5.23))(@types/node@22.20.5)(esbuild@0.25.12)(magic-string@1.1.0)(magicast@0.5.3)(nuxt@4.5.1(70fe4e782b7d795d1184fbe30c4f8205))(optionator@0.9.4)(oxc-parser@0.140.0)(oxlint@1.80.0)(rolldown@1.2.4)(rollup-plugin-visualizer@7.1.1(rolldown@1.2.4)(rollup@4.62.3))(rollup@4.62.3)(supports-color@10.2.2)(terser@5.51.3)(typescript@5.8.2)(vue@3.5.40(typescript@5.8.2))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))(yaml@2.9.0)
+      '@unhead/vue': 3.2.3(@modelcontextprotocol/sdk@1.32.1(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(@rspack/core@2.1.10(@swc/helpers@0.5.23))(cac@6.7.14)(esbuild@0.25.12)(lightningcss@1.33.0)(rolldown@1.2.4)(rollup@4.62.3)(srvx@0.11.22)(typescript@5.8.2)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
       '@vue/shared': 3.5.40
       chokidar: 5.0.0
       compatx: 0.2.0
@@ -36590,7 +36536,7 @@ snapshots:
       fnv1a-64: 0.1.2
       hookable: 6.1.1
       ignore: 7.0.6
-      impound: 1.1.6(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      impound: 1.1.6(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
       jiti: 2.7.0
       klona: 2.0.6
       knitwork: 1.3.0
@@ -36603,7 +36549,7 @@ snapshots:
       ofetch: 1.5.1
       ohash: 2.0.11
       on-change: 6.0.2
-      oxc-walker: 1.0.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(oxc-parser@0.140.0)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      oxc-walker: 1.0.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(oxc-parser@0.140.0)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
       pathe: 2.0.3
       perfect-debounce: 2.1.0
       picomatch: 4.0.5
@@ -36617,16 +36563,16 @@ snapshots:
       ufo: 1.6.4
       ultrahtml: 1.7.0
       uncrypto: 0.1.3
-      unctx: 3.0.0(magic-string@1.1.0)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))
+      unctx: 3.0.0(magic-string@1.1.0)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))
       undici: 8.9.0
-      unhead: 3.2.3(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
-      unimport: 6.4.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(oxc-parser@0.140.0)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
-      unplugin: 3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      unhead: 3.2.3(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      unimport: 6.4.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(oxc-parser@0.140.0)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      unplugin: 3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
       unrouting: 0.2.2
       untyped: 2.0.0
       verkit: 0.2.0
       vue: 3.5.40(typescript@5.8.2)
-      vue-router: 5.2.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(@vue/compiler-sfc@3.5.40)(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      vue-router: 5.2.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(@vue/compiler-sfc@3.5.40)(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
     optionalDependencies:
       '@parcel/watcher': 2.5.6
       '@types/node': 22.20.5
@@ -37033,9 +36979,9 @@ snapshots:
       '@oxc-resolver/binding-win32-arm64-msvc': 11.24.2
       '@oxc-resolver/binding-win32-x64-msvc': 11.24.2
 
-  oxc-walker@1.0.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(oxc-parser@0.140.0)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)):
+  oxc-walker@1.0.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(oxc-parser@0.140.0)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)):
     dependencies:
-      magic-regexp: 0.11.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      magic-regexp: 0.11.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
     optionalDependencies:
       oxc-parser: 0.140.0
       rolldown: 1.2.4
@@ -38113,11 +38059,6 @@ snapshots:
       react: 19.2.7
       scheduler: 0.27.0
 
-  react-dom@19.2.7(react@19.3.1):
-    dependencies:
-      react: 19.3.1
-      scheduler: 0.27.0
-
   react-is@16.13.1: {}
 
   react-is@17.0.2: {}
@@ -38328,8 +38269,6 @@ snapshots:
       loose-envify: 1.4.0
 
   react@19.2.7: {}
-
-  react@19.3.1: {}
 
   read-file-relative@1.2.0:
     dependencies:
@@ -39671,14 +39610,6 @@ snapshots:
     optionalDependencies:
       '@babel/core': 7.29.7(supports-color@10.2.2)
 
-  styled-jsx@5.1.6(@babel/core@7.29.7(supports-color@10.2.2))(react@19.3.1):
-    dependencies:
-      client-only: 0.0.1
-      react: 19.3.1
-    optionalDependencies:
-      '@babel/core': 7.29.7(supports-color@10.2.2)
-    optional: true
-
   stylehacks@7.0.5(postcss@8.5.29):
     dependencies:
       browserslist: 4.29.3
@@ -40653,12 +40584,12 @@ snapshots:
       magic-string: 0.30.21
       unplugin: 2.3.11
 
-  unctx@3.0.0(magic-string@1.1.0)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))):
+  unctx@3.0.0(magic-string@1.1.0)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))):
     optionalDependencies:
       magic-string: 1.1.0
       oxc-parser: 0.140.0
       rolldown: 1.2.4
-      unplugin: 3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      unplugin: 3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
 
   underscore@1.12.1: {}
 
@@ -40678,12 +40609,12 @@ snapshots:
     dependencies:
       pathe: 2.0.3
 
-  unhead@3.2.3(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)):
+  unhead@3.2.3(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)):
     dependencies:
       hookable: 6.1.1
-      unplugin: 3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      unplugin: 3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
     optionalDependencies:
-      vite: 8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0)
+      vite: 7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0)
     transitivePeerDependencies:
       - '@farmfe/core'
       - '@rspack/core'
@@ -40728,7 +40659,7 @@ snapshots:
       unplugin: 2.3.10
       unplugin-utils: 0.3.1
 
-  unimport@6.4.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(oxc-parser@0.140.0)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)):
+  unimport@6.4.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(oxc-parser@0.140.0)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)):
     dependencies:
       acorn: 8.19.0
       escape-string-regexp: 5.0.0
@@ -40742,7 +40673,7 @@ snapshots:
       scule: 1.3.0
       strip-literal: 4.0.0
       tinyglobby: 0.2.17
-      unplugin: 3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      unplugin: 3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
       unplugin-utils: 0.3.2
     optionalDependencies:
       oxc-parser: 0.140.0
@@ -40757,7 +40688,7 @@ snapshots:
       - vite
       - webpack
 
-  unimport@6.4.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.28.1)(oxc-parser@0.140.0)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)):
+  unimport@6.4.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.28.1)(oxc-parser@0.140.0)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)):
     dependencies:
       acorn: 8.19.0
       escape-string-regexp: 5.0.0
@@ -40771,7 +40702,7 @@ snapshots:
       scule: 1.3.0
       strip-literal: 4.0.0
       tinyglobby: 0.2.17
-      unplugin: 3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.28.1)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      unplugin: 3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.28.1)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
       unplugin-utils: 0.3.2
     optionalDependencies:
       oxc-parser: 0.140.0
@@ -40849,6 +40780,19 @@ snapshots:
       picomatch: 4.0.7
       webpack-virtual-modules: 0.6.2
 
+  unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)):
+    dependencies:
+      '@jridgewell/remapping': 2.3.5
+      picomatch: 4.0.7
+      webpack-virtual-modules: 0.6.2
+    optionalDependencies:
+      '@rspack/core': 2.1.10(@swc/helpers@0.5.23)
+      esbuild: 0.25.12
+      rolldown: 1.2.4
+      rollup: 4.62.3
+      vite: 7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0)
+      webpack: 5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)
+
   unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)):
     dependencies:
       '@jridgewell/remapping': 2.3.5
@@ -40862,7 +40806,7 @@ snapshots:
       vite: 8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0)
       webpack: 5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)
 
-  unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.28.1)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)):
+  unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.28.1)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)):
     dependencies:
       '@jridgewell/remapping': 2.3.5
       picomatch: 4.0.7
@@ -40872,7 +40816,7 @@ snapshots:
       esbuild: 0.28.1
       rolldown: 1.2.4
       rollup: 4.62.3
-      vite: 8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0)
+      vite: 7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0)
       webpack: 5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)
 
   unquote@1.1.1: {}
@@ -41032,15 +40976,15 @@ snapshots:
 
   verkit@0.3.2: {}
 
-  vite-dev-rpc@1.1.0(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0)):
+  vite-dev-rpc@1.1.0(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0)):
     dependencies:
       birpc: 2.6.1
-      vite: 8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0)
-      vite-hot-client: 2.1.0(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))
+      vite: 7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0)
+      vite-hot-client: 2.1.0(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))
 
-  vite-hot-client@2.1.0(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0)):
+  vite-hot-client@2.1.0(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0)):
     dependencies:
-      vite: 8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0)
+      vite: 7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0)
 
   vite-node@1.6.1(@types/node@22.16.5)(lightningcss@1.33.0)(supports-color@10.2.2)(terser@5.51.3):
     dependencies:
@@ -41186,7 +41130,7 @@ snapshots:
       oxlint: 1.80.0
       typescript: 5.8.2
 
-  vite-plugin-inspect@11.3.3(@nuxt/kit@4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))))(supports-color@10.2.2)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0)):
+  vite-plugin-inspect@11.3.3(@nuxt/kit@4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))))(supports-color@10.2.2)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0)):
     dependencies:
       ansis: 4.3.1
       debug: 4.4.3(supports-color@10.2.2)
@@ -41196,21 +41140,21 @@ snapshots:
       perfect-debounce: 2.1.0
       sirv: 3.0.2
       unplugin-utils: 0.3.2
-      vite: 8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0)
-      vite-dev-rpc: 1.1.0(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))
+      vite: 7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0)
+      vite-dev-rpc: 1.1.0(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))
     optionalDependencies:
-      '@nuxt/kit': 4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))
+      '@nuxt/kit': 4.5.1(magic-string@1.1.0)(magicast@0.5.3)(oxc-parser@0.140.0)(rolldown@1.2.4)(unplugin@3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)))
     transitivePeerDependencies:
       - supports-color
 
-  vite-plugin-vue-tracer@1.4.0(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2)):
+  vite-plugin-vue-tracer@1.4.0(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2)):
     dependencies:
       estree-walker: 3.0.3
       exsolve: 1.1.0
       magic-string: 0.30.21
       pathe: 2.0.3
       source-map-js: 1.2.1
-      vite: 8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0)
+      vite: 7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0)
       vue: 3.5.40(typescript@5.8.2)
 
   vite@5.4.21(@types/node@22.16.5)(lightningcss@1.33.0)(terser@5.51.3):
@@ -41278,6 +41222,22 @@ snapshots:
       fsevents: 2.3.3
       lightningcss: 1.33.0
       terser: 5.51.3
+
+  vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0):
+    dependencies:
+      esbuild: 0.28.1
+      fdir: 6.5.0(picomatch@4.0.7)
+      picomatch: 4.0.7
+      postcss: 8.5.29
+      rollup: 4.53.3
+      tinyglobby: 0.2.17
+    optionalDependencies:
+      '@types/node': 22.20.5
+      fsevents: 2.3.3
+      jiti: 2.7.0
+      lightningcss: 1.33.0
+      terser: 5.51.3
+      yaml: 2.9.0
 
   vite@7.3.8(@types/node@24.10.13)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0):
     dependencies:
@@ -41628,7 +41588,7 @@ snapshots:
 
   vue-devtools-stub@0.1.0: {}
 
-  vue-router@5.2.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(@vue/compiler-sfc@3.5.40)(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)):
+  vue-router@5.2.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(@vue/compiler-sfc@3.5.40)(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3)):
     dependencies:
       '@babel/generator': 8.0.0
       '@vue-macros/common': 3.1.4(vue@3.5.40(typescript@5.8.2))
@@ -41645,13 +41605,13 @@ snapshots:
       picomatch: 4.0.7
       scule: 1.3.0
       tinyglobby: 0.2.17
-      unplugin: 3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
+      unplugin: 3.3.0(@rspack/core@2.1.10(@swc/helpers@0.5.23))(esbuild@0.25.12)(rolldown@1.2.4)(rollup@4.62.3)(vite@7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0))(webpack@5.108.1(cssnano@8.0.2(postcss@8.5.29))(csso@5.0.5)(esbuild@0.25.12)(lightningcss@1.33.0)(postcss@8.5.29)(sharp@0.35.2)(svgo@4.0.2)(uglify-js@3.19.3))
       unplugin-utils: 0.3.2
       vue: 3.5.40(typescript@5.8.2)
       yaml: 2.9.0
     optionalDependencies:
       '@vue/compiler-sfc': 3.5.40
-      vite: 8.4.2(@types/node@22.20.5)(esbuild@0.25.12)(jiti@2.7.0)(terser@5.51.3)(yaml@2.9.0)
+      vite: 7.3.8(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.3)(yaml@2.9.0)
     transitivePeerDependencies:
       - '@farmfe/core'
       - '@rspack/core'
