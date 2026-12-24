@@ -415,13 +415,16 @@ function isText(value: string): boolean {
   return true
 }
 
-/** An object as JSON reads it: not an array, a class instance or a `Date`. */
+/**
+ * An object as JSON reads it: not an array, a class instance or a `Date`. It can be from another
+ * realm, with an `Object.prototype` of its own: the edge sandbox of Next.js runs `fetch` in one.
+ */
 function isJsonObject(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     return false
   }
   const prototype = Object.getPrototypeOf(value)
-  return prototype === Object.prototype || prototype === null
+  return prototype === null || Object.getPrototypeOf(prototype) === null
 }
 
 const isNumber = (value: unknown): value is number => typeof value === 'number' && !Number.isNaN(value)
@@ -1979,11 +1982,8 @@ const LOCAL_REASON_DESCRIPTION = 'Evaluated locally'
  * belongs to the config version 2 evaluator, which accepts only version 2.
  */
 export function isConfigVersion1(flag: unknown): boolean {
-  const filters = isJsonObject(flag) ? flag.filters : undefined
-  if (!isJsonObject(filters) || filters.version === undefined) {
-    return true
-  }
-  return filters.version === 1
+  const version = configVersionOf(flag)
+  return version === undefined || version === 1
 }
 
 /** A loaded definition and its `filters`, parsed once when definitions load. */
@@ -2028,11 +2028,11 @@ function configFor(
 /**
  * The `filters.version` of a definition. A definition that is not config version 1 is unsupported
  * unless this is 2, whether or not its flag is active: another config version can give `active` a
- * meaning this release does not know.
+ * meaning this release does not know. It is read from any kind of object, so a document the parser
+ * rejects is unsupported, and never `false` from the version 1 evaluator.
  */
-function configVersionOf(flag: PostHogFeatureFlag): unknown {
-  const filters: unknown = flag.filters
-  return isJsonObject(filters) ? filters.version : undefined
+function configVersionOf(flag: unknown): unknown {
+  return (flag as { filters?: { version?: unknown } } | undefined)?.filters?.version
 }
 
 /** The reason the definition alone leaves the flag unresolved, known on load. */
