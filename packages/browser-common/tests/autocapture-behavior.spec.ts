@@ -7,7 +7,11 @@ import {
     getPropertiesFromElement,
     previousElementSibling,
 } from '../src/autocapture'
-import { DEFAULT_CONTENT_IGNORELIST_WITH_STEPPERS, shouldCaptureDomEvent } from '../src/utils/autocapture-utils'
+import {
+    DEFAULT_CONTENT_IGNORELIST_WITH_STEPPERS,
+    isAutocapturePrivacyBlocked,
+    shouldCaptureDomEvent,
+} from '../src/utils/autocapture-utils'
 import type { AutocaptureConfig as DomAutocaptureConfig, RageclickConfig } from '@posthog/types'
 import type { AutocaptureConfig, AutocaptureConfigSource } from '../src/autocapture-config'
 import { createTestClient, type TestClient } from './helpers/test-client'
@@ -108,6 +112,42 @@ describe('Autocapture behavior', () => {
             const props = getPropertiesFromElement(div, false, false, undefined)
 
             expect(props['classes']).toEqual(['class1', 'class2', 'class3'])
+        })
+
+        it('omits classes and attr__class together when the class value is not capturable', () => {
+            div.className = 'order 4242 4242 4242 4242'
+            const props = getPropertiesFromElement(div, false, false, undefined)
+
+            expect(props['classes']).toBeUndefined()
+            expect(props['attr__class']).toBeUndefined()
+        })
+
+        it('emits both classes and attr__class for an ordinary class value', () => {
+            const props = getPropertiesFromElement(div, false, false, undefined)
+
+            expect(props['classes']).toEqual(['class1', 'class2', 'class3'])
+            expect(props['attr__class']).toBe('class1 class2 class3')
+        })
+
+        it('drops an attribute too long to check and keeps the short ones', () => {
+            div.setAttribute('title', '1 '.repeat(250000))
+            div.setAttribute('aria-label', 'short label')
+            const props = getPropertiesFromElement(div, false, false, undefined)
+
+            expect(props['attr__title']).toBeUndefined()
+            expect(props['attr__aria-label']).toBe('short label')
+        })
+
+        it('still omits classes when class is in the ignorelist or attributes are masked', () => {
+            expect(getPropertiesFromElement(div, false, false, ['class'])['classes']).toBeUndefined()
+            expect(getPropertiesFromElement(div, true, false, undefined)['classes']).toBeUndefined()
+        })
+
+        it('keeps detecting ph-no-capture on an element whose classes are withheld', () => {
+            div.className = 'ph-no-capture 4242 4242 4242 4242'
+
+            expect(isAutocapturePrivacyBlocked(div)).toBe(true)
+            expect(getPropertiesFromElement(div, false, false, undefined)['classes']).toBeUndefined()
         })
 
         it('should not collect input value', () => {
@@ -577,15 +617,54 @@ describe('Autocapture behavior', () => {
                     }
                 )
 
-                it.each(['true', ''])('rapid clicks on contenteditable="%s" do not capture $rageclick', (value) => {
-                    const el = document.createElement('div')
-                    el.setAttribute('contenteditable', value)
-                    el.style.cursor = 'pointer'
+                it.each(['true', '', 'plaintext-only'])(
+                    'rapid clicks on contenteditable="%s" do not capture $rageclick',
+                    (value) => {
+                        const el = document.createElement('div')
+                        el.setAttribute('contenteditable', value)
+                        el.style.cursor = 'pointer'
 
-                    config.rageclick = { ignore_text_selection: false }
-                    expect(rageClickThreeTimes(el)).toContain('$rageclick')
-                    config.rageclick = { ignore_text_selection: true }
-                    expect(rageClickThreeTimes(el)).not.toContain('$rageclick')
+                        config.rageclick = { ignore_text_selection: false }
+                        expect(rageClickThreeTimes(el)).toContain('$rageclick')
+                        config.rageclick = { ignore_text_selection: true }
+                        expect(rageClickThreeTimes(el)).not.toContain('$rageclick')
+                    }
+                )
+
+                it.each([
+                    ['a child of a contenteditable element', '<p></p>', false],
+                    [
+                        'a child of a contenteditable="false" element inside it',
+                        '<span contenteditable="false"><b></b></span>',
+                        true,
+                    ],
+                ] as [string, string, boolean][])(
+                    'rapid clicks on %s capture $rageclick: %s',
+                    (_, html, shouldRageclick) => {
+                        const editor = document.createElement('div')
+                        editor.setAttribute('contenteditable', 'true')
+                        editor.innerHTML = html
+                        const target = editor.querySelector('p, b') as HTMLElement
+                        target.style.cursor = 'pointer'
+
+                        const captured = rageClickThreeTimes(target, editor)
+
+                        if (shouldRageclick) {
+                            expect(captured).toContain('$rageclick')
+                        } else {
+                            expect(captured).not.toContain('$rageclick')
+                        }
+                    }
+                )
+
+                it('rapid clicks on an element the browser reports as not editable capture $rageclick', () => {
+                    const host = document.createElement('div')
+                    host.setAttribute('contenteditable', 'true')
+                    const button = document.createElement('button')
+                    host.attachShadow({ mode: 'open' }).appendChild(button)
+                    Object.defineProperty(button, 'isContentEditable', { value: false })
+
+                    expect(rageClickThreeTimes(button, host)).toContain('$rageclick')
                 })
             })
 
@@ -627,6 +706,42 @@ describe('Autocapture behavior', () => {
                         expect(rageClickThreeTimes(buttonWithText(text))).toContain('$rageclick')
                     }
                 )
+
+                const buttonInEditor = (label: string, wrapper: string): [Element, Element] => {
+                    const root = document.createElement('div')
+                    root.innerHTML = wrapper.replace('%label%', label)
+                    return [root.querySelector('#t') as Element, root]
+                }
+
+                it.each([
+                    [
+                        'a button inside a contenteditable element',
+                        '<div contenteditable="true"><button id="t">%label%</button></div>',
+                    ],
+                    [
+                        'a button inside a contenteditable="false" island in an editor',
+                        '<div contenteditable="true"><div contenteditable="false"><button id="t">%label%</button></div></div>',
+                    ],
+                ])('rapid clicks on %s whose label is "next" do not capture $rageclick', (_name, wrapper) => {
+                    const [target, root] = buttonInEditor('next', wrapper)
+                    expect(rageClickThreeTimes(target, root)).not.toContain('$rageclick')
+                })
+
+                it('rapid clicks on a "Save" button inside a contenteditable element still capture $rageclick', () => {
+                    const [target, root] = buttonInEditor(
+                        'Save',
+                        '<div contenteditable="true"><button id="t">%label%</button></div>'
+                    )
+                    expect(rageClickThreeTimes(target, root)).toContain('$rageclick')
+                })
+
+                it('rapid clicks on a contenteditable host whose text is "next" still capture $rageclick', () => {
+                    const host = document.createElement('div')
+                    host.setAttribute('contenteditable', 'true')
+                    host.style.cursor = 'pointer'
+                    host.textContent = 'next'
+                    expect(rageClickThreeTimes(host)).toContain('$rageclick')
+                })
             })
 
             describe.each([
@@ -1125,6 +1240,14 @@ describe('Autocapture behavior', () => {
                 expect(captured.length).toBe(0)
             })
 
+            it('removes a space-grouped card number from the copied selection', () => {
+                setWindowTextSelection('Card 4111 1111 1111 1111 expires soon')
+
+                autocapture['_captureEvent'](makeCopyEvent({ target: elTarget }), '$copy_autocapture')
+
+                expect(client.capturedEvents[0].properties).toHaveProperty('$selected_content', 'Card expires soon')
+            })
+
             it('runs selection through the safe text before capture', () => {
                 const fakeEvent = makeCopyEvent({
                     target: elTarget,
@@ -1211,6 +1334,216 @@ describe('Autocapture behavior', () => {
                 const fakeEvent = makeMouseEvent({ target: button })
 
                 expect(() => autocapture['_captureEvent'](fakeEvent)).not.toThrow()
+            })
+
+            describe.each(['ph-no-capture', 'ph-sensitive'])('selection touching a %s element', (maskClass) => {
+                let text: Record<'public' | 'masked' | 'trailing', Text>
+                let target: HTMLParagraphElement
+
+                beforeEach(() => {
+                    document.body.innerHTML = `<p id="public">public text</p><div class="${maskClass}"><span id="masked">secret value</span></div><p id="trailing">more public</p>`
+                    target = document.getElementById('public') as HTMLParagraphElement
+                    const textOf = (id: string) => document.getElementById(id)!.firstChild as Text
+                    text = { public: textOf('public'), masked: textOf('masked'), trailing: textOf('trailing') }
+                })
+
+                function rangeOver(start: Text, end: Text): Range {
+                    const range = document.createRange()
+                    range.setStart(start, 0)
+                    range.setEnd(end, end.length)
+                    return range
+                }
+
+                function copySelection(start: Text, end: Text, makeEvent = makeCopyEvent): void {
+                    const selection = window.getSelection()!
+                    selection.removeAllRanges()
+                    selection.addRange(rangeOver(start, end))
+                    autocapture['_captureEvent'](makeEvent({ target }), '$copy_autocapture')
+                }
+
+                function copyStubbedSelection(
+                    ranges: Range[],
+                    selectedText: string,
+                    eventTarget: Element = target
+                ): void {
+                    vi.spyOn(window, 'getSelection').mockReturnValue({
+                        rangeCount: ranges.length,
+                        getRangeAt: (i: number) => ranges[i],
+                        toString: () => selectedText,
+                    } as unknown as Selection)
+                    autocapture['_captureEvent'](makeCopyEvent({ target: eventTarget }), '$copy_autocapture')
+                }
+
+                it.each([
+                    ['starts outside and ends inside it', 'public', 'masked'],
+                    ['starts inside and ends outside it', 'masked', 'trailing'],
+                    ['is fully inside it', 'masked', 'masked'],
+                    ['contains it', 'public', 'trailing'],
+                ] as const)('drops the event when it %s', (_, start, end) => {
+                    copySelection(text[start], text[end])
+
+                    expect(client.capturedEvents).toHaveLength(0)
+                })
+
+                it('drops a cut event too', () => {
+                    copySelection(text.public, text.masked, makeCutEvent)
+
+                    expect(client.capturedEvents).toHaveLength(0)
+                })
+
+                it('drops the event when only a later range touches it', () => {
+                    copyStubbedSelection(
+                        [rangeOver(text.public, text.public), rangeOver(text.masked, text.masked)],
+                        'public text secret value'
+                    )
+
+                    expect(client.capturedEvents).toHaveLength(0)
+                })
+
+                it('drops the event when the target is masked and no range is reported', () => {
+                    const input = document.createElement('input')
+                    input.className = maskClass
+                    document.body.appendChild(input)
+
+                    copyStubbedSelection([], 'secret value', input)
+
+                    expect(client.capturedEvents).toHaveLength(0)
+                })
+
+                it('does not rely on Range.intersectsNode, which IE11 lacks', () => {
+                    vi.spyOn(Range.prototype, 'intersectsNode').mockImplementation(() => {
+                        throw new TypeError('intersectsNode is not a function')
+                    })
+
+                    copySelection(text.public, text.trailing)
+
+                    expect(client.capturedEvents).toHaveLength(0)
+                })
+
+                describe('across shadow DOM', () => {
+                    function addHost(shadowHtml: string, lightHtml = ''): HTMLElement {
+                        const host = document.createElement('div')
+                        host.innerHTML = lightHtml
+                        host.attachShadow({ mode: 'open' }).innerHTML = shadowHtml
+                        document.body.insertBefore(host, document.getElementById('trailing'))
+                        return host
+                    }
+
+                    it.each([
+                        [
+                            'a light DOM element slotted into it',
+                            `<div class="${maskClass}"><slot></slot></div>`,
+                            '<span>slotted secret</span>',
+                        ],
+                        [
+                            'light DOM text slotted into it',
+                            `<div class="${maskClass}"><slot></slot></div>`,
+                            'slotted secret',
+                        ],
+                        ['it inside a shadow root', `<span class="${maskClass}">shadow secret</span>`, ''],
+                    ])('drops the event when the selection covers %s', (_, shadowHtml, lightHtml) => {
+                        document.getElementById('masked')!.parentElement!.className = ''
+                        addHost(shadowHtml, lightHtml)
+
+                        copySelection(text.public, text.trailing)
+
+                        expect(client.capturedEvents).toHaveLength(0)
+                    })
+
+                    it('captures a selection across an unmasked shadow host', () => {
+                        document.getElementById('masked')!.parentElement!.className = ''
+                        addHost('<span>shadow text</span>')
+
+                        copySelection(text.public, text.trailing)
+
+                        expect(client.capturedEvents).toHaveLength(1)
+                    })
+                })
+
+                describe('when the browser reports a collapsed range before the selected text', () => {
+                    function copyCollapsedBefore(holder: Element, selectedText: string): void {
+                        const range = document.createRange()
+                        range.setStartBefore(holder)
+                        range.collapse(true)
+                        copyStubbedSelection([range], selectedText)
+                    }
+
+                    it('drops the event for a shadow host holding masked text', () => {
+                        const host = document.createElement('div')
+                        host.attachShadow({
+                            mode: 'open',
+                        }).innerHTML = `<span>shadow text</span><span class="${maskClass}">shadow secret</span>`
+                        document.body.appendChild(host)
+
+                        copyCollapsedBefore(host, 'shadow text shadow secret')
+
+                        expect(client.capturedEvents).toHaveLength(0)
+                    })
+
+                    it('drops the event for a shadow host slotting a masked light DOM descendant', () => {
+                        const host = document.createElement('div')
+                        host.innerHTML = `<div><span class="${maskClass}">slotted secret</span></div>`
+                        host.attachShadow({ mode: 'open' }).innerHTML = '<span>shadow text</span><slot></slot>'
+                        document.body.appendChild(host)
+
+                        copyCollapsedBefore(host, 'shadow text slotted secret')
+
+                        expect(client.capturedEvents).toHaveLength(0)
+                    })
+
+                    it('scans each slotted subtree once across nested shadow hosts', () => {
+                        const leaf = document.createElement('span')
+                        leaf.textContent = 'nested text'
+                        let host: HTMLElement = leaf
+                        for (let depth = 0; depth < 14; depth++) {
+                            const outer = document.createElement('div')
+                            outer.appendChild(host)
+                            outer.attachShadow({ mode: 'open' }).innerHTML = '<slot></slot>'
+                            host = outer
+                        }
+                        document.body.appendChild(host)
+                        const assignedNodes = vi.spyOn(HTMLSlotElement.prototype, 'assignedNodes')
+
+                        copyCollapsedBefore(host, 'nested text')
+
+                        expect(client.capturedEvents).toHaveLength(1)
+                        expect(assignedNodes).toHaveBeenCalledTimes(14)
+                    })
+
+                    it('captures an unmasked input next to a masked sibling', () => {
+                        const input = document.createElement('input')
+                        document.getElementById('masked')!.parentElement!.after(input)
+
+                        copyCollapsedBefore(input, 'typed value')
+
+                        expect(client.capturedEvents).toHaveLength(1)
+                        expect(client.capturedEvents[0].properties).toMatchObject({ $selected_content: 'typed value' })
+                    })
+
+                    it('captures an unmasked input that ends its container before a masked sibling', () => {
+                        const container = document.createElement('div')
+                        const input = document.createElement('input')
+                        container.appendChild(input)
+                        document.getElementById('masked')!.parentElement!.before(container)
+                        const range = document.createRange()
+                        range.setStartAfter(input)
+                        range.collapse(true)
+
+                        copyStubbedSelection([range], 'typed value')
+
+                        expect(client.capturedEvents).toHaveLength(1)
+                    })
+                })
+
+                it('captures a selection outside it', () => {
+                    copySelection(text.public, text.public)
+
+                    expect(client.capturedEvents).toHaveLength(1)
+                    expect(client.capturedEvents[0].properties).toMatchObject({
+                        $selected_content: 'public text',
+                        $clipboard_text_length: 11,
+                    })
+                })
             })
         })
 
@@ -1466,6 +1799,19 @@ describe('Autocapture behavior', () => {
                 })
             )
             expect(client.capturedEvents[0].properties['$elements'][0]).not.toHaveProperty('attr__href')
+        })
+
+        it.each(['button', 'div'])('does not capture a space-grouped card number from a %s', (tag) => {
+            const elTarget = document.createElement(tag)
+            elTarget.textContent = 'Pay with 4111 1111 1111 1111'
+            elTarget.setAttribute('title', 'Card 4111 1111 1111 1111')
+            elTarget.style.cursor = 'pointer'
+            document.body.appendChild(elTarget)
+            autocapture['_captureEvent'](makeMouseEvent({ target: elTarget }))
+
+            const props = client.capturedEvents[0].properties
+            expect(props.$el_text).toBe('Pay with')
+            expect(JSON.stringify(props)).not.toContain('1111')
         })
 
         it('does not capture href attribute values that look like social-security numbers', () => {
@@ -2097,6 +2443,156 @@ describe('Autocapture behavior', () => {
     })
 
     describe('autocapturePropertiesForElement', () => {
+        const captureClick = (target: Element) => {
+            const e = makeMouseEvent({ target, type: 'click' })
+            return {
+                admitted: shouldCaptureDomEvent(target, e),
+                props: autocapturePropertiesForElement(target, {
+                    e,
+                    maskAllElementAttributes: false,
+                    maskAllText: false,
+                    elementsChainAsString: true,
+                    disableCaptureUrlHashes: false,
+                }).props,
+            }
+        }
+
+        it.each(['form', 'label'])(
+            'does not capture text or attributes of an element inside an editable element in a <%s>',
+            (tag) => {
+                document.body.innerHTML = `<${tag}><div contenteditable="true"><p title="draft title">secret draft</p></div></${tag}>`
+
+                const { admitted, props } = captureClick(document.querySelector('p')!)
+
+                expect(admitted).toBe(true)
+                expect(props).not.toHaveProperty('$el_text')
+                expect(JSON.stringify(props)).not.toContain('secret draft')
+                expect(JSON.stringify(props)).not.toContain('draft title')
+            }
+        )
+
+        it.each(['', 'plaintext-only'])('does not capture text of an element inside contenteditable="%s"', (value) => {
+            document.body.innerHTML = `<form><div contenteditable="${value}"><p>secret draft</p></div></form>`
+
+            const { props } = captureClick(document.querySelector('p')!)
+
+            expect(JSON.stringify(props)).not.toContain('secret draft')
+        })
+
+        it('does not capture the href of a link inside an editable element', () => {
+            document.body.innerHTML =
+                '<div contenteditable="true"><a href="https://private.example.org/doc">draft link</a></div>'
+
+            const { props } = captureClick(document.querySelector('a')!)
+
+            expect(JSON.stringify(props)).not.toContain('private.example.org')
+            expect(props).not.toHaveProperty('$external_click_url')
+        })
+
+        it('does not capture the href of a link in a contenteditable="false" element inside an editable element', () => {
+            document.body.innerHTML =
+                '<div contenteditable="true"><span contenteditable="false"><a href="https://docs.example.org/help">Help</a></span></div>'
+
+            const { props } = captureClick(document.querySelector('a')!)
+
+            expect(JSON.stringify(props)).not.toContain('docs.example.org')
+            expect(props).not.toHaveProperty('$external_click_url')
+        })
+
+        it.each([
+            [
+                'link',
+                '<a href="https://example.org/x" id="t">label <span contenteditable="false">secret chip</span></a>',
+            ],
+            ['button', '<button id="t">label <span contenteditable="false">secret chip</span></button>'],
+            [
+                'link with a nested span',
+                '<a href="https://example.org/x" id="t">label <span>inner <span contenteditable="false">secret chip</span></span></a>',
+            ],
+        ])('does not capture a contenteditable="false" span inside a %s in an editable element', (_name, html) => {
+            document.body.innerHTML = `<div contenteditable="true">${html}</div>`
+
+            const { props } = captureClick(document.querySelector('#t')!)
+
+            expect(JSON.stringify(props)).not.toContain('secret chip')
+        })
+
+        it('captures the span text of a link outside an editable element', () => {
+            document.body.innerHTML = '<a href="https://example.org/x" id="t">label <span>visible</span></a>'
+
+            const { props } = captureClick(document.querySelector('#t')!)
+
+            expect(props.$el_text).toContain('visible')
+        })
+
+        it('does not capture the text or attributes of a mention inside an editable element', () => {
+            document.body.innerHTML =
+                '<form><div contenteditable="true"><p>secret draft <span data-id="usr_42" data-label="Jane Doe" contenteditable="false">@Jane Doe</span></p></div></form>'
+
+            const { props } = captureClick(document.querySelector('span')!)
+
+            expect(props).not.toHaveProperty('$el_text')
+            expect(JSON.stringify(props)).not.toContain('@Jane Doe')
+            expect(JSON.stringify(props)).not.toContain('usr_42')
+        })
+
+        it('does not capture the src or alt of an image inside an editable element', () => {
+            document.body.innerHTML =
+                '<form><div contenteditable="true"><p><img src="https://uploads.example/u/42/scan.png?sig=abc" alt="passport scan" contenteditable="false"></p></div></form>'
+
+            const { props } = captureClick(document.querySelector('img')!)
+
+            expect(JSON.stringify(props)).not.toContain('uploads.example')
+            expect(JSON.stringify(props)).not.toContain('passport scan')
+        })
+
+        it('captures data-ph-capture-attribute values of a contenteditable="false" control inside an editable element', () => {
+            document.body.innerHTML =
+                '<form><div contenteditable="true"><button contenteditable="false" data-ph-capture-attribute-tool="bold">Bold</button></div></form>'
+
+            const { props } = captureClick(document.querySelector('button')!)
+
+            expect(props.tool).toEqual('bold')
+            expect(props).not.toHaveProperty('$el_text')
+        })
+
+        it('does not capture nested span text of a button inside an editable element', () => {
+            document.body.innerHTML = '<div contenteditable="true"><button><span>secret draft</span></button></div>'
+
+            const { props } = captureClick(document.querySelector('button')!)
+
+            expect(JSON.stringify(props)).not.toContain('secret draft')
+        })
+
+        it('does not capture text of the editable element itself', () => {
+            document.body.innerHTML = '<form><div contenteditable="true">secret draft</div></form>'
+
+            const { props } = captureClick(document.querySelector('div')!)
+
+            expect(JSON.stringify(props)).not.toContain('secret draft')
+        })
+
+        it('does not capture text of a contenteditable="false" element inside an editable element', () => {
+            document.body.innerHTML =
+                '<form><div contenteditable="true">secret draft <span contenteditable="false">Mention</span></div></form>'
+
+            const { admitted, props } = captureClick(document.querySelector('span')!)
+
+            expect(admitted).toBe(true)
+            expect(props).not.toHaveProperty('$el_text')
+            expect(JSON.stringify(props)).not.toContain('Mention')
+            expect(JSON.stringify(props)).not.toContain('secret draft')
+        })
+
+        it('captures text of a non-editable element in a form', () => {
+            document.body.innerHTML = '<form><p>Terms of service</p></form>'
+
+            const { admitted, props } = captureClick(document.querySelector('p')!)
+
+            expect(admitted).toBe(true)
+            expect(props.$el_text).toEqual('Terms of service')
+        })
+
         it('prefers capture attributes from the closest ancestor', () => {
             const dropdown = document.createElement('div')
             dropdown.setAttribute('data-ph-capture-attribute-text-raw', 'Actions')

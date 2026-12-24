@@ -119,6 +119,102 @@ describe('user-agent-utils', () => {
                 expectedBrowser: 'Microsoft Edge',
             },
             {
+                name: 'Microsoft Edge (Chromium) on Windows (Edg marker)',
+                userAgent:
+                    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 Edg/126.0.2592.81',
+                vendor: 'Google Inc.',
+                expectedVersion: 126.0,
+                expectedBrowser: 'Microsoft Edge',
+            },
+            {
+                name: 'Microsoft Edge (EdgeHTML) on Windows Phone (Edge marker)',
+                userAgent:
+                    'Mozilla/5.0 (Windows Phone 10.0; Android 6.0.1; Microsoft; Lumia 950) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/52.0.2743.116 Mobile Safari/537.36 Edge/15.15254',
+                vendor: 'Google Inc.',
+                expectedVersion: 15.15254,
+                expectedBrowser: 'Microsoft Edge',
+            },
+            {
+                name: 'Microsoft Edge on iPhone (EdgiOS marker)',
+                userAgent:
+                    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 EdgiOS/125.0.2535.60 Mobile/15E148 Safari/605.1.15',
+                vendor: 'Apple Computer, Inc.',
+                expectedVersion: 125.0,
+                expectedBrowser: 'Microsoft Edge',
+            },
+            {
+                name: 'Microsoft Edge on iPad (EdgiOS marker, no vendor)',
+                userAgent:
+                    'Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 EdgiOS/125.0.2535.60 Mobile/15E148 Safari/605.1.15',
+                vendor: '',
+                expectedVersion: 125.0,
+                expectedBrowser: 'Microsoft Edge',
+            },
+            {
+                name: 'Microsoft Edge on Android phone (EdgA marker)',
+                userAgent:
+                    'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36 EdgA/126.0.0.0',
+                vendor: 'Google Inc.',
+                expectedVersion: 126.0,
+                expectedBrowser: 'Microsoft Edge',
+            },
+            {
+                name: 'Microsoft Edge on Android tablet (EdgA marker, no Mobile token)',
+                userAgent:
+                    'Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 EdgA/126.0.2592.80',
+                vendor: 'Google Inc.',
+                expectedVersion: 126.0,
+                expectedBrowser: 'Microsoft Edge',
+            },
+            {
+                name: 'Chrome on Android without an Edge marker stays Chrome',
+                userAgent:
+                    'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+                vendor: 'Google Inc.',
+                expectedVersion: 126.0,
+                expectedBrowser: 'Chrome',
+            },
+            {
+                name: 'Chrome on iOS stays Chrome iOS',
+                userAgent:
+                    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/126.0.6478.153 Mobile/15E148 Safari/604.1',
+                vendor: 'Apple Computer, Inc.',
+                expectedVersion: 126.0,
+                expectedBrowser: 'Chrome iOS',
+            },
+            {
+                name: 'Samsung Internet on Android stays Samsung Internet',
+                userAgent:
+                    'Mozilla/5.0 (Linux; Android 13; SAMSUNG SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/23.0 Chrome/115.0.0.0 Mobile Safari/537.36',
+                vendor: 'Google Inc.',
+                expectedVersion: 23.0,
+                expectedBrowser: 'Samsung Internet',
+            },
+            {
+                name: 'Firefox on iOS stays Firefox iOS',
+                userAgent:
+                    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/127.0 Mobile/15E148 Safari/605.1.15',
+                vendor: 'Apple Computer, Inc.',
+                expectedVersion: 127.0,
+                expectedBrowser: 'Firefox iOS',
+            },
+            {
+                name: 'Opera on Android stays Opera',
+                userAgent:
+                    'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36 OPR/80.0.4170.63',
+                vendor: 'Google Inc.',
+                expectedVersion: 80.0,
+                expectedBrowser: 'Opera',
+            },
+            {
+                name: 'Safari on iPhone without an Edge marker stays Mobile Safari',
+                userAgent:
+                    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
+                vendor: 'Apple Computer, Inc.',
+                expectedVersion: 17.5,
+                expectedBrowser: 'Mobile Safari',
+            },
+            {
                 name: 'UC Browser',
                 userAgent:
                     'Mozilla/5.0 (Linux; U; Android 4.2.2; en-US; Micromax A116 Build/JDQ39) AppleWebKit/534.30 (KHTML, like Gecko) Version/4.0 UCBrowser/10.7.5.658 U3/0.8.0 Mobile Safari/534.30',
@@ -284,6 +380,56 @@ describe('user-agent-utils', () => {
                 vendor: 'Google Inc.',
                 expectedVersion: 3.21,
                 expectedBrowser: 'Whale',
+            },
+            {
+                name: 'QQ Browser on macOS',
+                userAgent:
+                    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36 QQBrowser/22.5.1.207',
+                vendor: 'Google Inc.',
+                expectedVersion: 22.5,
+                expectedBrowser: 'QQ Browser',
+            },
+            {
+                name: 'QQ Browser on Android (MQQBrowser marker)',
+                userAgent:
+                    'Mozilla/5.0 (Linux; U; Android 4.4.4; zh-cn; OPPO R7s Build/KTU84P) AppleWebKit/537.36 (KHTML, like Gecko)Version/4.0 Chrome/37.0.0.0 MQQBrowser/7.1 Mobile Safari/537.36',
+                vendor: 'Google Inc.',
+                expectedVersion: 7.1,
+                expectedBrowser: 'QQ Browser',
+            },
+            {
+                name: 'QQ Browser on iOS (MQQBrowser marker on WebKit)',
+                userAgent:
+                    'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MQQBrowser/13.2.1 Network/WIFI Language/zh_CN',
+                vendor: 'Apple Computer, Inc.',
+                expectedVersion: 13.2,
+                expectedBrowser: 'QQ Browser',
+            },
+            {
+                // WeChat is reported as $webview_app, not $browser, even though its
+                // UA can carry QQ Browser markers from the embedded Tencent engine.
+                name: 'WeChat on Windows stays Chrome',
+                userAgent:
+                    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36 MicroMessenger/7.0.20.1781 WindowsWechat XWEB/26318',
+                vendor: 'Google Inc.',
+                expectedVersion: 144.0,
+                expectedBrowser: 'Chrome',
+            },
+            {
+                name: 'WeChat on Android (X5 engine with MQQBrowser marker) stays Chrome',
+                userAgent:
+                    'Mozilla/5.0 (Linux; Android 9; MI 8 Build/PKQ1.180729.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/66.0.3359.126 MQQBrowser/6.2 TBS/45016 Mobile Safari/537.36 MMWEBID/4064 MicroMessenger/7.0.10.1580(0x27000A34) Process/tools NetType/WIFI Language/zh_CN ABI/arm64',
+                vendor: 'Google Inc.',
+                expectedVersion: 66.0,
+                expectedBrowser: 'Chrome',
+            },
+            {
+                name: 'Old WeChat on Windows (QQBrowser marker) stays Chrome',
+                userAgent:
+                    'Mozilla/5.0 (Windows NT 6.1; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/39.0.2171.95 Safari/537.36 MicroMessenger/6.5.2.501 NetType/WIFI WindowsWechat QBCore/3.43.901.400 QQBrowser/9.0.2524.400',
+                vendor: 'Google Inc.',
+                expectedVersion: 39.0,
+                expectedBrowser: 'Chrome',
             },
             {
                 name: 'DuckDuckGo Browser on iOS (Ddg marker)',

@@ -3,12 +3,18 @@ vi.mock('../src/optional/OptionalExpoFileSystem', () => ({
   OptionalExpoFileSystem: {
     readAsStringAsync: vi.fn(),
     writeAsStringAsync: vi.fn(),
+    deleteAsync: vi.fn(),
+    moveAsync: vi.fn(),
+    readDirectoryAsync: vi.fn().mockResolvedValue(['a', 'b']),
+    makeDirectoryAsync: vi.fn(),
+    getInfoAsync: vi.fn().mockResolvedValue({ exists: true }),
     documentDirectory: '/mock-doc-dir/',
+    cacheDirectory: '/mock-cache-dir/',
   },
 }))
 
-import { PostHogRNStorage, createEventsStorage } from '../src/storage'
-import { buildOptimisticAsyncStorage } from '../src/native-deps'
+import { PostHogRNStorage, createEventsMemoryStorage, createEventsStorage } from '../src/storage'
+import { buildAiEventStorage, buildOptimisticAsyncStorage } from '../src/native-deps'
 import { OptionalExpoFileSystem } from '../src/optional/OptionalExpoFileSystem'
 
 const mockedOptionalFileSystem = vi.mocked(OptionalExpoFileSystem, true)
@@ -22,8 +28,12 @@ describe('PostHog React Native', () => {
 
   describe('storage', () => {
     let storage: PostHogRNStorage
-    beforeEach(() => {
-      mockedOptionalFileSystem!.readAsStringAsync.mockImplementation(() => {
+    beforeEach(async () => {
+      mockedOptionalFileSystem!.readAsStringAsync.mockImplementation((uri: string) => {
+        // A store's temporary file exists only after an interrupted write, and no 4.x entry is left.
+        if (uri.endsWith('.tmp') || uri.endsWith('/.posthog-rn.json')) {
+          return Promise.reject(new Error('missing file'))
+        }
         const res = Promise.resolve(
           JSON.stringify({
             version: 'v1',
@@ -35,7 +45,9 @@ describe('PostHog React Native', () => {
         return res
       })
 
-      storage = createEventsStorage(buildOptimisticAsyncStorage())
+      storage = createEventsStorage(buildOptimisticAsyncStorage(), 'tok')
+      // Settled first: every storage shares one queue per store file, so a test's own reads would wait behind this one.
+      await storage.preloadPromise
     })
 
     it('should load storage from the file system', async () => {
@@ -47,7 +59,7 @@ describe('PostHog React Native', () => {
             resolveRead = resolve
           })
       )
-      storage = createEventsStorage(buildOptimisticAsyncStorage()!)
+      storage = createEventsStorage(buildOptimisticAsyncStorage()!, 'tok')
 
       expect(storage.getItem('foo')).toEqual(undefined)
       resolveRead!(
@@ -59,8 +71,65 @@ describe('PostHog React Native', () => {
         })
       )
       await storage.preloadPromise
-      expect(mockedOptionalFileSystem!.readAsStringAsync).toHaveBeenCalledTimes(1)
+      expect(
+        mockedOptionalFileSystem!.readAsStringAsync.mock.calls.filter(
+          ([uri]) => uri === '/mock-doc-dir/.posthog-rn-tok.json'
+        )
+      ).toHaveLength(1)
       expect(storage.getItem('foo')).toEqual('bar')
+    })
+
+    it("stores AI events in the project's folder in the legacy cache directory, which is not backed up", async () => {
+      mockedOptionalFileSystem!.makeDirectoryAsync.mockClear()
+      await buildAiEventStorage('tok')!.setItem('ai-key', 'ai-value')
+
+      expect(mockedOptionalFileSystem!.writeAsStringAsync).toHaveBeenCalledWith(
+        '/mock-cache-dir/posthog-ai/tok/ai-key',
+        'ai-value'
+      )
+      expect(mockedOptionalFileSystem!.makeDirectoryAsync).not.toHaveBeenCalled()
+    })
+
+    it('creates the legacy AI folder and writes again when a write finds it missing', async () => {
+      mockedOptionalFileSystem!.writeAsStringAsync.mockClear()
+      mockedOptionalFileSystem!.writeAsStringAsync.mockRejectedValueOnce(new Error('missing directory'))
+      await buildAiEventStorage('tok')!.setItem('ai-key', 'ai-value')
+
+      expect(mockedOptionalFileSystem!.makeDirectoryAsync).toHaveBeenCalledWith('/mock-cache-dir/posthog-ai/tok/', {
+        intermediates: true,
+      })
+      expect(mockedOptionalFileSystem!.writeAsStringAsync).toHaveBeenCalledTimes(2)
+    })
+
+    it('deletes AI event files and lists the legacy AI folder, which is empty until created', async () => {
+      const storage = buildAiEventStorage('tok')!
+      await storage.removeItem('ai-key')
+
+      expect(mockedOptionalFileSystem!.deleteAsync).toHaveBeenCalledWith('/mock-cache-dir/posthog-ai/tok/ai-key', {
+        idempotent: true,
+      })
+      expect(await storage.keys()).toEqual(['a', 'b'])
+      expect(mockedOptionalFileSystem!.readDirectoryAsync).toHaveBeenCalledWith('/mock-cache-dir/posthog-ai/tok/')
+
+      mockedOptionalFileSystem!.getInfoAsync.mockResolvedValueOnce({ exists: false })
+      expect(await storage.keys()).toEqual([])
+    })
+
+    it.each(['../../../Documents', 'a/b', '..', 'tok.json', ''])(
+      'has no AI event storage for a token that is not one folder name: %s',
+      (token) => {
+        expect(buildAiEventStorage(token)).toBeUndefined()
+      }
+    )
+
+    it('has no AI event storage when the legacy cache directory is null', () => {
+      const filesystem = mockedOptionalFileSystem as any
+      filesystem.cacheDirectory = null
+      try {
+        expect(buildAiEventStorage('tok')).toBeUndefined()
+      } finally {
+        filesystem.cacheDirectory = '/mock-cache-dir/'
+      }
     })
 
     it('should save storage to the file system', async () => {
@@ -70,7 +139,7 @@ describe('PostHog React Native', () => {
       expect(storage.getItem('foo')).toEqual('bar2')
       await storage.waitForPersist()
       expect(mockedOptionalFileSystem!.writeAsStringAsync).toHaveBeenCalledWith(
-        '/mock-doc-dir/.posthog-rn.json',
+        '/mock-doc-dir/.posthog-rn-tok.json.tmp',
         JSON.stringify({
           version: 'v1',
           content: {
@@ -78,6 +147,10 @@ describe('PostHog React Native', () => {
           },
         })
       )
+      expect((mockedOptionalFileSystem as any).moveAsync).toHaveBeenCalledWith({
+        from: '/mock-doc-dir/.posthog-rn-tok.json.tmp',
+        to: '/mock-doc-dir/.posthog-rn-tok.json',
+      })
     })
 
     it('should wait for async persist to complete with waitForPersist', async () => {
@@ -401,5 +474,17 @@ describe('PostHog React Native', () => {
         vi.useRealTimers()
       }
     })
+  })
+
+  it('keeps one copy of in-memory data, without serializing it on persist', () => {
+    const storage = createEventsMemoryStorage()
+    const stringify = vi.spyOn(JSON, 'stringify')
+
+    storage.setItem('queue', [{ event: '$ai_generation' }])
+    storage.persist()
+
+    expect(stringify).not.toHaveBeenCalled()
+    expect(storage.getItem('queue')).toEqual([{ event: '$ai_generation' }])
+    stringify.mockRestore()
   })
 })

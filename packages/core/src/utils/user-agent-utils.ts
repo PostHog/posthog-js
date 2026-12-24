@@ -53,6 +53,7 @@ const OCULUS_BROWSER = 'Oculus Browser'
 const VIVALDI = 'Vivaldi'
 const YANDEX = 'Yandex'
 const WHALE = 'Whale'
+const QQ_BROWSER = 'QQ Browser'
 const DUCKDUCKGO = 'DuckDuckGo'
 const PALE_MOON = 'Pale Moon'
 const WATERFOX = 'Waterfox'
@@ -184,7 +185,14 @@ export const detectBrowser = function (
   // https://developer.samsung.com/internet/user-agent-string-format
   else if (includes(user_agent, SAMSUNG_BROWSER)) {
     return SAMSUNG_INTERNET
-  } else if (includes(user_agent, EDGE) || includes(user_agent, 'Edg/')) {
+  } else if (
+    // `Edg/` on desktop, `EdgA/` on Android and `EdgiOS/` on iOS (those two must win over
+    // the Chrome / Safari branches below), `Edge/` for legacy EdgeHTML
+    includes(user_agent, EDGE) ||
+    includes(user_agent, 'Edg/') ||
+    includes(user_agent, 'EdgA/') ||
+    includes(user_agent, 'EdgiOS/')
+  ) {
     return MICROSOFT_EDGE
   }
   // Chromium forks and Chromium-based apps that DO stamp themselves into the
@@ -196,6 +204,11 @@ export const detectBrowser = function (
     return YANDEX
   } else if (includes(user_agent, WHALE + '/')) {
     return WHALE
+  }
+  // `QQBrowser/` also matches Android's `MQQBrowser/`. WeChat's embedded
+  // Tencent engine carries the same markers but is reported as $webview_app.
+  else if (includes(user_agent, 'QQBrowser/') && !/MicroMessenger/i.test(user_agent)) {
+    return QQ_BROWSER
   } else if (includes(user_agent, DUCKDUCKGO + '/') || includes(user_agent, 'Ddg/')) {
     return DUCKDUCKGO
   } else if (includes(user_agent, CLAUDE + '/')) {
@@ -248,7 +261,7 @@ export const detectBrowser = function (
 
 const versionRegexes: Record<string, RegExp[]> = {
   [INTERNET_EXPLORER_MOBILE]: [/* @__PURE__ */ new RegExp('rv:' + BROWSER_VERSION_REGEX_SUFFIX)],
-  [MICROSOFT_EDGE]: [/* @__PURE__ */ new RegExp(EDGE + '?\\/' + BROWSER_VERSION_REGEX_SUFFIX)],
+  [MICROSOFT_EDGE]: [/* @__PURE__ */ new RegExp('Edg(?:e|A|iOS)?\\/' + BROWSER_VERSION_REGEX_SUFFIX)],
   [CHROME]: [/* @__PURE__ */ new RegExp('(' + CHROME + '|CrMo)\\/' + BROWSER_VERSION_REGEX_SUFFIX)],
   [CHROME_IOS]: [/* @__PURE__ */ new RegExp('CriOS\\/' + BROWSER_VERSION_REGEX_SUFFIX)],
   'UC Browser': [/* @__PURE__ */ new RegExp('(UCBrowser|UCWEB)\\/' + BROWSER_VERSION_REGEX_SUFFIX)],
@@ -269,6 +282,7 @@ const versionRegexes: Record<string, RegExp[]> = {
   [VIVALDI]: [/* @__PURE__ */ new RegExp(VIVALDI + '\\/' + BROWSER_VERSION_REGEX_SUFFIX)],
   [YANDEX]: [/* @__PURE__ */ new RegExp('YaBrowser\\/' + BROWSER_VERSION_REGEX_SUFFIX)],
   [WHALE]: [/* @__PURE__ */ new RegExp(WHALE + '\\/' + BROWSER_VERSION_REGEX_SUFFIX)],
+  [QQ_BROWSER]: [/* @__PURE__ */ new RegExp('M?QQBrowser\\/' + BROWSER_VERSION_REGEX_SUFFIX)],
   // Brave on iOS exposes itself as `Brave/X.X` in the UA. Desktop / Android
   // Brave don't, which is why hint-based Brave detection returns a null
   // version: we have no UA marker to parse.

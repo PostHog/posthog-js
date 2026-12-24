@@ -26,7 +26,7 @@ import {
     FULL_SNAPSHOT_EVENT_TYPE,
     INCREMENTAL_SNAPSHOT_EVENT_TYPE,
     META_EVENT_TYPE,
-} from '../../../extensions/replay/external/sessionrecording-utils'
+} from '@posthog/browser-common/replay/sessionrecording-utils'
 import { PostHog } from '../../../posthog-core'
 import {
     CapturedNetworkRequest,
@@ -54,7 +54,7 @@ import {
     IncrementalSource,
     type metaEvent,
     type pluginEvent,
-} from '../../../extensions/replay/types/rrweb-types'
+} from '@posthog/browser-common/replay/rrweb-types'
 import { ConsentManager } from '../../../consent'
 import { SimpleEventEmitter } from '@posthog/browser-common/utils/simple-event-emitter'
 import type { Mock } from 'vitest'
@@ -238,6 +238,19 @@ describe('Lazy SessionRecording', () => {
     }
     let simpleEventEmitter: SimpleEventEmitter
 
+    // real rrweb delivers addCustomEvent back through emit, so the mark reaches the recorder as it does in production
+    function addActivityMark(event: { timestamp?: number }): eventWithTime {
+        const payload = { reason: 'voice_turn' }
+        const marker = {
+            type: EventType.Custom,
+            timestamp: event.timestamp ?? Date.now(),
+            data: { tag: '$user_activity', payload },
+        } as eventWithTime
+        _addCustomEvent.mockImplementationOnce(() => sessionRecording.onRRwebEmit(marker))
+        sessionRecording.tryAddCustomEvent('$user_activity', payload)
+        return marker
+    }
+
     const mockVisibilityHistory = (...states: Array<'hidden' | 'visible'>): { mockRestore: () => void } => {
         const hadOwnProperty = Object.prototype.hasOwnProperty.call(window!.performance, 'getEntriesByType')
         const originalDescriptor = Object.getOwnPropertyDescriptor(window!.performance, 'getEntriesByType')
@@ -366,6 +379,9 @@ describe('Lazy SessionRecording', () => {
                 return this.consent.isOptedOut()
             },
             register_for_session() {},
+            get sessionRecording() {
+                return sessionRecording
+            },
             _internalEventEmitter: simpleEventEmitter,
             on: vi.fn().mockImplementation((event, cb) => {
                 const unsubscribe = simpleEventEmitter.on(event, cb)
@@ -1303,6 +1319,57 @@ describe('Lazy SessionRecording', () => {
                 })
             })
 
+            it('a $user_activity marker returns from idle, and other custom events do not', () => {
+                const lazy = sessionRecording['_lazyLoadedSessionRecording']
+                lazy['_isIdle'] = true
+
+                sessionRecording.onRRwebEmit(createCustomSnapshot({}, {}, 'some-other-tag') as eventWithTime)
+                expect(lazy['_isIdle']).toEqual(true)
+
+                const marker = addActivityMark({})
+
+                expect(lazy['_isIdle']).toEqual(false)
+                expect(_addCustomEvent).toHaveBeenCalledWith('sessionNoLongerIdle', expect.anything())
+                expect(lazy['_buffer'].data).toEqual([marker])
+            })
+
+            it('a $user_activity marker that rrweb delivers late still returns from idle after a newer mark', () => {
+                const lazy = sessionRecording['_lazyLoadedSessionRecording']
+                const delayedPayload = { reason: 'voice_turn' }
+                sessionRecording.tryAddCustomEvent('$user_activity', delayedPayload)
+                addActivityMark({})
+                lazy['_isIdle'] = true
+
+                sessionRecording.onRRwebEmit({
+                    type: EventType.Custom,
+                    timestamp: Date.now(),
+                    data: { tag: '$user_activity', payload: delayedPayload },
+                } as eventWithTime)
+
+                expect(lazy['_isIdle']).toEqual(false)
+            })
+
+            it('a $user_activity marker this recorder was not handed does not return from idle', () => {
+                const lazy = sessionRecording['_lazyLoadedSessionRecording']
+                lazy['_isIdle'] = true
+
+                sessionRecording.onRRwebEmit({
+                    type: EventType.Custom,
+                    timestamp: Date.now(),
+                    data: { tag: '$user_activity', payload: undefined },
+                } as eventWithTime)
+                expect(lazy['_isIdle']).toEqual(true)
+
+                addActivityMark({})
+                lazy['_isIdle'] = true
+
+                // what rrweb emits for a marker relayed from a recorded iframe, or added by another instance
+                sessionRecording.onRRwebEmit(
+                    createCustomSnapshot({}, { reason: 'voice_turn' }, '$user_activity') as eventWithTime
+                )
+                expect(lazy['_isIdle']).toEqual(true)
+            })
+
             it('drops idle custom events rather than appending to a nearly full buffer', () => {
                 const lazy = sessionRecording['_lazyLoadedSessionRecording']
                 lazy['_holdFlushUntilInteraction'] = false
@@ -2021,6 +2088,36 @@ describe('Lazy SessionRecording', () => {
                     )
                 })
 
+                it('releases the hold on a $user_activity marker, as it does on an interaction', () => {
+                    const rotationTimestamp = rotateExternallyWhileUnknown()
+                    const meta = createMetaSnapshot({ timestamp: rotationTimestamp + 10 })
+                    const fullSnapshot = createFullSnapshot({ timestamp: rotationTimestamp + 20 })
+                    _emit(meta)
+                    _emit(fullSnapshot)
+
+                    // a marker this recorder was not handed keeps the hold
+                    const foreignMarker = createCustomSnapshot(
+                        { timestamp: rotationTimestamp + 500 },
+                        { reason: 'voice_turn' },
+                        '$user_activity'
+                    )
+                    _emit(foreignMarker)
+                    vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+                    expect(posthog.capture).not.toHaveBeenCalledWith('$snapshot', expect.anything(), expect.anything())
+
+                    const marker = addActivityMark({ timestamp: rotationTimestamp + 1000 })
+                    vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+
+                    expect(posthog.capture).toHaveBeenCalledWith(
+                        '$snapshot',
+                        expect.objectContaining({
+                            $session_id: rotatedSessionId,
+                            $snapshot_data: [meta, fullSnapshot, foreignMarker, marker],
+                        }),
+                        expect.any(Object)
+                    )
+                })
+
                 it('discards a held session that rotates again without interaction', () => {
                     const firstRotationTimestamp = rotateExternallyWhileUnknown()
                     emitInactiveEvent(firstRotationTimestamp + 100, 'unknown')
@@ -2140,6 +2237,200 @@ describe('Lazy SessionRecording', () => {
                         expect.objectContaining({ $snapshot_data: expect.arrayContaining([snapshot]) }),
                         expect.any(Object)
                     )
+                })
+
+                describe('stop and start within one session', () => {
+                    // apps stop and restart recording on auth refetches and flag flips; a held epoch
+                    // must survive that churn without shipping a recording nobody interacted with
+                    const lazy = () => sessionRecording['_lazyLoadedSessionRecording']
+
+                    it('ships the held data from before the restart on the first interaction', () => {
+                        vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
+                        const beforeRestart = emitInactiveEvent(startingTimestamp + 100, 'unknown')
+
+                        lazy().stop()
+                        lazy().start()
+                        const afterRestart = emitInactiveEvent(startingTimestamp + 200, 'unknown')
+                        vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+                        expect(posthog.capture).not.toHaveBeenCalledWith(
+                            '$snapshot',
+                            expect.anything(),
+                            expect.anything()
+                        )
+
+                        const interaction = emitActiveEvent(startingTimestamp + 300)
+                        vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+
+                        expect(posthog.capture).toHaveBeenCalledWith(
+                            '$snapshot',
+                            expect.objectContaining({
+                                $snapshot_data: [beforeRestart, afterRestart, interaction],
+                            }),
+                            expect.any(Object)
+                        )
+                    })
+
+                    it('keeps the held data through a repeated stop before the restart', () => {
+                        vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
+                        const beforeRestart = emitInactiveEvent(startingTimestamp + 100, 'unknown')
+
+                        lazy().stop()
+                        lazy().stop()
+                        lazy().start()
+                        emitActiveEvent(startingTimestamp + 300)
+                        vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+
+                        expect(posthog.capture).toHaveBeenCalledWith(
+                            '$snapshot',
+                            expect.objectContaining({ $snapshot_data: expect.arrayContaining([beforeRestart]) }),
+                            expect.any(Object)
+                        )
+                    })
+
+                    it('keeps shipping nothing without an interaction', () => {
+                        vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
+                        emitInactiveEvent(startingTimestamp + 100, 'unknown')
+
+                        lazy().stop()
+                        lazy().start()
+                        lazy().stop()
+                        lazy().start()
+                        vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT * 3)
+
+                        expect(posthog.capture).not.toHaveBeenCalledWith(
+                            '$snapshot',
+                            expect.anything(),
+                            expect.anything()
+                        )
+                        expect(lazy()['_holdFlushUntilInteraction']).toEqual(true)
+                    })
+
+                    it('keeps a rotation-born hold from shipping on unload after the restart', () => {
+                        const rotationTimestamp = rotateExternallyWhileUnknown()
+                        emitInactiveEvent(rotationTimestamp + 100, 'unknown')
+
+                        lazy().stop()
+                        lazy().start()
+                        expect(lazy().sdkDebugProperties.$sdk_debug_replay_flush_hold_reason).toEqual(
+                            'no_interaction_since_session_rotated'
+                        )
+                        lazy()['_onBeforeUnload']()
+
+                        expect(posthog.capture).not.toHaveBeenCalledWith(
+                            '$snapshot',
+                            expect.anything(),
+                            expect.anything()
+                        )
+                    })
+
+                    it('discards the held data when the session changes while stopped', () => {
+                        vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
+                        emitInactiveEvent(startingTimestamp + 100, 'unknown')
+
+                        lazy().stop()
+                        sessionIdGeneratorMock.mockImplementation(() => 'session-after-stop')
+                        sessionManager.resetSessionId()
+                        lazy().start()
+                        emitActiveEvent(startingTimestamp + 300)
+                        vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+
+                        const shipped = (posthog.capture as Mock).mock.calls.filter(([name]) => name === '$snapshot')
+                        expect(shipped.map(([, props]) => props.$session_id)).toEqual(['session-after-stop'])
+                        expect(shipped.flatMap(([, props]) => props.$snapshot_data)).not.toContainEqual(
+                            expect.objectContaining({ timestamp: startingTimestamp + 100 })
+                        )
+                    })
+
+                    it('keeps the held data when stopped by an opt-out', () => {
+                        vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
+                        emitInactiveEvent(startingTimestamp + 100, 'unknown')
+                        vi.spyOn(posthog, 'has_opted_out_capturing').mockReturnValue(true)
+
+                        lazy().stop()
+
+                        expect(lazy()['_heldBufferCarriedAcrossStop']).toBeDefined()
+                    })
+
+                    it('does not ship the held epoch from before an opt-out during start after a later opt-in', () => {
+                        vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
+                        const beforeOptOut = emitInactiveEvent(startingTimestamp + 100, 'unknown')
+                        lazy().stop()
+
+                        const hasOptedOut = vi.spyOn(posthog, 'has_opted_out_capturing')
+                        const onRemoteConfig = vi
+                            .spyOn(Object.getPrototypeOf(lazy()['_strategy']), 'onRemoteConfig')
+                            .mockImplementationOnce(() => {
+                                hasOptedOut.mockReturnValue(true)
+                                lazy().discardHeldDataOnStop()
+                            })
+                        lazy().start()
+                        onRemoteConfig.mockRestore()
+
+                        hasOptedOut.mockReturnValue(false)
+                        lazy().start()
+                        emitActiveEvent(startingTimestamp + 300)
+                        vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+
+                        const shipped = (posthog.capture as Mock).mock.calls.filter(([name]) => name === '$snapshot')
+                        expect(shipped.flatMap(([, props]) => props.$snapshot_data)).not.toContainEqual(beforeOptOut)
+                    })
+
+                    it('keeps an overflowed held buffer bounded across many restarts', () => {
+                        vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
+                        emitInactiveEvent(startingTimestamp + 100, 'unknown')
+                        lazy()['_buffer'].size = RECORDING_MAX_EVENT_SIZE - 1
+                        emitInactiveEvent(startingTimestamp + 150, 'unknown')
+                        expect(lazy()['_heldBufferOverflowed']).toEqual(true)
+
+                        for (let i = 0; i < 30; i++) {
+                            lazy().stop()
+                            lazy().start()
+                            expect(lazy()['_heldBufferOverflowed']).toEqual(true)
+                            emitInactiveEvent(startingTimestamp + 200 + i, 'unknown')
+                        }
+
+                        expect(lazy()['_heldBufferOverflowed']).toEqual(true)
+                        expect(lazy()['_buffer'].size).toBeLessThan(RECORDING_MAX_EVENT_SIZE)
+                        expect(lazy()['_buffer'].data).toHaveLength(1)
+                    })
+
+                    it('uploads nothing from before the stop when restarted into a sampled-out session', () => {
+                        vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
+                        emitInactiveEvent(startingTimestamp + 100, 'unknown')
+
+                        lazy().stop()
+                        posthog.persistence?.register({ [SESSION_RECORDING_IS_SAMPLED]: 'x' + sessionId })
+                        sessionRecording.onRemoteConfig(
+                            makeFlagsResponse({ sessionRecording: { endpoint: '/s/', sampleRate: '0.00' } })
+                        )
+                        lazy().start()
+                        expect(sessionRecording.status).toBe('disabled')
+                        emitActiveEvent(startingTimestamp + 300, false)
+                        vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+
+                        expect(posthog.capture).not.toHaveBeenCalledWith(
+                            '$snapshot',
+                            expect.anything(),
+                            expect.anything()
+                        )
+                    })
+
+                    it('does not restore held data after discard()', () => {
+                        vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
+                        emitInactiveEvent(startingTimestamp + 100, 'unknown')
+
+                        lazy().stop()
+                        lazy().discard()
+                        lazy().start()
+                        emitActiveEvent(startingTimestamp + 300)
+                        vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+
+                        expect(
+                            (posthog.capture as Mock).mock.calls
+                                .filter(([name]) => name === '$snapshot')
+                                .flatMap(([, props]) => props.$snapshot_data)
+                        ).not.toContainEqual(expect.objectContaining({ timestamp: startingTimestamp + 100 }))
+                    })
                 })
 
                 it('an override while stopped survives the restart instead of being swallowed by the fresh-start hold', () => {
@@ -6043,8 +6334,8 @@ describe('Lazy SessionRecording', () => {
                 })
             )
             expect(sessionRecording['_onBeforeUnload']).not.toBeNull()
-            // beforeunload, pagehide, offline, online
-            expect(windowAddEventListener).toHaveBeenCalledTimes(4)
+            // beforeunload, pagehide, offline, online, storage
+            expect(windowAddEventListener).toHaveBeenCalledTimes(5)
             expect(documentAddEventListener).toHaveBeenCalledWith(
                 'visibilitychange',
                 expect.any(Function),
@@ -6994,6 +7285,184 @@ describe('Lazy SessionRecording', () => {
     })
 
     describe('linked flags', () => {
+        describe('V1 linked flag after a switch to V2 trigger groups', () => {
+            const loaded = { 'v1-flag': true, 'group-flag': true }
+
+            const switchV1ToV2ThroughBailedStop = () => {
+                const live: Array<(...args: any[]) => void> = []
+                ;(posthog as any).onFeatureFlags = (callback: (...args: any[]) => void) => {
+                    live.push(callback)
+                    callback(Object.keys(loaded), { ...loaded })
+                    return () => {
+                        const index = live.indexOf(callback)
+                        if (index >= 0) live.splice(index, 1)
+                    }
+                }
+                sessionRecording.onRemoteConfig(
+                    makeFlagsResponse({ sessionRecording: { endpoint: '/s/', linkedFlag: 'v1-flag' } })
+                )
+                const lazyRecorder = sessionRecording['_lazyLoadedSessionRecording']
+                lazyRecorder['_isStoppingAfterCompression'] = true
+                lazyRecorder['_queuedCompressionEvents'] = 1
+                lazyRecorder['_compressionQueue'] = new Promise<void>(() => {})
+                lazyRecorder['_stopRecordingProducers']()
+                sessionRecording.onRemoteConfig(
+                    makeFlagsResponse({
+                        sessionRecording: {
+                            endpoint: '/s/',
+                            version: 2,
+                            triggerGroups: [
+                                {
+                                    id: 'g',
+                                    name: 'G',
+                                    sampleRate: 1.0,
+                                    conditions: { matchType: 'any', flag: 'group-flag' },
+                                },
+                            ],
+                        },
+                    } as any)
+                )
+                return { lazyRecorder, live }
+            }
+
+            it('switches to the V2 strategy', () => {
+                const { lazyRecorder } = switchV1ToV2ThroughBailedStop()
+                expect(lazyRecorder.isStarted).toBe(true)
+                expect(lazyRecorder['_strategy'].constructor.name).toBe('V2TriggerGroupStrategy')
+            })
+
+            it('keeps only the trigger group flag listener', () => {
+                const { live } = switchV1ToV2ThroughBailedStop()
+                expect(live).toHaveLength(1)
+            })
+        })
+
+        describe('a stop from a flags callback during start', () => {
+            // an unmatched linked flag keeps its listener, so every start runs the flags callback
+            const loaded = { 'v1-flag': false, 'group-flag': true }
+
+            const setUp = (config: Record<string, any>) => {
+                const stopFromCallback = vi.fn((): void => {
+                    posthog.config.disable_session_recording = true
+                    sessionRecording.stopRecording()
+                })
+                const live: Array<(...args: any[]) => void> = []
+                ;(posthog as any).onFeatureFlags = (callback: (...args: any[]) => void) => {
+                    live.push(callback)
+                    callback(Object.keys(loaded), { ...loaded })
+                    stopFromCallback()
+                    return () => {
+                        const index = live.indexOf(callback)
+                        if (index >= 0) live.splice(index, 1)
+                    }
+                }
+                sessionRecording.onRemoteConfig(makeFlagsResponse({ sessionRecording: config } as any))
+                return { stopFromCallback, live, lazyRecorder: sessionRecording['_lazyLoadedSessionRecording'] }
+            }
+
+            const v1Config = { endpoint: '/s/', linkedFlag: 'v1-flag' }
+            const v2Config = {
+                endpoint: '/s/',
+                version: 2,
+                triggerGroups: [
+                    { id: 'g', name: 'G', sampleRate: 1.0, conditions: { matchType: 'any', flag: 'group-flag' } },
+                ],
+            }
+
+            it.each([
+                ['V1 linked flag', v1Config],
+                ['V2 trigger group flag', v2Config],
+            ])('does not start the recorder when the %s callback stops it', (_name, config) => {
+                const { stopFromCallback, live, lazyRecorder } = setUp(config)
+                expect(stopFromCallback).toHaveBeenCalledTimes(1)
+                expect({ isStarted: lazyRecorder?.isStarted, rrweb: !!lazyRecorder?.['_stopRrweb'] }).toEqual({
+                    isStarted: false,
+                    rrweb: false,
+                })
+                expect(lazyRecorder?.['_removeEventTriggerCaptureHook']).toBeUndefined()
+                expect(live).toHaveLength(0)
+            })
+
+            it.each([
+                ['V1 linked flag', v1Config],
+                ['V2 trigger group flag', v2Config],
+            ])('does not start the recorder when a discard during the %s callback tears it down', (_name, config) => {
+                const { stopFromCallback, live, lazyRecorder } = setUp(config)
+                stopFromCallback.mockImplementation(() => lazyRecorder?.discard())
+                live.splice(0)
+                lazyRecorder!.stop()
+                posthog.config.disable_session_recording = false
+                lazyRecorder!.start()
+                expect({ isStarted: lazyRecorder?.isStarted, rrweb: !!lazyRecorder?.['_stopRrweb'] }).toEqual({
+                    isStarted: false,
+                    rrweb: false,
+                })
+                expect(live).toHaveLength(0)
+            })
+
+            it('does not start the recorder when the sampling decision stops it', () => {
+                const { stopFromCallback, lazyRecorder } = setUp(v1Config)
+                stopFromCallback.mockImplementation(() => undefined)
+                posthog.config.disable_session_recording = false
+                const makeSamplingDecisions = vi
+                    .spyOn(Object.getPrototypeOf(lazyRecorder!['_strategy']), 'makeSamplingDecisions')
+                    .mockImplementationOnce(() => {
+                        posthog.config.disable_session_recording = true
+                        sessionRecording.stopRecording()
+                    })
+                lazyRecorder!.start()
+                makeSamplingDecisions.mockRestore()
+                expect({ isStarted: lazyRecorder?.isStarted, rrweb: !!lazyRecorder?.['_stopRrweb'] }).toEqual({
+                    isStarted: false,
+                    rrweb: false,
+                })
+            })
+
+            const optOut = () => {
+                ;(posthog.consent as any).isOptedOut = () => true
+                sessionRecording['_lazyLoadedSessionRecording']?.discardHeldDataOnStop()
+            }
+
+            it.each([
+                ['V1 linked flag', v1Config],
+                ['V2 trigger group flag', v2Config],
+            ])('does not start the recorder when the %s callback opts the visitor out', (_name, config) => {
+                const { stopFromCallback, lazyRecorder } = setUp(config)
+                stopFromCallback.mockImplementation(() => undefined)
+                posthog.config.disable_session_recording = false
+                lazyRecorder!.stop()
+                stopFromCallback.mockImplementation(() => optOut())
+                lazyRecorder!.start()
+                expect({ isStarted: lazyRecorder?.isStarted, rrweb: !!lazyRecorder?.['_stopRrweb'] }).toEqual({
+                    isStarted: false,
+                    rrweb: false,
+                })
+            })
+
+            it('does not start the recorder when the sampling decision opts the visitor out', () => {
+                const { stopFromCallback, lazyRecorder } = setUp(v1Config)
+                stopFromCallback.mockImplementation(() => undefined)
+                posthog.config.disable_session_recording = false
+                const makeSamplingDecisions = vi
+                    .spyOn(Object.getPrototypeOf(lazyRecorder!['_strategy']), 'makeSamplingDecisions')
+                    .mockImplementationOnce(optOut)
+                lazyRecorder!.start()
+                makeSamplingDecisions.mockRestore()
+                expect({ isStarted: lazyRecorder?.isStarted, rrweb: !!lazyRecorder?.['_stopRrweb'] }).toEqual({
+                    isStarted: false,
+                    rrweb: false,
+                })
+            })
+
+            it('starts again after the stop once recording is re-enabled', () => {
+                const { stopFromCallback, lazyRecorder } = setUp(v1Config)
+                stopFromCallback.mockImplementation(() => undefined)
+                posthog.config.disable_session_recording = false
+                lazyRecorder!.start()
+                expect(lazyRecorder?.isStarted).toBe(true)
+            })
+        })
+
         it('uses the active snapshot interval immediately after a linked flag matches', () => {
             vi.useFakeTimers()
             try {
@@ -7148,6 +7617,164 @@ describe('Lazy SessionRecording', () => {
 
             expect(sessionRecording['_lazyLoadedSessionRecording']['_linkedFlagMatching'].linkedFlagSeen).toEqual(true)
             expect(sessionRecording.status).toEqual('active')
+        })
+
+        describe('linked flag listeners', () => {
+            const configureLinkedFlag = () =>
+                sessionRecording.onRemoteConfig(
+                    makeFlagsResponse({ sessionRecording: { endpoint: '/s/', linkedFlag: 'the-flag-key' } })
+                )
+            // loadedVariants: call each new listener back at once, as posthog-js onFeatureFlags does once flags loaded
+            const trackFlagListeners = (loadedVariants?: Record<string, boolean>) => {
+                const liveListeners: Array<(...args: any[]) => void> = []
+                ;(posthog as any).onFeatureFlags = (callback: (...args: any[]) => void) => {
+                    liveListeners.push(callback)
+                    if (loadedVariants) {
+                        callback(Object.keys(loadedVariants), { ...loadedVariants })
+                    }
+                    return () => {
+                        const index = liveListeners.indexOf(callback)
+                        if (index >= 0) liveListeners.splice(index, 1)
+                    }
+                }
+                return liveListeners
+            }
+
+            it('V1: a start() that bails a pending stop() leaves no flag listener after the next stop()', () => {
+                const liveListeners = trackFlagListeners()
+                configureLinkedFlag()
+                const lazyRecorder = sessionRecording['_lazyLoadedSessionRecording']
+                expect(liveListeners).toHaveLength(1)
+
+                lazyRecorder['_isStoppingAfterCompression'] = true
+                lazyRecorder['_queuedCompressionEvents'] = 1
+                lazyRecorder['_compressionQueue'] = new Promise<void>(() => {})
+                lazyRecorder['_stopRecordingProducers']()
+                lazyRecorder.start()
+                lazyRecorder.stop()
+
+                expect(liveListeners).toHaveLength(0)
+            })
+
+            it('V1: a start() on a live recorder keeps tracking the linked flag', () => {
+                const liveListeners = trackFlagListeners()
+                const variants: Record<string, boolean> = { 'the-flag-key': true }
+                configureLinkedFlag()
+                const lazyRecorder = sessionRecording['_lazyLoadedSessionRecording']
+                liveListeners.slice().forEach((cb) => cb(['the-flag-key'], { ...variants }))
+                expect(lazyRecorder['_linkedFlagMatching'].linkedFlagSeen).toBe(true)
+                lazyRecorder.start()
+                variants['the-flag-key'] = false
+                liveListeners.slice().forEach((cb) => cb([], { ...variants }))
+                expect(liveListeners).toHaveLength(1)
+                expect(lazyRecorder['_linkedFlagMatching'].linkedFlagSeen).toBe(false)
+            })
+
+            it('V1: a remote config with another linked flag that bails a pending stop() re-evaluates it', () => {
+                const liveListeners = trackFlagListeners({ 'the-flag-key': true, 'other-flag-key': false })
+                configureLinkedFlag()
+                const lazyRecorder = sessionRecording['_lazyLoadedSessionRecording']
+                expect(lazyRecorder['_linkedFlagMatching'].linkedFlagSeen).toBe(true)
+                lazyRecorder['_isStoppingAfterCompression'] = true
+                lazyRecorder['_queuedCompressionEvents'] = 1
+                lazyRecorder['_compressionQueue'] = new Promise<void>(() => {})
+                lazyRecorder['_stopRecordingProducers']()
+
+                sessionRecording.onRemoteConfig(
+                    makeFlagsResponse({ sessionRecording: { endpoint: '/s/', linkedFlag: 'other-flag-key' } })
+                )
+
+                expect(lazyRecorder.isStarted).toBe(true)
+                expect(lazyRecorder['_linkedFlagMatching'].linkedFlagSeen).toBe(false)
+                expect(lazyRecorder['_linkedFlagMatching'].linkedFlag).toBe('other-flag-key')
+                expect(liveListeners).toHaveLength(1)
+                expect(sessionRecording.status).toEqual('buffering')
+            })
+
+            describe('a linked flag override with flags already loaded without the flag', () => {
+                const linkedFlagSeen = () =>
+                    sessionRecording['_lazyLoadedSessionRecording']['_linkedFlagMatching'].linkedFlagSeen
+
+                it('V1: survives a start() on a live recorder', () => {
+                    trackFlagListeners({})
+                    configureLinkedFlag()
+                    sessionRecording.overrideLinkedFlag()
+                    expect(linkedFlagSeen()).toBe(true)
+
+                    sessionRecording['_lazyLoadedSessionRecording'].start()
+
+                    expect(linkedFlagSeen()).toBe(true)
+                    expect(sessionRecording.status).toEqual('active')
+                })
+
+                it('V1: survives a recorder script load that calls back twice', () => {
+                    trackFlagListeners({})
+                    sessionRecording.overrideLinkedFlag()
+                    configureLinkedFlag()
+                    expect(linkedFlagSeen()).toBe(true)
+
+                    sessionRecording['_onScriptLoaded']()
+
+                    expect(linkedFlagSeen()).toBe(true)
+                    expect(sessionRecording.status).toEqual('active')
+                })
+
+                it('V1: is undone by a later flags reload without the flag', () => {
+                    const liveListeners = trackFlagListeners({})
+                    configureLinkedFlag()
+                    sessionRecording.overrideLinkedFlag()
+
+                    liveListeners.slice().forEach((callback) => callback([], {}))
+
+                    expect(linkedFlagSeen()).toBe(false)
+                })
+            })
+
+            describe('V2 trigger group linked flag', () => {
+                const configureFlagTriggerGroup = () =>
+                    sessionRecording.onRemoteConfig(
+                        makeFlagsResponse({
+                            sessionRecording: {
+                                endpoint: '/s/',
+                                version: 2,
+                                triggerGroups: [
+                                    {
+                                        id: 'flag-group',
+                                        name: 'Flag group',
+                                        sampleRate: 1.0,
+                                        conditions: { matchType: 'any', flag: 'the-flag-key' },
+                                    },
+                                ],
+                            },
+                        })
+                    )
+
+                it('V2: a start() that bails a pending stop() leaves no flag listener after the next stop()', () => {
+                    const liveListeners = trackFlagListeners()
+                    configureFlagTriggerGroup()
+                    const lazyRecorder = sessionRecording['_lazyLoadedSessionRecording']
+                    expect(liveListeners).toHaveLength(1)
+
+                    lazyRecorder['_isStoppingAfterCompression'] = true
+                    lazyRecorder['_queuedCompressionEvents'] = 1
+                    lazyRecorder['_compressionQueue'] = new Promise<void>(() => {})
+                    lazyRecorder['_stopRecordingProducers']()
+                    lazyRecorder.start()
+                    lazyRecorder.stop()
+
+                    expect(liveListeners).toHaveLength(0)
+                })
+
+                it('V2: a start() on a live recorder does not stack flag listeners', () => {
+                    const liveListeners = trackFlagListeners()
+                    configureFlagTriggerGroup()
+                    const lazyRecorder = sessionRecording['_lazyLoadedSessionRecording']
+                    expect(liveListeners).toHaveLength(1)
+
+                    lazyRecorder.start()
+                    expect(liveListeners).toHaveLength(1)
+                })
+            })
         })
 
         /**

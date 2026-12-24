@@ -8,6 +8,7 @@ import {
   SurveyAppearance as CoreSurveyAppearance,
   SurveyPosition,
   SurveyQuestionDescriptionContentType,
+  isNullish,
 } from '@posthog/core'
 import { Platform } from 'react-native'
 
@@ -224,6 +225,7 @@ export const defaultSurveyAppearance: SurveyAppearanceTheme = {
   surveyPopupDelaySeconds: 0,
   allowGoBack: false,
   backButtonText: 'Back',
+  skipButtonText: 'Skip',
 }
 
 // The confirmation message needs both the setting in PostHog and some copy to put on the screen,
@@ -390,14 +392,11 @@ export function getNextSurveyStep(
   response: string | string[] | number | null
 ): number | typeof SurveyQuestionBranchingType.End {
   const question = survey.questions[currentQuestionIndex]
-  const nextQuestionIndex = currentQuestionIndex + 1
+  const nextQuestionOrEnd =
+    currentQuestionIndex + 1 < survey.questions.length ? currentQuestionIndex + 1 : SurveyQuestionBranchingType.End
 
-  if (!question.branching?.type) {
-    if (currentQuestionIndex === survey.questions.length - 1) {
-      return SurveyQuestionBranchingType.End
-    }
-
-    return nextQuestionIndex
+  if (!question.branching?.type || question.branching.type === SurveyQuestionBranchingType.NextQuestion) {
+    return nextQuestionOrEnd
   }
 
   if (question.branching.type === SurveyQuestionBranchingType.End) {
@@ -409,6 +408,10 @@ export function getNextSurveyStep(
   } else if (question.branching.type === SurveyQuestionBranchingType.ResponseBased) {
     // Single choice
     if (question.type === SurveyQuestionType.SingleChoice) {
+      if (question.optional && isNullish(response)) {
+        return nextQuestionOrEnd
+      }
+
       // Look up the choiceIndex based on the response
       let selectedChoiceIndex = question.choices.indexOf(`${response}`)
 
@@ -430,12 +433,16 @@ export function getNextSurveyStep(
           return SurveyQuestionBranchingType.End
         }
 
-        return nextQuestionIndex
+        return nextQuestionOrEnd
       }
     } else if (question.type === SurveyQuestionType.Rating) {
+      if (question.optional && isNullish(response)) {
+        return nextQuestionOrEnd
+      }
+
       if (!isInteger(response)) {
         console.warn('PostHog Debug: Expected integer response for rating question but received:', response)
-        return nextQuestionIndex // Fail gracefully by continuing to next question
+        return nextQuestionOrEnd // Fail gracefully by continuing to next question
       }
 
       const ratingQuestion = question as RatingSurveyQuestion
@@ -453,15 +460,15 @@ export function getNextSurveyStep(
           return SurveyQuestionBranchingType.End
         }
 
-        return nextQuestionIndex
+        return nextQuestionOrEnd
       }
     }
 
-    return nextQuestionIndex
+    return nextQuestionOrEnd
   }
 
   console.warn('Falling back to next question index due to unexpected branching type')
-  return nextQuestionIndex
+  return nextQuestionOrEnd
 }
 
 export function getContrastingTextColor(color: string): 'black' | 'white' {

@@ -4,6 +4,11 @@ Please see the main [PostHog docs](https://posthog.com/docs).
 
 SDK usage examples and code snippets live in the official documentation so they stay up to date.
 
+## Requirements
+
+- App Router: Next.js 13.4 or later.
+- Pages Router (`@posthog/next/pages`): Next.js 14.1 or later.
+
 ## Documentation
 
 - [Next.js library docs](https://posthog.com/docs/libraries/next-js)

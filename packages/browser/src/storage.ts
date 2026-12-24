@@ -1,4 +1,5 @@
 import { extend } from '@posthog/browser-common/utils/general-utils'
+import { parseCookieValue } from '@posthog/browser-common/utils/cookie-utils'
 import { PersistentStore, Properties } from './types'
 import {
     DEVICE_ID,
@@ -24,11 +25,135 @@ import {
     USER_STATE_IDENTIFIED,
 } from './constants'
 
-import { isArray, isNull, isObject, isUndefined } from '@posthog/core'
+import { isArray, isNull, isObject, isString, isUndefined } from '@posthog/core'
 import { logger } from '@posthog/browser-common/utils/logger'
 import { window, document } from '@posthog/browser-common/utils/globals'
-import { getCookieValue } from '@posthog/browser-common/utils/cookie-utils'
 import { uuidv7 } from '@posthog/browser-common/utils/uuidv7'
+
+interface RawCookieCacheFrame {
+    hasValue: boolean
+    value: string | null | undefined
+    epoch: number
+}
+
+let cookieWriteEpoch = 0
+let activeRawCookieCache: RawCookieCacheFrame | undefined
+
+export const withRawCookieCache = <T>(fn: () => T): T => {
+    const previous = activeRawCookieCache
+    activeRawCookieCache = { hasValue: false, value: undefined, epoch: cookieWriteEpoch }
+    try {
+        return fn()
+    } finally {
+        activeRawCookieCache = previous
+    }
+}
+
+export const suspendRawCookieCache = (): RawCookieCacheFrame | undefined => {
+    const previous = activeRawCookieCache
+    activeRawCookieCache = undefined
+    return previous
+}
+
+export const resumeRawCookieCache = (previous: RawCookieCacheFrame | undefined): void => {
+    cookieWriteEpoch++
+    activeRawCookieCache = previous
+}
+
+export const withoutRawCookieCache = <T>(fn: () => T): T => {
+    const previous = suspendRawCookieCache()
+    try {
+        return fn()
+    } finally {
+        resumeRawCookieCache(previous)
+    }
+}
+
+export const readRawDocumentCookie = (bypassCache = false): string | null | undefined => {
+    if (!document) {
+        return undefined
+    }
+    if (
+        !bypassCache &&
+        activeRawCookieCache &&
+        activeRawCookieCache.hasValue &&
+        activeRawCookieCache.epoch === cookieWriteEpoch
+    ) {
+        return activeRawCookieCache.value
+    }
+    let rawCookie: string | null
+    try {
+        rawCookie = document.cookie
+    } catch {
+        rawCookie = null
+    }
+    if (activeRawCookieCache) {
+        activeRawCookieCache.hasValue = true
+        activeRawCookieCache.value = rawCookie
+        activeRawCookieCache.epoch = cookieWriteEpoch
+    }
+    return rawCookie
+}
+
+export { parseCookieValue }
+
+const getCookieValueFromDocument = (name: string): string | null | undefined =>
+    parseCookieValue(readRawDocumentCookie(), name)
+
+export interface StorageReadContext {
+    name: string
+    rawValue: string | null | undefined
+    hasValue: boolean
+}
+
+let activeStorageRead: StorageReadContext | undefined
+
+const recordStorageRead = (name: string, rawValue: unknown): void => {
+    if (activeStorageRead && activeStorageRead.name === name) {
+        activeStorageRead.rawValue = isString(rawValue) || isNull(rawValue) ? rawValue : undefined
+        activeStorageRead.hasValue = true
+    }
+}
+
+export const withStorageReadContext = <T>(context: StorageReadContext, fn: () => T): T => {
+    const previous = activeStorageRead
+    activeStorageRead = context
+    try {
+        return fn()
+    } finally {
+        activeStorageRead = previous
+    }
+}
+
+export interface StorageWriteContext {
+    value: unknown
+    serialized: string | undefined
+    writtenValue: string | undefined
+    serializedCookie?: string
+    observedCookieName?: string
+    observedCookieValue?: string | undefined
+    observedCookieMetadataValue?: string | undefined
+    hasObservedCookie?: boolean
+}
+
+let activeStorageWrite: StorageWriteContext | undefined
+
+const serializeStorageValue = (value: unknown): string => {
+    if (activeStorageWrite && activeStorageWrite.value === value && !isUndefined(activeStorageWrite.serialized)) {
+        return activeStorageWrite.serialized
+    }
+    return JSON.stringify(value)
+}
+
+export const withStorageWriteContext = <T>(context: StorageWriteContext, fn: () => T): T => {
+    const previous = activeStorageWrite
+    activeStorageWrite = context
+    try {
+        return fn()
+    } finally {
+        activeStorageWrite = previous
+    }
+}
 
 // we store the discovered subdomain in memory because it might be read multiple times
 let firstNonPublicSubDomain = ''
@@ -71,10 +196,12 @@ export function seekFirstNonPublicSubDomain(hostname: string, cookieJar = docume
 
         // try to set cookie, include a short expiry in seconds since we'll check immediately
         cookieJar.cookie = candidateCookieValue + ';max-age=3'
+        cookieWriteEpoch++
 
         if (cookieJar.cookie.includes(key)) {
             // the cookie was accepted by the browser, remove the test cookie
             cookieJar.cookie = candidateCookieValue + ';max-age=0'
+            cookieWriteEpoch++
             firstNonPublicSubDomain = candidate
         }
     }
@@ -127,7 +254,7 @@ export const cookieStore: PersistentStore = {
             try {
                 const key = `__ph_cookie_support_${uuidv7()}`
                 cookieStore._set(key, 'xyz')
-                cookieStorageSupported = getCookieValue(key) === '"xyz"'
+                cookieStorageSupported = getCookieValueFromDocument(key) === '"xyz"'
                 cookieStore._remove(key)
             } catch {
                 cookieStorageSupported = false
@@ -140,12 +267,14 @@ export const cookieStore: PersistentStore = {
         logger.error('cookieStore error: ' + msg)
     },
 
-    _get: getCookieValue,
+    _get: getCookieValueFromDocument,
 
     _parse: function (name) {
         let cookie
         try {
-            cookie = JSON.parse(cookieStore._get(name)) || {}
+            const raw = cookieStore._get(name)
+            recordStorageRead(name, raw)
+            cookie = JSON.parse(raw) || {}
         } catch {
             // noop
         }
@@ -175,7 +304,7 @@ export const cookieStore: PersistentStore = {
             const new_cookie_val =
                 name +
                 '=' +
-                encodeURIComponent(JSON.stringify(value)) +
+                encodeURIComponent(serializeStorageValue(value)) +
                 expires +
                 '; SameSite=Lax; path=/' +
                 cdomain +
@@ -187,6 +316,7 @@ export const cookieStore: PersistentStore = {
             }
 
             document.cookie = new_cookie_val
+            cookieWriteEpoch++
             return true
         } catch {
             return false
@@ -194,13 +324,14 @@ export const cookieStore: PersistentStore = {
     },
 
     _remove: function (name, cross_subdomain) {
-        if (!document?.cookie) {
+        const rawCookie = readRawDocumentCookie()
+        if (!rawCookie) {
             return
         }
         // Resolving the cross-subdomain domain writes probe cookies that browsers
         // reject on public suffix hosts, so skip it when no cookie by this name is
         // visible to delete.
-        if (cross_subdomain && isNull(getCookieValue(name))) {
+        if (cross_subdomain && isNull(parseCookieValue(rawCookie, name))) {
             return
         }
         try {
@@ -270,7 +401,13 @@ export const localStore: PersistentStore = {
 
     _set: function (name, value) {
         try {
-            window?.localStorage.setItem(name, JSON.stringify(value))
+            const serialized = serializeStorageValue(value)
+            if (window?.localStorage) {
+                window.localStorage.setItem(name, serialized)
+                if (activeStorageWrite && activeStorageWrite.value === value) {
+                    activeStorageWrite.writtenValue = serialized
+                }
+            }
             return true
         } catch (err) {
             localStore._error(err)
@@ -412,6 +549,16 @@ export const createLocalPlusCookieStore = (
     isReadOnly: () => boolean = () => false
 ): PersistentStore => {
     const cookiePropertiesToPersist = [...COOKIE_PERSISTED_PROPERTIES, ...customCookieProperties]
+    let lastWrittenCookie:
+        | {
+              name: string
+              serialized: string
+              serializedMetadata?: string
+              days: number | null | undefined
+              cross_subdomain: boolean | undefined
+              is_secure: boolean | undefined
+          }
+        | undefined
 
     return {
         ...localStore,
@@ -530,44 +677,108 @@ export const createLocalPlusCookieStore = (
             // not flip an already-landed localStorage write to `false`, or the
             // caller would treat the durable entry as un-persisted and re-write
             // it on every later save.
-            const stored = localStore._set(name, value, undefined, undefined, debug)
+            const stored = localStore._set(name, value, undefined, undefined, undefined, debug)
             try {
                 const cookiePersistedProperties = getCookiePersistedProperties(value, customCookieProperties)
 
                 if (Object.keys(cookiePersistedProperties).length) {
+                    const serializedCookie = JSON.stringify(cookiePersistedProperties)
+                    const matchesLastWrite =
+                        !!lastWrittenCookie &&
+                        lastWrittenCookie.name === name &&
+                        lastWrittenCookie.serialized === serializedCookie &&
+                        lastWrittenCookie.days === days &&
+                        lastWrittenCookie.cross_subdomain === cross_subdomain &&
+                        lastWrittenCookie.is_secure === is_secure
+                    const cookieVerifiedUnchanged =
+                        matchesLastWrite &&
+                        !!activeStorageWrite?.hasObservedCookie &&
+                        activeStorageWrite.observedCookieName === name &&
+                        activeStorageWrite.observedCookieValue === serializedCookie &&
+                        (!preferCookieOnConflict ||
+                            activeStorageWrite.observedCookieMetadataValue === lastWrittenCookie?.serializedMetadata)
+                    // Skipping an identical write also skips refreshing the cookie's `Expires`
+                    // attribute. During active sessions `$sesid` updates its activity timestamp
+                    // in the cookie and still triggers writes, so expiry refresh relies on `$sesid`
+                    // remaining in `COOKIE_PERSISTED_PROPERTIES` rather than local-only saves.
+                    if (cookieVerifiedUnchanged) {
+                        if (activeStorageWrite && activeStorageWrite.value === value) {
+                            activeStorageWrite.serializedCookie = serializedCookie
+                        }
+                        return stored
+                    }
+
+                    let serializedMetadata: string | undefined
                     if (preferCookieOnConflict) {
                         const metadataName = getCookiePersistedPropertiesMetadataName(name)
                         const metadata = getCookiePersistedPropertiesMetadata(
                             cookiePersistedProperties,
                             customCookieProperties
                         )
+                        serializedMetadata = JSON.stringify(metadata)
                         // Publish and verify metadata before the main snapshot. A
                         // reader in between sees metadata that does not match the
                         // old main cookie and conservatively retains custom keys and
                         // legacy falsy built-ins.
                         // If the sidecar cannot land, do not publish a main snapshot
                         // whose omitted custom keys would have ambiguous semantics.
-                        cookieStore._set(metadataName, metadata, days, cross_subdomain, is_secure, debug)
-                        if (cookieStore._get(metadataName) !== JSON.stringify(metadata)) {
+                        withStorageWriteContext(
+                            {
+                                value: metadata,
+                                serialized: serializedMetadata,
+                                writtenValue: undefined,
+                            },
+                            () => cookieStore._set(metadataName, metadata, days, cross_subdomain, is_secure, debug)
+                        )
+                        if (cookieStore._get(metadataName) !== serializedMetadata) {
                             // Keep cross-subdomain identity/session propagation even
                             // when custom-key metadata exceeds cookie limits. With no
                             // matching sidecar, omitted custom keys are conservatively
                             // non-authoritative.
+                            lastWrittenCookie = undefined
                             cookieStore._remove(metadataName, cross_subdomain)
                             const builtInCookieProperties = getCookiePersistedProperties(value)
                             cookieStore._set(name, builtInCookieProperties, days, cross_subdomain, is_secure, debug)
                             return stored
                         }
                     }
-                    cookieStore._set(name, cookiePersistedProperties, days, cross_subdomain, is_secure, debug)
+                    const cookieWritten = withStorageWriteContext(
+                        {
+                            value: cookiePersistedProperties,
+                            serialized: serializedCookie,
+                            writtenValue: undefined,
+                        },
+                        () => cookieStore._set(name, cookiePersistedProperties, days, cross_subdomain, is_secure, debug)
+                    )
+                    if (cookieWritten) {
+                        if (activeStorageWrite && activeStorageWrite.value === value) {
+                            activeStorageWrite.serializedCookie = serializedCookie
+                        }
+                        lastWrittenCookie = {
+                            name,
+                            serialized: serializedCookie,
+                            serializedMetadata,
+                            days,
+                            cross_subdomain,
+                            is_secure,
+                        }
+                    } else {
+                        lastWrittenCookie = undefined
+                    }
+                } else if (activeStorageWrite && activeStorageWrite.value === value) {
+                    activeStorageWrite.serializedCookie = ''
                 }
             } catch (err) {
+                lastWrittenCookie = undefined
                 localStore._error(err)
             }
             return stored
         },
 
         _remove: function (name, cross_subdomain) {
+            if (lastWrittenCookie?.name === name) {
+                lastWrittenCookie = undefined
+            }
             try {
                 window?.localStorage.removeItem(name)
                 cookieStore._remove(name, cross_subdomain)
@@ -599,7 +810,9 @@ export const memoryStore: PersistentStore = {
     },
 
     _parse: function (name) {
-        return name in memoryStorage ? memoryStorage[name] : null
+        const value = name in memoryStorage ? memoryStorage[name] : null
+        recordStorageRead(name, value)
+        return value
     },
 
     _set: function (name, value) {
@@ -617,6 +830,23 @@ export const resetSessionStorageSupported = () => {
     sessionStorageSupported = null
 }
 // Storage that only lasts the length of a tab/window. Survives page refreshes
+export function setSessionStorageItem(name: string, value: unknown, maxChars?: number): boolean {
+    try {
+        const serialized = serializeStorageValue(value)
+        if (!window || (!isUndefined(maxChars) && serialized.length > maxChars)) {
+            return false
+        }
+        window.sessionStorage.setItem(name, serialized)
+        if (activeStorageWrite && activeStorageWrite.value === value) {
+            activeStorageWrite.writtenValue = serialized
+        }
+        return true
+    } catch (err) {
+        sessionStore._error(err)
+        return false
+    }
+}
+
 export const sessionStore: PersistentStore = {
     _is_supported: function () {
         if (!isNull(sessionStorageSupported)) {
@@ -656,22 +886,16 @@ export const sessionStore: PersistentStore = {
 
     _parse: function (name) {
         try {
-            return JSON.parse(sessionStore._get(name)) || null
+            const raw = sessionStore._get(name)
+            recordStorageRead(name, raw)
+            return JSON.parse(raw) || null
         } catch {
             // noop
         }
         return null
     },
 
-    _set: function (name, value) {
-        try {
-            window?.sessionStorage.setItem(name, JSON.stringify(value))
-            return true
-        } catch (err) {
-            sessionStore._error(err)
-        }
-        return false
-    },
+    _set: (name, value) => setSessionStorageItem(name, value),
 
     _remove: function (name) {
         try {

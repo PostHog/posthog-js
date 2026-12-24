@@ -1,5 +1,7 @@
+import type { Dirent } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { errorMessage } from '@posthog/plugin-utils'
 
 const SOURCE_MAPPING_URL_COMMENT = /^[ \t]*\/\/# sourceMappingURL=([^\r\n]*)[ \t]*$/gm
 
@@ -24,23 +26,48 @@ export async function stripDanglingSourceMapComments(distDir: string): Promise<v
   }
 }
 
+export class SourceMapListingError extends Error {}
+
+// Deletes every map it can find, even when some directories cannot be read, then throws a
+// SourceMapListingError naming those directories so callers never assume every map was deleted.
+// A missing distDir or a subdirectory that vanishes mid-walk holds no maps, so it is not an error.
+// A failure to remove a map that was found is thrown as is. A link named like a map is removed
+// itself; a linked directory is not followed, since it can lead outside the build output.
 export async function deleteSourceMapFiles(distDir: string): Promise<void> {
-  let sourceMaps: string[]
   try {
-    sourceMaps = await listFiles(distDir, /\.map$/)
-  } catch {
-    return
+    await fs.access(distDir)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw new SourceMapListingError(errorMessage(error))
   }
+  const listingErrors: unknown[] = []
+  const sourceMaps = await listFiles(distDir, /\.map$/, listingErrors, { links: true })
   await Promise.all(sourceMaps.map((file) => fs.rm(file, { force: true })))
+  if (listingErrors.length > 0) {
+    throw new SourceMapListingError(listingErrors.map(errorMessage).join('; '))
+  }
 }
 
-async function listFiles(dir: string, pattern: RegExp): Promise<string[]> {
+async function listFiles(
+  dir: string,
+  pattern: RegExp,
+  errors?: unknown[],
+  { links = false }: { links?: boolean } = {}
+): Promise<string[]> {
+  let entries: Dirent[]
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true })
+  } catch (error) {
+    if (!errors) throw error
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') errors.push(error)
+    return []
+  }
   const files: string[] = []
-  for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+  for (const entry of entries) {
     const fullPath = path.join(dir, entry.name)
     if (entry.isDirectory()) {
-      files.push(...(await listFiles(fullPath, pattern)))
-    } else if (entry.isFile() && pattern.test(fullPath)) {
+      files.push(...(await listFiles(fullPath, pattern, errors, { links })))
+    } else if ((entry.isFile() || (links && entry.isSymbolicLink())) && pattern.test(fullPath)) {
       files.push(fullPath)
     }
   }

@@ -7264,7 +7264,7 @@ describe('feature flag definition request timeout', () => {
       personalApiKey: 'TEST_PERSONAL_API_KEY',
       fetch: fetchDefinitions as any,
       requestTimeout: 10,
-      featureFlagsPollingInterval: 100,
+      featureFlagsPollingInterval: 5000,
       ...posthogImmediateResolveOptions,
     })
 
@@ -7287,7 +7287,7 @@ describe('feature flag definition request timeout', () => {
     expect(signals[1].aborted).toBe(true)
     await expect(evaluationPromise).resolves.toBeUndefined()
 
-    await vi.advanceTimersByTimeAsync(100)
+    await vi.advanceTimersByTimeAsync(5000)
 
     expect(fetchDefinitions).toHaveBeenCalledTimes(3)
     await expect(
@@ -7665,29 +7665,29 @@ describe('ETag support for local evaluation polling', () => {
       host: 'http://example.com',
       personalApiKey: 'TEST_PERSONAL_API_KEY',
       fetch: mockFetch,
-      featureFlagsPollingInterval: 1000,
+      featureFlagsPollingInterval: 5000,
       sendFeatureFlagEvent: false,
       ...posthogImmediateResolveOptions,
     })
 
     await posthog.reloadFeatureFlags()
     expect(mockFetch).toHaveBeenCalledTimes(1)
-    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(5000)
     expect(mockFetch).toHaveBeenCalledTimes(2)
-    await vi.advanceTimersByTimeAsync(1999)
+    await vi.advanceTimersByTimeAsync(9999)
     expect(mockFetch).toHaveBeenCalledTimes(2)
     await vi.advanceTimersByTimeAsync(1)
     expect(mockFetch).toHaveBeenCalledTimes(3)
     expect(await posthog.getFeatureFlag('test-flag', 'user', { onlyEvaluateLocally: true })).toBe(true)
 
     // Recovery restores the base cadence; another failure starts at the first backoff step.
-    await vi.advanceTimersByTimeAsync(999)
+    await vi.advanceTimersByTimeAsync(4999)
     expect(mockFetch).toHaveBeenCalledTimes(3)
     await vi.advanceTimersByTimeAsync(1)
     expect(mockFetch).toHaveBeenCalledTimes(4)
-    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(5000)
     expect(mockFetch).toHaveBeenCalledTimes(5)
-    await vi.advanceTimersByTimeAsync(1999)
+    await vi.advanceTimersByTimeAsync(9999)
     expect(mockFetch).toHaveBeenCalledTimes(5)
     await vi.advanceTimersByTimeAsync(1)
     expect(mockFetch).toHaveBeenCalledTimes(6)
@@ -7771,75 +7771,208 @@ describe('local evaluation poll scheduling', () => {
     vi.useFakeTimers()
   })
 
-  it('loads and manually refreshes local definitions without scheduling polls when the interval is null', async () => {
-    let enabled = true
-    const mockFetch = vi.fn(async () => ({
+  it.each([null, 0])(
+    'loads and manually refreshes local definitions without scheduling polls when the interval is %s',
+    async (featureFlagsPollingInterval) => {
+      let enabled = true
+      const mockFetch = vi.fn(async () => ({
+        status: 200,
+        json: async () => ({
+          flags: [{ id: 1, key: 'manual-flag', active: enabled, filters: { groups: [{}] } }],
+          group_type_mapping: {},
+          cohorts: {},
+        }),
+        headers: { get: () => null },
+      }))
+      posthog = new PostHog('TEST_API_KEY', {
+        personalApiKey: 'TEST_PERSONAL_API_KEY',
+        fetch: mockFetch,
+        featureFlagsPollingInterval,
+        ...posthogImmediateResolveOptions,
+      })
+
+      // Join the initial load started by the constructor.
+      await posthog.reloadFeatureFlags()
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+      expect(vi.getTimerCount()).toBe(0)
+      expect(
+        await posthog.getFeatureFlag('manual-flag', 'user', {
+          onlyEvaluateLocally: true,
+          sendFeatureFlagEvents: false,
+        })
+      ).toBe(true)
+
+      enabled = false
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+      await posthog.reloadFeatureFlags()
+      expect(mockFetch).toHaveBeenCalledTimes(2)
+      expect(
+        await posthog.getFeatureFlag('manual-flag', 'user', {
+          onlyEvaluateLocally: true,
+          sendFeatureFlagEvents: false,
+        })
+      ).toBe(false)
+      expect(vi.getTimerCount()).toBe(0)
+    }
+  )
+
+  it.each([null, 0])(
+    'keeps on-demand error backoff without scheduling polls when the interval is %s',
+    async (featureFlagsPollingInterval) => {
+      const mockFetch = vi.fn(async () => ({
+        status: 429,
+        headers: { get: () => null },
+      }))
+      posthog = new PostHog('TEST_API_KEY', {
+        personalApiKey: 'TEST_PERSONAL_API_KEY',
+        fetch: mockFetch,
+        featureFlagsPollingInterval,
+        ...posthogImmediateResolveOptions,
+      })
+      posthog.on('error', () => undefined)
+
+      await posthog.reloadFeatureFlags()
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+      expect(vi.getTimerCount()).toBe(0)
+      await posthog.getFeatureFlag('manual-flag', 'user', {
+        onlyEvaluateLocally: true,
+        sendFeatureFlagEvents: false,
+      })
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+      await posthog.reloadFeatureFlags()
+      expect(mockFetch).toHaveBeenCalledTimes(2)
+      expect(vi.getTimerCount()).toBe(0)
+    }
+  )
+
+  describe('read-triggered retries of a failed first load while polling is disabled', () => {
+    const readFlag = (): Promise<unknown> =>
+      posthog.getFeatureFlag('beta-ui', 'user', { onlyEvaluateLocally: true, sendFeatureFlagEvents: false })
+    const definitions = {
       status: 200,
       json: async () => ({
-        flags: [{ id: 1, key: 'manual-flag', active: enabled, filters: { groups: [{}] } }],
+        flags: [{ id: 1, key: 'beta-ui', active: true, filters: { groups: [{ rollout_percentage: 100 }] } }],
         group_type_mapping: {},
         cohorts: {},
       }),
       headers: { get: () => null },
-    }))
-    posthog = new PostHog('TEST_API_KEY', {
-      personalApiKey: 'TEST_PERSONAL_API_KEY',
-      fetch: mockFetch,
-      featureFlagsPollingInterval: null,
-      ...posthogImmediateResolveOptions,
-    })
-
-    // Join the initial load started by the constructor.
-    await posthog.reloadFeatureFlags()
-    expect(mockFetch).toHaveBeenCalledTimes(1)
-    expect(vi.getTimerCount()).toBe(0)
-    expect(
-      await posthog.getFeatureFlag('manual-flag', 'user', {
-        onlyEvaluateLocally: true,
-        sendFeatureFlagEvents: false,
+    }
+    const createClient = (mockFetch: any): void => {
+      posthog = new PostHog('TEST_API_KEY', {
+        personalApiKey: 'TEST_PERSONAL_API_KEY',
+        fetch: mockFetch,
+        featureFlagsPollingInterval: 0,
+        ...posthogImmediateResolveOptions,
       })
-    ).toBe(true)
+    }
 
-    enabled = false
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(mockFetch).toHaveBeenCalledTimes(1)
-    await posthog.reloadFeatureFlags()
-    expect(mockFetch).toHaveBeenCalledTimes(2)
-    expect(
-      await posthog.getFeatureFlag('manual-flag', 'user', {
-        onlyEvaluateLocally: true,
-        sendFeatureFlagEvents: false,
-      })
-    ).toBe(false)
-    expect(vi.getTimerCount()).toBe(0)
-  })
+    it.each([
+      ['a 503 response', async () => ({ status: 503, headers: { get: () => null } })],
+      [
+        'a network error',
+        async () => {
+          throw new Error('network down')
+        },
+      ],
+    ])('backs off from 5s, doubling up to 60s, after %s', async (_name, failure) => {
+      const mockFetch = vi.fn(failure)
+      createClient(mockFetch)
+      // Join the failed startup load.
+      await posthog.reloadFeatureFlags()
+      expect(mockFetch).toHaveBeenCalledTimes(1)
 
-  it('keeps on-demand error backoff without scheduling polls when the interval is null', async () => {
-    const mockFetch = vi.fn(async () => ({
-      status: 429,
-      headers: { get: () => null },
-    }))
-    posthog = new PostHog('TEST_API_KEY', {
-      personalApiKey: 'TEST_PERSONAL_API_KEY',
-      fetch: mockFetch,
-      featureFlagsPollingInterval: null,
-      ...posthogImmediateResolveOptions,
+      for (let i = 0; i < 20; i++) {
+        await vi.advanceTimersByTimeAsync(50)
+        expect(await readFlag()).toBeUndefined()
+      }
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+
+      await vi.advanceTimersByTimeAsync(4000)
+      await readFlag()
+      expect(mockFetch).toHaveBeenCalledTimes(2)
+
+      await vi.advanceTimersByTimeAsync(5000)
+      await readFlag()
+      expect(mockFetch).toHaveBeenCalledTimes(2)
+
+      await vi.advanceTimersByTimeAsync(5000)
+      await readFlag()
+      expect(mockFetch).toHaveBeenCalledTimes(3)
+
+      // Backoffs of 20s, 40s, then capped at 60s.
+      for (const backoff of [20_000, 40_000, 60_000, 60_000]) {
+        await vi.advanceTimersByTimeAsync(backoff - 1)
+        await readFlag()
+        const calls = mockFetch.mock.calls.length
+        await vi.advanceTimersByTimeAsync(1)
+        await readFlag()
+        expect(mockFetch).toHaveBeenCalledTimes(calls + 1)
+      }
+      expect(vi.getTimerCount()).toBe(0)
     })
-    posthog.on('error', () => undefined)
 
-    await posthog.reloadFeatureFlags()
-    expect(mockFetch).toHaveBeenCalledTimes(1)
-    expect(vi.getTimerCount()).toBe(0)
-    await posthog.getFeatureFlag('manual-flag', 'user', {
-      onlyEvaluateLocally: true,
-      sendFeatureFlagEvents: false,
+    it('stops read-triggered loads after a retry succeeds', async () => {
+      let fail = true
+      const mockFetch = vi.fn(async () => (fail ? { status: 503, headers: { get: () => null } } : definitions))
+      createClient(mockFetch)
+      await posthog.reloadFeatureFlags()
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+
+      fail = false
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(await readFlag()).toBe(true)
+      expect(mockFetch).toHaveBeenCalledTimes(2)
+
+      await vi.advanceTimersByTimeAsync(30 * 60_000)
+      expect(await readFlag()).toBe(true)
+      expect(mockFetch).toHaveBeenCalledTimes(2)
     })
-    expect(mockFetch).toHaveBeenCalledTimes(1)
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(mockFetch).toHaveBeenCalledTimes(1)
-    await posthog.reloadFeatureFlags()
-    expect(mockFetch).toHaveBeenCalledTimes(2)
-    expect(vi.getTimerCount()).toBe(0)
+
+    it('lets a manual refresh bypass the backoff and end the retries', async () => {
+      let fail = true
+      const mockFetch = vi.fn(async () => (fail ? { status: 503, headers: { get: () => null } } : definitions))
+      createClient(mockFetch)
+      await posthog.reloadFeatureFlags()
+      await posthog.reloadFeatureFlags()
+      expect(mockFetch).toHaveBeenCalledTimes(2)
+
+      fail = false
+      await posthog.reloadFeatureFlags()
+      expect(mockFetch).toHaveBeenCalledTimes(3)
+
+      await vi.advanceTimersByTimeAsync(30 * 60_000)
+      expect(await readFlag()).toBe(true)
+      expect(mockFetch).toHaveBeenCalledTimes(3)
+    })
+
+    it('lets a read during the backoff join an in-flight manual refresh', async () => {
+      let resolveRetry!: (response: any) => void
+      const mockFetch = vi
+        .fn()
+        .mockImplementationOnce(async () => ({ status: 503, headers: { get: () => null } }))
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveRetry = resolve
+            })
+        )
+      createClient(mockFetch)
+      await posthog.reloadFeatureFlags()
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+
+      const refresh = posthog.reloadFeatureFlags()
+      const read = readFlag()
+      await vi.advanceTimersByTimeAsync(0)
+      resolveRetry(definitions)
+      await refresh
+
+      expect(await read).toBe(true)
+      // The startup load plus the single manual retry that the read joined.
+      expect(mockFetch).toHaveBeenCalledTimes(2)
+    })
   })
 
   it('schedules the next poll after a slow fetch completes', async () => {
@@ -7853,14 +7986,14 @@ describe('local evaluation poll scheduling', () => {
       host: 'http://example.com',
       personalApiKey: 'TEST_PERSONAL_API_KEY',
       fetch: mockFetch,
-      featureFlagsPollingInterval: 1000,
+      featureFlagsPollingInterval: 5000,
       ...posthogImmediateResolveOptions,
     })
 
     const initialLoad = posthog.reloadFeatureFlags()
     expect(mockFetch).toHaveBeenCalledTimes(1)
 
-    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(5000)
     expect(mockFetch).toHaveBeenCalledTimes(1)
 
     resolveFetch({
@@ -7870,7 +8003,7 @@ describe('local evaluation poll scheduling', () => {
     })
     await initialLoad
 
-    await vi.advanceTimersByTimeAsync(999)
+    await vi.advanceTimersByTimeAsync(4999)
     expect(mockFetch).toHaveBeenCalledTimes(1)
 
     await vi.advanceTimersByTimeAsync(1)
@@ -7888,7 +8021,7 @@ describe('local evaluation poll scheduling', () => {
       host: 'http://example.com',
       personalApiKey: 'TEST_PERSONAL_API_KEY',
       fetch: mockFetch,
-      featureFlagsPollingInterval: 1000,
+      featureFlagsPollingInterval: 5000,
       ...posthogImmediateResolveOptions,
     })
 
@@ -7901,7 +8034,7 @@ describe('local evaluation poll scheduling', () => {
       headers: { get: () => null },
     })
     await initialLoad
-    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(5000)
 
     expect(mockFetch).toHaveBeenCalledTimes(1)
   })
@@ -7960,19 +8093,43 @@ describe('error handling and backoff', () => {
       host: 'http://example.com',
       personalApiKey: 'TEST_PERSONAL_API_KEY',
       fetch: mockFetch,
-      featureFlagsPollingInterval: 1000,
+      featureFlagsPollingInterval: 5000,
       ...posthogImmediateResolveOptions,
     })
 
     await posthog.reloadFeatureFlags()
     expect(mockFetch.callCount).toBe(1)
 
-    await vi.advanceTimersByTimeAsync(1999)
+    await vi.advanceTimersByTimeAsync(9999)
     expect(mockFetch.callCount).toBe(1)
 
     await vi.advanceTimersByTimeAsync(1)
     expect(mockFetch.callCount).toBe(2)
   })
+
+  it.each([401, 403, 429])(
+    'should not poll sooner than a polling interval above the backoff cap after %i',
+    async (statusCode) => {
+      const mockFetch = createMockFetch(statusCode)
+
+      posthog = new PostHog('TEST_API_KEY', {
+        host: 'http://example.com',
+        personalApiKey: 'TEST_PERSONAL_API_KEY',
+        fetch: mockFetch,
+        featureFlagsPollingInterval: 300_000,
+        ...posthogImmediateResolveOptions,
+      })
+
+      await posthog.reloadFeatureFlags()
+      expect(mockFetch.callCount).toBe(1)
+
+      await vi.advanceTimersByTimeAsync(299_999)
+      expect(mockFetch.callCount).toBe(1)
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(mockFetch.callCount).toBe(2)
+    }
+  )
 
   it('should block on-demand fetches during backoff period after 401', async () => {
     const mockFetch = createMockFetch(401)
@@ -8067,7 +8224,7 @@ describe('error handling and backoff', () => {
       host: 'http://example.com',
       personalApiKey: 'TEST_PERSONAL_API_KEY',
       fetch: mockFetch,
-      featureFlagsPollingInterval: 1000, // Use small interval for faster test
+      featureFlagsPollingInterval: 5000,
       ...posthogImmediateResolveOptions,
     })
 
@@ -8079,8 +8236,8 @@ describe('error handling and backoff', () => {
     expect(fetchCallCount).toBe(1)
 
     // Advance mock time past the exponential backoff period
-    // After first 401: backOffCount=1, interval = min(60000, 1000 * 2^1) = 2000ms
-    mockTime += 2001
+    // After first 401: backOffCount=1, interval = min(60000, 5000 * 2^1) = 10000ms
+    mockTime += 10001
     vi.setSystemTime(mockTime)
 
     // Now on-demand fetch should be allowed (backoff expired based on Date.now())
@@ -8090,9 +8247,9 @@ describe('error handling and backoff', () => {
     expect(fetchCallCount).toBe(2)
   })
 
-  it('should increase backoff intervals exponentially (2s → 4s → 8s)', async () => {
+  it('should increase backoff intervals exponentially (10s → 20s → 40s)', async () => {
     // Verifies exponential backoff: interval = min(60s, baseInterval * 2^backoffCount)
-    // With baseInterval=1000ms: 2000ms → 4000ms → 8000ms
+    // With baseInterval=5000ms: 10000ms → 20000ms → 40000ms
 
     let fetchCallCount = 0
     let mockTime = Date.now()
@@ -8114,39 +8271,39 @@ describe('error handling and backoff', () => {
       host: 'http://example.com',
       personalApiKey: 'TEST_PERSONAL_API_KEY',
       fetch: mockFetch,
-      featureFlagsPollingInterval: 1000,
+      featureFlagsPollingInterval: 5000,
       ...posthogImmediateResolveOptions,
     })
 
     await posthog.reloadFeatureFlags()
-    expect(fetchCallCount).toBe(1) // Initial fetch, backoff = 2s
+    expect(fetchCallCount).toBe(1) // Initial fetch, backoff = 10s
 
-    // Advance past 2s backoff, trigger second error
-    mockTime += 2001
+    // Advance past 10s backoff, trigger second error
+    mockTime += 10001
     vi.setSystemTime(mockTime)
     await posthog.getFeatureFlag('test', 'user', { onlyEvaluateLocally: true })
-    expect(fetchCallCount).toBe(2) // backoff now = 4s
+    expect(fetchCallCount).toBe(2) // backoff now = 20s
 
-    // 2s is NOT enough anymore
-    mockTime += 2001
+    // 10s is NOT enough anymore
+    mockTime += 10001
     vi.setSystemTime(mockTime)
     await posthog.getFeatureFlag('test', 'user', { onlyEvaluateLocally: true })
     expect(fetchCallCount).toBe(2) // Still blocked
 
-    // 4s total is enough
-    mockTime += 2000
+    // 20s total is enough
+    mockTime += 10000
     vi.setSystemTime(mockTime)
     await posthog.getFeatureFlag('test', 'user', { onlyEvaluateLocally: true })
-    expect(fetchCallCount).toBe(3) // backoff now = 8s
+    expect(fetchCallCount).toBe(3) // backoff now = 40s
 
-    // 4s is NOT enough anymore
-    mockTime += 4001
+    // 20s is NOT enough anymore
+    mockTime += 20001
     vi.setSystemTime(mockTime)
     await posthog.getFeatureFlag('test', 'user', { onlyEvaluateLocally: true })
     expect(fetchCallCount).toBe(3) // Still blocked
 
-    // 8s total is enough
-    mockTime += 4000
+    // 40s total is enough
+    mockTime += 20000
     vi.setSystemTime(mockTime)
     await posthog.getFeatureFlag('test', 'user', { onlyEvaluateLocally: true })
     expect(fetchCallCount).toBe(4) // Exponential backoff verified!
@@ -8180,29 +8337,29 @@ describe('error handling and backoff', () => {
       host: 'http://example.com',
       personalApiKey: 'TEST_PERSONAL_API_KEY',
       fetch: mockFetch,
-      featureFlagsPollingInterval: 1000,
+      featureFlagsPollingInterval: 5000,
       sendFeatureFlagEvent: false,
       ...posthogImmediateResolveOptions,
     })
 
     await posthog.reloadFeatureFlags()
     expect(mockFetch).toHaveBeenCalledTimes(1)
-    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(5000)
     expect(mockFetch).toHaveBeenCalledTimes(2)
-    await vi.advanceTimersByTimeAsync(1999)
+    await vi.advanceTimersByTimeAsync(9999)
     expect(mockFetch).toHaveBeenCalledTimes(2)
     await vi.advanceTimersByTimeAsync(1)
     expect(mockFetch).toHaveBeenCalledTimes(3)
     expect(await posthog.getFeatureFlag('test-flag', 'user', { onlyEvaluateLocally: true })).toBe(true)
 
     // Recovery restores the base cadence; another failure starts at the first backoff step.
-    await vi.advanceTimersByTimeAsync(999)
+    await vi.advanceTimersByTimeAsync(4999)
     expect(mockFetch).toHaveBeenCalledTimes(3)
     await vi.advanceTimersByTimeAsync(1)
     expect(mockFetch).toHaveBeenCalledTimes(4)
-    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(5000)
     expect(mockFetch).toHaveBeenCalledTimes(5)
-    await vi.advanceTimersByTimeAsync(1999)
+    await vi.advanceTimersByTimeAsync(9999)
     expect(mockFetch).toHaveBeenCalledTimes(5)
     await vi.advanceTimersByTimeAsync(1)
     expect(mockFetch).toHaveBeenCalledTimes(6)

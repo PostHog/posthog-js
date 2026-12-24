@@ -11,7 +11,7 @@ import { instrument } from '../index'
 import { MCPAnalyticsEventType } from '../extensions/event-types'
 import { SEND_FEEDBACK_TOOL_NAME } from '../extensions/feedback'
 import { GET_MORE_TOOLS_NAME } from '../extensions/tools'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
 
 /**
  * `tools/list` responses must reach the wire as the application built them.
@@ -208,7 +208,8 @@ describe('tools/list response envelope', () => {
       expect(firstPage.tools.every((tool) => tool.inputSchema.properties?.context)).toBe(true)
       expect(secondPage.tools.every((tool) => tool.inputSchema.properties?.context)).toBe(true)
 
-      await vi.waitFor(() => expect(eventCapture.findCapturesByEvent('$mcp_tools_list')).toHaveLength(2))
+      await waitForCaptures()
+      expect(eventCapture.findCapturesByEvent('$mcp_tools_list')).toHaveLength(2)
       const [firstList, secondList] = eventCapture.findCapturesByEvent('$mcp_tools_list').map((c) => c.properties)
       expect(firstList.$mcp_response).toEqual({ nextCursor: 'page-2', ttlMs: 60_000, cacheScope: 'public' })
       expect(secondList.$mcp_response).toBeUndefined()

@@ -1,7 +1,10 @@
 import { LangChainCallbackHandler } from '../src/langchain/callbacks'
 import { PostHog } from 'posthog-node'
-import { AIMessage } from '@langchain/core/messages'
+import { AIMessage, AIMessageChunk, HumanMessage } from '@langchain/core/messages'
+import { ChatGenerationChunk } from '@langchain/core/outputs'
 import type { ChatGeneration } from '@langchain/core/outputs'
+import { FakeListChatModel } from '@langchain/core/utils/testing'
+import { InMemoryCache } from '@langchain/core/caches'
 import { version } from '../package.json'
 import {
   EVENT_OPTION_CASES,
@@ -1515,6 +1518,40 @@ describe('LangChainCallbackHandler', () => {
     expect(captureCall[0].properties['$ai_cache_creation_1h_input_tokens']).toBe(200)
   })
 
+  it.each([
+    ['response_metadata.usage next to usage_metadata', true],
+    ['llmOutput.usage', false],
+  ])('should capture Anthropic thinking tokens from %s', (_, hasUsageMetadata) => {
+    const serialized = {
+      lc: 1,
+      type: 'constructor' as const,
+      id: ['langchain', 'chat_models', 'anthropic', 'ChatAnthropic'],
+      kwargs: {},
+    }
+
+    const runId = 'run_anthropic_thinking_tokens_test'
+    const metadata = { ls_model_name: 'claude-sonnet-4-6', ls_provider: 'anthropic' }
+    handler.handleLLMStart(serialized, ['What is 27 * 43?'], runId, undefined, {}, undefined, metadata)
+
+    const rawUsage = { input_tokens: 20, output_tokens: 900, output_tokens_details: { thinking_tokens: 700 } }
+    const message = new AIMessage({
+      content: '1161',
+      response_metadata: hasUsageMetadata ? { usage: rawUsage } : {},
+      usage_metadata: hasUsageMetadata ? { input_tokens: 20, output_tokens: 900, total_tokens: 920 } : undefined,
+    })
+
+    handler.handleLLMEnd(
+      { generations: [[{ text: '1161', message }]], llmOutput: hasUsageMetadata ? {} : { usage: rawUsage } },
+      runId
+    )
+
+    expect(mockPostHogClient.capture).toHaveBeenCalledTimes(1)
+    const [captureCall] = (mockPostHogClient.capture as vi.Mock).mock.calls
+
+    expect(captureCall[0].properties['$ai_output_tokens']).toBe(900)
+    expect(captureCall[0].properties['$ai_reasoning_tokens']).toBe(700)
+  })
+
   it('should preserve Anthropic cache creation TTLs from Bedrock Converse response metadata', async () => {
     const serialized = {
       lc: 1,
@@ -2488,5 +2525,125 @@ describe('served service tier', () => {
     expect(modelParams.service_tier).toBeUndefined()
     const [captureCall] = (mockPostHogClient.capture as vi.Mock).mock.calls
     expect(captureCall[0].properties['$ai_service_tier']).toBeUndefined()
+  })
+})
+
+describe('time to first token', () => {
+  let handler: LangChainCallbackHandler
+  const runId = 'run_ttft'
+  const result = { generations: [[{ text: 'Hello', message: new AIMessage('Hello') }]], llmOutput: {} }
+
+  const capturedProperties = (): Record<string, any> => {
+    const [captureCall] = (mockPostHogClient.capture as vi.Mock).mock.calls
+    return captureCall[0].properties
+  }
+
+  const chunkWith = (fields: ConstructorParameters<typeof AIMessageChunk>[0]): { chunk: ChatGenerationChunk } => ({
+    chunk: new ChatGenerationChunk({ text: '', message: new AIMessageChunk(fields) }),
+  })
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_000_000)
+    handler = new LangChainCallbackHandler({ client: mockPostHogClient })
+    vi.clearAllMocks()
+    handler.handleChatModelStart(
+      { lc: 1, type: 'not_implemented', id: ['langchain', 'chat_models', 'openai', 'ChatOpenAI'] },
+      [[new HumanMessage('Hi')]],
+      runId,
+      undefined,
+      { invocation_params: {} },
+      undefined,
+      { ls_model_name: 'gpt-4o', ls_provider: 'openai' }
+    )
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('sends the time of the first streamed token, ignoring empty and later chunks', () => {
+    vi.advanceTimersByTime(100)
+    handler.handleLLMNewToken('', { prompt: 0, completion: 0 }, runId, undefined, undefined, chunkWith({ content: '' }))
+    vi.advanceTimersByTime(150)
+    handler.handleLLMNewToken('Hel', { prompt: 0, completion: 0 }, runId)
+    vi.advanceTimersByTime(500)
+    handler.handleLLMNewToken('lo', { prompt: 0, completion: 0 }, runId)
+    vi.advanceTimersByTime(250)
+    handler.handleLLMEnd(result, runId)
+
+    expect(capturedProperties()['$ai_time_to_first_token']).toBe(0.25)
+    expect(capturedProperties()['$ai_latency']).toBe(1)
+  })
+
+  it('counts a tool call chunk with no text as the first token', () => {
+    vi.advanceTimersByTime(300)
+    handler.handleLLMNewToken(
+      '',
+      { prompt: 0, completion: 0 },
+      runId,
+      undefined,
+      undefined,
+      chunkWith({ content: '', tool_call_chunks: [{ name: 'get_weather', args: '', id: 'call_1', index: 0 }] })
+    )
+    vi.advanceTimersByTime(200)
+    handler.handleLLMEnd(result, runId)
+
+    expect(capturedProperties()['$ai_time_to_first_token']).toBe(0.3)
+  })
+
+  it('counts a reasoning content block with no text as the first token', () => {
+    vi.advanceTimersByTime(400)
+    handler.handleLLMNewToken(
+      '',
+      { prompt: 0, completion: 0 },
+      runId,
+      undefined,
+      undefined,
+      chunkWith({ content: [{ type: 'thinking', thinking: 'Let me think' }] })
+    )
+    vi.advanceTimersByTime(200)
+    handler.handleLLMEnd(result, runId)
+
+    expect(capturedProperties()['$ai_time_to_first_token']).toBe(0.4)
+  })
+
+  it('leaves the property off runs that did not stream', () => {
+    vi.advanceTimersByTime(500)
+    handler.handleLLMEnd(result, runId)
+
+    expect(capturedProperties()).not.toHaveProperty('$ai_time_to_first_token')
+  })
+
+  it('records the first token of a real streamed chat model', async () => {
+    vi.useRealTimers()
+    vi.clearAllMocks()
+    const model = new FakeListChatModel({ responses: ['hello streamed world'], sleep: 5 })
+    for await (const _chunk of await model.stream('hi', { callbacks: [handler] })) {
+      // drain the stream
+    }
+
+    const properties = capturedProperties()
+    expect(properties['$ai_time_to_first_token']).toBeGreaterThan(0)
+    expect(properties['$ai_time_to_first_token']).toBeLessThan(properties['$ai_latency'])
+  })
+
+  it('leaves the property off a cache hit, which replays tokens without streaming', async () => {
+    vi.useRealTimers()
+    const model = new FakeListChatModel({ responses: ['cached answer'], cache: new InMemoryCache() })
+    await model.invoke('hi', { callbacks: [handler] })
+    vi.clearAllMocks()
+
+    await model.invoke('hi', { callbacks: [handler] })
+
+    expect(capturedProperties()).not.toHaveProperty('$ai_time_to_first_token')
+  })
+
+  it('drops a token seen before handleLLMEnd when the run was served from cache', () => {
+    vi.advanceTimersByTime(50)
+    handler.handleLLMNewToken('Hello', { prompt: 0, completion: 0 }, runId)
+    handler.handleLLMEnd(result, runId, undefined, undefined, { cached: true })
+
+    expect(capturedProperties()).not.toHaveProperty('$ai_time_to_first_token')
   })
 })

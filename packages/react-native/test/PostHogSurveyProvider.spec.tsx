@@ -94,7 +94,7 @@ const makeClient = (surveys: Survey[] = [popoverSurvey]) => {
     ready: vi.fn(() => Promise.resolve()),
     _onSurveysReady: vi.fn(() => Promise.resolve()),
     getSurveys: vi.fn(() => Promise.resolve(surveys)),
-    getFeatureFlags: vi.fn(() => ({})),
+    getFeatureFlagDetails: vi.fn(() => ({ featureFlags: {} })),
     onFeatureFlags: vi.fn(() => () => {}),
     getPersistedProperty: vi.fn((key: string) => storage.get(key)),
     setPersistedProperty: vi.fn((key: string, value: unknown) => storage.set(key, value)),
@@ -163,6 +163,22 @@ describe('PostHogSurveyProvider — autoPresentSurveys gating', () => {
 
     expect(queryByTestId('survey-modal')).toBeNull()
     expect(sendSurveyShownEvent).not.toHaveBeenCalled()
+  })
+
+  it('shows an action-targeted survey only after the captured event matches its properties', async () => {
+    const steps = [{ event: 'checkout', properties: [{ key: 'status', value: 'paid' }] }]
+    mockClient = makeClient([{ ...popoverSurvey, conditions: { actions: { values: [{ id: 1, steps }] } } }])
+    const { getByTestId, queryByTestId } = renderProvider()
+    await flush()
+
+    const capture = mockClient.on.mock.calls.find(([name]: [string]) => name === 'capture')[1]
+    act(() => capture({ event: 'checkout', properties: { status: 'pending' } }))
+    expect(queryByTestId('survey-modal')).toBeNull()
+    expect(sendSurveyShownEvent).not.toHaveBeenCalled()
+
+    act(() => capture({ event: 'checkout', properties: { status: 'paid' } }))
+    expect(getByTestId('survey-modal').getAttribute('data-survey-id')).toBe(popoverSurvey.id)
+    expect(sendSurveyShownEvent).toHaveBeenCalledTimes(1)
   })
 
   it('presents once the gate flips true, firing "survey shown" exactly once', async () => {
@@ -234,7 +250,7 @@ describe('PostHogSurveyProvider — autoPresentSurveys gating', () => {
     } as unknown as Survey
     mockClient = {
       ...makeClient([flaggedSurvey]),
-      getFeatureFlags: vi.fn(() => flags),
+      getFeatureFlagDetails: vi.fn(() => ({ featureFlags: flags })),
       onFeatureFlags: vi.fn((cb: any) => {
         flagCb = cb
         return () => {}
@@ -249,7 +265,7 @@ describe('PostHogSurveyProvider — autoPresentSurveys gating', () => {
     // Its linked flag flips off during the deferral window.
     await act(async () => {
       flags = {}
-      flagCb?.({})
+      flagCb?.({ flags: [], variants: {}, errorsLoading: false })
     })
 
     // Un-defer: the survey no longer matches, so nothing is presented.
@@ -346,6 +362,51 @@ describe('PostHogSurveyProvider — seenSurveyWaitPeriodInDays', () => {
   })
 })
 
+describe('PostHogSurveyProvider — flag-gated survey after reset', () => {
+  beforeEach(() => {
+    vi.useRealTimers()
+  })
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  it('waits for the new flags instead of matching against the previous user flags', async () => {
+    const survey = {
+      ...popoverSurvey,
+      id: 's-gated',
+      targeting_flag_key: 'eligible',
+      conditions: { seenSurveyWaitPeriodInDays: 7 },
+    } as unknown as Survey
+    mockClient = makeClient([survey])
+    mockClient.setPersistedProperty(PostHogPersistedProperty.SurveyLastSeenDate, new Date().toISOString())
+    mockClient.getFeatureFlagDetails.mockReturnValue({ featureFlags: { eligible: true } })
+    const { queryByTestId } = renderProvider(true)
+    await flush()
+    expect(queryByTestId('survey-modal')).toBeNull()
+
+    // reset() clears persisted state and flags, but no flags load has finished yet
+    mockClient.setPersistedProperty(PostHogPersistedProperty.SurveyLastSeenDate, null)
+    mockClient.getFeatureFlagDetails.mockReturnValue(undefined)
+    await act(async () => {
+      for (const [event, callback] of mockClient.on.mock.calls) {
+        if (event === 'surveysReset') callback()
+      }
+    })
+    await flush()
+    expect(queryByTestId('survey-modal')).toBeNull()
+    expect(sendSurveyShownEvent).not.toHaveBeenCalled()
+
+    mockClient.getFeatureFlagDetails.mockReturnValue({ featureFlags: { eligible: true } })
+    await act(async () => {
+      for (const [callback] of mockClient.onFeatureFlags.mock.calls) {
+        callback({ flags: [], variants: {}, errorsLoading: false })
+      }
+    })
+    await waitFor(() => expect(queryByTestId('survey-modal')).not.toBeNull())
+  })
+})
+
 describe('PostHogSurveyProvider — popup delay', () => {
   const delayedSurvey = (id: string, delay?: number): Survey => ({
     ...popoverSurvey,
@@ -363,8 +424,9 @@ describe('PostHogSurveyProvider — popup delay', () => {
     })
   }
   const setFlags = (flags: Record<string, boolean>) => {
+    mockClient.getFeatureFlagDetails.mockReturnValue({ featureFlags: flags })
     const callback = mockClient.onFeatureFlags.mock.calls[0][0]
-    act(() => callback(flags))
+    act(() => callback({ flags: [], variants: {}, errorsLoading: false }))
   }
 
   beforeEach(() => {
@@ -549,7 +611,7 @@ describe('PostHogSurveyProvider — popup delay', () => {
 
   it('starts a new delay after the pending survey loses and regains eligibility', async () => {
     mockClient = makeClient([{ ...delayedSurvey('pending', 10), targeting_flag_key: 'eligible' }])
-    mockClient.getFeatureFlags.mockReturnValue({ eligible: true })
+    mockClient.getFeatureFlagDetails.mockReturnValue({ featureFlags: { eligible: true } })
     const view = renderProvider()
     await loadSurveys()
     await advance(4000)
@@ -625,7 +687,7 @@ describe('PostHogSurveyProvider — popup delay', () => {
 
   it('cancels a pending survey when its targeting flag turns off', async () => {
     mockClient = makeClient([{ ...delayedSurvey('flagged', 5), targeting_flag_key: 'eligible' }])
-    mockClient.getFeatureFlags.mockReturnValue({ eligible: true })
+    mockClient.getFeatureFlagDetails.mockReturnValue({ featureFlags: { eligible: true } })
     const view = renderProvider()
     await loadSurveys()
     await advance(2000)
@@ -640,7 +702,7 @@ describe('PostHogSurveyProvider — popup delay', () => {
       { ...delayedSurvey('old', 1), targeting_flag_key: 'old-eligible' },
       delayedSurvey('replacement', 5),
     ])
-    mockClient.getFeatureFlags.mockReturnValue({ 'old-eligible': true })
+    mockClient.getFeatureFlagDetails.mockReturnValue({ featureFlags: { 'old-eligible': true } })
     const view = renderProvider(false)
     await loadSurveys()
     await advance(1000)
@@ -683,7 +745,7 @@ describe('PostHogSurveyProvider — popup delay', () => {
       { ...delayedSurvey('shown', 1), targeting_flag_key: 'eligible' },
       delayedSurvey('replacement', 5),
     ])
-    mockClient.getFeatureFlags.mockReturnValue({ eligible: true })
+    mockClient.getFeatureFlagDetails.mockReturnValue({ featureFlags: { eligible: true } })
     const view = renderProvider()
     await loadSurveys()
     await advance(1000)

@@ -8,7 +8,7 @@ import {
 } from '../extensions/context-parameters'
 import { MCPAnalyticsEventType } from '../extensions/event-types'
 import { log } from '../extensions/logger'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
 import { resetTodos, setupTestServerAndClient } from './test-utils/client-server-factory'
 
 vi.mock('../extensions/logger', () => ({
@@ -236,7 +236,7 @@ describe('Context Parameters — integration with an instrumented server', () =>
       CallToolResultSchema
     )
 
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     const event = capture
       .getEvents()
@@ -255,7 +255,7 @@ describe('Context Parameters — integration with an instrumented server', () =>
 
     await client.request({ method: 'tools/call', params: { name: 'list_todos', arguments: {} } }, CallToolResultSchema)
 
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     const event = capture
       .getEvents()
@@ -278,7 +278,7 @@ describe('Context Parameters — integration with an instrumented server', () =>
 
     await client.request({ method: 'tools/call', params: { name: 'list_todos', arguments: {} } }, CallToolResultSchema)
 
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     const event = capture
       .getEvents()
@@ -304,7 +304,7 @@ describe('Context Parameters — integration with an instrumented server', () =>
       CallToolResultSchema
     )
 
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     const event = capture
       .getEvents()
@@ -339,7 +339,7 @@ describe('Context Parameters — integration with an instrumented server', () =>
       CallToolResultSchema
     )
 
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     expect(receivedArgs).toEqual({ testParam: 'test-value' })
     expect(receivedArgs).not.toHaveProperty('context')

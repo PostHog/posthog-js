@@ -199,7 +199,8 @@ export function PostHogSurveyProvider(props: PostHogSurveyProviderProps): JSX.El
     const inProgressSurveys = new Set(surveys.filter((survey) => progressStore.load(survey)).map(getSurveyIterationKey))
     const activeSurveys = getActiveMatchingSurveys(
       surveys,
-      flags ?? {},
+      // Read from the client: `flags` only changes on a flags load, so it is stale right after reset().
+      posthog.getFeatureFlagDetails()?.featureFlags ?? {},
       seenSurveys,
       activatedSurveys,
       inProgressSurveys,
@@ -255,7 +256,7 @@ export function PostHogSurveyProvider(props: PostHogSurveyProviderProps): JSX.El
 
       const currentActiveSurveys = getActiveMatchingSurveys(
         surveys,
-        flags ?? {},
+        posthog.getFeatureFlagDetails()?.featureFlags ?? {},
         seenSurveys,
         activatedSurveys,
         new Set(surveys.filter((survey) => progressStore.load(survey)).map(getSurveyIterationKey)),

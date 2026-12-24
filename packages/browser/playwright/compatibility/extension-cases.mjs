@@ -28,7 +28,11 @@ export function withoutDeliberateErrors(observed, expected, kind) {
 const exceptionEvents = (network) => network.events.filter((event) => event.event === '$exception')
 
 export async function exerciseExceptions({ page, received, expect }) {
-    await page.waitForFunction(() => typeof window.__PosthogExtensions__?.errorWrappingFunctions === 'object')
+    await page.waitForFunction(
+        () =>
+            typeof window.__PosthogExtensions__?.errorWrappingFunctions === 'object' ||
+            Boolean(window.onerror?.__POSTHOG_INSTRUMENTED__ && window.console?.error?.__POSTHOG_INSTRUMENTED__)
+    )
     for (const [index, { trigger }] of exceptionCases.entries()) {
         // One delivery at a time keeps the event order independent of request batching.
         await page.locator(`#compat-error-${trigger}`).click()

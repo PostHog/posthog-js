@@ -2,7 +2,7 @@ import { PostHogMCP } from '../index'
 import { deriveSessionIdFromMCPSession } from '../extensions/session'
 import { encodeSessionId } from '../extensions/session-token'
 import type { PrepareToolCallOptions } from '../types'
-import { EventCapture } from './test-utils'
+import { EventCapture, waitForCaptures } from './test-utils'
 
 /**
  * The step path of the spec's "Manual capture" requirement resolves `$session_id`
@@ -51,7 +51,7 @@ describe('PostHogMCP step-path sessions', () => {
 
   async function toolCalls(): Promise<Record<string, unknown>[]> {
     await client.flush()
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    await waitForCaptures()
     return events.findCapturesByEvent('$mcp_tool_call').map((event) => event.properties)
   }
 
@@ -251,7 +251,7 @@ describe('PostHogMCP step-path sessions', () => {
       client.captureToolsList({ ...client.resolveSession(options), toolNames: ['search_docs'] })
       await call({ options, result: undelivered })
       await client.flush()
-      await new Promise((resolve) => setTimeout(resolve, 10))
+      await waitForCaptures()
 
       const sessions = ['$mcp_initialize', '$mcp_tools_list', '$mcp_tool_call'].map(
         (event) => events.findCapturesByEvent(event)[0].properties

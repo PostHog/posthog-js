@@ -250,9 +250,18 @@ describe('RequestQueue', () => {
         it('handles unload', () => {
             const callback = vi.fn()
             queue.enqueue({ url: '/s', data: { recording_payload: 'example' } })
-            queue.enqueue({ url: '/e', data: { event: 'foo', timestamp: 1_610_000_000 }, callback })
+            queue.enqueue({
+                url: '/e',
+                data: { event: 'foo', timestamp: 1_610_000_000 },
+                timestampMode: 'capture-body',
+                callback,
+            })
             queue.enqueue({ url: '/identify', data: { event: '$identify', timestamp: 1_620_000_000 } })
-            queue.enqueue({ url: '/e', data: { event: 'bar', timestamp: 1_630_000_000 } })
+            queue.enqueue({
+                url: '/e',
+                data: { event: 'bar', timestamp: 1_630_000_000 },
+                timestampMode: 'capture-body',
+            })
             queue.unload()
 
             expect(sendRequest).toHaveBeenCalledTimes(3)
@@ -261,6 +270,7 @@ describe('RequestQueue', () => {
                 1,
                 {
                     url: '/e',
+                    timestampMode: 'capture-body',
                     data: [
                         { event: 'foo', timestamp: 1_610_000_000 },
                         { event: 'bar', timestamp: 1_630_000_000 },
@@ -285,6 +295,95 @@ describe('RequestQueue', () => {
                 },
                 'sendBeacon'
             )
+        })
+
+        it.each([
+            ['absolute', 'https://us.i.posthog.com/s/', 'https://us.i.posthog.com/e/'],
+            ['rewritten', 'https://us.i.posthog.com/proxy/replay', 'https://us.i.posthog.com/proxy/events'],
+        ])('sends events before recordings on unload with %s URLs', (_, recordingUrl, eventUrl) => {
+            queue.enqueue({
+                url: recordingUrl,
+                data: { recording_payload: 'example' },
+                timestampMode: 'body',
+                batchKey: 'recordings',
+            })
+            queue.enqueue({
+                url: eventUrl,
+                data: { event: 'foo', timestamp: 1_610_000_000 },
+                timestampMode: 'capture-body',
+            })
+
+            queue.unload()
+
+            expect(sendRequest).toHaveBeenCalledTimes(2)
+            expect(sendRequest).toHaveBeenNthCalledWith(
+                1,
+                {
+                    url: eventUrl,
+                    data: [{ event: 'foo', timestamp: 1_610_000_000 }],
+                    timestampMode: 'capture-body',
+                },
+                'sendBeacon'
+            )
+            expect(sendRequest).toHaveBeenNthCalledWith(
+                2,
+                {
+                    url: recordingUrl,
+                    data: [{ recording_payload: 'example' }],
+                    timestampMode: 'body',
+                    batchKey: 'recordings',
+                },
+                'sendBeacon'
+            )
+        })
+
+        it('flushes events before recordings through the normal path, keeping callbacks', () => {
+            const callback = vi.fn()
+            queue.enable()
+            queue.enqueue({ url: '/s', data: { recording_payload: 'example' }, timestampMode: 'body' })
+            queue.enqueue({ url: '/e', data: { event: 'foo' }, timestampMode: 'capture-body', callback })
+
+            queue.flush()
+
+            expect(vi.mocked(sendRequest).mock.calls).toEqual([
+                [
+                    {
+                        url: '/e',
+                        data: [{ event: 'foo' }],
+                        timestampMode: 'capture-body',
+                        preferSyncCompression: true,
+                        callback: expect.any(Function),
+                    },
+                    undefined,
+                ],
+                [{ url: '/s', data: [{ recording_payload: 'example' }], timestampMode: 'body' }, undefined],
+            ])
+            const response = { statusCode: 200 }
+            vi.mocked(sendRequest).mock.calls[0][0].callback!(response)
+            expect(callback).toHaveBeenCalledWith(response)
+        })
+
+        it('keeps batching on the interval after a flush', () => {
+            queue.enable()
+            queue.enqueue({ url: '/e', data: { event: 'before' } })
+            queue.flush()
+            queue.enqueue({ url: '/e', data: { event: 'after' } })
+            expect(sendRequest).toHaveBeenCalledTimes(1)
+
+            vi.advanceTimersByTime(3000)
+
+            expect(sendRequest).toHaveBeenCalledTimes(2)
+            expect(sendRequest).toHaveBeenLastCalledWith({ url: '/e', data: [{ event: 'after' }] }, undefined)
+        })
+
+        it('holds the queue on flush until it is enabled', () => {
+            queue.enqueue({ url: '/e', data: { event: 'foo' } })
+            queue.flush()
+            expect(sendRequest).not.toHaveBeenCalled()
+
+            queue.enable()
+            vi.advanceTimersByTime(3000)
+            expect(sendRequest).toHaveBeenCalledTimes(1)
         })
 
         it('keeps flushing queued requests if one request throws', () => {
@@ -325,12 +424,22 @@ describe('RequestQueue', () => {
         })
 
         it('handles unload with batchKeys', () => {
-            queue.enqueue({ url: '/e', data: { event: 'foo', timestamp: 1_610_000_000 }, transport: 'XHR' })
+            queue.enqueue({
+                url: '/e',
+                data: { event: 'foo', timestamp: 1_610_000_000 },
+                timestampMode: 'capture-body',
+                transport: 'XHR',
+            })
             queue.enqueue({ url: '/identify', data: { event: '$identify', timestamp: 1_620_000_000 } })
-            queue.enqueue({ url: '/e', data: { event: 'bar', timestamp: 1_630_000_000 } })
+            queue.enqueue({
+                url: '/e',
+                data: { event: 'bar', timestamp: 1_630_000_000 },
+                timestampMode: 'capture-body',
+            })
             queue.enqueue({
                 url: '/e',
                 data: { event: 'zeta', timestamp: 1_640_000_000 },
+                timestampMode: 'capture-body',
                 batchKey: 'sessionRecording',
             })
 
@@ -345,6 +454,7 @@ describe('RequestQueue', () => {
                         { event: 'foo', timestamp: 1610000000 },
                         { event: 'bar', timestamp: 1630000000 },
                     ],
+                    timestampMode: 'capture-body',
                     transport: 'XHR',
                     url: '/e',
                 },
@@ -353,6 +463,7 @@ describe('RequestQueue', () => {
             expect(sendRequest).toHaveBeenNthCalledWith(
                 2,
                 {
+                    timestampMode: 'capture-body',
                     batchKey: 'sessionRecording',
                     data: [{ event: 'zeta', timestamp: 1640000000 }],
                     url: '/e',

@@ -5,7 +5,7 @@ import '@testing-library/jest-dom'
 import { PostHogPersistence } from '../../../posthog-persistence'
 import { SDK_DEBUG_RECORDING_SCRIPT_NOT_LOADED, SESSION_RECORDING_REMOTE_CONFIG } from '../../../constants'
 import { SessionIdManager } from '../../../sessionid'
-import { FULL_SNAPSHOT_EVENT_TYPE, META_EVENT_TYPE } from '../../../extensions/replay/external/sessionrecording-utils'
+import { FULL_SNAPSHOT_EVENT_TYPE, META_EVENT_TYPE } from '@posthog/browser-common/replay/sessionrecording-utils'
 import { PostHog } from '../../../posthog-core'
 import { FlagsResponse, PostHogConfig, Property, RemoteConfig, RemoteConfigResult } from '../../../types'
 import { uuidv7 } from '@posthog/browser-common/utils/uuidv7'
@@ -13,11 +13,11 @@ import { SessionRecording } from '../../../extensions/replay/session-recording'
 import { window } from '@posthog/browser-common/utils/globals'
 import { assignableWindow } from '../../../utils/globals'
 import { RequestRouter } from '../../../utils/request-router'
-import { type fullSnapshotEvent, type metaEvent } from '../../../extensions/replay/types/rrweb-types'
+import { type fullSnapshotEvent, type metaEvent } from '@posthog/browser-common/replay/rrweb-types'
 import type { Mock } from 'vitest'
 import { ConsentManager } from '../../../consent'
 import { SimpleEventEmitter } from '@posthog/browser-common/utils/simple-event-emitter'
-import { AndTriggerMatching, OrTriggerMatching } from '../../../extensions/replay/external/triggerMatching'
+import { AndTriggerMatching, OrTriggerMatching } from '@posthog/browser-common/replay/trigger-matching'
 import {
     LazyLoadedSessionRecording,
     RECORDING_REMOTE_CONFIG_TTL_MS,
@@ -166,6 +166,9 @@ describe('SessionRecording', () => {
                     return false
                 },
             } as unknown as ConsentManager,
+            has_opted_out_capturing(): boolean {
+                return this.consent.isOptedOut()
+            },
             register_for_session: registerForSessionMock,
             _onRemoteConfig: vi.fn(),
             _internalEventEmitter: simpleEventEmitter,
@@ -604,6 +607,23 @@ describe('SessionRecording', () => {
                 size: 20,
                 windowId: 'windowId',
             })
+        })
+
+        it('records the config without the signed identity', () => {
+            const claims = { email: { value: 'viewer@example.com', hash: 'email-claim-hash', expires_at: 1893456000 } }
+            config.identity_distinct_id = 'user_123'
+            config.identity_hash = 'identity-hash'
+            config.identity_claims = claims
+
+            sessionRecording.onRemoteConfig(makeFlagsResponse({ sessionRecording: { endpoint: '/s/' } }))
+            expect(sessionRecording['status']).toBe('active')
+
+            const recorded = _addCustomEvent.mock.calls.find(([tag]) => tag === '$posthog_config')?.[1]
+            expect(recorded.config.api_host).toBe('https://test.com')
+            expect(recorded.config).not.toHaveProperty('identity_distinct_id')
+            expect(recorded.config).not.toHaveProperty('identity_hash')
+            expect(recorded.config).not.toHaveProperty('identity_claims')
+            expect(posthog.config.identity_claims).toBe(claims)
         })
 
         it('status is disabled until config enables recording', () => {

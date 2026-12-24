@@ -2,24 +2,32 @@
 /* oxlint-disable no-console, typescript/no-require-imports -- This CommonJS prepack CLI reports stripping results. */
 
 /**
- * Pre-pack step: drop `sourcesContent` from the source maps we publish to npm.
+ * Pre-pack step: replace the inlined sources in the source maps we publish to npm with a
+ * placeholder.
  *
  * The maps have to stay — downstream bundlers chain through them, and dropping them would
  * leave every `//# sourceMappingURL` dangling. But the inlined copy of our sources is ~3/4 of
- * their weight and nothing downstream reads it; positions still resolve without it.
+ * their weight; positions and names still resolve without it.
+ *
+ * Every source gets a placeholder instead of no entry at all. Bundlers that chain maps read any
+ * source without inlined content from disk, and none of those paths exist in the installed
+ * package: webpack's source-map-loader warns once per source, and Vite warns about sources
+ * outside the package. Both skip the read when the entry is a string.
  *
  * On `prepack` rather than in the build because the CDN artifacts keep their inlined sources —
  * the release workflow builds those in a separate job (`build-s3-artifacts`), so pack-time
  * stripping never reaches them.
  *
  * Rewrites in place, so a local `pnpm pack` leaves you without inlined sources until you build
- * again.
+ * again. The placeholders also stop tools from falling back to `src/` on disk, so rebuild before
+ * running a linked app against this checkout.
  */
 
 const fs = require('fs')
 const path = require('path')
 
 const PACKAGE_ROOT = path.resolve(__dirname, '..')
+const SOURCE_CONTENT_PLACEHOLDER = '/* posthog-js: source omitted from the npm package */'
 
 function findMaps(dir) {
     if (!fs.existsSync(dir)) {
@@ -57,12 +65,13 @@ function stripSourceMapSourcesContent(packageRoot) {
         const map = JSON.parse(raw)
         bytesBefore += Buffer.byteLength(raw)
 
-        if (!map.sourcesContent) {
+        const sourcesContent = map.sources.map(() => SOURCE_CONTENT_PLACEHOLDER)
+        if (JSON.stringify(map.sourcesContent) === JSON.stringify(sourcesContent)) {
             bytesAfter += Buffer.byteLength(raw)
             continue
         }
 
-        delete map.sourcesContent
+        map.sourcesContent = sourcesContent
         const output = JSON.stringify(map)
         fs.writeFileSync(mapPath, output)
         bytesAfter += Buffer.byteLength(output)
@@ -78,7 +87,7 @@ function main() {
     try {
         const { stripped, total, bytesBefore, bytesAfter } = stripSourceMapSourcesContent(PACKAGE_ROOT)
         console.log(
-            `OK: stripped sourcesContent from ${stripped}/${total} source map(s), ${asMb(bytesBefore)} -> ${asMb(bytesAfter)}`
+            `OK: replaced sourcesContent in ${stripped}/${total} source map(s), ${asMb(bytesBefore)} -> ${asMb(bytesAfter)}`
         )
     } catch (error) {
         console.error(`FAIL: ${error.message}`)
@@ -90,4 +99,4 @@ if (require.main === module) {
     main()
 }
 
-module.exports = { stripSourceMapSourcesContent }
+module.exports = { stripSourceMapSourcesContent, SOURCE_CONTENT_PLACEHOLDER }

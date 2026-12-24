@@ -1,11 +1,11 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
-import { createRequire } from 'node:module'
 import path from 'node:path'
 import { runInNewContext } from 'node:vm'
 import type { NextConfig } from 'next'
 import * as utils from './utils'
 import { PosthogWebpackPlugin, type PluginConfig } from '@posthog/webpack-plugin'
+import { installedHogPath, MISSING_CREDENTIALS_WARNING } from '@posthog/plugin-utils'
 import { withPostHogConfig } from './config'
 
 vi.mock('next/package.json', () => ({ default: { version: '16.3.8' } }))
@@ -24,7 +24,7 @@ vi.mock('@posthog/webpack-plugin', async (importOriginal) => {
 const pluginConfig: PluginConfig = {
   personalApiKey: 'phx_test',
   projectId: '1',
-  cliBinaryPath: 'posthog-cli',
+  cliBinaryPath: 'hog',
   sourcemaps: {
     enabled: true,
     deleteAfterUpload: true,
@@ -36,10 +36,7 @@ async function resolveNextConfig(
   posthogConfig = pluginConfig,
   phase = 'phase-production-build'
 ): Promise<NextConfig> {
-  const configFunction = withPostHogConfig(userConfig, posthogConfig) as unknown as (
-    phase: string,
-    context: { defaultConfig: NextConfig }
-  ) => Promise<NextConfig>
+  const configFunction = withPostHogConfig(userConfig, posthogConfig)
 
   return configFunction(phase, { defaultConfig: {} })
 }
@@ -131,10 +128,7 @@ describe('withPostHogConfig webpack sourcemaps', () => {
   })
 
   it('resolves one release for compiled client code and externalized server SDKs', async () => {
-    const configFunction = withPostHogConfig({}, pluginConfig) as unknown as (
-      phase: string,
-      context: { defaultConfig: NextConfig }
-    ) => Promise<NextConfig>
+    const configFunction = withPostHogConfig({}, pluginConfig)
     const first = await configFunction('phase-production-build', { defaultConfig: {} })
     const second = await configFunction('phase-production-build', { defaultConfig: {} })
 
@@ -199,10 +193,7 @@ describe('withPostHogConfig webpack sourcemaps', () => {
   it.each(['phase-development-server', 'phase-production-server'])(
     'does not resolve a release during %s',
     async (phase) => {
-      const configFunction = withPostHogConfig({}, pluginConfig) as unknown as (
-        phase: string,
-        context: { defaultConfig: NextConfig }
-      ) => Promise<NextConfig>
+      const configFunction = withPostHogConfig({}, pluginConfig)
       await configFunction(phase, { defaultConfig: {} })
       expect(utils.resolveReleaseId).not.toHaveBeenCalled()
     }
@@ -253,6 +244,33 @@ describe('withPostHogConfig webpack sourcemaps', () => {
       '*': ['./existing/**/*', 'build/server/**/*.map'],
       '/api/test': ['./api-only/**/*'],
     })
+  })
+
+  it('excludes server sourcemaps under experimental on Next 13.2 to 14, keeping the user settings', async () => {
+    // Those versions ignore the top-level key, and before 14.1 a `*` route key misses every route.
+    vi.spyOn(utils, 'outputFileTracingExcludesLocation').mockReturnValue('experimental')
+
+    const config = await resolveNextConfig({
+      experimental: {
+        serverActions: { bodySizeLimit: '2mb' },
+        outputFileTracingExcludes: { '**': ['./existing/**/*'] },
+      } as NextConfig['experimental'],
+    })
+
+    expect(config.experimental).toEqual({
+      serverActions: { bodySizeLimit: '2mb' },
+      outputFileTracingExcludes: { '**': ['./existing/**/*', '.next/server/**/*.map'] },
+    })
+    expect(config).not.toHaveProperty('outputFileTracingExcludes')
+  })
+
+  it('sets no trace exclusion on a Next version without one', async () => {
+    vi.spyOn(utils, 'outputFileTracingExcludesLocation').mockReturnValue(undefined)
+
+    const config = await resolveNextConfig({})
+
+    expect(config).not.toHaveProperty('outputFileTracingExcludes')
+    expect(config.experimental).toBeUndefined()
   })
 
   it('keeps server sourcemaps when deleteAfterUpload is disabled', async () => {
@@ -367,10 +385,7 @@ describe('withPostHogConfig Turbopack sourcemap hook', () => {
     const processMaps = vi.spyOn(utils, 'processSourceMaps').mockResolvedValue(undefined)
     const userHook = vi.fn()
     const userCompiler = Object.freeze({ removeConsole: true, runAfterProductionCompile: userHook })
-    const configFunction = withPostHogConfig({ compiler: userCompiler }, pluginConfig) as unknown as (
-      phase: string,
-      context: { defaultConfig: NextConfig }
-    ) => Promise<NextConfig>
+    const configFunction = withPostHogConfig({ compiler: userCompiler }, pluginConfig)
 
     for (let i = 0; i < 2; i++) {
       const config = await configFunction('phase-production-build', { defaultConfig: {} })
@@ -383,18 +398,16 @@ describe('withPostHogConfig Turbopack sourcemap hook', () => {
     expect(processMaps).toHaveBeenCalledTimes(2)
   })
 
-  it('uses its own CLI dependency instead of a workspace binary for release resolution and upload', async () => {
+  it('uses the hog plugin-utils installs instead of a workspace binary for release resolution and upload', async () => {
     vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(true)
     const resolveRelease = vi.spyOn(utils, 'resolveReleaseId').mockResolvedValue('release-id')
     const processMaps = vi.spyOn(utils, 'processSourceMaps').mockResolvedValue(undefined)
     const workspaceBinDir = path.join(distDir, 'node_modules/.bin')
     await fs.mkdir(workspaceBinDir, { recursive: true })
-    await fs.writeFile(path.join(workspaceBinDir, 'posthog-cli'), 'outdated workspace CLI')
+    await fs.writeFile(path.join(workspaceBinDir, 'hog'), 'outdated workspace CLI')
     vi.spyOn(process, 'cwd').mockReturnValue(distDir)
     vi.stubEnv('PATH', workspaceBinDir)
-    const ownCliPath = createRequire(new URL('../package.json', import.meta.url)).resolve(
-      '@posthog/cli/run-posthog-cli.js'
-    )
+    const ownCliPath = installedHogPath()
 
     const config = await resolveNextConfig({}, { ...pluginConfig, cliBinaryPath: undefined })
     await config.compiler!.runAfterProductionCompile!({ distDir, projectDir: distDir })
@@ -406,10 +419,7 @@ describe('withPostHogConfig Turbopack sourcemap hook', () => {
   it('enables native debug IDs and embeds one automatically resolved release id', async () => {
     vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(true)
     const resolveRelease = vi.spyOn(utils, 'resolveReleaseId').mockResolvedValue('resolved-release-id')
-    const configFunction = withPostHogConfig({ turbopack: { root: '/project' } }, pluginConfig) as unknown as (
-      phase: string,
-      context: { defaultConfig: NextConfig }
-    ) => Promise<NextConfig>
+    const configFunction = withPostHogConfig({ turbopack: { root: '/project' } }, pluginConfig)
 
     const first = await configFunction('phase-production-build', { defaultConfig: {} })
     const second = await configFunction('phase-production-build', { defaultConfig: {} })
@@ -472,6 +482,177 @@ describe('withPostHogConfig Turbopack sourcemap hook', () => {
     expect(uploadedRuntime).toContain('posthog-server-release')
     expect(await fs.readFile(serverChunk, 'utf8')).toBe('const server = true;\n//# debugId=server\n')
     expect(await fs.readFile(browserChunk, 'utf8')).toBe('const browser = true;\n//# debugId=browser\n')
+  })
+
+  it.each([true, false])('honours failOnError=%s when Turbopack release resolution fails', async (failOnError) => {
+    vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(true)
+    vi.spyOn(utils, 'resolveReleaseId').mockRejectedValue(new Error('offline'))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const config = resolveNextConfig({}, { ...pluginConfig, sourcemaps: { ...pluginConfig.sourcemaps, failOnError } })
+
+    if (failOnError) {
+      await expect(config).rejects.toThrow('offline')
+    } else {
+      expect((await config).env).toBeUndefined()
+      expect(warn).toHaveBeenCalled()
+    }
+  })
+
+  it.each([
+    { failOnError: true, deleteAfterUpload: true, nativeDebugIds: true },
+    { failOnError: false, deleteAfterUpload: true, nativeDebugIds: true },
+    { failOnError: false, deleteAfterUpload: true, nativeDebugIds: false },
+    { failOnError: false, deleteAfterUpload: false, nativeDebugIds: true },
+  ])(
+    'deletes unuploaded maps before applying %o to a failed upload',
+    async ({ failOnError, deleteAfterUpload, nativeDebugIds }) => {
+      vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(nativeDebugIds)
+      vi.spyOn(utils, 'resolveReleaseId').mockResolvedValue(undefined)
+      vi.spyOn(utils, 'processSourceMaps').mockRejectedValue(new Error('bad key'))
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const logError = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const source = 'a();\n//# sourceMappingURL=app.js.map\n'
+      await fs.writeFile(path.join(distDir, 'static/app.js'), source)
+      await fs.writeFile(path.join(distDir, 'static/app.js.map'), '{}')
+      await fs.writeFile(path.join(distDir, 'server/app.js.map'), '{}')
+      const config = await resolveNextConfig(
+        {},
+        { ...pluginConfig, sourcemaps: { ...pluginConfig.sourcemaps, deleteAfterUpload, failOnError } }
+      )
+
+      const hook = config.compiler!.runAfterProductionCompile!({ distDir, projectDir: distDir })
+
+      if (failOnError) {
+        await expect(hook).rejects.toThrow(
+          'PostHog sourcemap processing failed (set sourcemaps.failOnError to false to continue the build): bad key'
+        )
+      } else {
+        await expect(hook).resolves.toBeUndefined()
+        expect(logError).toHaveBeenCalledWith(expect.any(String), 'bad key')
+      }
+      for (const map of ['static/app.js.map', 'server/app.js.map']) {
+        const access = fs.access(path.join(distDir, map))
+        await (deleteAfterUpload ? expect(access).rejects.toThrow() : expect(access).resolves.toBeUndefined())
+      }
+      expect(await fs.readFile(path.join(distDir, 'static/app.js'), 'utf8')).toBe(
+        deleteAfterUpload && !nativeDebugIds ? 'a();\n' : source
+      )
+    }
+  )
+
+  describe('when hog exits 3', () => {
+    beforeEach(() => {
+      vi.stubEnv('HOG_PERSONAL_API_KEY', '')
+      vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(true)
+      vi.spyOn(utils, 'resolveReleaseId').mockResolvedValue(undefined)
+      vi.spyOn(utils, 'processSourceMaps').mockRejectedValue(
+        Object.assign(new Error('Command failed with code 3'), { exitCode: 3 })
+      )
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+    })
+
+    afterEach(() => {
+      vi.unstubAllEnvs()
+    })
+
+    const runHook = async (sourcemaps: Partial<PluginConfig['sourcemaps']>, personalApiKey?: string) => {
+      await fs.writeFile(path.join(distDir, 'static/app.js.map'), '{}')
+      const config = await resolveNextConfig(
+        {},
+        { ...pluginConfig, personalApiKey, sourcemaps: { ...pluginConfig.sourcemaps, ...sourcemaps } }
+      )
+      return config.compiler!.runAfterProductionCompile!({ distDir, projectDir: distDir })
+    }
+
+    it('deletes unuploaded maps and keeps building without credentials, even with failOnError', async () => {
+      await expect(runHook({ failOnError: true })).resolves.toBeUndefined()
+
+      await expect(fs.access(path.join(distDir, 'static/app.js.map'))).rejects.toThrow()
+      expect(console.warn).toHaveBeenCalledWith(`[@posthog/nextjs-config] ${MISSING_CREDENTIALS_WARNING}`)
+      expect(console.error).not.toHaveBeenCalled()
+    })
+
+    it('fails with failOnError when the build gave hog a key, since the key needs fixing', async () => {
+      await expect(runHook({ failOnError: true }, 'phx_test')).rejects.toThrow('PostHog sourcemap processing failed')
+
+      await expect(fs.access(path.join(distDir, 'static/app.js.map'))).rejects.toThrow()
+    })
+  })
+
+  async function turbopackHookWithCacheReadError(upload: 'fails' | 'succeeds', code: string, distDirOverride?: string) {
+    vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(true)
+    vi.spyOn(utils, 'resolveReleaseId').mockResolvedValue(undefined)
+    if (upload === 'fails') vi.spyOn(utils, 'processSourceMaps').mockRejectedValue(new Error('bad key'))
+    else vi.spyOn(utils, 'processSourceMaps').mockResolvedValue(undefined)
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await fs.writeFile(path.join(distDir, 'static/app.js.map'), '{}')
+    await fs.mkdir(path.join(distDir, 'cache'))
+    const readdir = fs.readdir
+    vi.spyOn(fs, 'readdir').mockImplementation(((dir: string, options: any) =>
+      dir === path.join(distDir, 'cache')
+        ? Promise.reject(Object.assign(new Error(`cache: ${code}`), { code }))
+        : readdir(dir, options)) as typeof fs.readdir)
+    const config = await resolveNextConfig(
+      {},
+      { ...pluginConfig, sourcemaps: { ...pluginConfig.sourcemaps, failOnError: false } }
+    )
+    const hook = config.compiler!.runAfterProductionCompile!({
+      distDir: distDirOverride ?? distDir,
+      projectDir: distDir,
+    })
+    return { hook, logError }
+  }
+
+  it('fails the build when a folder cannot be read while deleting maps left by a failed upload', async () => {
+    const { hook } = await turbopackHookWithCacheReadError('fails', 'EACCES')
+
+    await expect(hook).rejects.toThrow('cache: EACCES')
+    await expect(fs.access(path.join(distDir, 'static/app.js.map'))).rejects.toThrow()
+  })
+
+  it('logs and continues when a folder cannot be read while deleting uploaded maps', async () => {
+    const { hook, logError } = await turbopackHookWithCacheReadError('succeeds', 'EACCES')
+
+    await expect(hook).resolves.toBeUndefined()
+    expect(logError).toHaveBeenCalledWith(
+      '[@posthog/nextjs-config] PostHog sourcemaps uploaded, but could not be deleted:',
+      'cache: EACCES'
+    )
+    await expect(fs.access(path.join(distDir, 'static/app.js.map'))).rejects.toThrow()
+  })
+
+  it.each(['fails', 'succeeds'] as const)(
+    'ignores a folder that disappears while deleting maps when the upload %s',
+    async (upload) => {
+      const { hook, logError } = await turbopackHookWithCacheReadError(upload, 'ENOENT')
+
+      await expect(hook).resolves.toBeUndefined()
+      expect(logError).not.toHaveBeenCalledWith(expect.stringContaining('could not be deleted'), expect.anything())
+      await expect(fs.access(path.join(distDir, 'static/app.js.map'))).rejects.toThrow()
+    }
+  )
+
+  it.each(['fails', 'succeeds'] as const)('continues when distDir does not exist and the upload %s', async (upload) => {
+    const { hook, logError } = await turbopackHookWithCacheReadError(upload, 'EACCES', path.join(distDir, 'missing'))
+
+    await expect(hook).resolves.toBeUndefined()
+    expect(logError).not.toHaveBeenCalledWith(expect.stringContaining('could not be deleted'), expect.anything())
+  })
+
+  it('fails the build when an uploaded map that was found cannot be removed', async () => {
+    vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(true)
+    vi.spyOn(utils, 'resolveReleaseId').mockResolvedValue(undefined)
+    vi.spyOn(utils, 'processSourceMaps').mockResolvedValue(undefined)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await fs.writeFile(path.join(distDir, 'static/app.js.map'), '{}')
+    vi.spyOn(fs, 'rm').mockRejectedValue(Object.assign(new Error('read-only file system'), { code: 'EROFS' }))
+    const config = await resolveNextConfig({})
+
+    await expect(config.compiler!.runAfterProductionCompile!({ distDir, projectDir: distDir })).rejects.toThrow(
+      'read-only file system'
+    )
   })
 
   it('uploads native debug ID maps without rewriting JavaScript', async () => {

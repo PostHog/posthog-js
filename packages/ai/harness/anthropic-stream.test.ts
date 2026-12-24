@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { startReplay } from './cassette'
 import { startCollector } from './collector'
 
@@ -49,55 +49,61 @@ for (const [name, text, input, output, cacheRead, cache5m, cache1h] of cacheCase
   })
 }
 
-it.each(scenarios)('captures one generation through built SDKs from $fixture', async (scenario) => {
-  const path = fileURLToPath(new URL(`./fixtures/${scenario.fixture}`, import.meta.url))
-  const cassette = JSON.parse(await readFile(path, 'utf8'))
-  const replay = await startReplay({
-    path,
-  })
-  const collector = await startCollector()
-  try {
-    const result = await promisify(execFile)(
-      process.execPath,
-      [fileURLToPath(new URL('./scenarios/anthropic-stream.mjs', import.meta.url))],
-      {
-        env: {
-          PROVIDER_URL: replay.url,
-          COLLECTOR_URL: collector.url,
-          REQUEST: JSON.stringify(cassette.interactions[0].request.body),
-        },
-        timeout: 10000,
-        maxBuffer: 1024 * 1024,
-      }
-    )
-    expect(JSON.parse(result.stdout)).toEqual({ text: scenario.text })
-    await replay.finish()
-    collector.verify()
-    expect(collector.events).toHaveLength(1)
-    expect(collector.events[0]).toMatchObject({
-      event: '$ai_generation',
-      distinct_id: 'cassette-test',
-      properties: {
-        $ai_provider: 'anthropic',
-        $ai_model: scenario.model,
-        $ai_input_tokens: scenario.input,
-        $ai_output_tokens: scenario.output,
-        $ai_stop_reason: scenario.fixture === 'anthropic-max-tokens.json' ? 'max_tokens' : 'end_turn',
-        $ai_usage: {
-          input_tokens: scenario.input,
-          output_tokens: scenario.output,
-          cache_read_input_tokens: scenario.cacheRead,
-          cache_creation_input_tokens: scenario.cacheCreation,
-          cache_creation: { ephemeral_5m_input_tokens: scenario.cache5m, ephemeral_1h_input_tokens: scenario.cache1h },
-        },
-        $ai_output_choices: [{ role: 'assistant', content: [{ type: 'text', text: scenario.text }] }],
-      },
+describe.each(['class', 'wrap'] as const)('%s entry', (entry) => {
+  it.each(scenarios)('captures one generation through built SDKs from $fixture', async (scenario) => {
+    const path = fileURLToPath(new URL(`./fixtures/${scenario.fixture}`, import.meta.url))
+    const cassette = JSON.parse(await readFile(path, 'utf8'))
+    const replay = await startReplay({
+      path,
     })
-    // The capture contract omits zero cache counters but retains them in raw usage.
-    expect(collector.events[0].properties.$ai_cache_read_input_tokens).toBe(scenario.cacheRead || undefined)
-    expect(collector.events[0].properties.$ai_cache_creation_input_tokens).toBe(scenario.cacheCreation || undefined)
-  } finally {
-    await replay.close()
-    await collector.close()
-  }
+    const collector = await startCollector()
+    try {
+      const result = await promisify(execFile)(
+        process.execPath,
+        [fileURLToPath(new URL('./scenarios/anthropic-stream.mjs', import.meta.url))],
+        {
+          env: {
+            ENTRY: entry,
+            PROVIDER_URL: replay.url,
+            COLLECTOR_URL: collector.url,
+            REQUEST: JSON.stringify(cassette.interactions[0].request.body),
+          },
+          timeout: 10000,
+          maxBuffer: 1024 * 1024,
+        }
+      )
+      expect(JSON.parse(result.stdout)).toEqual({ text: scenario.text })
+      await replay.finish()
+      collector.verify()
+      expect(collector.events).toHaveLength(1)
+      expect(collector.events[0]).toMatchObject({
+        event: '$ai_generation',
+        distinct_id: 'cassette-test',
+        properties: {
+          $ai_provider: 'anthropic',
+          $ai_model: scenario.model,
+          $ai_input_tokens: scenario.input,
+          $ai_output_tokens: scenario.output,
+          $ai_stop_reason: scenario.fixture === 'anthropic-max-tokens.json' ? 'max_tokens' : 'end_turn',
+          $ai_usage: {
+            input_tokens: scenario.input,
+            output_tokens: scenario.output,
+            cache_read_input_tokens: scenario.cacheRead,
+            cache_creation_input_tokens: scenario.cacheCreation,
+            cache_creation: {
+              ephemeral_5m_input_tokens: scenario.cache5m,
+              ephemeral_1h_input_tokens: scenario.cache1h,
+            },
+          },
+          $ai_output_choices: [{ role: 'assistant', content: [{ type: 'text', text: scenario.text }] }],
+        },
+      })
+      // The capture contract omits zero cache counters but retains them in raw usage.
+      expect(collector.events[0].properties.$ai_cache_read_input_tokens).toBe(scenario.cacheRead || undefined)
+      expect(collector.events[0].properties.$ai_cache_creation_input_tokens).toBe(scenario.cacheCreation || undefined)
+    } finally {
+      await replay.close()
+      await collector.close()
+    }
+  })
 })

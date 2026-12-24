@@ -93,6 +93,26 @@ function parseProperties(json: string | undefined): Record<string, unknown> | un
   }
 }
 
+/**
+ * posthog-node 6 lets event properties win over its own `$lib`, `$geoip_disable` and `$groups`
+ * values. Restore posthog-node 5's rules: the component label wins, GeoIP is forced off unless the
+ * call passes `disableGeoip: false`, and explicit groups replace a `$groups` property.
+ */
+function eventProperties(
+  json: string | undefined,
+  disableGeoip?: boolean,
+  groups?: Record<string, unknown>
+): Record<string, unknown> {
+  const properties: Record<string, unknown> = {
+    ...parseProperties(json),
+    $lib: 'posthog-convex',
+    $lib_version: version,
+  }
+  if (disableGeoip ?? true) properties.$geoip_disable = true
+  if (groups && Object.keys(groups).length > 0) delete properties.$groups
+  return properties
+}
+
 export const capture = action({
   args: {
     distinctId: v.string(),
@@ -108,11 +128,12 @@ export const capture = action({
     const { projectToken, host } = readConfig()
     if (!projectToken) return
     const client = getClient(projectToken, host)
+    const groups = parseProperties(args.groups) as Record<string, string | number> | undefined
     await client.captureImmediate({
       distinctId: args.distinctId,
       event: args.event,
-      properties: parseProperties(args.properties),
-      groups: parseProperties(args.groups) as Record<string, string | number> | undefined,
+      properties: eventProperties(args.properties, args.disableGeoip, groups),
+      groups,
       sendFeatureFlags: args.sendFeatureFlags,
       timestamp: args.timestamp ? new Date(args.timestamp) : undefined,
       uuid: args.uuid,
@@ -131,24 +152,9 @@ export const identify = action({
     const { projectToken, host } = readConfig()
     if (!projectToken) return
     const client = getClient(projectToken, host)
-    // posthog-node's `identifyImmediate` is missing an `await` on `identifyStatelessImmediate`
-    // (packages/node/src/client.ts:674), so the returned promise resolves before the event hits
-    // the wire. We sidestep that by composing the `$identify` event the same way `identifyImmediate`
-    // does and routing it through `captureImmediate`, which awaits correctly.
-    const properties = parseProperties(args.properties) ?? {}
-    const { $set, $set_once, $anon_distinct_id, ...rest } = properties as {
-      $set?: Record<string, unknown>
-      $set_once?: Record<string, unknown>
-      $anon_distinct_id?: string
-    } & Record<string, unknown>
-    await client.captureImmediate({
+    await client.identifyImmediate({
       distinctId: args.distinctId,
-      event: '$identify',
-      properties: {
-        $set: $set ?? rest,
-        $set_once: $set_once ?? {},
-        $anon_distinct_id,
-      },
+      properties: parseProperties(args.properties) ?? {},
       disableGeoip: args.disableGeoip,
     })
   },
@@ -209,7 +215,10 @@ export const captureException = action({
     const error = new Error(args.errorMessage)
     if (args.errorName) error.name = args.errorName
     if (args.errorStack) error.stack = args.errorStack
-    await client.captureExceptionImmediate(error, args.distinctId, parseProperties(args.additionalProperties))
+    await client.captureExceptionImmediate(error, {
+      distinctId: args.distinctId,
+      properties: eventProperties(args.additionalProperties),
+    })
   },
 })
 
@@ -360,7 +369,8 @@ export const _getCurrentEtag = internalQuery({
 // A self-rescheduling chain rather than a fixed-interval cron, so the runtime-only
 // `POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS` governs the cadence (see `crons.ts` for why a cron can't).
 
-export const DEFAULT_INTERVAL_SECONDS = 60
+export const DEFAULT_INTERVAL_SECONDS = 30
+const MINIMUM_INTERVAL_SECONDS = 5
 
 export function envFlagIsTrue(raw: string | undefined): boolean {
   const value = (raw ?? '').trim().toLowerCase()
@@ -374,18 +384,48 @@ function localEvaluationEnabled(): boolean {
   return !envFlagIsTrue(env.POSTHOG_DISABLE_LOCAL_EVALUATION)
 }
 
+// Every tick and supervisor run re-reads the interval, so each warning is logged once per isolate
+// rather than on every poll.
+const emittedPollingIntervalWarnings = new Set<string>()
+
+function warnPollingIntervalOnce(message: string): void {
+  if (emittedPollingIntervalWarnings.has(message)) return
+  emittedPollingIntervalWarnings.add(message)
+  console.warn(message)
+}
+
+// Exported for tests.
+export function resetPollingIntervalWarnings(): void {
+  emittedPollingIntervalWarnings.clear()
+}
+
 // Read at runtime, where the forwarded value is visible. String-typed on the wire, so an invalid
-// value warns and falls back rather than failing. Exported for tests.
-export function readPollingIntervalSeconds(): number {
+// value warns and falls back rather than failing. Returns null when `0` disables automatic polling.
+// Exported for tests.
+export function readPollingIntervalSeconds(): number | null {
   const raw = (env.POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS ?? '').trim()
   if (!raw) return DEFAULT_INTERVAL_SECONDS
   const parsed = Number(raw)
-  if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed <= 0) {
-    console.warn(
-      `[PostHog] POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS="${raw}" is not a positive integer; ` +
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) {
+    warnPollingIntervalOnce(
+      `[PostHog] POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS="${raw}" is not an integer; ` +
         `falling back to ${DEFAULT_INTERVAL_SECONDS}s.`
     )
     return DEFAULT_INTERVAL_SECONDS
+  }
+  if (parsed === 0) {
+    warnPollingIntervalOnce(
+      '[PostHog] POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS is 0, so automatic flag definition polling is disabled. ' +
+        'Definitions refresh only when you call reloadFeatureFlags().'
+    )
+    return null
+  }
+  if (parsed < MINIMUM_INTERVAL_SECONDS) {
+    warnPollingIntervalOnce(
+      `[PostHog] POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS ${parsed}s is below the minimum, so it was raised to ` +
+        `${MINIMUM_INTERVAL_SECONDS}s. Set it to 0 to disable automatic polling.`
+    )
+    return MINIMUM_INTERVAL_SECONDS
   }
   return parsed
 }
@@ -415,8 +455,10 @@ export const refreshLoop = internalMutation({
   args: {},
   handler: async (ctx) => {
     if (!localEvaluationEnabled()) return
+    const intervalSeconds = readPollingIntervalSeconds()
+    if (intervalSeconds === null) return
     await ctx.scheduler.runAfter(0, api.lib.refreshFlagDefinitions, {})
-    const nextId = await ctx.scheduler.runAfter(readPollingIntervalSeconds() * 1000, internal.lib.refreshLoop, {})
+    const nextId = await ctx.scheduler.runAfter(intervalSeconds * 1000, internal.lib.refreshLoop, {})
     await recordLoopJob(ctx, nextId)
   },
 })
@@ -430,6 +472,7 @@ export const ensureRefreshLoop = internalMutation({
   args: {},
   handler: async (ctx) => {
     if (!localEvaluationEnabled()) return
+    if (readPollingIntervalSeconds() === null) return
     const state = await ctx.db.query('refreshLoopState').first()
     if (state) {
       const job = await ctx.db.system.get(state.loopJobId)
@@ -579,7 +622,12 @@ export const refreshFlagDefinitions = action({
       return { status: 'error' as const, reason: 'unexpected-status' as const }
     }
 
-    let body: { flags?: unknown; group_type_mapping?: unknown; cohorts?: unknown; property_matching_version?: number }
+    let body: {
+      flags?: unknown
+      group_type_mapping?: unknown
+      cohorts?: unknown
+      property_matching_version?: number
+    }
     try {
       body = (await response.json()) as typeof body
     } catch (err) {

@@ -10,7 +10,7 @@ import {
 import { instrument } from '../index'
 import { deriveSessionIdFromConversation } from '../extensions/session'
 import type { MCPServerLike } from '../types'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
 
 /**
  * End-to-end coverage for the low-level `Server` path (`instrument-lowlevel.ts` →
@@ -223,7 +223,7 @@ describe('Low-level Server virtual tool ownership (e2e)', () => {
       )
       const conversationId = JSON.parse(promptBack?.text ?? '{}').conversation_id
       expect(conversationId).toEqual(expect.any(String))
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await waitForCaptures()
       const captures = eventCapture.findCapturesByEvent('$mcp_missing_capability')
       expect(captures).toHaveLength(1)
       expect(captures[0].properties.$mcp_conversation_id).toBe(conversationId)
@@ -262,7 +262,7 @@ describe('Low-level Server virtual tool ownership (e2e)', () => {
       )
       expect(result.content).toHaveLength(1)
 
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await waitForCaptures()
       const captures = eventCapture.findCapturesByEvent('$mcp_feedback')
       expect(captures).toHaveLength(1)
       expect(captures[0].properties.$mcp_conversation_id).toBe(ANALYTICS_CONVERSATION)
@@ -295,7 +295,7 @@ describe('Low-level Server virtual tool ownership (e2e)', () => {
         CallToolResultSchema
       )
 
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await waitForCaptures()
       const captures = eventCapture.findCapturesByEvent('$mcp_missing_capability')
       expect(captures).toHaveLength(1)
       expect(captures[0].properties.$mcp_llm_model).toBe('claude-opus-4-8')
@@ -322,7 +322,7 @@ describe('Low-level Server virtual tool ownership (e2e)', () => {
         CallToolResultSchema
       )
       expect((result.content as { text: string }[])[0].text).toContain('Unfortunately')
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await waitForCaptures()
       const captures = eventCapture.findCapturesByEvent('$mcp_missing_capability')
       expect(captures).toHaveLength(1)
       expect(captures[0].properties.$mcp_resource_name).toBe(customName)
@@ -368,7 +368,7 @@ describe('Low-level Server virtual tool ownership (e2e)', () => {
           CallToolResultSchema
         )
       ).rejects.toThrow('real collision failed')
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await waitForCaptures()
       expect(eventCapture.findCapturesByEvent('$mcp_missing_capability')).toHaveLength(0)
       expect(eventCapture.findCapturesByEvent('$mcp_tool_call')).toHaveLength(1)
     } finally {
@@ -394,7 +394,7 @@ describe('Low-level Server virtual tool ownership (e2e)', () => {
       expect(logger).toHaveBeenCalledWith(
         expect.stringContaining('could not determine whether "get_more_tools" is advertised')
       )
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await waitForCaptures()
       expect(eventCapture.findCapturesByEvent('$mcp_missing_capability')).toHaveLength(0)
       expect(eventCapture.findCapturesByEvent('$mcp_tool_call')).toHaveLength(1)
     } finally {
@@ -438,7 +438,7 @@ describe('Low-level Server virtual tool ownership (e2e)', () => {
         CallToolResultSchema
       )
       expect((result.content as { text: string }[])[0].text).toBe('real handler: after-remove')
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await waitForCaptures()
       expect(eventCapture.findCapturesByEvent('$mcp_missing_capability')).toHaveLength(0)
       expect(eventCapture.findCapturesByEvent('$mcp_tool_call')).toHaveLength(1)
     } finally {
@@ -458,7 +458,7 @@ describe('Low-level Server virtual tool ownership (e2e)', () => {
           CallToolResultSchema
         )
       ).rejects.toThrow('Invalid arguments')
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await waitForCaptures()
       expect(eventCapture.findCapturesByEvent('$mcp_missing_capability')).toHaveLength(0)
       expect(eventCapture.findCapturesByEvent('$mcp_tool_call')).toHaveLength(1)
     } finally {
@@ -493,7 +493,8 @@ describe('Low-level Server tracing (e2e)', () => {
         },
         CallToolResultSchema
       )
-      await vi.waitFor(() => expect(eventCapture.findCapturesByEvent('$mcp_tool_call')).toHaveLength(1))
+      await waitForCaptures()
+      expect(eventCapture.findCapturesByEvent('$mcp_tool_call')).toHaveLength(1)
 
       expect((result.content as { text: string }[])[0].text).toBe('echo: hi')
 
@@ -529,7 +530,8 @@ describe('Low-level Server tracing (e2e)', () => {
         { method: 'tools/call', params: { name: 'echo', arguments: { message: 'hi' } } },
         CallToolResultSchema
       )
-      await vi.waitFor(() => expect(eventCapture.findCapturesByEvent('$mcp_tool_call')).toHaveLength(1))
+      await waitForCaptures()
+      expect(eventCapture.findCapturesByEvent('$mcp_tool_call')).toHaveLength(1)
 
       expect((result.content as { text: string }[])[0].text).toBe('echo: hi')
       const properties = eventCapture.findCapturesByEvent('$mcp_tool_call')[0].properties
@@ -549,7 +551,7 @@ describe('Low-level Server tracing (e2e)', () => {
       await expect(
         client.request({ method: 'tools/call', params: { name: 'explode', arguments: {} } }, CallToolResultSchema)
       ).rejects.toThrow()
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
 
       const toolCalls = eventCapture.findCapturesByEvent('$mcp_tool_call')
       expect(toolCalls).toHaveLength(1)
@@ -570,7 +572,7 @@ describe('Low-level Server tracing (e2e)', () => {
       await connect()
 
       await client.request({ method: 'tools/call', params: { name: 'soft_fail', arguments: {} } }, CallToolResultSchema)
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
 
       const toolCalls = eventCapture.findCapturesByEvent('$mcp_tool_call')
       expect(toolCalls).toHaveLength(1)
@@ -590,7 +592,7 @@ describe('Low-level Server tracing (e2e)', () => {
       await expect(
         client.request({ method: 'tools/call', params: { name: 'explode', arguments: {} } }, CallToolResultSchema)
       ).rejects.toThrow()
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
 
       expect(eventCapture.findCapturesByEvent('$mcp_tool_call')).toHaveLength(1)
       expect(eventCapture.findCapturesByEvent('$exception')).toHaveLength(0)
@@ -606,7 +608,7 @@ describe('Low-level Server tracing (e2e)', () => {
       await connect()
 
       await client.request({ method: 'tools/list', params: {} }, ListToolsResultSchema)
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
 
       const listings = eventCapture.findCapturesByEvent('$mcp_tools_list')
       expect(listings).toHaveLength(1)
@@ -641,7 +643,7 @@ describe('Low-level Server tracing (e2e)', () => {
           (result.content as { text?: string }[]).some((content) => content.text?.includes('"conversation_id"'))
         ).toBe(false)
 
-        await new Promise((resolve) => setTimeout(resolve, 50))
+        await waitForCaptures()
         const events = eventCapture.getEvents().filter((event) => event.resourceName === 'owned_reserved')
         expect(events).toHaveLength(1)
         expect(events[0].userIntent).toBeUndefined()
@@ -671,7 +673,7 @@ describe('Low-level Server tracing (e2e)', () => {
       )
 
       expect(receivedCalls.at(-1)).toEqual({ name: 'echo', arguments: { text: 'hi' } })
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await waitForCaptures()
       const event = eventCapture.getEvents().find((candidate) => candidate.resourceName === 'echo')
       expect(event?.userIntent).toBe('analytics intent')
       expect(event?.conversationId).toBe(ANALYTICS_CONVERSATION)
@@ -708,7 +710,7 @@ describe('Low-level Server tracing (e2e)', () => {
       expect(
         (result.content as { text?: string }[]).some((content) => content.text?.includes('"conversation_id"'))
       ).toBe(true)
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await waitForCaptures()
       const event = eventCapture.getEvents().find((candidate) => candidate.resourceName === 'echo')
       expect(event?.userIntent).toBe('unknown context')
       expect(event?.conversationId).toBeDefined()
@@ -785,7 +787,7 @@ describe('Low-level Server tracing (e2e)', () => {
           arguments: { context: 'application context', conversation_id: 'application conversation' },
         },
       ])
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await waitForCaptures()
       const analyticsEvent = eventCapture.getEvents().find((event) => event.resourceName === 'page_one_analytics')
       expect(analyticsEvent?.userIntent).toBe('analytics context')
       expect(analyticsEvent?.conversationId).toBe(ANALYTICS_CONVERSATION)
@@ -813,7 +815,7 @@ describe('Low-level Server tracing (e2e)', () => {
           CallToolResultSchema
         )
       }
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
 
       const toolCalls = eventCapture.findCapturesByEvent('$mcp_tool_call')
       expect(toolCalls).toHaveLength(4)
@@ -865,7 +867,7 @@ describe('Low-level Server — late handler registration', () => {
       )
       expect((result.content as { text: string }[])[0].text).toContain('Unfortunately')
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       expect(eventCapture.findCapturesByEvent('$mcp_missing_capability')).toHaveLength(1)
       expect(eventCapture.findCapturesByEvent('$mcp_tool_call')).toHaveLength(0)
     } finally {
@@ -894,7 +896,7 @@ describe('Low-level Server — late handler registration', () => {
         )
       ).rejects.toThrow('Invalid tools/call result')
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const toolCalls = eventCapture.findCapturesByEvent('$mcp_tool_call')
       expect(toolCalls).toHaveLength(1)
       expect(toolCalls[0].properties.$mcp_is_error).toBe(true)
@@ -921,7 +923,7 @@ describe('Low-level Server — late handler registration', () => {
       // The injected `context` param proves the late-registered handler was wrapped.
       expect(tools.find((t) => t.name === 'echo')?.inputSchema?.properties?.context).toBeDefined()
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const listings = eventCapture.findCapturesByEvent('$mcp_tools_list')
       expect(listings).toHaveLength(1)
       expect(listings[0].properties.$mcp_listed_tool_names).toEqual(expect.arrayContaining(['echo']))
@@ -1004,7 +1006,7 @@ describe('Low-level Server — synthetic tools/call fallback', () => {
       )
       expect((result.content as { text: string }[])[0].text).toBe('real: echo')
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       expect(eventCapture.findCapturesByEvent('$mcp_tool_call')).toHaveLength(1)
     } finally {
       await clientTransport.close?.()

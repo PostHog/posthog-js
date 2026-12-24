@@ -1,16 +1,18 @@
 import { type Logger, type PostHogEventProperties, safeSetTimeout } from '@posthog/core'
 
-import { CaptureError, CaptureLossTally, type CaptureDroppedEvent, describeCaptureLoss } from '../capture-v1/errors'
-import type { V1SendOptions } from '../capture-v1/sender'
-import { type SerializedV1Event, serializeV1Event, wireProblem } from '../capture-v1/serialize'
-import type { CaptureEndpoint } from '../capture-v1/types'
+import { CaptureError, CaptureLossTally, type CaptureDroppedEvent, describeCaptureLoss } from '@posthog/core/capture-v1'
+import type { V1SendOptions } from '@posthog/core/capture-v1'
+import { type SerializedV1Event, serializeBuiltV1Event, serializeV1Event, wireProblem } from '@posthog/core/capture-v1'
+import type { V1Event } from '@posthog/core/capture-v1'
+import type { CaptureEndpoint } from '@posthog/core/capture-v1'
+import { removeAiContent } from '@posthog/core/capture-v1'
 
 /** Upper bound on the uuids one local-drop report lists; the message still carries the full count. */
 const MAX_REPORTED_LOCAL_DROPS = 100
 
 /** What a lane needs from its sender. `V1CaptureSender` implements it. */
 export interface CaptureLaneSender {
-  send<T extends SerializedV1Event>(events: T[], options?: V1SendOptions): Promise<T[]>
+  send<T extends SerializedV1Event>(events: T[], options?: V1SendOptions<T>): Promise<T[]>
 }
 
 export interface CaptureLaneConfig {
@@ -24,10 +26,15 @@ export interface CaptureLaneConfig {
   maxQueueSize: number
   /** A batch stops before an event that would take its serialized bytes past this. */
   targetBatchBytes: number
-  /** Events larger than this are dropped before sending. */
-  maxEventBytes: number
+  /** Events larger than this are dropped before sending. Read as each event is queued and as each batch is built. */
+  maxEventBytes: () => number
   /** Whether `maxEventBytes` applies to the whole serialized event or to its `properties` only. */
   maxEventBytesOf: 'event' | 'properties'
+  /**
+   * Whether an over-size event, or one capture refuses for its size, is sent without its AI content
+   * properties instead of being dropped.
+   */
+  removeAiContentWhenTooLarge: boolean
 }
 
 export interface CaptureLaneHooks {
@@ -41,8 +48,20 @@ export interface CaptureLaneHooks {
   onError: (error: unknown) => void
   /** The messages one flush cycle sent. */
   onFlush: (messages: PostHogEventProperties[]) => void
+  /**
+   * An over-size event the lane sends without its AI content. Not a loss, so it is not reported as a drop.
+   * `limit` is undefined when capture refused the event with a `413`, which names none.
+   */
+  onAiContentRemoved?: (
+    event: string,
+    bytesBeforeRemoval: number,
+    bytesAfterRemoval: number,
+    limit: number | undefined
+  ) => void
   /** Each flush the lane starts on its own, from its timer or `flushAt`. */
   onBackgroundFlush?: (flush: Promise<void>) => void
+  /** A lane without a flush timer holds queued events (`true`) or has none left (`false`). */
+  onHoldingWithoutTimer?: (holding: boolean) => void
   logger: Logger
   now?: () => number
 }
@@ -56,12 +75,21 @@ type LocalDropReason = 'queueFull' | 'tooLarge' | 'invalid' | 'unserializable'
 interface LocalDropTally {
   queueFull: number
   tooLarge: number
+  /** The lowest limit a `tooLarge` event was over, as the limit can change before the tally is reported. */
+  tooLargeLimit: number
   invalid: number
   unserializable: number
   sample: CaptureDroppedEvent[]
 }
 
-const emptyTally = (): LocalDropTally => ({ queueFull: 0, tooLarge: 0, invalid: 0, unserializable: 0, sample: [] })
+const emptyTally = (): LocalDropTally => ({
+  queueFull: 0,
+  tooLarge: 0,
+  tooLargeLimit: Infinity,
+  invalid: 0,
+  unserializable: 0,
+  sample: [],
+})
 
 const LOCAL_DROP_DETAILS: Record<LocalDropReason, string> = {
   queueFull: 'queue full',
@@ -71,7 +99,9 @@ const LOCAL_DROP_DETAILS: Record<LocalDropReason, string> = {
 }
 
 /** An event ready to send, or the uuid and reason of one dropped before sending. */
-type CheckedEvent = { event: SerializedV1Event } | { uuid: string; drop: LocalDropReason }
+type CheckedEvent =
+  | { event: SerializedV1Event; message?: PostHogEventProperties }
+  | { uuid: string; drop: LocalDropReason }
 
 /**
  * One capture endpoint's in-memory queue, flush timer, `flushAt` trigger, batching and
@@ -95,8 +125,9 @@ export class CaptureLane {
   private abortController = new AbortController()
   private abortTimer?: ReturnType<typeof safeSetTimeout>
   private localDrops = emptyTally()
-  // Events that reached a final outcome, so a drain can tell whether a cycle moved anything.
-  private settledCount = 0
+  // Events the server accepted, so a drain stops once a pass delivers nothing.
+  private acceptedCount = 0
+  private holdingWithoutTimer = false
 
   constructor(config: CaptureLaneConfig, hooks: CaptureLaneHooks) {
     this.config = config
@@ -106,6 +137,11 @@ export class CaptureLane {
 
   get length(): number {
     return this.queue.length
+  }
+
+  /** Events the server has accepted, so a host can tell whether sending made progress. */
+  get accepted(): number {
+    return this.acceptedCount
   }
 
   enqueue(message: PostHogEventProperties): void {
@@ -119,13 +155,14 @@ export class CaptureLane {
     if (this.queue.length >= this.config.maxQueueSize) {
       this.recordLocalDrop(this.queue.shift()!.uuid, 'queueFull')
     }
-    this.queue.push({ ...checked.event, message })
+    this.queue.push({ ...checked.event, message: checked.message ?? message })
 
     if (this.queue.length >= this.config.flushAt) {
       this.flushInBackground()
     } else {
       this.armFlushTimer()
     }
+    this.reportHolding()
   }
 
   /** Sends one event now, without queueing. Delivery failures are reported, not thrown. */
@@ -137,7 +174,8 @@ export class CaptureLane {
       this.reportTally(tally)
       return
     }
-    await this.hooks.sender.send([checked.event], { signal: this.abortController.signal })
+    const event: QueuedEvent = { ...checked.event, message: checked.message ?? message }
+    await this.hooks.sender.send([event], { signal: this.abortController.signal, ...this.sizeRefusalOptions() })
   }
 
   /**
@@ -172,7 +210,79 @@ export class CaptureLane {
     } catch {
       return { uuid: String(message.uuid), drop: 'unserializable' }
     }
-    return this.isTooLarge(event) ? { uuid: event.uuid, drop: 'tooLarge' } : { event }
+    return this.fit(message, event)
+  }
+
+  /** The event as it can be sent under the current limit: as it is, without its AI content, or dropped. */
+  private fit(message: PostHogEventProperties, event: SerializedV1Event): CheckedEvent {
+    if (!this.isTooLarge(event)) {
+      return { event }
+    }
+    return this.fitWithoutAiContent(message, event) ?? { uuid: event.uuid, drop: 'tooLarge' }
+  }
+
+  private fitWithoutAiContent(message: PostHogEventProperties, event: SerializedV1Event): CheckedEvent | undefined {
+    if (!this.config.removeAiContentWhenTooLarge) {
+      return undefined
+    }
+    const stripped = this.serializedWithoutAiContent(event)
+    if (!stripped || this.isTooLarge(stripped.event)) {
+      return undefined
+    }
+    this.safely(() =>
+      this.hooks.onAiContentRemoved?.(
+        String(message.event),
+        event.propertiesBytes,
+        stripped.event.propertiesBytes,
+        this.config.maxEventBytes()
+      )
+    )
+    return { event: stripped.event, message: { ...message, properties: stripped.properties } }
+  }
+
+  /**
+   * The serialized event without its AI content, stripped from its own JSON rather than from the caller's objects,
+   * which may have changed since it was serialized. Undefined when it has none or cannot be read.
+   */
+  private serializedWithoutAiContent(
+    event: SerializedV1Event
+  ): { event: SerializedV1Event; properties: PostHogEventProperties } | undefined {
+    try {
+      const serialized: V1Event = JSON.parse(event.json)
+      const properties = removeAiContent({ properties: serialized.properties }, event.propertiesBytes)?.properties
+      if (typeof properties !== 'object' || properties === null || Array.isArray(properties)) {
+        return undefined
+      }
+      return { event: serializeBuiltV1Event({ ...serialized, properties }), properties }
+    } catch {
+      return undefined
+    }
+  }
+
+  private sizeRefusalOptions(): Pick<V1SendOptions<QueuedEvent>, 'stripAiContent'> {
+    return this.config.removeAiContentWhenTooLarge
+      ? { stripAiContent: (event, limit) => this.stripRefusedAiContent(event, limit) }
+      : {}
+  }
+
+  /**
+   * Strips an event capture refused for its size, in place, so the lane's own references to it see
+   * what was sent. Undefined when it has no AI content, or is still over the limit without it.
+   */
+  private stripRefusedAiContent(event: QueuedEvent, limit: number | undefined): QueuedEvent | undefined {
+    const stripped = this.serializedWithoutAiContent(event)
+    if (!stripped || this.isTooLarge(stripped.event)) {
+      return undefined
+    }
+    this.safely(() =>
+      this.hooks.onAiContentRemoved?.(
+        String(event.message.event),
+        event.propertiesBytes,
+        stripped.event.propertiesBytes,
+        limit
+      )
+    )
+    return Object.assign(event, stripped.event, { message: { ...event.message, properties: stripped.properties } })
   }
 
   /** Sends everything queued when the returned flush starts. Never rejects. */
@@ -192,16 +302,25 @@ export class CaptureLane {
   }
 
   /**
-   * Flushes until the queue is empty, a cycle settles nothing (every send was requeued),
-   * or `deadlineMs` passes. At the deadline, in-flight and later sends are aborted.
+   * Flushes until the queue is empty, a cycle gets no event accepted (a failure stops progress), or `deadlineMs`
+   * passes. At the deadline, in-flight and later sends are aborted.
    */
   async drain(deadlineMs: number): Promise<void> {
     this.abortAt(deadlineMs)
-    let settledBefore: number
+    let acceptedBefore: number
     do {
-      settledBefore = this.settledCount
+      acceptedBefore = this.acceptedCount
       await this.flush()
-    } while (this.queue.length > 0 && this.settledCount !== settledBefore && !this.abortController.signal.aborted)
+    } while (this.queue.length > 0 && this.acceptedCount !== acceptedBefore && !this.abortController.signal.aborted)
+  }
+
+  /** Ends a drain without discarding anything: what is still queued waits for the next flush. */
+  endDrain(): void {
+    clearTimeout(this.abortTimer)
+    this.abortTimer = undefined
+    if (this.abortController.signal.aborted) {
+      this.abortController = new AbortController()
+    }
   }
 
   /**
@@ -216,6 +335,7 @@ export class CaptureLane {
     if (this.abortController.signal.aborted) {
       this.abortController = new AbortController()
     }
+    this.reportHolding()
   }
 
   private startFlush(): Promise<void> {
@@ -246,18 +366,30 @@ export class CaptureLane {
     let taken = 0
     try {
       while (taken < budget && this.queue.length > 0) {
+        const queuedBefore = this.queue.length
         const batch = this.takeBatch()
-        taken += batch.length
+        const takenNow = queuedBefore - this.queue.length
+        if (takenNow === 0) {
+          // A batch size that takes nothing (not a positive number) would otherwise spin here forever.
+          break
+        }
+        taken += takenNow
+        if (batch.length === 0) {
+          continue
+        }
         let unsent: QueuedEvent[]
         try {
-          unsent = await this.hooks.sender.send(batch, { signal: this.abortController.signal, keepUnsent: true })
+          unsent = await this.hooks.sender.send(batch, {
+            signal: this.abortController.signal,
+            keepUnsent: true,
+            ...this.sizeRefusalOptions(),
+            onAccepted: (count) => (this.acceptedCount += count),
+          })
         } catch (error) {
           // An unexpected sender failure is final for the batch, like any other non-network failure.
-          this.settledCount += batch.length
           this.safely(() => this.hooks.onError(error))
           continue
         }
-        this.settledCount += batch.length - unsent.length
         const requeued = new Set(unsent)
         for (const event of batch) {
           if (!requeued.has(event)) {
@@ -280,22 +412,49 @@ export class CaptureLane {
       if (this.queue.length > 0) {
         this.armFlushTimer()
       }
+      this.reportHolding()
+    }
+  }
+
+  private reportHolding(): void {
+    const holding = !this.config.flushIntervalMs && this.queue.length > 0
+    if (holding !== this.holdingWithoutTimer) {
+      this.holdingWithoutTimer = holding
+      this.safely(() => this.hooks.onHoldingWithoutTimer?.(holding))
     }
   }
 
   private takeBatch(): QueuedEvent[] {
-    let count = 0
+    const batch: QueuedEvent[] = []
     let bytes = 0
-    while (count < this.queue.length && count < this.config.maxBatchSize) {
-      const next = this.queue[count]
+    let consumed = 0
+    while (consumed < this.queue.length && batch.length < this.config.maxBatchSize) {
+      const next = this.refit(this.queue[consumed])
+      if (!next) {
+        consumed++
+        continue
+      }
+      this.queue[consumed] = next
       // Check before appending: the event that would overflow starts the next batch, and an oversized one ships alone.
-      if (count > 0 && bytes + next.bytes > this.config.targetBatchBytes) {
+      if (batch.length > 0 && bytes + next.bytes > this.config.targetBatchBytes) {
         break
       }
       bytes += next.bytes
-      count++
+      batch.push(next)
+      consumed++
     }
-    return this.queue.splice(0, count)
+    this.queue.splice(0, consumed)
+    return batch
+  }
+
+  /** A queued event checked again, as the limit may have dropped since it was queued; undefined when dropped. */
+  private refit(queued: QueuedEvent): QueuedEvent | undefined {
+    const checked = this.fit(queued.message, queued)
+    if ('drop' in checked) {
+      this.recordLocalDrop(checked.uuid, checked.drop)
+      return undefined
+    }
+    return checked.message ? { ...checked.event, message: checked.message } : queued
   }
 
   private requeue(events: QueuedEvent[]): void {
@@ -310,7 +469,7 @@ export class CaptureLane {
 
   private isTooLarge(event: SerializedV1Event): boolean {
     const bytes = this.config.maxEventBytesOf === 'properties' ? event.propertiesBytes : event.bytes
-    return bytes > this.config.maxEventBytes
+    return bytes > this.config.maxEventBytes()
   }
 
   private recordLocalDrop(uuid: string | undefined, reason: LocalDropReason): void {
@@ -319,6 +478,9 @@ export class CaptureLane {
 
   private addToTally(tally: LocalDropTally, uuid: string | undefined, reason: LocalDropReason): void {
     tally[reason]++
+    if (reason === 'tooLarge') {
+      tally.tooLargeLimit = Math.min(tally.tooLargeLimit, this.config.maxEventBytes())
+    }
     if (uuid !== undefined && tally.sample.length < MAX_REPORTED_LOCAL_DROPS) {
       tally.sample.push({ uuid, details: LOCAL_DROP_DETAILS[reason] })
     }
@@ -348,7 +510,8 @@ export class CaptureLane {
     }
     const total = tally.queueFull + tally.tooLarge + tally.invalid + tally.unserializable
     if (total > 0) {
-      const { maxQueueSize, maxEventBytes, maxEventBytesOf } = this.config
+      const { maxQueueSize, maxEventBytesOf } = this.config
+      const maxEventBytes = tally.tooLargeLimit
       const reasons: string[] = []
       if (tally.queueFull > 0) {
         reasons.push(`${tally.queueFull} because the queue was full (${maxQueueSize} events)`)

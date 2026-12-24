@@ -8,6 +8,7 @@ import {
   isNullish,
   isObject,
   isString,
+  eventOptionsAsLegacyProperties,
   PostHogEventProperties,
   PropertyMatchType,
   uuidv7,
@@ -52,7 +53,7 @@ interface AutocaptureOptions {
    * Enables native iOS/Android/macOS crash autocapture through the optional native plugin.
    * On Android this covers Java/Kotlin crashes; native C/C++ (NDK) crashes are enabled with
    * `androidNdkCrashes`. On Apple platforms it covers signal crashes too.
-   * Disabled by default. Requires `@posthog/react-native-plugin` installed (2.2.0 or newer for macOS).
+   * Disabled by default. Requires `@posthog/react-native-plugin`.
    */
   nativeCrashes?: boolean
   /**
@@ -68,8 +69,7 @@ interface AutocaptureOptions {
    * For readable stack traces, upload the app's `.so` debug symbols. With Expo, set `uploadNativeSymbols`
    * on the `posthog-react-native/expo` config plugin: https://posthog.com/docs/error-tracking/upload-source-maps/react-native#native-crash-symbolication
    *
-   * Ignored on other platforms. Disabled by default. Requires `@posthog/react-native-plugin` 2.12.0 or newer
-   * and `posthog-react-native` 4.78.0 or newer.
+   * Ignored on other platforms. Disabled by default. Requires `@posthog/react-native-plugin`.
    */
   androidNdkCrashes?: boolean
 }
@@ -539,7 +539,12 @@ export class ErrorTracking {
       return undefined
     }
 
-    const properties = isObject(queuedEvent.properties) ? (queuedEvent.properties as PostHogEventProperties) : {}
+    const eventProperties = isObject(queuedEvent.properties) ? (queuedEvent.properties as PostHogEventProperties) : {}
+    // The bridge takes no options, so supported options travel as their legacy properties, winning over them as on capture v1.
+    const optionProperties = isObject(queuedEvent.options)
+      ? (eventOptionsAsLegacyProperties(queuedEvent.options as Record<string, unknown>) as PostHogEventProperties)
+      : {}
+    const properties = { ...eventProperties, ...optionProperties }
     const payload = buildFatalExceptionPayload({
       timestamp: isString(queuedEvent.timestamp) ? queuedEvent.timestamp : new Date().toISOString(),
       distinctId: isString(queuedEvent.distinct_id) ? queuedEvent.distinct_id : '',

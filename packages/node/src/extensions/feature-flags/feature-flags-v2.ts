@@ -1,12 +1,15 @@
 import { hashSHA1, InconclusiveMatchError, matchFeatureFlagProperty } from '@posthog/core'
-import type { UnresolvedFlagReason } from '@posthog/core'
+import type { FeatureFlagDetail, FeatureFlagValue, JsonType, UnresolvedFlagReason } from '@posthog/core'
 
-import type { FlagRecordValue } from '../../flags-response'
+import { parsedFlagRecordOf, readFlagRecords } from '../../flags-response'
+import type { FlagRecordValue, ParsedFlagRecord } from '../../flags-response'
+import type { PostHogFeatureFlag } from '../../types'
 
 /**
  * Local evaluation of feature flags whose `filters.version` is 2.
  *
- * Nothing in the SDK calls this module yet, and nothing in it is exported from the package.
+ * The poller calls {@link evaluateConfigV2Definition} for every loaded definition whose config
+ * version is not 1. Nothing in this module is exported from the package.
  *
  * A config version 2 flag holds an ordered list of rules. The first rule whose targeting matches
  * decides the result, unless its rollout misses and the rule says to continue. The flags service
@@ -26,7 +29,9 @@ import type { FlagRecordValue } from '../../flags-response'
  * - `error`: a property value or a regular expression is invalid.
  *
  * None of them is a guess. A caller that cannot use the result must fall back to the flags
- * service, not to `false` or to the flag default.
+ * service, not to `false` or to the flag default. {@link evaluateConfigV2Definition} does that for
+ * the poller: it turns a result into the record a `/flags?v=4` response gives, and anything else
+ * into the unresolved reason of the poller's fallback.
  *
  * Regular expressions use the matcher of the version 1 evaluator, which runs a pattern locally
  * only in the subset where JavaScript and the flags service agree. Text comparisons read a value
@@ -260,6 +265,8 @@ export type ConfigV2 = {
  * - `propertiesComplete`: whether `properties` holds every property of the person. A complete map
  *   shows that a property is absent. A partial map does not, so a filter on a key it lacks is
  *   inconclusive.
+ * - `knownAbsentKeys`: keys the person is known not to have. Each one is absent, even over a value
+ *   in `properties`.
  * - `explicitExactMatching`: the project's setting for the `exact` and `is_not` operators. When
  *   false, a filter value that looks like a boolean matches by truthiness.
  * - `timeZone`: the project's timezone, as an IANA name. Dates without a UTC offset and relative
@@ -271,6 +278,7 @@ export type ConfigV2Context = {
   readonly identifier: string
   readonly properties: Readonly<Record<string, unknown>> | null
   readonly propertiesComplete: boolean
+  readonly knownAbsentKeys?: ReadonlySet<string>
   readonly explicitExactMatching: boolean
   readonly timeZone?: string
   readonly now?: Date
@@ -340,7 +348,8 @@ function readConfig(filters: unknown): ConfigV2 {
     throw unsupported('aggregation_group_type_index')
   }
   const defaultValue = required(document, 'default_value')
-  if (defaultValue !== null && !VALUE_CHECKS[returnType](defaultValue)) {
+  // A boolean flag's default is true or false. Another flag's default may be null.
+  if ((defaultValue !== null || returnType === 'boolean') && !VALUE_CHECKS[returnType](defaultValue)) {
     throw malformed('default_value')
   }
   const rules = array(document, 'rules', MAX_RULES).map((rule) => readRule(rule, returnType))
@@ -654,8 +663,7 @@ function checkUnreadFields(prop: Record<string, unknown>): void {
 /** Checks a filter value against its operator, and reads what the operator compares with. */
 function readOperand(operator: string, value: unknown): Operand {
   if (NUMBER_OPERATORS.has(operator)) {
-    if (typeof value === 'string' || isNumber(value)) {
-      // A string that is not a number is an evaluation error, not a parse error.
+    if (isNumber(value) || (typeof value === 'string' && isNumberFilterText(value))) {
       return toNumber(value)
     }
   } else if (SEMVER_COMPARISON_OPERATORS.has(operator) || SEMVER_RANGE_OPERATORS.has(operator)) {
@@ -885,11 +893,13 @@ class Draws {
 /** Whether a predicate holds for the person, after its negation. */
 function matches(predicate: Predicate, context: ConfigV2Context): boolean {
   const properties = context.properties
-  if (properties === null || properties === undefined) {
+  const knownAbsent = context.knownAbsentKeys?.has(predicate.key) === true
+  if ((properties === null || properties === undefined) && !knownAbsent) {
     throw unusableContext('No person properties were passed')
   }
-  const present = hasOwn(properties, predicate.key) && isKeptByJson(properties[predicate.key])
-  if (!present && !context.propertiesComplete) {
+  // A listed key is absent even over a supplied value.
+  const present = !knownAbsent && hasOwn(properties!, predicate.key) && isKeptByJson(properties![predicate.key])
+  if (!present && !knownAbsent && !context.propertiesComplete) {
     throw unusableContext(`The person property '${predicate.key}' was not passed`)
   }
   // An invalid pattern is an error even when the person lacks the property, and negation does
@@ -901,7 +911,7 @@ function matches(predicate: Predicate, context: ConfigV2Context): boolean {
       detail: `The pattern for '${predicate.key}' is not valid`,
     })
   }
-  const matched = matchOperator(predicate, present, present ? properties[predicate.key] : undefined, context)
+  const matched = matchOperator(predicate, present, present ? properties![predicate.key] : undefined, context)
   return matched !== predicate.negation
 }
 
@@ -1035,10 +1045,7 @@ function matchNumber(predicate: Predicate, value: unknown): boolean {
   if (number === null) {
     throw invalidProperty(`The person property '${predicate.key}' is not a number`)
   }
-  const operand = predicate.operand as number | null
-  if (operand === null) {
-    throw invalidProperty(`The filter value for '${predicate.key}' is not a number`)
-  }
+  const operand = predicate.operand as number
   switch (predicate.operator) {
     case 'gt':
       return number > operand
@@ -1065,6 +1072,15 @@ function parseNumberText(text: string): number {
     return text.startsWith('-') ? -Infinity : Infinity
   }
   return Number(text)
+}
+
+// The string a `gt`, `gte`, `lt` or `lte` filter may hold, from the contract's config schema: the
+// decimal numbers of NUMBER_PATTERN, without infinity and NaN.
+const NUMBER_FILTER_PATTERN = /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/
+
+/** Whether a number filter's string holds a finite decimal number. `"1e999"` reads as infinity. */
+function isNumberFilterText(text: string): boolean {
+  return NUMBER_FILTER_PATTERN.test(text) && Number.isFinite(Number(text))
 }
 
 /** Reads a JSON number or a numeric string as binary64, or `null` for anything else. */
@@ -1534,6 +1550,8 @@ type AbsoluteDate = {
 
 type DateValue = RelativeDate | AbsoluteDate
 
+type DateContext = Pick<ConfigV2Context, 'timeZone' | 'now'>
+
 // Epoch seconds that fall in the years 1 to 9999.
 const MIN_EPOCH_SECONDS = -62_135_596_800
 const MAX_EPOCH_SECONDS = 253_402_300_799
@@ -1701,7 +1719,7 @@ function roundHalfUp(value: number): number {
  * spring-forward transition skips has no instant. One that a fall-back transition repeats means
  * its earlier instant.
  */
-function resolveDate(date: DateValue, context: ConfigV2Context): Instant | null {
+function resolveDate(date: DateValue, context: DateContext): Instant | null {
   if (date.kind === 'relative') {
     const [wallClock, milliseconds] = relativeWallClock(date, context)
     return localInstant(wallClock, milliseconds * 1_000_000, context)
@@ -1712,7 +1730,7 @@ function resolveDate(date: DateValue, context: ConfigV2Context): Instant | null 
   return [wallClockSeconds(date.wallClock) - date.offset, date.nanoseconds]
 }
 
-function timeZoneOf(context: ConfigV2Context): string {
+function timeZoneOf(context: DateContext): string {
   if (context.timeZone === undefined) {
     throw unusableContext("The project's timezone is not known")
   }
@@ -1724,7 +1742,7 @@ function timeZoneOf(context: ConfigV2Context): string {
  * and its milliseconds. A day is a calendar day there, not 24 hours. Months and years go back one
  * at a time, and each step clamps the day to the end of its month.
  */
-function relativeWallClock(date: RelativeDate, context: ConfigV2Context): [WallClock, number] {
+function relativeWallClock(date: RelativeDate, context: DateContext): [WallClock, number] {
   const now = context.now ?? new Date()
   const nowMilliseconds = now.getTime()
   if (!Number.isFinite(nowMilliseconds)) {
@@ -1782,7 +1800,7 @@ function subtractYears(wallClock: WallClock, years: number): WallClock | null {
   return { ...wallClock, year, day }
 }
 
-function localInstant(wallClock: WallClock, nanoseconds: number, context: ConfigV2Context): Instant | null {
+function localInstant(wallClock: WallClock, nanoseconds: number, context: DateContext): Instant | null {
   const timeZone = timeZoneOf(context)
   const local = wallClockSeconds(wallClock)
   // At most one transition lies within a day of any wall clock, so the offsets a day before and
@@ -1836,11 +1854,8 @@ function civilFromDays(days: number): [number, number, number] {
 
 const timeZoneFormats = new Map<string, Intl.DateTimeFormat>()
 
-/** The UTC offset of a timezone at an instant, in seconds east of UTC. */
-function offsetAt(seconds: number, timeZone: string): number {
-  if (timeZone === 'UTC') {
-    return 0
-  }
+/** The format that gives the wall clock of a timezone, or `undefined` if `Intl` does not know it. */
+function timeZoneFormat(timeZone: string): Intl.DateTimeFormat | undefined {
   let format = timeZoneFormats.get(timeZone)
   if (format === undefined) {
     try {
@@ -1857,9 +1872,30 @@ function offsetAt(seconds: number, timeZone: string): number {
         hourCycle: 'h23',
       })
     } catch {
-      throw unusableContext(`The timezone '${timeZone}' is not known`)
+      return undefined
     }
     timeZoneFormats.set(timeZone, format)
+  }
+  return format
+}
+
+/**
+ * The project's timezone of a definitions payload when this runtime knows it: a non-empty IANA
+ * name that `Intl` resolves. `undefined` otherwise, also for a value that is not a string, so a
+ * name this runtime does not know never fails the load.
+ */
+export function knownTimeZone(value: unknown): string | undefined {
+  return typeof value === 'string' && (value === 'UTC' || timeZoneFormat(value) !== undefined) ? value : undefined
+}
+
+/** The UTC offset of a timezone at an instant, in seconds east of UTC. */
+function offsetAt(seconds: number, timeZone: string): number {
+  if (timeZone === 'UTC') {
+    return 0
+  }
+  const format = timeZoneFormat(timeZone)
+  if (format === undefined) {
+    throw unusableContext(`The timezone '${timeZone}' is not known`)
   }
   const parts: Record<string, string> = {}
   for (const part of format.formatToParts(new Date(seconds * 1000))) {
@@ -1875,4 +1911,266 @@ function offsetAt(seconds: number, timeZone: string): number {
     second: Number(parts.second),
   })
   return local - seconds
+}
+
+// --- Dates of version 1 flags ------------------------------------------------------------------
+
+// A time of day, optionally with AM or PM, and then a zone that `Date` reads, at the end: `Z`, a
+// numeric offset, or a zone name with an optional offset.
+const EXPLICIT_ZONE =
+  /\d:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:[AP]M\s*)?(?:Z|[+-]\d{2}(?::?\d{2})?|(?:UTC?|GMT|[ECMP][SD]T)(?:[+-]\d{1,2}(?::?\d{2})?)?)\s*$/i
+
+/**
+ * Whether `Date` reads `text` with a zone of its own. It skips a comment in parentheses and reads a
+ * `(` without its `)` as a comment to the end, so only a zone before the first `(` counts, as in
+ * `Date.prototype.toString` output. A zone after it, such as in `01:30 (02:00 UTC`, does not.
+ */
+function hasExplicitZone(text: string): boolean {
+  const comment = text.indexOf('(')
+  return EXPLICIT_ZONE.test(comment === -1 ? text : text.slice(0, comment))
+}
+
+/**
+ * For the version 1 evaluator, which compares `Date`s, when the project's timezone is known: the
+ * instant of a date without a UTC offset (`2024-03-31`, or a date and time joined by `T` or a
+ * space), and of a relative date such as `-7d` when `relative` is set, read in `timeZone`. A wall
+ * clock the timezone repeats gives the earlier instant. `null` when the text has no instant there:
+ * a wall clock the timezone skips, a relative date outside the years 1 to 9999, and any other form
+ * without a zone that `Date` would read in the host's timezone or in UTC. `undefined` for a date
+ * with a zone and for text `Date` cannot read; the caller reads those as before.
+ */
+export function dateInTimeZone(text: string, timeZone: string, relative: boolean): Date | null | undefined {
+  // The flags service drops the digits of a fraction past nanoseconds. Anchored, so other text is
+  // not scanned for one.
+  const date = parseDate(
+    text.replace(/^([0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{9})[0-9]+/, '$1')
+  )
+  if (date === null || (date.kind === 'relative' && !relative)) {
+    return Number.isNaN(Date.parse(text)) || hasExplicitZone(text) ? undefined : null
+  }
+  if (date.kind === 'absolute' && date.offset !== null) {
+    return undefined
+  }
+  let instant: Instant | null
+  try {
+    instant = resolveDate(date, { timeZone })
+  } catch (error) {
+    if (error instanceof Halt) {
+      return null
+    }
+    throw error
+  }
+  // `Date` has milliseconds, and drops the rest of a fraction as it does when it parses one.
+  return instant === null ? null : new Date(instant[0] * 1000 + Math.floor(instant[1] / 1_000_000))
+}
+
+// --- Local evaluation in the poller -------------------------------------------------------
+//
+// The poller evaluates a loaded definition here when its config version is not 1. The definitions
+// request does not select config version 2 flags yet, so none arrives from the API; one can still
+// come from a definition cache that a newer release shares.
+
+/** The reason description of a locally evaluated record, as for a version 1 flag. */
+const LOCAL_REASON_DESCRIPTION = 'Evaluated locally'
+
+/**
+ * Whether a flag definition is config version 1, the format the version 1 evaluator reads. It is
+ * when `filters.version` is absent or the number 1. Any other value, also one that is not a number,
+ * belongs to the config version 2 evaluator, which accepts only version 2.
+ */
+export function isConfigVersion1(flag: unknown): boolean {
+  const filters = isJsonObject(flag) ? flag.filters : undefined
+  if (!isJsonObject(filters) || filters.version === undefined) {
+    return true
+  }
+  return filters.version === 1
+}
+
+/** A loaded definition and its `filters`, parsed once when definitions load. */
+export type ParsedConfigV2Definition = {
+  readonly definition: PostHogFeatureFlag
+  readonly config: ConfigV2 | ConfigV2Unsupported
+}
+
+/** The result of a config version 2 definition: the record a `/flags?v=4` response gives. */
+export type ConfigV2LocalResult = {
+  /** The legacy rendering of the record, which the existing getters read. */
+  readonly detail: FeatureFlagDetail
+  readonly record: ParsedFlagRecord
+  /** The value the legacy getters return: the variant, or whether the flag is enabled. */
+  readonly value: FeatureFlagValue
+  /** The decoded payload of a number or object value, or `null`. */
+  readonly payload: JsonType | null
+}
+
+/** Parses each config version 2 definition of a definitions list, by flag key. */
+export function parseConfigV2Definitions(
+  flags: readonly PostHogFeatureFlag[]
+): ReadonlyMap<string, ParsedConfigV2Definition> {
+  const parsed = new Map<string, ParsedConfigV2Definition>()
+  for (const flag of flags) {
+    if (!isConfigVersion1(flag)) {
+      parsed.set(flag.key, { definition: flag, config: parseConfigV2(flag.filters) })
+    }
+  }
+  return parsed
+}
+
+/** The parsed `filters` of a definition, read now if it was not parsed on load. */
+function configFor(
+  flag: PostHogFeatureFlag,
+  parsed: ReadonlyMap<string, ParsedConfigV2Definition>
+): ConfigV2 | ConfigV2Unsupported {
+  const entry = parsed.get(flag.key)
+  return entry !== undefined && entry.definition === flag ? entry.config : parseConfigV2(flag.filters)
+}
+
+/**
+ * The `filters.version` of a definition. A definition that is not config version 1 is unsupported
+ * unless this is 2, whether or not its flag is active: another config version can give `active` a
+ * meaning this release does not know.
+ */
+function configVersionOf(flag: PostHogFeatureFlag): unknown {
+  const filters: unknown = flag.filters
+  return isJsonObject(filters) ? filters.version : undefined
+}
+
+/** The reason the definition alone leaves the flag unresolved, known on load. */
+export function configV2UnresolvedReason(
+  flag: PostHogFeatureFlag,
+  parsed: ReadonlyMap<string, ParsedConfigV2Definition>
+): UnresolvedFlagReason | undefined {
+  if (configVersionOf(flag) !== CONFIG_VERSION) {
+    return 'unsupported_definition'
+  }
+  // An inactive config version 2 flag is disabled whatever its document holds.
+  return flag.active && isConfigV2Unsupported(configFor(flag, parsed)) ? 'unsupported_definition' : undefined
+}
+
+/**
+ * Whether a config version 2 flag returns a number or an object, the only values with a payload:
+ * the value itself, which the legacy getters render as `true`.
+ */
+export function configV2HasPayloads(flag: PostHogFeatureFlag): boolean {
+  const filters: unknown = flag.filters
+  return isJsonObject(filters) && (filters.return_type === 'number' || filters.return_type === 'object')
+}
+
+/**
+ * Evaluates a config version 2 definition for one person.
+ *
+ * Returns the record a `/flags?v=4` response gives for the same result, so the client reads it and
+ * sends its flag events as for a remote record. Throws `InconclusiveMatchError` with the
+ * unresolved reason when the evaluator gives no value; the caller then falls back as for a
+ * version 1 flag. A definition of another config version is unsupported, also when the flag is
+ * inactive.
+ *
+ * The flags service evaluates these flags with the distinct ID only, so experience continuity and
+ * device bucketing do not apply. The caller never knows that its properties are complete. Dates
+ * without an offset and relative dates are read in `timeZone`, the project's timezone from the
+ * definitions; without it, a rule that needs one is undecided.
+ */
+export async function evaluateConfigV2Definition(
+  flag: PostHogFeatureFlag,
+  parsed: ReadonlyMap<string, ParsedConfigV2Definition>,
+  context: {
+    distinctId: string
+    properties: Record<string, unknown>
+    knownAbsentKeys?: ReadonlySet<string>
+    propertyMatchingVersion: number | undefined
+    timeZone: string | undefined
+  }
+): Promise<ConfigV2LocalResult> {
+  const version = configVersionOf(flag)
+  if (version !== CONFIG_VERSION) {
+    throw new InconclusiveMatchError(
+      `Config version ${JSON.stringify(version)} is not supported`,
+      'unsupported_definition'
+    )
+  }
+  let outcome: ConfigV2Outcome = await evaluateConfigV2(
+    configFor(flag, parsed),
+    {
+      identifier: String(context.distinctId),
+      properties: context.properties,
+      propertiesComplete: false,
+      knownAbsentKeys: context.knownAbsentKeys,
+      explicitExactMatching: context.propertyMatchingVersion === 2,
+      timeZone: context.timeZone,
+    },
+    { active: Boolean(flag.active) }
+  )
+  if (outcome.outcome === 'evaluated') {
+    const result = localResult(flag, outcome)
+    if (!result.record.failed) {
+      return result
+    }
+    outcome = { outcome: 'unsupported', kind: 'malformed', field: result.record.unreadableField ?? 'record' }
+  }
+  throw new InconclusiveMatchError(describe(outcome), reasonOf(outcome))
+}
+
+/** Builds the `/flags?v=4` record of a result and reads it as the response reader does. */
+function localResult(flag: PostHogFeatureFlag, outcome: ConfigV2Evaluated): ConfigV2LocalResult {
+  const definition = flag as PostHogFeatureFlag & { version?: unknown }
+  const metadata: Record<string, unknown> = { config_version: CONFIG_VERSION, description: null }
+  // A field the reader would reject is left out, so that it does not fail the whole record.
+  if (Number.isInteger(definition.id)) {
+    metadata.id = definition.id
+  }
+  if (Number.isInteger(definition.version)) {
+    metadata.version = definition.version
+  }
+  if (typeof definition.has_experiment === 'boolean') {
+    metadata.has_experiment = definition.has_experiment
+  }
+  if (outcome.ruleType !== undefined) {
+    metadata.rule_type = outcome.ruleType
+    metadata.rule_id = outcome.ruleId
+  }
+  if (outcome.variantKey !== undefined) {
+    metadata.variant_key = outcome.variantKey
+  }
+  const raw = {
+    key: flag.key,
+    // An object value is the configuration's own object, so the record gets a copy.
+    value: outcome.value === null ? null : JSON.parse(JSON.stringify(outcome.value)),
+    reason: {
+      code: outcome.reason,
+      condition_index: outcome.ruleIndex ?? null,
+      description: LOCAL_REASON_DESCRIPTION,
+    },
+    metadata,
+  }
+  const { body } = readFlagRecords({ flags: { [flag.key]: raw } }) as {
+    body: { flags: Record<string, FeatureFlagDetail> }
+  }
+  const detail = body.flags[flag.key]
+  const record = parsedFlagRecordOf(detail)
+  const rendered = detail.metadata?.payload
+  return {
+    detail,
+    record,
+    value: detail.variant ?? detail.enabled,
+    payload: rendered === undefined || rendered === null ? null : (JSON.parse(rendered) as JsonType),
+  }
+}
+
+/** The unresolved reason of an outcome without a value, as the contract maps it. */
+function reasonOf(outcome: ConfigV2Inconclusive | ConfigV2Unsupported | ConfigV2EvaluationError): UnresolvedFlagReason {
+  if (outcome.outcome === 'inconclusive') {
+    return outcome.reason
+  }
+  if (outcome.outcome === 'error' && outcome.kind === 'invalid_property') {
+    // The person property is not in a form the rule can compare.
+    return 'missing_context'
+  }
+  return 'unsupported_definition'
+}
+
+function describe(outcome: ConfigV2Inconclusive | ConfigV2Unsupported | ConfigV2EvaluationError): string {
+  if (outcome.outcome === 'unsupported') {
+    return `The config version 2 document is ${outcome.kind} at '${outcome.field}'`
+  }
+  return outcome.detail
 }

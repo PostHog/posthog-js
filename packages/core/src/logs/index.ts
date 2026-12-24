@@ -1,11 +1,15 @@
 import type { LogAttributeValue } from '@posthog/types'
 import { buildOtlpLogRecord, buildOtlpLogsPayload, buildResourceAttributes } from './logs-utils'
-import { Logger, PostHogPersistedProperty } from '../types'
+import type { Logger, PostHogPersistedProperty } from '../types'
 import { isArray, raceWithTimeout } from '../utils'
 import { FlushTimer } from '../utils/flush-timer'
 import { RetryAfterWindow } from '../utils/retry-after'
 import { MAX_FLUSH_BACKOFF_MS, NO_JITTER, backoffDelayMs, drawJitter } from '../utils/backoff'
 import type { BufferedLogEntry, CaptureLogOptions, LogSdkContext, LogsHost, ResolvedPostHogLogsConfig } from './types'
+
+// The literal, checked against the enum: using the enum object would bundle all of its keys in the browser SDKs.
+const LOGS_QUEUE_KEY =
+  'logs_queue' satisfies `${PostHogPersistedProperty.LogsQueue}` as PostHogPersistedProperty.LogsQueue
 
 // Caps the retry backoff at 2^6 = 64× the flush interval.
 
@@ -88,7 +92,12 @@ export class PostHogLogs {
    */
   clearQueue(): void {
     this._queueGeneration++
-    this._instance.setPersistedProperty(PostHogPersistedProperty.LogsQueue, [])
+    this._instance.setPersistedProperty(LOGS_QUEUE_KEY, [])
+  }
+
+  /** @internal What is waiting to be sent, so a host can tell whether a flush has anything to do. */
+  get _pendingCount(): number {
+    return this._instance.getPersistedProperty<BufferedLogEntry[]>(LOGS_QUEUE_KEY)?.length ?? 0
   }
 
   /** True while the endpoint's `Retry-After` window is open, so a host's automatic flush can skip logs. */
@@ -285,7 +294,7 @@ export class PostHogLogs {
     if (this._discardQueueIfConsentWithdrawn()) {
       return
     }
-    let queue = this._instance.getPersistedProperty<BufferedLogEntry[]>(PostHogPersistedProperty.LogsQueue) ?? []
+    let queue = this._instance.getPersistedProperty<BufferedLogEntry[]>(LOGS_QUEUE_KEY) ?? []
     if (queue.length === 0) {
       return
     }
@@ -372,7 +381,7 @@ export class PostHogLogs {
         this._maxBatchRecordsPerPost = Math.min(this._config.maxBatchRecordsPerPost, this._maxBatchRecordsPerPost + 1)
       }
       await this._persistQueueAdvance(batch.length)
-      queue = this._instance.getPersistedProperty<BufferedLogEntry[]>(PostHogPersistedProperty.LogsQueue) ?? []
+      queue = this._instance.getPersistedProperty<BufferedLogEntry[]>(LOGS_QUEUE_KEY) ?? []
       sentCount += batch.length
 
       if (outcome.kind === 'fatal') {
@@ -402,8 +411,8 @@ export class PostHogLogs {
     // only the still-present sent records, not ones captured during the send.
     const evicted = this._evictedSinceAdvance
     const drop = Math.max(0, consumed - evicted)
-    const refreshed = this._instance.getPersistedProperty<BufferedLogEntry[]>(PostHogPersistedProperty.LogsQueue) ?? []
-    this._instance.setPersistedProperty(PostHogPersistedProperty.LogsQueue, refreshed.slice(drop))
+    const refreshed = this._instance.getPersistedProperty<BufferedLogEntry[]>(LOGS_QUEUE_KEY) ?? []
+    this._instance.setPersistedProperty(LOGS_QUEUE_KEY, refreshed.slice(drop))
     // Persist before the next batch sends so a crash after HTTP success can't dupe.
     await this._waitForStoragePersist()
   }
@@ -419,7 +428,7 @@ export class PostHogLogs {
       return
     }
 
-    const queue = this._instance.getPersistedProperty<BufferedLogEntry[]>(PostHogPersistedProperty.LogsQueue) ?? []
+    const queue = this._instance.getPersistedProperty<BufferedLogEntry[]>(LOGS_QUEUE_KEY) ?? []
     // Drop the oldest only above the eviction cap, not at the flush trigger, so a
     // burst is held while the async flush drains.
     if (queue.length >= this._maxQueueSize) {
@@ -428,7 +437,7 @@ export class PostHogLogs {
       this._logger.info('Logs queue is full, dropping oldest record.')
     }
     queue.push(entry)
-    this._instance.setPersistedProperty(PostHogPersistedProperty.LogsQueue, queue)
+    this._instance.setPersistedProperty(LOGS_QUEUE_KEY, queue)
 
     // Flush trigger: drain now rather than waiting for the timer. The queue may
     // grow past this up to the eviction cap while the flush is in flight. Not
@@ -468,7 +477,7 @@ export class PostHogLogs {
   }
 
   private _hasQueuedRecords(): boolean {
-    const queue = this._instance.getPersistedProperty<BufferedLogEntry[]>(PostHogPersistedProperty.LogsQueue)
+    const queue = this._instance.getPersistedProperty<BufferedLogEntry[]>(LOGS_QUEUE_KEY)
     return !!queue && queue.length > 0
   }
 

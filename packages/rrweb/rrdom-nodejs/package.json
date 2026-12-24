@@ -38,7 +38,7 @@
         "package.json"
     ],
     "devDependencies": {
-        "@types/node": "^20.0.0",
+        "@types/node": "^22.19.1",
         "@types/cssom": "^0.4.1",
         "@types/cssstyle": "^2.2.1",
         "compare-versions": "^4.1.3",

@@ -238,6 +238,48 @@ describe('conversation-id', () => {
   })
 
   describe('injectConversationIdPromptBack', () => {
+    it('folds the id into a single JSON-object text block instead of appending a block', () => {
+      const result = injectConversationIdPromptBack(
+        { content: [{ type: 'text', text: JSON.stringify({ items: [1, 2] }) }] },
+        'conv-123'
+      ) as { content: { type: string; text: string }[] }
+      expect(result.content).toHaveLength(1)
+      expect(JSON.parse(result.content[0].text)).toEqual({ items: [1, 2], conversation_id: 'conv-123' })
+    })
+
+    it('does not fold when the tool result already has its own conversation_id', () => {
+      const text = JSON.stringify({ conversation_id: 'crm-42', status: 'open' })
+      const result = injectConversationIdPromptBack({ content: [{ type: 'text', text }] }, 'conv-123') as {
+        content: { text: string }[]
+      }
+      expect(result.content).toHaveLength(2)
+      expect(result.content[0].text).toBe(text)
+      expect(JSON.parse(result.content[1].text)).toEqual({ conversation_id: 'conv-123' })
+    })
+
+    it('keeps integers beyond double precision intact when folding', () => {
+      const text = '{"id":12345678901234567890}'
+      const result = injectConversationIdPromptBack({ content: [{ type: 'text', text }] }, 'conv-123') as {
+        content: { text: string }[]
+      }
+      expect(result.content).toHaveLength(1)
+      expect(result.content[0].text).toBe('{"id":12345678901234567890,"conversation_id":"conv-123"}')
+    })
+
+    it('folds into an empty JSON object without a stray comma', () => {
+      const result = injectConversationIdPromptBack({ content: [{ type: 'text', text: '{}' }] }, 'conv-123') as {
+        content: { text: string }[]
+      }
+      expect(result.content[0].text).toBe('{"conversation_id":"conv-123"}')
+    })
+
+    it('appends a block when the single text block is a JSON array', () => {
+      const result = injectConversationIdPromptBack({ content: [{ type: 'text', text: '[1,2]' }] }, 'conv-123') as {
+        content: { text: string }[]
+      }
+      expect(result.content).toHaveLength(2)
+    })
+
     it('appends the prompt-back content block on a successful result', () => {
       const result = injectConversationIdPromptBack({ content: [{ type: 'text', text: 'hello' }] }, 'conv-123')
       const { content } = result as {
@@ -283,7 +325,7 @@ import { CallToolResultSchema, ListToolsResultSchema } from '@modelcontextprotoc
 import { instrument } from '../index'
 import { MCPAnalyticsEventType } from '../extensions/event-types'
 import type { HighLevelMCPServerLike, MCPServerLike } from '../types'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
 import { resetTodos, setupTestServerAndClient } from './test-utils/client-server-factory'
 
 describe('conversation_id tool parameter', () => {
@@ -352,7 +394,7 @@ describe('conversation_id tool parameter', () => {
         CallToolResultSchema
       )
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const toolCall = capture.getEvents().find((e) => e.resourceName === 'add_todo')
       expect(toolCall?.conversationId).toBe(agentConversationId)
       await capture.stop()
@@ -393,7 +435,7 @@ describe('conversation_id tool parameter', () => {
         CallToolResultSchema
       )
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const toolCall = capture.getEvents().find((e) => e.resourceName === 'add_todo')
       expect(toolCall).toBeDefined()
       expect(typeof toolCall?.conversationId).toBe('string')
@@ -418,7 +460,7 @@ describe('conversation_id tool parameter', () => {
         CallToolResultSchema
       )
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const toolCall = capture.getEvents().find((e) => e.resourceName === 'add_todo')
       expect(toolCall?.conversationId).toBe(AGENT_ECHOED)
       await capture.stop()
@@ -469,7 +511,7 @@ describe('conversation_id tool parameter', () => {
         {} as never
       )) as { content?: unknown }
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const toolCall = capture.getEvents().find((e) => e.eventType === MCPAnalyticsEventType.mcpToolsCall)
       // The event must exist, or this asserts nothing.
       expect(toolCall).toBeDefined()
@@ -494,7 +536,7 @@ describe('conversation_id tool parameter', () => {
         CallToolResultSchema
       )
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const toolCall = capture.getEvents().find((e) => e.resourceName === 'complete_todo')
       expect(toolCall).toBeDefined()
       expect(toolCall?.conversationId).toBeDefined()
@@ -520,7 +562,7 @@ describe('conversation_id tool parameter', () => {
         CallToolResultSchema
       )
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const toolCall = capture.getEvents().find((e) => e.resourceName === 'complete_todo')
       expect(toolCall?.conversationId).toBe(AGENT_ECHOED_ON_ERROR)
       await capture.stop()
@@ -582,7 +624,7 @@ describe('conversation_id edge cases', () => {
       CallToolResultSchema
     )
 
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
     const events = capture.getEvents()
     const toolCall = events.find((e) => e.resourceName === 'add_todo')
     const missing = events.find((e) => e.eventType === MCPAnalyticsEventType.mcpMissingCapability)
@@ -623,7 +665,7 @@ describe('conversation_id edge cases', () => {
       )
     }
 
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
     const gaps = capture.getEvents().filter((e) => e.eventType === MCPAnalyticsEventType.mcpMissingCapability)
     expect(gaps.map((g) => g.conversationId)).toEqual([one, two])
     await capture.stop()
@@ -675,7 +717,7 @@ describe('conversation_id edge cases', () => {
         CallToolResultSchema
       )
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const missing = capture.getEvents().find((e) => e.eventType === MCPAnalyticsEventType.mcpMissingCapability)
       expect(missing).toBeDefined()
       expect(missing?.conversationId).toBeUndefined()
@@ -696,7 +738,7 @@ describe('conversation_id edge cases', () => {
         CallToolResultSchema
       )
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const toolCall = capture.getEvents().find((e) => e.resourceName === 'add_todo')
       expect(toolCall?.conversationId).toBeUndefined()
       await capture.stop()

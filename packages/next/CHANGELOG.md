@@ -1,5 +1,90 @@
 # @posthog/next
 
+## 1.4.0
+
+### Minor Changes
+
+- [#6057](https://github.com/PostHog/posthog-js/pull/6057) [`2070932`](https://github.com/PostHog/posthog-js/commit/20709321ca83b286f9cbe87551fe19ce6a005c0f) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Add `captureGlobalError` helper for capturing client-side exceptions from Next.js App Router `app/global-error.tsx` without installing `posthog-js` directly.
+  (2026-12-23)
+
+### Patch Changes
+
+- Updated dependencies [[`76bee03`](https://github.com/PostHog/posthog-js/commit/76bee030d05a9760126bec6551cf20175775ec17)]:
+  - posthog-js@1.467.11
+
+## 1.3.0
+
+### Minor Changes
+
+- [#6221](https://github.com/PostHog/posthog-js/pull/6221) [`ca71dae`](https://github.com/PostHog/posthog-js/commit/ca71dae16ef5a1fa3c19e88101d770918b31b77c) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Add `@posthog/next/server` subpath exporting `getServerPostHog`, `shutdownPostHog`, and `registerPostHog` for request-free server usage (such as `generateStaticParams`, `after()`, cron jobs, Edge routes, and standalone scripts). `getServerPostHog` accepts only a project selector (`{ projectToken? }`), lazily creates a default client when unregistered, and falls back to the sole registered project; `shutdownPostHog` drains and evicts cached clients while retaining `registerPostHog` configuration across recreation.
+  (2026-12-22)
+
+- [#6059](https://github.com/PostHog/posthog-js/pull/6059) [`37a1014`](https://github.com/PostHog/posthog-js/commit/37a10145b0977ded9b49fa5614c06c8dd7bef69b) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Add `registerPostHog` from `@posthog/next/instrumentation` to configure the shared server-side PostHog client once at startup (enabling Node.js process exception autocapture by default and configuring the Edge runtime without Node listeners).
+
+  Server clients are now cached strictly by `projectToken` per runtime rather than `(projectToken, host)`: callers omitting `host` inherit the registered host, conflicting downstream options log a deduplicated `console.error`, legacy downstream `options`/`serverOptions` are deprecated in favor of `registerPostHog({ serverOptions })`, and server getters plus `PostHogProvider` fall back to the sole registered project when no `projectToken` or environment variable is set. (2026-12-22)
+
+### Patch Changes
+
+- Updated dependencies [[`28c1dfa`](https://github.com/PostHog/posthog-js/commit/28c1dfafeb11013480e25267543162adb45ed7a3)]:
+  - posthog-js@1.467.7
+
+## 1.2.0
+
+### Minor Changes
+
+- [#6283](https://github.com/PostHog/posthog-js/pull/6283) [`5debf2a`](https://github.com/PostHog/posthog-js/commit/5debf2aea6077a3a9c09127cd7288dca80ceed63) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Stop Next.js 16.3+ from logging "encountered the unstable value `Date.now()` while prerendering" on every request when Cache Components and Partial Prefetching are on and you use `<PostHogProvider bootstrapFlags>`, `getPostHog()` or `withPostHogContext()`.
+
+  `@posthog/next` now needs Next.js 13.4 or later. To keep using it, upgrade Next.js to 13.4+, where the App Router left beta. (2026-12-21)
+
+## 1.1.1
+
+### Patch Changes
+
+- Updated dependencies [[`92fc4f9`](https://github.com/PostHog/posthog-js/commit/92fc4f98f6b7ee0149c39791918d91a603eca545), [`2b289ad`](https://github.com/PostHog/posthog-js/commit/2b289ad362ba8a7f6979cc6a758064a08a341e5e), [`38eeb14`](https://github.com/PostHog/posthog-js/commit/38eeb14fb09b294a06fe0677e200435bc624051e)]:
+  - posthog-js@1.458.0
+  - @posthog/browser-common@0.16.0
+  - @posthog/core@1.72.0
+
+## 1.1.0
+
+### Minor Changes
+
+- [#6042](https://github.com/PostHog/posthog-js/pull/6042) [`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e) Thanks [@marandaneto](https://github.com/marandaneto)! - Require Node.js 22.22.0 or later. Node.js 20 is end-of-life and its OpenSSL 3.0 can't negotiate post-quantum (ML-KEM) TLS key exchange.
+  (2026-12-04)
+
+### Patch Changes
+
+- Updated dependencies [[`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e)]:
+  - posthog-node@6.5.0
+
+## 1.0.0
+
+### Major Changes
+
+- [#5971](https://github.com/PostHog/posthog-js/pull/5971) [`8752e66`](https://github.com/PostHog/posthog-js/commit/8752e66681afa4687387889a54fe5a4d23288cb9) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Release `@posthog/next` v1.0.0 breaking changes:
+  - Upgrade `posthog-node` dependency to v6 (Capture v1); see https://posthog.com/docs/libraries/node/migration if you use `getPostHog()`, `serverOptions`, or a custom reverse proxy
+  - Unify middleware and server consent configuration onto `consent?: ConsentConfig` (replacing `consentCookieName` / `consentCookiePrefix`, enforcing server-side opt-out, and making `seedAnonymousCookie: false` a pure cookie-seeding toggle)
+  - Align `PostHogPageView` and `PostHogProvider` defaults with `posthog-js`: trigger `$pageview` on initial mount and pathname changes only (call `posthog.capture('$pageview')` manually if your app relies on query- or hash-triggered pageviews) and strip URL `#hash` fragments by default (override via `clientOptions={{ disable_capture_url_hashes: false }}`)
+  - Reject secret keys (`phx_`, `phs_`, etc.) in `PostHogProvider` and `postHogMiddleware`, allowlist forwarded proxy headers and validate proxy URLs in `postHogMiddleware`, and ignore global singleton mutators (`register`, `shutdown`, `optOut`, etc.) on request-scoped server clients (2026-12-04)
+
+### Minor Changes
+
+- [#5971](https://github.com/PostHog/posthog-js/pull/5971) [`8752e66`](https://github.com/PostHog/posthog-js/commit/8752e66681afa4687387889a54fe5a4d23288cb9) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Add `@posthog/next` v1.0.0 features:
+  - Support `projectToken` and `NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN` (deprecating `apiKey` and `NEXT_PUBLIC_POSTHOG_KEY`, which continue to work as fallbacks)
+  - Enable `$pageleave` capture while `PostHogPageView` is mounted (unless `capture_pageleave: false`), automatically derive `ui_host` for relative proxy paths, and apply `mask_personal_data_properties` / `custom_personal_data_properties` to `$pageview` `$current_url` (2026-12-04)
+
+### Patch Changes
+
+- [#6053](https://github.com/PostHog/posthog-js/pull/6053) [`acdf36a`](https://github.com/PostHog/posthog-js/commit/acdf36ab3e384d188c56905fd05260377a1d88dc) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Treat empty or unrecognized consent cookie values as pending in `isOptedOut`, deferring to `opt_out_capturing_by_default` to match the browser SDK's `ConsentManager`.
+  (2026-12-04)
+
+- [#5971](https://github.com/PostHog/posthog-js/pull/5971) [`8752e66`](https://github.com/PostHog/posthog-js/commit/8752e66681afa4687387889a54fe5a4d23288cb9) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Preserve Next.js `basePath` and trailing slashes in `PostHogPageView` `$current_url`, route `/static/*` and `/array/*` middleware proxy paths to PostHog assets hosts, fix `withContext` proxy nesting, deduplicate `clientCache` initialization, and sanitize tracing headers
+  (2026-12-04)
+- Updated dependencies [[`acdf36a`](https://github.com/PostHog/posthog-js/commit/acdf36ab3e384d188c56905fd05260377a1d88dc), [`f36bb04`](https://github.com/PostHog/posthog-js/commit/f36bb04882626563bcc35ba30c7f85933dbb6c37)]:
+  - @posthog/core@1.71.1
+  - posthog-js@1.457.6
+  - @posthog/browser-common@0.15.4
+
 ## 0.11.1
 
 ### Patch Changes

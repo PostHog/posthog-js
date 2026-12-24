@@ -21,6 +21,7 @@ import {
     FACEBOOK_BROWSER_ID,
     FACEBOOK_CLICK_ID,
     FLAG_CALL_REPORTED,
+    GROUPS,
     PEOPLE_DISTINCT_ID_KEY,
     PERSISTENCE_FACEBOOK_BROWSER_ID,
     PERSISTENCE_FACEBOOK_CLICK_ID,
@@ -28,12 +29,15 @@ import {
     SDK_DEBUG_EXTENSIONS_INIT_METHOD,
     SDK_DEBUG_EXTENSIONS_INIT_TIME_MS,
     SESSION_RECORDING_REMOTE_CONFIG,
+    STORED_GROUP_PROPERTIES_KEY,
+    STORED_PERSON_PROPERTIES_KEY,
     SURVEYS_REQUEST_TIMEOUT_MS,
+    USER_ID,
     USER_STATE,
     COOKIELESS_ALWAYS,
+    USER_ACTIVITY_EVENT_TAG,
 } from './constants'
 import { DEFAULT_CONTENT_IGNORELIST_WITH_STEPPERS } from '@posthog/browser-common/utils/autocapture-utils'
-import { getCookieValue } from '@posthog/browser-common/utils/cookie-utils'
 import { isDeadClicksEnabledForAutocapture } from './extensions/dead-clicks-autocapture'
 import { setupSegmentIntegration } from './extensions/segment-integration'
 import { WebMCP } from './extensions/webmcp'
@@ -47,7 +51,6 @@ import {
     SurveyEventProperties,
     type SurveyRenderReason,
 } from '@posthog/browser-common'
-import { ProductTourEventName, ProductTourEventProperties } from './posthog-product-tours-types'
 import { RateLimiter } from './rate-limiter'
 import { RemoteConfigLoader } from './remote-config'
 import { sendRequest, enableRequestSending } from './request-dispatch'
@@ -56,12 +59,20 @@ import { RetryQueue } from './retry-queue'
 import { ScrollManager } from './scroll-manager'
 import { SessionPropsManager } from './session-props'
 import { SessionIdManager } from './sessionid'
-import { localStore, sessionStore } from './storage'
+import {
+    COOKIE_IDENTITY_BOUND_LOCAL_PROPERTIES,
+    localStore,
+    parseCookieValue,
+    readRawDocumentCookie,
+    sessionStore,
+    withoutRawCookieCache,
+    withRawCookieCache,
+} from './storage'
 import {
     CaptureLogOptions,
     CaptureOptions,
     CaptureResult,
-    Compression,
+    type Compression,
     ConfigDefaults,
     EarlyAccessFeatureCallback,
     EarlyAccessFeatureStage,
@@ -111,6 +122,7 @@ import {
     setSurveySeenOnLocalStorage,
 } from '@posthog/browser-common/utils/survey-utils'
 import {
+    Compression as CoreCompression,
     isEmptyString,
     isFunction,
     isKnownUnsafeEditableEvent,
@@ -138,7 +150,7 @@ import type { DeadClicksAutocapture } from './extensions/dead-clicks-autocapture
 import type { ExceptionObserver } from './extensions/exception-autocapture'
 import type { HistoryAutocapture } from './extensions/history-autocapture'
 import type { TracingHeaders } from './extensions/tracing-headers'
-import type { WebVitalsAutocapture } from './extensions/web-vitals'
+import type { WebVitalsAutocapture } from '@posthog/browser-common/web-vitals'
 import type { Heatmaps } from './heatmaps'
 import type { PostHogConversations } from './extensions/conversations/posthog-conversations'
 import type { PostHogExceptions } from './posthog-exceptions'
@@ -182,11 +194,25 @@ const instances: Record<string, PostHog> = {}
 let _executeArrayDepth = 0
 
 const __NOOP = () => {}
+
+// Strings identify() rejects as distinct IDs because they come from a caller bug, not a real user.
+const isPlaceholderDistinctId = (id: string): boolean =>
+    isDistinctIdStringLike(id) || includes(['undefined', 'null'], id.toLowerCase())
+
 const CONSENT_COOKIELESS_WARN = 'Consent opt in/out is not valid with cookieless_mode="always" and will be ignored'
 const RESET_CONSENT_WARN =
     'reset() cleared the stored consent, and capturing is now off because of `opt_out_capturing_by_default`. ' +
     'Call opt_in_capturing() again, and prefer calling reset() before opting in rather than after.'
 const SURVEYS_NOT_AVAILABLE = 'Surveys module not available'
+// Persisted state, besides COOKIE_IDENTITY_BOUND_LOCAL_PROPERTIES, that belongs to the owner of an invalid
+// stored distinct_id and must not follow the replacement ID.
+const INVALID_DISTINCT_ID_IDENTITY_BOUND_PROPERTIES = [
+    USER_ID,
+    GROUPS,
+    STORED_GROUP_PROPERTIES_KEY,
+    ENABLE_PERSON_PROCESSING,
+    ALIAS_ID_KEY,
+]
 const SANITIZE_DEPRECATED = 'sanitize_properties is deprecated. Use before_send instead'
 const DENYLIST_INVALID = 'Invalid value for property_denylist config: '
 
@@ -203,6 +229,10 @@ const REQUIRED_REPLAY_PROPERTIES = [
 ]
 const EVENTS_WITHOUT_REPLAY_DEBUG_PROPERTIES = ['$feature_flag_called', '$$heatmap', '$snapshot']
 const REPLAY_DEBUG_PROPERTIES_INTERVAL_MS = 30_000
+const USER_ACTIVITY_THROTTLE_MS = 1000
+// a label such as voice_turn. A sentence fails it and stays off the unmasked marker, but one word, a name
+// or a number passes, so the docs still tell callers to pass a fixed label
+const USER_ACTIVITY_REASON_PATTERN = /^[\w.-]{1,64}$/
 const isReplayDebugEvent = (eventName: string): boolean =>
     eventName.charAt(0) === '$' && !includes(EVENTS_WITHOUT_REPLAY_DEBUG_PROPERTIES, eventName)
 
@@ -224,14 +254,17 @@ type PersistedMetaIdentifier = {
 // One Meta identifier PostHog keeps for the Conversions API, and how it is stored.
 type MetaIdentifierChannel = {
     property: string
-    persistenceKey: string
     cookieName: string
     pattern: RegExp
-    register: (value: string, delivered: boolean) => void
-    unregister: () => void
+    isClick: boolean
 }
 
 type SentMetaIdentifier = { channel: MetaIdentifierChannel; value: string }
+
+const META_IDENTIFIER_CHANNELS: readonly MetaIdentifierChannel[] = [
+    { property: FACEBOOK_CLICK_ID, cookieName: '_fbc', pattern: FBC_PATTERN, isClick: true },
+    { property: FACEBOOK_BROWSER_ID, cookieName: '_fbp', pattern: FBP_PATTERN, isClick: false },
+]
 
 // The pixel's _fbc carries the true click time: it wins for a click the URL or the store holds, or for a newer one.
 const fbcCookieWins = (
@@ -248,6 +281,113 @@ const fbcCookieWins = (
     }
     const known = stored.value.split('.')
     return cookie[3] === known[3] || Number(cookie[2]) > Number(known[2])
+}
+
+const getPersistedMetaIdentifier = (
+    persistence: PostHogPersistence,
+    channel: MetaIdentifierChannel
+): PersistedMetaIdentifier | undefined => {
+    const stored = persistence.get_property(
+        channel.isClick ? PERSISTENCE_FACEBOOK_CLICK_ID : PERSISTENCE_FACEBOOK_BROWSER_ID
+    )
+    if (isString(stored) && channel.pattern.test(stored)) {
+        return { value: stored, delivered: false }
+    }
+    if (isObject(stored) && isString(stored.value) && channel.pattern.test(stored.value)) {
+        return { value: stored.value, delivered: stored.delivered === true }
+    }
+    return undefined
+}
+
+// Keep writes behind the persistence key constants so policy analysis verifies every branch.
+const registerMetaIdentifier = (
+    persistence: PostHogPersistence,
+    channel: MetaIdentifierChannel,
+    value: string,
+    delivered: boolean
+): void => {
+    persistence.register({
+        [channel.isClick ? PERSISTENCE_FACEBOOK_CLICK_ID : PERSISTENCE_FACEBOOK_BROWSER_ID]: { value, delivered },
+    })
+}
+
+// A value equal to the stored one keeps its delivery state, so a person property the server
+// already accepted does not ride along on every later event.
+const storeMetaIdentifier = (
+    persistence: PostHogPersistence,
+    channel: MetaIdentifierChannel,
+    value: string,
+    stored: PersistedMetaIdentifier | undefined
+): MetaIdentifierUpdate => {
+    if (value === stored?.value) {
+        return { value, pending: !stored.delivered }
+    }
+    registerMetaIdentifier(persistence, channel, value, false)
+    return { value, pending: true }
+}
+
+const updateMetaIdentifier = (
+    persistence: PostHogPersistence,
+    channel: MetaIdentifierChannel,
+    provided: unknown,
+    hasProvided: boolean,
+    unset: boolean,
+    canReadCookie: boolean,
+    fbclid?: unknown
+): MetaIdentifierUpdate | undefined => {
+    const stored = getPersistedMetaIdentifier(persistence, channel)
+
+    // An unset clears the store for this event only: the cookie stays, so a later event reads it again.
+    // An invalid explicitly supplied value also clears the store.
+    if (unset || (hasProvided && (!isString(provided) || !channel.pattern.test(provided)))) {
+        persistence.unregister(channel.isClick ? PERSISTENCE_FACEBOOK_CLICK_ID : PERSISTENCE_FACEBOOK_BROWSER_ID)
+        return undefined
+    }
+
+    // Keep an explicitly supplied value as the local source of truth too, so a later event with
+    // the same fbclid cannot replace its original timestamp.
+    if (hasProvided) {
+        return storeMetaIdentifier(persistence, channel, provided as string, stored)
+    }
+
+    const urlClick = channel.isClick && isString(fbclid) && FBCLID_PATTERN.test(fbclid) ? fbclid : undefined
+    const cookieValue = canReadCookie ? parseCookieValue(readRawDocumentCookie(), channel.cookieName) : undefined
+    const validCookie = isString(cookieValue) && channel.pattern.test(cookieValue) ? cookieValue : undefined
+    if (validCookie && (!channel.isClick || fbcCookieWins(validCookie, urlClick, stored))) {
+        return storeMetaIdentifier(persistence, channel, validCookie, stored)
+    }
+
+    if (urlClick) {
+        if (stored?.value.split('.')[3] === urlClick) {
+            return { value: stored.value, pending: !stored.delivered }
+        }
+        return storeMetaIdentifier(persistence, channel, `fb.1.${Date.now()}.${urlClick}`, stored)
+    }
+
+    return stored ? { value: stored.value, pending: !stored.delivered } : undefined
+}
+
+const markMetaIdentifiersDelivered = (
+    persistence: PostHogPersistence | undefined,
+    sent: SentMetaIdentifier[]
+): void => {
+    if (!persistence) {
+        return
+    }
+    const awaitingDelivery = ({ channel, value }: SentMetaIdentifier) => {
+        const stored = getPersistedMetaIdentifier(persistence, channel)
+        return stored?.value === value && !stored.delivered
+    }
+    // Later callbacks in a batch find the value already delivered and skip the refresh.
+    const toConfirm = sent.filter(awaitingDelivery)
+    if (!toConfirm.length) {
+        return
+    }
+    // A sibling may have stored a newer value since this request was sent.
+    persistence.refreshMetaIdentifiers()
+    toConfirm
+        .filter(awaitingDelivery)
+        .forEach(({ channel, value }) => registerMetaIdentifier(persistence, channel, value, true))
 }
 
 // Transport-level keys the browser SDK carries inside event properties (unlike other SDKs,
@@ -383,6 +523,11 @@ export const defaultConfig = (defaults?: ConfigDefaults): PostHogConfig => ({
     feature_flag_request_max_retries: 1,
     surveys_request_timeout_ms: SURVEYS_REQUEST_TIMEOUT_MS,
     on_request_error: (res) => {
+        if (res.statusCode === 0) {
+            // No HTTP response. The transport and the retry queue already log these (as warnings,
+            // since they are expected and retried), so there is nothing to add here.
+            return
+        }
         const error = 'Bad HTTP status: ' + res.statusCode + ' ' + res.text
         logger.error(error)
     },
@@ -413,7 +558,16 @@ const CONFIG_RENAMES: [keyof PostHogConfig, keyof PostHogConfig][] = [
     ['store_google', 'save_campaign_params'],
     ['verbose', 'debug'],
     ['__preview_cookie_wins_on_conflict', 'cookieWinsOnConflict'],
+    ['__extensionClasses', 'extensionClasses'],
 ]
+
+const getConfiguredExtensionClasses = (config: PostHogConfig): PostHogConfig['extensionClasses'] =>
+    config.extensionClasses ?? config.__extensionClasses
+
+const getExtensionClasses = (config: PostHogConfig): NonNullable<PostHogConfig['extensionClasses']> => ({
+    ...PostHog.__defaultExtensionClasses,
+    ...getConfiguredExtensionClasses(config),
+})
 
 export const configRenames = (origConfig: Partial<PostHogConfig>): Partial<PostHogConfig> => {
     const renames: Partial<PostHogConfig> = {}
@@ -482,7 +636,12 @@ class DeprecatedWebPerformanceObserver {
  * @constructor
  */
 export class PostHog implements PostHogInterface {
-    static __defaultExtensionClasses: PostHogConfig['__extensionClasses'] = {}
+    static __defaultExtensionClasses: PostHogConfig['extensionClasses'] = {}
+    // Set by the slim entrypoint only, so bundles with default extensions leave the warning table out.
+    static __warnIfExtensionsMissing?: (
+        userConfig: Partial<PostHogConfig>,
+        ext: NonNullable<PostHogConfig['extensionClasses']>
+    ) => void
 
     __loaded: boolean
     config: PostHogConfig
@@ -516,6 +675,7 @@ export class PostHog implements PostHogInterface {
     exceptionObserver?: ExceptionObserver
     deadClicksAutocapture?: DeadClicksAutocapture
     historyAutocapture?: HistoryAutocapture
+    /** @deprecated Product tours has been removed. Every method is a no-op. */
     productTours?: PostHogProductTours
     webMCP?: WebMCP
 
@@ -558,9 +718,11 @@ export class PostHog implements PostHogInterface {
     private _extensionInitTimeout: ReturnType<typeof setTimeout> | undefined
     private _featureFlagsReloadingUnsubscribe: (() => void) | undefined
     private _replayDebugPropertiesPaused = false
+    private _lastMarkedUserActivity = 0
     private _hasStableInitialDistinctId = false
     private _hasWarnedAboutVolatileIdentity = false
     private _hasWarnedAboutMissingHistoryAutocapture = false
+    private _hasWarnedAboutMissingExtensions = false
     private _isConsentTransition = false
 
     private _removeExtension<T extends Extension>(extension: T | undefined): void {
@@ -591,7 +753,7 @@ export class PostHog implements PostHogInterface {
     // unless a stable ID is supplied.
     // Cookieless mode registers a stable sentinel instead of a new uuid, so it is excluded.
     // Bundles without default extensions (module.slim) only create HistoryAutocapture when it is passed via
-    // __extensionClasses. Without it, a history-based capture_pageview captures the first pageview of each
+    // extensionClasses. Without it, a history-based capture_pageview captures the first pageview of each
     // page load and drops every SPA navigation. The first pageview still arrives, so the setup looks healthy.
     // Warn once, and only when the app set capture_pageview itself: the 'history_change' that comes from
     // `defaults` is also what multi-page sites get, and they lose nothing without the extension.
@@ -602,7 +764,7 @@ export class PostHog implements PostHogInterface {
         if (!this._originalUserConfig || !('capture_pageview' in this._originalUserConfig)) {
             return
         }
-        const ext = { ...PostHog.__defaultExtensionClasses, ...this.config.__extensionClasses }
+        const ext = getExtensionClasses(this.config)
         if (ext.historyAutocapture) {
             return
         }
@@ -623,9 +785,19 @@ export class PostHog implements PostHogInterface {
         logger.warn(
             'capture_pageview is set to capture history changes, but the history autocapture extension is not ' +
                 'loaded, so only the first pageview of each page load is captured. With the slim bundle, pass ' +
-                "__extensionClasses: { historyAutocapture: AnalyticsExtensions.historyAutocapture } from 'posthog-js/dist/extension-bundles', " +
+                "extensionClasses: { historyAutocapture: AnalyticsExtensions.historyAutocapture } from 'posthog-js/dist/extension-bundles', " +
                 'or set capture_pageview: true to capture page loads only.'
         )
+    }
+
+    // The same silent failure as above, for options the app itself set at init. Remote config can turn
+    // features on too, but a site that never asked for them loses nothing without their extension.
+    private _warnIfConfiguredExtensionsMissing(ext: PostHogConfig['extensionClasses'] = {}): void {
+        if (this._hasWarnedAboutMissingExtensions || !this._originalUserConfig) {
+            return
+        }
+        this._hasWarnedAboutMissingExtensions = true
+        PostHog.__warnIfExtensionsMissing?.(this._originalUserConfig, ext)
     }
 
     private _warnIfVolatileIdentityWithoutStableId(): void {
@@ -770,7 +942,7 @@ export class PostHog implements PostHogInterface {
      * @example
      * ```js
      * const instance = new PostHog()
-     * instance.init('<ph_project_api_key>', { api_host: 'https://us.i.posthog.com' })
+     * instance.init('<ph_project_token>', { api_host: '<ph_client_api_host>' })
      * ```
      */
     constructor() {
@@ -824,36 +996,55 @@ export class PostHog implements PostHogInterface {
     // Initialization methods
 
     /**
-     * Initializes a new instance of the PostHog capturing object.
+     * Initialize a PostHog SDK instance with your project token and configuration options.
      *
      * @remarks
-     * All new instances are added to the main posthog object as sub properties (such as
-     * `posthog.library_name`) and also returned by this function. [Learn more about configuration options](https://posthog.com/docs/libraries/js/config)
+     * Call `posthog.init()` once on page load. If your app already knows the signed-in user at startup,
+     * call `posthog.identify()` inside the `loaded` callback.
+     *
+     * When you initialize extra named instances via the third `name` parameter, each instance is attached
+     * to `posthog[name]` and returned directly. Disable `autocapture: false` on secondary instances so clicks
+     * and pageviews aren't captured twice. See [configuration options](/docs/libraries/js/config).
      *
      * @example
      * ```js
-     * // basic initialization
-     * posthog.init('<ph_project_api_key>', {
-     *     api_host: '<ph_client_api_host>'
+     * // Basic initialization
+     * posthog.init('<ph_project_token>', {
+     *     api_host: '<ph_client_api_host>',
+     *     defaults: '<ph_posthog_js_defaults>',
      * })
      * ```
      *
      * @example
      * ```js
-     * // multiple instances
-     * posthog.init('<ph_project_api_key>', {}, 'project1')
-     * posthog.init('<ph_project_api_key>', {}, 'project2')
+     * // Identify inside the loaded callback
+     * posthog.init('<ph_project_token>', {
+     *     api_host: '<ph_client_api_host>',
+     *     loaded: (ph) => {
+     *         ph.identify('user_123', { email: 'user@example.com' })
+     *     },
+     * })
+     * ```
+     *
+     * @example
+     * ```js
+     * // Secondary named instance without duplicate autocapture
+     * const secondary = posthog.init('<other_project_token>', {
+     *     api_host: '<ph_client_api_host>',
+     *     autocapture: false,
+     * }, 'secondary')
+     * secondary.capture('secondary_event')
      * ```
      *
      * @public
      *
-     * @param token - Your PostHog API token
-     * @param config - A dictionary of config options to override
-     * @param name - The name for the new posthog instance that you want created
+     * @param token - Your PostHog project token
+     * @param config - Configuration options overriding defaults
+     * @param name - Optional name when running multiple PostHog instances
      *
      * {@label Initialization}
      *
-     * @returns The newly initialized PostHog instance
+     * @returns The initialized `PostHog` instance
      */
     init(
         token: string,
@@ -951,7 +1142,7 @@ export class PostHog implements PostHogInterface {
             logger.error('on_xhr_error is deprecated. Use on_request_error instead')
         }
 
-        this.compression = config.disable_compression ? undefined : Compression.GZipJS
+        this.compression = config.disable_compression ? undefined : CoreCompression.GZipJS
 
         const persistenceDisabled = this._is_persistence_disabled()
         const allowDisabledRead = !this._inCookielessMode()
@@ -1014,6 +1205,17 @@ export class PostHog implements PostHogInterface {
             })
         }
 
+        if (!isUndefined(this.get_distinct_id()) && !this._hasValidDistinctId()) {
+            // A sibling subdomain may already have published a valid identity whose state must be kept.
+            this.persistence.syncCookieProperties()
+            if (!this._hasValidDistinctId()) {
+                // The replacement ID is a new identity, so drop state bound to whoever owned the invalid one.
+                // Runs before feature flags load so they never cache the previous owner's flags.
+                this.persistence.unregister(COOKIE_IDENTITY_BOUND_LOCAL_PROPERTIES)
+                this.persistence.unregister(INVALID_DISTINCT_ID_IDENTITY_BOUND_PROPERTIES)
+            }
+        }
+
         this._enrollFeatureFlags()
 
         // Conditionally defer extension initialization based on config
@@ -1060,7 +1262,8 @@ export class PostHog implements PostHogInterface {
 
         if (config.bootstrap?.distinctID) {
             const bootstrapDistinctId = config.bootstrap.distinctID
-            const existingDistinctId = this.get_distinct_id()
+            const hasInvalidStoredDistinctId = !isUndefined(this.get_distinct_id()) && !this._hasValidDistinctId()
+            const existingDistinctId = hasInvalidStoredDistinctId ? undefined : this.get_distinct_id()
             const existingUserState = this.persistence.get_property(USER_STATE)
 
             if (
@@ -1095,7 +1298,8 @@ export class PostHog implements PostHogInterface {
                 )
             } else {
                 const uuid = this.config.get_device_id(uuidv7())
-                const deviceID = config.bootstrap.isIdentifiedID ? uuid : bootstrapDistinctId
+                const storedDeviceId = hasInvalidStoredDistinctId ? this._getValidStoredDeviceId() : undefined
+                const deviceID = config.bootstrap.isIdentifiedID ? (storedDeviceId ?? uuid) : bootstrapDistinctId
                 this.persistence.set_property(
                     USER_STATE,
                     config.bootstrap.isIdentifiedID ? USER_STATE_IDENTIFIED : USER_STATE_ANONYMOUS
@@ -1115,22 +1319,39 @@ export class PostHog implements PostHogInterface {
                 },
                 ''
             )
-        } else if (!this.get_distinct_id()) {
-            // There is no need to set the distinct id
-            // or the device id if something was already stored
-            // in the persistence
+        } else if (!this._hasValidDistinctId()) {
+            const storedDistinctId = this.get_distinct_id()
+            if (!isUndefined(storedDistinctId) && !isEmptyString(storedDistinctId)) {
+                // A stored null/false would otherwise be sent on every event and dropped at ingestion.
+                logger.warn(
+                    `Replacing invalid persisted distinct_id of type ${typeof storedDistinctId} with a new anonymous ID`
+                )
+            }
             const uuid = this.config.get_device_id(uuidv7())
-
-            this.register_once(
-                {
+            // get_device_id is user code, and a sibling subdomain may publish a valid identity meanwhile.
+            this.persistence.syncCookieProperties()
+            if (!this._hasValidDistinctId()) {
+                this.register({
                     distinct_id: uuid,
-                    $device_id: uuid,
-                },
-                ''
-            )
-            // distinct id == $device_id is a proxy for anonymous user
-            this.persistence.set_property(USER_STATE, USER_STATE_ANONYMOUS)
+                    $device_id: this._getValidStoredDeviceId() ?? uuid,
+                    [USER_STATE]: USER_STATE_ANONYMOUS,
+                })
+            }
         }
+
+        // Exception hooks must be ready before init returns, even when other extensions are deferred,
+        // and after initial identity is established so synchronous console errors carry a distinct_id.
+        const ext = getExtensionClasses(this.config)
+        if (ext.exceptions) {
+            this.exceptions = this.exceptions ?? new ext.exceptions(this)
+            // An exceptions class passed in extensionClasses may not have it
+            this.exceptions._loadSavedSuppressionRules?.()
+            this._extensions.push(this.exceptions)
+        }
+        if (ext.exceptionObserver) {
+            this._extensions.push((this.exceptionObserver = new ext.exceptionObserver(this)))
+        }
+
         // Set up event handler for pageleave
         // Use `onpagehide` if available, see https://calendar.perfplanet.com/2020/beaconing-in-practice/#beaconing-reliability-avoiding-abandons
         //
@@ -1161,6 +1382,11 @@ export class PostHog implements PostHogInterface {
             }
         })
 
+        // A hidden page can be frozen and killed without ever firing `pagehide`, mostly on mobile.
+        if (document?.addEventListener) {
+            addEventListener(document, DOM_EVENT_VISIBILITYCHANGE, this._handle_visibility_change.bind(this))
+        }
+
         // We want to avoid promises for IE11 compatibility, so we use callbacks here
         if (config.segment) {
             setupSegmentIntegration(this, () => this._loaded())
@@ -1177,6 +1403,10 @@ export class PostHog implements PostHogInterface {
             logger.warn(
                 'The `ip` config option has NO EFFECT AT ALL and has been deprecated. Use a custom transformation or "Discard IP data" project setting instead. See https://posthog.com/tutorials/web-redact-properties#hiding-customer-ip-address for more information.'
             )
+        }
+
+        if (!isUndefined(config.__extensionClasses)) {
+            logger.warn('`__extensionClasses` is deprecated. Use `extensionClasses` instead.')
         }
 
         // Not awaited — the first event may miss $device_model, which is fine for a stable per-device dimension.
@@ -1219,7 +1449,7 @@ export class PostHog implements PostHogInterface {
 
     private _enrollFeatureFlags(): void {
         const FeatureFlagsClass =
-            this.config.__extensionClasses?.featureFlags ?? PostHog.__defaultExtensionClasses?.featureFlags
+            getConfiguredExtensionClasses(this.config)?.featureFlags ?? PostHog.__defaultExtensionClasses?.featureFlags
         if (!FeatureFlagsClass) {
             return
         }
@@ -1231,7 +1461,9 @@ export class PostHog implements PostHogInterface {
         if (isFunction(this.featureFlags.onReloading) && isFunction(this.featureFlags.setup)) {
             if (!this._featureFlagsReloadingUnsubscribe) {
                 this._featureFlagsReloadingUnsubscribe = this.featureFlags.onReloading(() => {
-                    this._internalEventEmitter.emit('featureFlagsReloading', true)
+                    withoutRawCookieCache(() => {
+                        this._internalEventEmitter.emit('featureFlagsReloading', true)
+                    })
                 })
                 const featureFlags = this.featureFlags
                 void (async () => {
@@ -1263,18 +1495,16 @@ export class PostHog implements PostHogInterface {
         // we don't support IE11 anymore, so performance.now is safe
         // oxlint-disable-next-line compat/compat
         const initStartTime = performance.now()
-        const ext = { ...PostHog.__defaultExtensionClasses, ...this.config.__extensionClasses }
+        const ext = getExtensionClasses(this.config)
         const initTasks: Array<() => void> = []
 
         // Due to name mangling, we can't easily iterate and assign these extensions
         // The assignment needs to also be mangled. Thus, the loop is unrolled.
-        if (ext.exceptions) {
-            this._extensions.push((this.exceptions = this.exceptions ?? new ext.exceptions(this)))
-        }
         if (ext.historyAutocapture) {
             this._extensions.push((this.historyAutocapture = new ext.historyAutocapture(this)))
         }
         this._warnIfHistoryAutocaptureMissing()
+        this._warnIfConfiguredExtensionsMissing(ext)
         if (ext.tracingHeaders) {
             this._extensions.push((this.tracingHeaders = new ext.tracingHeaders(this)))
         }
@@ -1306,10 +1536,7 @@ export class PostHog implements PostHogInterface {
             this._extensions.push((this.heatmaps = new ext.heatmaps(this)))
         }
         if (ext.webVitalsAutocapture) {
-            this._extensions.push((this.webVitalsAutocapture = new ext.webVitalsAutocapture(this)))
-        }
-        if (ext.exceptionObserver) {
-            this._extensions.push((this.exceptionObserver = new ext.exceptionObserver(this)))
+            this._enrollExtension((this.webVitalsAutocapture = new ext.webVitalsAutocapture(this)), initTasks)
         }
         if (ext.deadClicksAutocapture) {
             this._extensions.push(
@@ -1433,10 +1660,10 @@ export class PostHog implements PostHogInterface {
         if (result.ok) {
             const config = result.config
             if (config.supportedCompression && !this.config.disable_compression) {
-                this.compression = includes(config['supportedCompression'], Compression.GZipJS)
-                    ? Compression.GZipJS
-                    : includes(config['supportedCompression'], Compression.Base64)
-                      ? Compression.Base64
+                this.compression = includes(config['supportedCompression'], CoreCompression.GZipJS)
+                    ? CoreCompression.GZipJS
+                    : includes(config['supportedCompression'], CoreCompression.Base64)
+                      ? CoreCompression.Base64
                       : undefined
             }
 
@@ -1536,6 +1763,13 @@ export class PostHog implements PostHogInterface {
         this.logs?.flushLogs('sendBeacon')
         this._requestQueue?.unload()
         this._retryQueue?.unload()
+    }
+
+    // A hidden page usually comes back, so this sends the queue without the unload teardown or a $pageleave.
+    _handle_visibility_change(): void {
+        if (document?.visibilityState === 'hidden') {
+            this._requestQueue?.flush()
+        }
     }
 
     _send_request(options: QueuedRequestWithOptions): void {
@@ -1654,172 +1888,14 @@ export class PostHog implements PostHogInterface {
         this._execute_array([item])
     }
 
-    // The persistence keys are literal in each channel, which keeps every write to a Meta
-    // identifier behind a known key while the logic below stays shared.
-    private get _facebookClickIdChannel(): MetaIdentifierChannel {
-        return {
-            property: FACEBOOK_CLICK_ID,
-            persistenceKey: PERSISTENCE_FACEBOOK_CLICK_ID,
-            cookieName: '_fbc',
-            pattern: FBC_PATTERN,
-            register: (value, delivered) =>
-                this.persistence?.register({ [PERSISTENCE_FACEBOOK_CLICK_ID]: { value, delivered } }),
-            unregister: () => this.persistence?.unregister(PERSISTENCE_FACEBOOK_CLICK_ID),
-        }
-    }
-
-    private get _facebookBrowserIdChannel(): MetaIdentifierChannel {
-        return {
-            property: FACEBOOK_BROWSER_ID,
-            persistenceKey: PERSISTENCE_FACEBOOK_BROWSER_ID,
-            cookieName: '_fbp',
-            pattern: FBP_PATTERN,
-            register: (value, delivered) =>
-                this.persistence?.register({ [PERSISTENCE_FACEBOOK_BROWSER_ID]: { value, delivered } }),
-            unregister: () => this.persistence?.unregister(PERSISTENCE_FACEBOOK_BROWSER_ID),
-        }
-    }
-
-    private _getPersistedMetaIdentifier(channel: MetaIdentifierChannel): PersistedMetaIdentifier | undefined {
-        const stored = this.persistence?.get_property(channel.persistenceKey)
-        if (isString(stored) && channel.pattern.test(stored)) {
-            return { value: stored, delivered: false }
-        }
-        if (isObject(stored) && isString(stored.value) && channel.pattern.test(stored.value)) {
-            return { value: stored.value, delivered: stored.delivered === true }
-        }
-        return undefined
-    }
-
-    // A value equal to the stored one keeps its delivery state, so a person property the server
-    // already accepted does not ride along on every later event.
-    private _storeMetaIdentifier(
-        channel: MetaIdentifierChannel,
-        value: string,
-        stored: PersistedMetaIdentifier | undefined
-    ): MetaIdentifierUpdate {
-        if (value === stored?.value) {
-            return { value, pending: !stored.delivered }
-        }
-        channel.register(value, false)
-        return { value, pending: true }
-    }
-
-    // Read under the switches of the URL click ID: save_campaign_params off or cookieless mode skips the read.
-    private _readMetaCookie(channel: MetaIdentifierChannel): string | undefined {
-        if (!this.config.save_campaign_params || this._inCookielessMode()) {
-            return undefined
-        }
-        const value = getCookieValue(channel.cookieName)
-        return isString(value) && channel.pattern.test(value) ? value : undefined
-    }
-
-    private _updateFacebookClickId(
-        fbclid: unknown,
-        providedFbc: unknown,
-        hasProvidedFbc: boolean,
-        unsetFbc: boolean
-    ): MetaIdentifierUpdate | undefined {
-        if (!this.persistence) {
-            return undefined
-        }
-
-        const channel = this._facebookClickIdChannel
-        const stored = this._getPersistedMetaIdentifier(channel)
-
-        // An unset clears the store for this event only: the cookie stays, so a later event reads it again.
-        if (unsetFbc) {
-            channel.unregister()
-            return undefined
-        }
-
-        // Keep an explicitly supplied value as the local source of truth too, so a later event with
-        // the same fbclid cannot replace its original timestamp.
-        if (hasProvidedFbc) {
-            if (!isString(providedFbc) || !FBC_PATTERN.test(providedFbc)) {
-                channel.unregister()
-                return undefined
-            }
-            return this._storeMetaIdentifier(channel, providedFbc, stored)
-        }
-
-        const urlClick = isString(fbclid) && FBCLID_PATTERN.test(fbclid) ? fbclid : undefined
-
-        const cookieFbc = this._readMetaCookie(channel)
-        if (cookieFbc && fbcCookieWins(cookieFbc, urlClick, stored)) {
-            return this._storeMetaIdentifier(channel, cookieFbc, stored)
-        }
-
-        if (urlClick) {
-            if (stored?.value.split('.')[3] === urlClick) {
-                return { value: stored.value, pending: !stored.delivered }
-            }
-            return this._storeMetaIdentifier(channel, `fb.1.${Date.now()}.${urlClick}`, stored)
-        }
-
-        return stored ? { value: stored.value, pending: !stored.delivered } : undefined
-    }
-
-    // Meta's _fbp cookie identifies the browser rather than a click, so PostHog cannot derive it.
-    // The value comes from the cookie the pixel mints, which makes it available to a conversion the
-    // Conversions API sends later from a backend.
-    private _updateFacebookBrowserId(
-        providedFbp: unknown,
-        hasProvidedFbp: boolean,
-        unsetFbp: boolean
-    ): MetaIdentifierUpdate | undefined {
-        if (!this.persistence) {
-            return undefined
-        }
-
-        const channel = this._facebookBrowserIdChannel
-        const stored = this._getPersistedMetaIdentifier(channel)
-
-        // As for $fbc, an unset applies to this event only.
-        if (unsetFbp) {
-            channel.unregister()
-            return undefined
-        }
-
-        if (hasProvidedFbp) {
-            if (!isString(providedFbp) || !FBP_PATTERN.test(providedFbp)) {
-                channel.unregister()
-                return undefined
-            }
-            return this._storeMetaIdentifier(channel, providedFbp, stored)
-        }
-
-        const cookieFbp = this._readMetaCookie(channel)
-        if (cookieFbp) {
-            return this._storeMetaIdentifier(channel, cookieFbp, stored)
-        }
-
-        return stored ? { value: stored.value, pending: !stored.delivered } : undefined
-    }
-
-    private _markMetaIdentifiersDelivered(sent: SentMetaIdentifier[]): void {
-        if (!this.persistence) {
-            return
-        }
-        const awaitingDelivery = ({ channel, value }: SentMetaIdentifier) => {
-            const stored = this._getPersistedMetaIdentifier(channel)
-            return stored?.value === value && !stored.delivered
-        }
-        // Later callbacks in a batch find the value already delivered and skip the refresh.
-        const toConfirm = sent.filter(awaitingDelivery)
-        if (!toConfirm.length) {
-            return
-        }
-        // A sibling may have stored a newer value since this request was sent.
-        this.persistence.refreshMetaIdentifiers()
-        toConfirm.filter(awaitingDelivery).forEach(({ channel, value }) => channel.register(value, true))
-    }
-
     /**
      * Captures an event with optional properties and configuration.
      *
      * @remarks
      * You can capture arbitrary object-like values as events. [Learn about capture best practices](/docs/product-analytics/capture-events)
+     *
+     * To send a critical event right before page navigation or reload, pass `{ transport: 'sendBeacon', send_instantly: true }`.
+     * Passing `transport: 'sendBeacon'` alone chooses the transport without bypassing the batch queue, so add `send_instantly: true` when you cannot wait for the flush interval.
      *
      * @example
      * ```js
@@ -1828,6 +1904,16 @@ export class PostHog implements PostHogInterface {
      *     button_name: 'Get Started',
      *     page: 'homepage'
      * })
+     * ```
+     *
+     * @example
+     * ```js
+     * // send immediately before page unload
+     * posthog.capture(
+     *     'user_clicked_reload',
+     *     { button: 'reload' },
+     *     { transport: 'sendBeacon', send_instantly: true }
+     * )
      * ```
      *
      * {@label Capture}
@@ -1844,6 +1930,16 @@ export class PostHog implements PostHogInterface {
         event_name: EventName,
         properties?: Properties | null,
         options?: CaptureOptions
+    ): CaptureResult | undefined {
+        return this._captureEvent(event_name, properties, options)
+    }
+
+    /** @internal Capture an event, optionally using properties snapshotted before deferred delivery. */
+    _captureEvent(
+        event_name: EventName,
+        properties?: Properties | null,
+        options?: CaptureOptions,
+        capturedProperties?: Properties
     ): CaptureResult | undefined {
         // While developing, a developer might purposefully _not_ call init(),
         // in this case, we would like capture to be a noop.
@@ -1912,131 +2008,148 @@ export class PostHog implements PostHogInterface {
             )
         }
 
-        // Reconcile sibling-subdomain cookie identity changes before updating
-        // sessionPersistence so adopting an anonymous reset does not wipe the
-        // campaign, referrer, or search properties recorded for this event.
-        this.persistence.syncCookieProperties()
-        this._processCookieIdentityChange()
-
-        // update persistence
-        this.sessionPersistence.update_search_keyword()
-
-        // The initial campaign/referrer props need to be stored in the regular persistence, as they are there to mimic
-        // the person-initial props. The non-initial versions are stored in the sessionPersistence, as they are sent
-        // with every event and used by the session table to create session-initial props.
-        let campaignParams: Properties | undefined
-        if (this.config.save_campaign_params) {
-            campaignParams = this.sessionPersistence.update_campaign_params()
-        }
-        if (this.config.save_referrer) {
-            this.sessionPersistence.update_referrer_info()
-        }
-
-        if (this.config.save_campaign_params || this.config.save_referrer) {
-            this.persistence.set_initial_person_info()
-        }
-
-        const systemTime = new Date()
-        const timestamp = options?.timestamp || systemTime
-
-        // codeql[js/insecure-randomness] Event UUIDs are identifiers for deduplication, not secrets.
-        const uuid = getEventUuid(options?.uuid, uuidv7)
-        let data: CaptureResult = {
-            uuid,
-            event: event_name,
-            properties: this._calculateEventProperties(event_name, properties || {}, timestamp, uuid, false, true),
-        }
-
-        // A config version 2 flag event never carries some properties, and the flags extension names
-        // them for the event it is capturing. They are dropped here, after the super properties are
-        // merged, so a registered property cannot add them.
-        const flagEventCapture = this.featureFlags?.flagEventCapture?.(properties)
-        if (flagEventCapture) {
-            each(flagEventCapture.omit, (name) => {
-                delete data.properties[name]
-            })
-            // The extension drops an exposure whose distinct ID, groups, session or person processing is not
-            // the one its call was captured with.
-            if (flagEventCapture.resolved?.(data.properties) === false) {
-                return
-            }
-        }
-
-        // Route pageviews to $bot_pageview when bot detected and preview flag enabled
-        if (event_name === EVENT_PAGEVIEW && this.config.__preview_capture_bot_pageviews && isBot) {
-            data.event = '$bot_pageview'
-            // While it's obvious that a $bot_pageview is (likely) from a bot, we explicitly set $browser_type
-            // to make it easy to filter and test bot pageviews in the product
-            data.properties.$browser_type = 'bot'
-        }
-
-        if (clientRateLimitContext) {
-            data.properties['$lib_rate_limit_remaining_tokens'] = clientRateLimitContext.remainingTokens
-        }
-
-        // When the server gates this project into minimal $feature_flag_called events and the
-        // evaluated flag is not linked to an experiment, the fully merged properties are rebuilt
-        // from the strict allowlist below (after the last SDK-added property) so super properties
-        // and the context envelope are structurally excluded. Any missing signal falls back to
-        // the full event.
-        const shouldSendMinimalFlagCalledEvent =
-            event_name === '$feature_flag_called' &&
-            data.properties['$feature_flag_has_experiment'] === false &&
-            this.get_property(PERSISTENCE_MINIMAL_FLAG_CALLED_EVENTS) === true
-
-        const setProperties = options?.$set
-        if (setProperties && !shouldSendMinimalFlagCalledEvent) {
-            data.$set = options?.$set
-        }
-
-        const propertySet = isObject(properties?.$set) ? properties.$set : undefined
-        const propertyUnset = isArray(properties?.$unset) ? properties.$unset : []
-        const optionUnset = options?.$unset || []
-        const callerValueFor = (property: string) => {
-            const hasOptionValue = !!options?.$set && property in options.$set
-            const hasPropertyValue = !!propertySet && property in propertySet
-            return {
-                hasProvided: hasOptionValue || hasPropertyValue,
-                provided: hasOptionValue ? options?.$set?.[property] : propertySet?.[property],
-                unset: propertyUnset.indexOf(property) !== -1 || optionUnset.indexOf(property) !== -1,
-            }
-        }
-        this.persistence.refreshMetaIdentifiersBeforeCapture()
-        const fbcCallerValue = callerValueFor(FACEBOOK_CLICK_ID)
-        const fbpCallerValue = callerValueFor(FACEBOOK_BROWSER_ID)
-        const metaIdentifiers = [
-            {
-                channel: this._facebookClickIdChannel,
-                hasProvided: fbcCallerValue.hasProvided,
-                update: this._updateFacebookClickId(
-                    campaignParams?.fbclid,
-                    fbcCallerValue.provided,
-                    fbcCallerValue.hasProvided,
-                    fbcCallerValue.unset
-                ),
-            },
-            {
-                channel: this._facebookBrowserIdChannel,
-                hasProvided: fbpCallerValue.hasProvided,
-                update: this._updateFacebookBrowserId(
-                    fbpCallerValue.provided,
-                    fbpCallerValue.hasProvided,
-                    fbpCallerValue.unset
-                ),
-            },
-        ]
-        for (const { channel, hasProvided, update } of metaIdentifiers) {
+        const persistence = this.persistence
+        const sessionPersistence = this.sessionPersistence
+        const prepared = withRawCookieCache(() => {
+            // Reconcile sibling-subdomain cookie identity changes before updating
+            // sessionPersistence so adopting an anonymous reset does not wipe the
+            // campaign, referrer, or search properties recorded for this event.
+            persistence.syncCookieProperties()
+            const adoptedIdentityChange = this._processCookieIdentityChange()
             if (
-                update &&
-                data.properties.$process_person_profile === true &&
-                update.pending &&
-                !hasProvided &&
-                !shouldSendMinimalFlagCalledEvent
+                capturedProperties &&
+                adoptedIdentityChange &&
+                persistence.get_property(USER_STATE) === USER_STATE_ANONYMOUS
             ) {
-                // An explicit person property supplied by the caller wins over the SDK-derived value.
-                data.$set = { [channel.property]: update.value, ...data.$set }
+                return undefined
             }
+
+            // update persistence
+            sessionPersistence.update_search_keyword()
+
+            // The initial campaign/referrer props need to be stored in the regular persistence, as they are there to mimic
+            // the person-initial props. The non-initial versions are stored in the sessionPersistence, as they are sent
+            // with every event and used by the session table to create session-initial props.
+            let campaignParams: Properties | undefined
+            if (this.config.save_campaign_params) {
+                campaignParams = sessionPersistence.update_campaign_params()
+            }
+            if (this.config.save_referrer) {
+                sessionPersistence.update_referrer_info()
+            }
+
+            if (this.config.save_campaign_params || this.config.save_referrer) {
+                persistence.set_initial_person_info()
+            }
+
+            const systemTime = new Date()
+            const timestamp = options?.timestamp || systemTime
+
+            // codeql[js/insecure-randomness] Event UUIDs are identifiers for deduplication, not secrets.
+            const uuid = getEventUuid(options?.uuid, uuidv7)
+            if (
+                capturedProperties &&
+                capturedProperties['$process_person_profile'] === true &&
+                this._hasPersonProcessing()
+            ) {
+                this._requirePersonProcessing('_calculate_event_properties')
+            }
+            const data: CaptureResult = {
+                uuid,
+                event: event_name,
+                properties:
+                    capturedProperties ??
+                    this._calculateEventProperties(event_name, properties || {}, timestamp, uuid, false, true),
+            }
+
+            // A config version 2 flag event never carries some properties, and the flags extension names
+            // them for the event it is capturing. They are dropped here, after the super properties are
+            // merged, so a registered property cannot add them.
+            const flagEventCapture = this.featureFlags?.flagEventCapture?.(properties)
+            if (flagEventCapture) {
+                each(flagEventCapture.omit, (name) => {
+                    delete data.properties[name]
+                })
+                // The extension drops an exposure whose distinct ID, groups, session or person processing is not
+                // the one its call was captured with.
+                if (flagEventCapture.resolved?.(data.properties) === false) {
+                    return undefined
+                }
+            }
+
+            // Route pageviews to $bot_pageview when bot detected and preview flag enabled
+            if (event_name === EVENT_PAGEVIEW && this.config.__preview_capture_bot_pageviews && isBot) {
+                data.event = '$bot_pageview'
+                // While it's obvious that a $bot_pageview is (likely) from a bot, we explicitly set $browser_type
+                // to make it easy to filter and test bot pageviews in the product
+                data.properties.$browser_type = 'bot'
+            }
+
+            if (clientRateLimitContext) {
+                data.properties['$lib_rate_limit_remaining_tokens'] = clientRateLimitContext.remainingTokens
+            }
+
+            // When the server gates this project into minimal $feature_flag_called events and the
+            // evaluated flag is not linked to an experiment, the fully merged properties are rebuilt
+            // from the strict allowlist below (after the last SDK-added property) so super properties
+            // and the context envelope are structurally excluded. Any missing signal falls back to
+            // the full event.
+            const shouldSendMinimalFlagCalledEvent =
+                event_name === '$feature_flag_called' &&
+                data.properties['$feature_flag_has_experiment'] === false &&
+                this.get_property(PERSISTENCE_MINIMAL_FLAG_CALLED_EVENTS) === true
+
+            const setProperties = options?.$set
+            if (setProperties && !shouldSendMinimalFlagCalledEvent) {
+                data.$set = options?.$set
+            }
+
+            const propertySet = isObject(properties?.$set) ? properties.$set : undefined
+            const propertyUnset = isArray(properties?.$unset) ? properties.$unset : []
+            const optionUnset = options?.$unset || []
+            // Read under the switches of the URL click ID: save_campaign_params off or cookieless mode skips the read.
+            const canReadMetaCookie = !!(this.config.save_campaign_params && !this._inCookielessMode())
+            persistence.refreshMetaIdentifiersBeforeCapture()
+            const metaIdentifiers = META_IDENTIFIER_CHANNELS.map((channel) => {
+                const property = channel.property
+                const hasOptionValue = !!options?.$set && property in options.$set
+                const hasProvided = hasOptionValue || (!!propertySet && property in propertySet)
+                const update = updateMetaIdentifier(
+                    persistence,
+                    channel,
+                    hasOptionValue ? options?.$set?.[property] : propertySet?.[property],
+                    hasProvided,
+                    propertyUnset.indexOf(property) !== -1 || optionUnset.indexOf(property) !== -1,
+                    canReadMetaCookie,
+                    campaignParams?.fbclid
+                )
+                if (
+                    update &&
+                    data.properties.$process_person_profile === true &&
+                    update.pending &&
+                    !hasProvided &&
+                    !shouldSendMinimalFlagCalledEvent
+                ) {
+                    // An explicit person property supplied by the caller wins over the SDK-derived value.
+                    data.$set = { [property]: update.value, ...data.$set }
+                }
+                return { channel, update }
+            })
+
+            return {
+                data,
+                systemTime,
+                timestamp,
+                flagEventCapture,
+                shouldSendMinimalFlagCalledEvent,
+                metaIdentifiers,
+            }
+        })
+        if (!prepared) {
+            return
         }
+        let { data } = prepared
+        const { systemTime, timestamp, flagEventCapture, shouldSendMinimalFlagCalledEvent, metaIdentifiers } = prepared
         const unsetProperties = options?.$unset
         if (unsetProperties) {
             data.$unset = unsetProperties
@@ -2051,9 +2164,11 @@ export class PostHog implements PostHogInterface {
         // Minimal flag-called events must not carry $set_once. Skipping the calculation (rather
         // than dropping its result) avoids marking the initial person props as sent, so they
         // still go out with the next full event.
-        const setOnceProperties = shouldSendMinimalFlagCalledEvent
-            ? undefined
-            : this._calculate_set_once_properties(options?.$set_once, markSetOnceAsSent, forceIncludeInitialProps)
+        const setOnceProperties =
+            shouldSendMinimalFlagCalledEvent ||
+            (capturedProperties && data.properties.$process_person_profile === false)
+                ? undefined
+                : this._calculate_set_once_properties(options?.$set_once, markSetOnceAsSent, forceIncludeInitialProps)
         if (setOnceProperties) {
             data.$set_once = setOnceProperties
         }
@@ -2098,20 +2213,12 @@ export class PostHog implements PostHogInterface {
             }
         }
 
-        if (event_name === ProductTourEventName.SHOWN) {
-            const tourType = properties?.[ProductTourEventProperties.TOUR_TYPE]
-            if (tourType) {
-                data.$set = {
-                    ...data.$set,
-                    [`${ProductTourEventProperties.TOUR_LAST_SEEN_DATE}/${tourType}`]: new Date().toISOString(),
-                }
-            }
-        }
-
         // Top-level $set overriding values from the one from properties is taken from the plugin-server normalizeEvent
         // This doesn't handle $set_once, because posthog-people doesn't either
         const finalSet = { ...data.properties['$set'], ...data['$set'] }
-        if (!isEmptyObject(finalSet)) {
+        // A $set that repeats on every event, such as a pending $fbc or $fbp, must not reload flags on every event.
+        const storedPersonProperties = this.persistence.get_property(STORED_PERSON_PROPERTIES_KEY) || {}
+        if (Object.keys(finalSet).some((key) => storedPersonProperties[key] !== finalSet[key])) {
             this.setPersonPropertiesForFlags(finalSet)
         }
 
@@ -2125,6 +2232,14 @@ export class PostHog implements PostHogInterface {
                 // codeql[js/insecure-randomness] Event UUIDs are identifiers for deduplication, not secrets.
                 data.uuid = getEventUuid(data.uuid, uuidv7)
             }
+        }
+
+        if (event_name === '$$heatmap' && this.heatmaps?.filterHeatmapEvent) {
+            const filteredHeatmap = this.heatmaps.filterHeatmapEvent(data)
+            if (!filteredHeatmap) {
+                return
+            }
+            data = filteredHeatmap
         }
 
         if (
@@ -2172,7 +2287,7 @@ export class PostHog implements PostHogInterface {
                       fireCallbackOnDrop: true,
                       callback: (response) => {
                           if (response.statusCode >= 200 && response.statusCode < 300) {
-                              this._markMetaIdentifiersDelivered(metaIdentifiersToConfirm)
+                              markMetaIdentifiersDelivered(this.persistence, metaIdentifiersToConfirm)
                           }
                       },
                   }
@@ -2259,6 +2374,7 @@ export class PostHog implements PostHogInterface {
             // reconciling the reset snapshot. Clear the separate session store
             // here before assembling an event under the anonymous identity.
             this.sessionPersistence?.clear()
+            this.exceptionObserver?.reset()
             this._sessionRegisteredPropKeys.clear()
             this._persistSessionRegisteredPropKeys()
         }
@@ -2475,7 +2591,7 @@ export class PostHog implements PostHogInterface {
         const sanitize_properties = this.config.sanitize_properties
         if (sanitize_properties) {
             logger.error(SANITIZE_DEPRECATED)
-            properties = sanitize_properties(properties, eventName)
+            properties = withoutRawCookieCache(() => sanitize_properties(properties, eventName))
         }
 
         // add person processing flag as very last step, so it cannot be overridden
@@ -2971,40 +3087,11 @@ export class PostHog implements PostHogInterface {
      *
      * @example
      * ```js
-     * const toggleBeta = (betaKey) => {
-     *   if (activeBetas.some(
-     *     beta => beta.flagKey === betaKey
-     *   )) {
-     *     posthog.updateEarlyAccessFeatureEnrollment(
-     *       betaKey,
-     *       false
-     *     )
-     *     setActiveBetas(
-     *       prevActiveBetas => prevActiveBetas.filter(
-     *         item => item.flagKey !== betaKey
-     *       )
-     *     );
-     *     return
-     *   }
+     * // Opt in to an early access feature
+     * posthog.updateEarlyAccessFeatureEnrollment('beta-feature', true)
      *
-     *   posthog.updateEarlyAccessFeatureEnrollment(
-     *     betaKey,
-     *     true
-     *   )
-     *   setInactiveBetas(
-     *     prevInactiveBetas => prevInactiveBetas.filter(
-     *       item => item.flagKey !== betaKey
-     *     )
-     *   );
-     * }
-     *
-     * const registerInterest = (featureKey) => {
-     *   posthog.updateEarlyAccessFeatureEnrollment(
-     *     featureKey,
-     *     true
-     *   )
-     *   // Update UI to show user has registered
-     * }
+     * // Opt out
+     * posthog.updateEarlyAccessFeatureEnrollment('beta-feature', false)
      * ```
      *
      * @public
@@ -3024,36 +3111,10 @@ export class PostHog implements PostHogInterface {
      *
      * @example
      * ```js
-     * const posthog = usePostHog()
-     * const activeFlags = useActiveFeatureFlags()
-     *
-     * const [activeBetas, setActiveBetas] = useState([])
-     * const [inactiveBetas, setInactiveBetas] = useState([])
-     * const [comingSoonFeatures, setComingSoonFeatures] = useState([])
-     *
-     * useEffect(() => {
-     *   posthog.getEarlyAccessFeatures((features) => {
-     *     // Filter features by stage
-     *     const betaFeatures = features.filter(feature => feature.stage === 'beta')
-     *     const conceptFeatures = features.filter(feature => feature.stage === 'concept')
-     *
-     *     setComingSoonFeatures(conceptFeatures)
-     *
-     *     if (!activeFlags || activeFlags.length === 0) {
-     *       setInactiveBetas(betaFeatures)
-     *       return
-     *     }
-     *
-     *     const activeBetas = betaFeatures.filter(
-     *             beta => activeFlags.includes(beta.flagKey)
-     *         );
-     *     const inactiveBetas = betaFeatures.filter(
-     *             beta => !activeFlags.includes(beta.flagKey)
-     *         );
-     *     setActiveBetas(activeBetas)
-     *     setInactiveBetas(inactiveBetas)
-     *   }, true, ['concept', 'beta'])
-     * }, [activeFlags])
+     * posthog.getEarlyAccessFeatures((features) => {
+     *     const betaFeatures = features.filter((feature) => feature.stage === 'beta')
+     *     console.log(betaFeatures)
+     * }, true, ['concept', 'beta'])
      * ```
      *
      * @public
@@ -3181,8 +3242,8 @@ export class PostHog implements PostHogInterface {
      * posthog.onSessionId(function(sessionId, windowId) { // do something })
      * ```
      *
-     * @param {Function} [callback] The callback function will be called once a session id is present or when it or the window id are updated.
-     * @returns {Function} A function that can be called to unsubscribe the listener. E.g. Used by `useEffect` when the component unmounts.
+     * @param callback - Called once a session ID is present or when it or the window ID changes.
+     * @returns Unsubscribe function.
      */
     onSessionId(callback: SessionIdChangedCallback): () => void {
         return this.sessionManager?.onSessionId(callback) ?? (() => {})
@@ -3406,6 +3467,26 @@ export class PostHog implements PostHogInterface {
         )
     }
 
+    private _hasValidDistinctId(): boolean {
+        const distinctId: unknown = this.get_distinct_id()
+        if (isNumber(distinctId)) {
+            return isFinite(distinctId)
+        }
+        if (!isString(distinctId) || isEmptyString(distinctId)) {
+            return false
+        }
+        // Ingestion refuses to merge placeholder IDs, so every browser holding one shares a person forever.
+        if (distinctId === COOKIELESS_SENTINEL_VALUE) {
+            return this._inCookielessMode()
+        }
+        return !isPlaceholderDistinctId(distinctId)
+    }
+
+    private _getValidStoredDeviceId(): string | undefined {
+        const deviceId: unknown = this.get_property('$device_id')
+        return isString(deviceId) && !isEmptyString(deviceId) ? deviceId : undefined
+    }
+
     private _validateIdentifyId(id: string | undefined): id is string {
         if (!id || isEmptyString(id)) {
             logger.critical('Unique user id has not been set in posthog.identify')
@@ -3417,7 +3498,7 @@ export class PostHog implements PostHogInterface {
             )
             return false
         }
-        if (isDistinctIdStringLike(id) || ['undefined', 'null'].includes(id.toLowerCase())) {
+        if (isPlaceholderDistinctId(id)) {
             logger.critical(
                 `The string "${id}" was set in posthog.identify which indicates an error. This ID should be unique to the user and not a hardcoded string.`
             )
@@ -3435,6 +3516,10 @@ export class PostHog implements PostHogInterface {
      * @remarks
      * By default, PostHog assigns each user a randomly generated `distinct_id`. Use this method to
      * replace that ID with your own unique identifier (like a user ID from your database).
+     *
+     * Under `person_profiles: 'identified_only'` (the default), calling `identify`, `alias`, `group`,
+     * `setPersonProperties`, `unsetPersonProperties`, `createPersonProfile` or `setGroupPropertiesForFlags`
+     * creates a person profile for the user. Calling `setPersonPropertiesForFlags` does not create a person profile.
      *
      * @example
      * ```js
@@ -3529,6 +3614,9 @@ export class PostHog implements PostHogInterface {
 
             const identityDidChange = new_distinct_id !== previous_distinct_id
             const shouldTransitionToIdentified = !identityDidChange && isKnownAnonymous
+            if (identityDidChange && !isKnownAnonymous) {
+                this.sessionRecording?.discardHeldDataOnStop()
+            }
 
             // send an $identify event any time the distinct_id is changing and the old ID is an anonymous ID
             // - logic on the server will determine whether or not to do anything with it.
@@ -3627,7 +3715,17 @@ export class PostHog implements PostHogInterface {
      *
      * @remarks
      * Updates user properties that are stored with the person profile in PostHog.
-     * If `person_profiles` is set to `identified_only` and no profile exists, this will create one.
+     *
+     * If `person_profiles` is `identified_only` (the default) and the user is still anonymous, this creates a
+     * person profile and enables person processing for that user. This is stored and stays on until `reset()`,
+     * so this call and every later event from that user are processed and billed as identified events, even
+     * if they never call `identify`. This is intentional, so the properties are never lost.
+     *
+     * To keep anonymous visitors personless, wait until you know who the user is and pass the properties to
+     * `identify(distinctId, userPropertiesToSet, userPropertiesToSetOnce)`, or call this method after `identify`.
+     * To target feature flags without creating a profile, use `setPersonPropertiesForFlags`.
+     *
+     * If `person_profiles` is set to `never`, this call is ignored.
      *
      * @example
      * ```js
@@ -3691,6 +3789,8 @@ export class PostHog implements PostHogInterface {
      * Deletes the given person properties from the person profile in PostHog. This is the
      * counterpart to {@link setPersonProperties} — instead of hand-passing `$unset` inside a
      * `capture()` call, you can remove properties with a dedicated method.
+     * Like {@link setPersonProperties}, under `person_profiles: 'identified_only'` this creates a person profile
+     * for an anonymous user and keeps person processing on for their later events until `reset()`.
      * If `person_profiles` is set to `never`, this call is ignored.
      *
      * `$fbc` and `$fbp` read by the SDK are unset for this call only. `save_campaign_params: false` stops the reads.
@@ -3891,6 +3991,11 @@ export class PostHog implements PostHogInterface {
      *
      * {@label Feature flags}
      *
+     * @remarks
+     * Unlike {@link setPersonPropertiesForFlags}, under `person_profiles: 'identified_only'` this creates a person
+     * profile for an anonymous user and keeps person processing on for their later events until `reset()`.
+     * If `person_profiles` is set to `never`, this call is ignored.
+     *
      * @public
      *
      * @example
@@ -4002,6 +4107,7 @@ export class PostHog implements PostHogInterface {
         if (!this.__loaded) {
             return logger.uninitializedWarning('posthog.reset')
         }
+        this._retryQueue?.clearStoredReplayHandoff()
         const bootstrapSessionID = bootstrap?.sessionID
         this.config.bootstrap = bootstrap || this._originalUserConfig?.bootstrap || {}
         this.featureFlags?.updateConfig?.(this.config, this._shouldDisableFlags())
@@ -4025,9 +4131,13 @@ export class PostHog implements PostHogInterface {
         // opted out by default that flips capturing back off, and nothing else surfaces it: events
         // are dropped with no error. Warn instead of failing silently.
         const wasCapturing = this.is_capturing()
+        const wasOptedOut = this.has_opted_out_capturing()
+        this.exceptionObserver?.reset()
 
         if (!isConsentTransition) {
             this.consent.reset()
+            // Dead clicks queued before the reset belong to the old identity.
+            this.deadClicksAutocapture?.discardPending()
         }
 
         if (!isConsentTransition && wasCapturing && !this.is_capturing()) {
@@ -4130,6 +4240,10 @@ export class PostHog implements PostHogInterface {
             this.conversations?.onRemoteConfig(this._lastRemoteConfig)
         }
 
+        if (!isConsentTransition && wasOptedOut) {
+            this._startReplayIfConsentAllows()
+        }
+
         // Reload feature flags for the reset user, just like identify()
         // does when the distinct_id changes.
         this.reloadFeatureFlags()
@@ -4158,8 +4272,7 @@ export class PostHog implements PostHogInterface {
      *
      * @public
      *
-     * @param {number} [_shutdownTimeoutMs] Retained for parity with the Node.js SDK; ignored in browsers.
-     * @returns {Promise<void>} A promise that resolves once best-effort cleanup and queue flushing complete.
+     * @returns Resolves once best-effort cleanup and queue flushing complete.
      */
     async shutdown(_shutdownTimeoutMs?: number): Promise<void> {
         void _shutdownTimeoutMs
@@ -4182,8 +4295,10 @@ export class PostHog implements PostHogInterface {
             () => this.metrics?.flush('sendBeacon'),
             () => this.metrics?.dispose(),
             () => this.logs?.dispose(),
+            () => this.exceptionObserver?.dispose(),
             () => this.surveys?.dispose(),
             () => this.autocapture?.dispose(),
+            () => this.webVitalsAutocapture?.dispose(),
             () => unsubscribe?.(),
             () => this._requestQueue?.unload(),
             () => this._retryQueue?.unload(),
@@ -4270,7 +4385,7 @@ export class PostHog implements PostHogInterface {
      * @example
      * ```js
      * // use in loaded callback
-     * posthog.init('token', {
+     * posthog.init('<ph_project_token>', {
      *     loaded: (posthog) => {
      *         const id = posthog.get_distinct_id()
      *         // use the ID
@@ -4433,7 +4548,8 @@ export class PostHog implements PostHogInterface {
     set_config(config: Partial<PostHogConfig>): void {
         const oldConfig = { ...this.config }
         if (isObject(config)) {
-            extend(this.config, configRenames(config))
+            const updatedConfig = configRenames(config)
+            extend(this.config, updatedConfig)
 
             const isPersistenceDisabled = this._is_persistence_disabled()
             // _init creates persistence after applying the initial configuration.
@@ -4486,15 +4602,24 @@ export class PostHog implements PostHogInterface {
 
             this.featureFlags?.updateConfig?.(this.config, this._shouldDisableFlags())
 
-            this.exceptionObserver?.onConfigChange()
+            this.exceptionObserver?.onConfigChange(updatedConfig, oldConfig)
             this.exceptions?.onConfigChange()
             this.metrics?.onConfigChange()
             this.webMCP?.startIfEnabled()
 
+            if (
+                config.disable_session_recording ||
+                config.persistence === 'memory' ||
+                config.before_send ||
+                config.session_recording?.selectMaskingFn
+            ) {
+                this._retryQueue?.clearStoredReplayHandoff()
+            }
             this.sessionRecording?.startIfEnabledOrStop()
             this.tracingHeaders?.startIfEnabledOrStop()
             this.autocapture?.startIfEnabled()
             this.heatmaps?.startIfEnabled()
+            this.webVitalsAutocapture?.startIfEnabledOrStop()
             if ('capture_pageview' in config || 'disable_capture_url_hashes' in config) {
                 this.historyAutocapture?.startIfEnabledOrStop()
             }
@@ -4523,7 +4648,7 @@ export class PostHog implements PostHogInterface {
     }
 
     /**
-     * turns session recording on, and updates the config option `disable_session_recording` to false
+     * Turns session recording on and sets `disable_session_recording` to `false`.
      *
      * {@label Session replay}
      *
@@ -4537,13 +4662,11 @@ export class PostHog implements PostHogInterface {
      *
      * @example
      * ```js
-     * // Start and override controls
+     * // Start and override specific controls
      * posthog.startSessionRecording({
-     *   // you don't have to send all of these
-     *   sampling: true || false,
-     *   linked_flag: true || false,
-     *   url_trigger: true || false,
-     *   event_trigger: true || false
+     *   sampling: true,
+     *   linked_flag: false,
+     *   url_trigger: true,
      * })
      * ```
      *
@@ -4589,8 +4712,7 @@ export class PostHog implements PostHogInterface {
     }
 
     /**
-     * turns session recording off, and updates the config option
-     * disable_session_recording to true
+     * Turns session recording off and sets `disable_session_recording` to `true`.
      *
      * {@label Session replay}
      *
@@ -4607,8 +4729,7 @@ export class PostHog implements PostHogInterface {
     }
 
     /**
-     * returns a boolean indicating whether session recording
-     * is currently running
+     * Returns whether session recording is currently running.
      *
      * {@label Session replay}
      *
@@ -4629,7 +4750,71 @@ export class PostHog implements PostHogInterface {
     }
 
     /**
-     * Capture a caught exception manually
+     * Tells PostHog the user is active when they interact without using the page, for example by voice.
+     *
+     * {@label Session replay}
+     *
+     * @remarks
+     * Sessions and session replay only count clicks, key presses, scrolls, and touches as activity.
+     * Call this when your app knows the user is engaged without that input, such as while they speak to a voice agent.
+     * While the page is visible, it keeps the session from timing out, and while session replay records, it also wakes
+     * an idle recording and counts toward the recording's active time. Calls on a page that is not visible and calls
+     * less than a second apart are ignored.
+     * Activity ends about 5 seconds after the last call, so call it repeatedly while the engagement lasts, for example
+     * from events that fire while someone speaks. Calls up to 5 seconds apart count as one continuous active stretch.
+     * Call it for the conversation, not for background data updates, or a page left open keeps recording.
+     *
+     * @public
+     *
+     * @example
+     * ```js
+     * // partial transcripts arrive several times a second while the user speaks
+     * speechToText.on('partial_transcript', () => posthog.markUserActivity('user_speech'))
+     * // audio chunks arrive while the agent replies
+     * voiceAgent.on('audio_chunk', () => posthog.markUserActivity('agent_speech'))
+     * ```
+     *
+     * @param reason - optional label shown on the recording timeline: up to 64 letters, digits, `_`, `.` or `-`.
+     * Any other value is dropped. Replay masking does not apply to it, and the format check cannot tell a label from
+     * a name or a number, so pass a fixed label such as `voice_turn`, never what the user said or who they are.
+     */
+    markUserActivity(reason?: string): void {
+        // a page that is not visible (a background tab, or a prerender) shows nothing worth recording.
+        // Its session check can also rotate the session (past the 24-hour cap, for example) while replay
+        // is not idle, and that rotation starts a recording with no interaction hold, so an app that keeps
+        // reporting activity there would ship recordings nobody watched
+        // in cookieless mode replay is off, and a session check could write this tab's stale identity back to a
+        // cookie that a rejection in another tab deleted
+        if (
+            !this.__loaded ||
+            !this.sessionManager ||
+            !this.is_capturing() ||
+            this._inCookielessMode() ||
+            document?.visibilityState !== 'visible'
+        ) {
+            return
+        }
+        const now = Date.now()
+        const sinceLastMark = now - this._lastMarkedUserActivity
+        // a negative gap means the clock moved backwards, and throttling on it would drop every call until
+        // the clock caught up with the last mark
+        if (sinceLastMark >= 0 && sinceLastMark < USER_ACTIVITY_THROTTLE_MS) {
+            return
+        }
+        this._lastMarkedUserActivity = now
+
+        // runs before the marker, because after a long silence this check is what restarts a replay
+        // the idle reset stopped, and the marker must reach that new recording to release its hold
+        this.sessionManager.checkAndGetSessionAndWindowId(false)
+        if (this.sessionRecording?.started) {
+            this.sessionRecording.tryAddCustomEvent(USER_ACTIVITY_EVENT_TAG, {
+                reason: isString(reason) && USER_ACTIVITY_REASON_PATTERN.test(reason) ? reason : undefined,
+            })
+        }
+    }
+
+    /**
+     * Captures a caught exception manually.
      *
      * {@label Error tracking}
      *
@@ -4651,7 +4836,6 @@ export class PostHog implements PostHogInterface {
      * posthog.captureException(error, {
      *   customProperty: 'value',
      *   anotherProperty: ['I', 'can be a list'],
-     *   ...
      * })
      * ```
      *
@@ -4744,7 +4928,7 @@ export class PostHog implements PostHogInterface {
     }
 
     /**
-     * turns exception autocapture on, and updates the config option `capture_exceptions` to the provided config (or `true`)
+     * Turns exception autocapture on and updates the `capture_exceptions` config option.
      *
      * {@label Error tracking}
      *
@@ -4760,10 +4944,9 @@ export class PostHog implements PostHogInterface {
      * ```js
      * // Start and override controls
      * posthog.startExceptionAutocapture({
-     *   // you don't have to send all of these (unincluded values will use the default)
-     *   capture_unhandled_errors: true || false,
-     *   capture_unhandled_rejections: true || false,
-     *   capture_console_errors: true || false
+     *   capture_unhandled_errors: true,
+     *   capture_unhandled_rejections: true,
+     *   capture_console_errors: false,
      * })
      * ```
      *
@@ -4774,7 +4957,7 @@ export class PostHog implements PostHogInterface {
     }
 
     /**
-     * turns exception autocapture off by updating the config option `capture_exceptions` to `false`
+     * Turns exception autocapture off by setting `capture_exceptions` to `false`.
      *
      * {@label Error tracking}
      *
@@ -4791,7 +4974,7 @@ export class PostHog implements PostHogInterface {
     }
 
     /**
-     * returns a boolean indicating whether the [toolbar](/docs/toolbar) loaded
+     * Returns whether the [toolbar](/docs/toolbar) loaded.
      *
      * {@label Toolbar}
      *
@@ -4817,7 +5000,7 @@ export class PostHog implements PostHogInterface {
      * @example
      * ```js
      * // grab value for '$user_id' after the posthog library has loaded
-     * posthog.init('<YOUR PROJECT TOKEN>', {
+     * posthog.init('<ph_project_token>', {
      *     loaded: function(posthog) {
      *         user_id = posthog.get_property('$user_id');
      *     }
@@ -4848,7 +5031,7 @@ export class PostHog implements PostHogInterface {
      * @example
      * ```js
      * // grab value for 'user_id' after the posthog library has loaded
-     * posthog.init('YOUR PROJECT TOKEN', {
+     * posthog.init('<ph_project_token>', {
      *     loaded: function(posthog) {
      *         user_id = posthog.getSessionProperty('user_id');
      *     }
@@ -4932,9 +5115,7 @@ export class PostHog implements PostHogInterface {
      * Marks the current user as a test user by setting the `$internal_or_test_user` person property to `true`.
      * This also enables person processing for the current user.
      *
-     * This is useful for using in a cohort your internal/test filters for your posthog org.
-     * @see https://posthog.com/tutorials/filter-internal-users
-     * Create a cohort with `$internal_or_test_user` IS SET, and set your internal test filters to be NOT IN that cohort.
+     * This is useful for excluding internal or test users from analytics. See [how to filter internal users](/tutorials/filter-internal-users) and create a cohort with `$internal_or_test_user` set.
      *
      * {@label Identification}
      *
@@ -4944,7 +5125,7 @@ export class PostHog implements PostHogInterface {
      * posthog.setInternalOrTestUser()
      *
      * // Or use internal_or_test_user_hostname config for automatic detection
-     * posthog.init('token', { internal_or_test_user_hostname: 'localhost' })
+     * posthog.init('<ph_project_token>', { internal_or_test_user_hostname: 'localhost' })
      * ```
      *
      * @public
@@ -4988,11 +5169,19 @@ export class PostHog implements PostHogInterface {
     private _sync_opt_out_with_persistence(): boolean {
         const persistenceDisabled = this._is_persistence_disabled()
 
+        if (this.consent.isOptedOut()) {
+            this._retryQueue?.clearReplayRetries()
+        } else if (persistenceDisabled) {
+            this._retryQueue?.clearStoredReplayHandoff()
+        }
+
         // Release what console capture is holding as soon as capturing is off, rather
         // than at the next console write.
         if (!this.is_capturing()) {
             this.logs?._onOptOut()
             this.heatmaps?.discardPending()
+            this.deadClicksAutocapture?.discardPending()
+            this.exceptionObserver?.reset()
         }
 
         if (this.persistence?._disabled !== persistenceDisabled) {
@@ -5067,7 +5256,8 @@ export class PostHog implements PostHogInterface {
                 this.sessionPropsManager = new SessionPropsManager(this, this.sessionManager, this.persistence)
             }
             const SessionRecordingClass =
-                this.config.__extensionClasses?.sessionRecording ?? PostHog.__defaultExtensionClasses?.sessionRecording
+                getConfiguredExtensionClasses(this.config)?.sessionRecording ??
+                PostHog.__defaultExtensionClasses?.sessionRecording
             if (SessionRecordingClass) {
                 this.sessionRecording = this._replaceExtension(
                     this.sessionRecording,
@@ -5089,6 +5279,7 @@ export class PostHog implements PostHogInterface {
             this._syncCookielessIdentity()
         } else {
             this.heatmaps?.discardPending()
+            this.deadClicksAutocapture?.discardPending()
         }
 
         this.consent.optInOut(true)
@@ -5134,6 +5325,8 @@ export class PostHog implements PostHogInterface {
      * @remarks
      * Disables event tracking and data persistence (cookies/localStorage) for this PostHog instance.
      * If `opt_out_persistence_by_default` is true, SDK persistence will also be disabled.
+     * Session recording stops. Recording data from before the opt-out is sent if it could already be sent.
+     * Data that was still held back, by a trigger, a linked flag or the minimum duration, is dropped.
      *
      * @example
      * ```js
@@ -5149,11 +5342,29 @@ export class PostHog implements PostHogInterface {
             return
         }
 
+        if (this.config.cookieless_mode !== COOKIELESS_ON_REJECT && !this.has_opted_out_capturing()) {
+            // while consent still allows it, so what replay recorded before the opt-out is captured like any
+            // other event from before it, and nothing recorded after it can be
+            try {
+                this.sessionRecording?.stopBeforeOptOut()
+            } catch (e) {
+                // the opt-out itself must always take effect
+                logger.error('could not hand over session recording data before opting out', e)
+            }
+        }
+        this.exceptionObserver?.reset()
         this.consent.optInOut(false)
         this._sync_opt_out_with_persistence()
 
         if (this.config.cookieless_mode === COOKIELESS_ON_REJECT) {
+            // a repeated reject keeps the cookieless identity, so its pending clicks stay valid
+            if (this.get_distinct_id() !== COOKIELESS_SENTINEL_VALUE) {
+                this.deadClicksAutocapture?.discardPending()
+            }
             this._enterCookielessMode()
+        } else {
+            // opt_in_capturing() runs the same check, which starts a new recording
+            this.sessionRecording?.startIfEnabledOrStop()
         }
     }
 
@@ -5273,11 +5484,10 @@ export class PostHog implements PostHogInterface {
      *
      * {@label Privacy}
      *
-     * @see {PostHogConfig.cookieless_mode}
-     * @see {PostHogConfig.opt_out_persistence_by_default}
-     * @see {PostHogConfig.respect_dnt}
+     * @remarks
+     * Controlled by `cookieless_mode`, `opt_out_persistence_by_default`, and `respect_dnt`.
      *
-     * @returns {boolean} whether the posthog library is capturing events
+     * @returns Whether the SDK is capturing events.
      */
     is_capturing(): boolean {
         // Customer callbacks during reset must not emit events with a partially reset identity.
@@ -5304,7 +5514,17 @@ export class PostHog implements PostHogInterface {
      */
     clear_opt_in_out_capturing(): void {
         this.consent.reset()
+        this.deadClicksAutocapture?.discardPending()
         this._sync_opt_out_with_persistence()
+        this._startReplayIfConsentAllows()
+    }
+
+    // An opt-out stops replay, so clearing the stored consent has to start it again when that allows
+    // capturing. When it does not, a running recorder stays: it holds what it recorded with consent.
+    private _startReplayIfConsentAllows(): void {
+        if (!this.has_opted_out_capturing()) {
+            this.sessionRecording?.startIfEnabledOrStop()
+        }
     }
 
     _is_bot(): boolean | undefined {

@@ -146,6 +146,7 @@ export default class MutationBuffer {
   private canvasMaskingConfigured: observerParam['canvasMaskingConfigured'];
   private inlineImages: observerParam['inlineImages'];
   private slimDOMOptions: observerParam['slimDOMOptions'];
+  private maxDepth: observerParam['maxDepth'];
   private dataURLOptions: observerParam['dataURLOptions'];
   private doc: observerParam['doc'];
   private mirror: observerParam['mirror'];
@@ -177,6 +178,7 @@ export default class MutationBuffer {
         'canvasMaskingConfigured',
         'inlineImages',
         'slimDOMOptions',
+        'maxDepth',
         'dataURLOptions',
         'doc',
         'mirror',
@@ -730,6 +732,7 @@ export default class MutationBuffer {
       maskAllElementAttributes: this.maskAllElementAttributes,
       maskAttributeFn: this.maskAttributeFn,
       slimDOMOptions: this.slimDOMOptions,
+      maxDepth: this.maxDepth,
       dataURLOptions: this.dataURLOptions,
       recordCanvas: this.recordCanvas,
       canvasMaskingConfigured: this.canvasMaskingConfigured,

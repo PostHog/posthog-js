@@ -9,10 +9,12 @@ import { uuidv7 } from '@posthog/core'
 import type { BeforeSendFn, Event, McpEvent } from '../types'
 import { clientOptionFields, hasPersonlessDefault, settlePersonProcessing } from './event-options'
 import { log, type LoggerFn } from './logger'
-import { type PostHogCaptureEvent, buildPostHogCaptureEvents } from './posthog-events'
+import { type PostHogCaptureEvent, buildPostHogCaptureEvents, withoutErrorText } from './posthog-events'
 import { newPrefixedId } from './ids'
 import { sanitizeEvent } from './sanitization'
 import { truncateEvent } from './truncation'
+
+type PendingPromiseQueue = { addPendingPromise?: (promise: Promise<unknown>) => unknown }
 
 /** Per-event toggles consulted by the sink when fanning out an event. */
 export interface McpCaptureOptions {
@@ -52,6 +54,16 @@ export async function processMcpEvent(
   } catch (err) {
     logger(`Failed to truncate event: ${err}`)
     return null
+  }
+
+  // The placeholder names the tool as the limits left it, and is then held to the same limits.
+  if (processed.withholdErrorText && processed.error) {
+    try {
+      processed = truncateEvent(withoutErrorText(processed, processed.error))
+    } catch (err) {
+      logger(`Failed to withhold error text: ${err}`)
+      return null
+    }
   }
 
   processed.id = processed.id || newPrefixedId('evt')
@@ -119,6 +131,7 @@ export class McpEventSink {
   capture(event: McpEvent, options: McpCaptureOptions): Promise<void> {
     const capture = this.processAndCapture(event, options)
     this.pending.add(capture)
+    ;(this.posthog as unknown as PendingPromiseQueue).addPendingPromise?.(capture)
     const settle = (): void => {
       this.pending.delete(capture)
     }

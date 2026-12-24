@@ -203,9 +203,19 @@ export type PostHogCoreOptions = {
    * Determines when to create Person Profiles for users.
    *
    * - 'always': Always create a person profile for every user (anonymous and identified).
-   * - 'identified_only': Only create a person profile when the user is identified via identify(), alias(), or group().
-   *   Events captured before identification will NOT have person profiles and will be anonymous events.
-   * - 'never': Never create person profiles. identify(), alias(), and group() will be no-ops.
+   * - 'identified_only': Only create a person profile once identify(), alias(), group(), groupIdentify(),
+   *   setPersonProperties(), unsetPersonProperties() or createPersonProfile() is called.
+   *   Events captured before that are anonymous events without person profiles.
+   *   Any of these calls also enables person processing for an anonymous user. This is stored and stays on until
+   *   reset(), so the call and every later event from that user are processed and billed as identified events,
+   *   even if they never sign in. This is intentional, so person properties are never lost.
+   *   To keep anonymous users personless, pass person properties to identify() instead of calling
+   *   setPersonProperties() before it. To target feature flags without creating a profile, use
+   *   setPersonPropertiesForFlags().
+   * - 'never': Never create person profiles. The methods listed for 'identified_only' will be no-ops.
+   *
+   * `posthog-node` inherits this option but does not implement it (no-op). Control person processing per event there
+   * with `options: { process_person_profile: false }` on the call, in `withContext()`, or via `registerOptions()`.
    *
    * @default 'identified_only'
    *
@@ -298,6 +308,8 @@ export enum PostHogPersistedProperty {
   PushRegistered = 'push_registered',
   // Session id for which an event trigger has activated session replay. only used by posthog-react-native
   SessionReplayEventTriggerActivatedSession = 'session_replay_event_trigger_activated_session',
+  // Session replay v2 trigger groups activated by events or screens in a session. only used by posthog-react-native
+  SessionReplayTriggerGroupsActivation = 'session_replay_trigger_groups_activation',
   SurveyLastSeenDate = 'survey_last_seen_date', // only used by posthog-react-native
   SurveysInProgress = 'surveys_in_progress', // only used by posthog-react-native
   SurveysSeen = 'surveys_seen', // only used by posthog-react-native
@@ -332,6 +344,16 @@ export type PostHogCaptureOptions = {
    * capture('$exception') directly.
    */
   _originatedFromCaptureException?: boolean
+}
+
+/**
+ * Capture options with the event's `options`, as the React Native client accepts them on every
+ * event call. Core reads `options` from this type to decide whether an update processes the person.
+ * @internal
+ */
+export type PostHogCaptureOptionsWithEventOptions = PostHogCaptureOptions & {
+  /** Settings that tell PostHog how to process the event, sent apart from its properties. */
+  options?: { [key: string]: JsonType | undefined }
 }
 
 export type PostHogFetchResponse = {
@@ -443,8 +465,14 @@ export type FeatureFlagResult = {
 }
 
 export type FeatureFlagResultOptions = {
-  /** Whether to send a $feature_flag_called event. Defaults to true. */
+  /**
+   * Whether to send a $feature_flag_called event. Defaults to true.
+   *
+   * @deprecated Use `sendFeatureFlagEvent` instead.
+   */
   sendEvent?: boolean
+  /** Whether to send a $feature_flag_called event. Takes precedence over `sendEvent`. */
+  sendFeatureFlagEvent?: boolean
 }
 
 export type IsFeatureEnabledOptions = FeatureFlagResultOptions & {
@@ -541,6 +569,8 @@ export type PostHogFlagsStorageFormat = Pick<PostHogFeatureFlagDetails, 'flags'>
     errorsWhileComputingFlags?: boolean
     quotaLimited?: string[]
     requestError?: FeatureFlagRequestError
+    /** Set by a failed or quota-limited load when no load had succeeded and no flags were bootstrapped before it. */
+    noFlagsCached?: boolean
   }
 
 /**
@@ -594,6 +624,16 @@ export type FeatureFlagErrorType =
 export type FeatureFlagRequestError = {
   type: 'timeout' | 'connection_error' | 'api_error' | 'unknown_error'
   statusCode?: number
+}
+
+/**
+ * Property keys the caller knows are absent, sent to `/flags` as `person_property_keys_known_absent`
+ * and `group_property_keys_known_absent`. Empty lists are not sent.
+ */
+export type PostHogFlagsKnownAbsentPropertyKeys = {
+  personPropertyKeysKnownAbsent?: readonly string[]
+  /** Keyed by group type name. */
+  groupPropertyKeysKnownAbsent?: Readonly<Record<string, readonly string[]>>
 }
 
 /**
@@ -668,6 +708,8 @@ export type SurveyAppearance = {
   allowGoBack?: boolean
   // Optional override for the back button label.
   backButtonText?: string
+  // Optional override for the skip button label shown on optional questions.
+  skipButtonText?: string
   // widget options
   widgetType?: SurveyWidgetType
   widgetSelector?: string
@@ -735,6 +777,7 @@ export interface SurveyTranslation {
   introScreenButtonText?: string
   submitButtonText?: string
   backButtonText?: string
+  skipButtonText?: string
 }
 
 export interface SurveyQuestionTranslation {
@@ -767,6 +810,12 @@ export type BasicSurveyQuestion = SurveyQuestionBase & {
 export type LinkSurveyQuestion = SurveyQuestionBase & {
   type: typeof SurveyQuestionType.Link
   link?: string | null
+  /**
+   * Hides the button, so the survey shows only its text and a close button. Honored only when this is
+   * the survey's one question and the survey shows a close button: a web popup or the React Native
+   * survey modal. Inline web surveys, and SDKs without support for it, keep the button.
+   */
+  hideButton?: boolean
 }
 
 export type RatingSurveyQuestion = SurveyQuestionBase & {
@@ -955,6 +1004,14 @@ export type ActionStepType = {
   url?: string
   /** @default StringMatching.Contains */
   url_matching?: ActionStepStringMatching
+  /** Property filters for action step matching. */
+  properties?: {
+    key: string
+    value?: string | number | boolean | (string | number | boolean)[] | null
+    /** The action editor also saves `gte`, `lte`, `is_set` and `is_not_set`. */
+    operator?: PropertyOperator | 'gte' | 'lte' | 'is_set' | 'is_not_set'
+    type?: string
+  }[]
 }
 
 export type Logger = {
@@ -1019,6 +1076,8 @@ export type CaptureEvent = {
   $set_once?: PostHogEventProperties
   /** Timestamp for the event */
   timestamp?: Date
+  /** Settings that tell PostHog how to process the event, sent apart from its properties. */
+  options?: { [key: string]: JsonType | undefined }
 }
 
 /**

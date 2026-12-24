@@ -3724,6 +3724,59 @@ describe('getRemoteConfigPayload', () => {
         expect(callback).toHaveBeenCalledWith('payload')
     })
 
+    it('reads the remote config payload from a /flags?v=2 response', async () => {
+        client.sendRequest = vi.fn().mockImplementation(async () => ({
+            statusCode: 200,
+            json: {
+                flags: {
+                    'test-flag': {
+                        key: 'test-flag',
+                        enabled: true,
+                        variant: undefined,
+                        reason: { code: 'condition_match', condition_index: 0, description: 'Matched condition set 1' },
+                        metadata: { id: 1, version: 1, payload: '{"a":1}', description: undefined },
+                    },
+                },
+                errorsWhileComputingFlags: false,
+            },
+        }))
+        const callback = vi.fn()
+
+        featureFlags.getRemoteConfigPayload('test-flag', callback)
+        await vi.runAllTimersAsync()
+
+        expect(callback).toHaveBeenCalledWith({ a: 1 })
+    })
+
+    it('decodes a JSON-encoded remote config payload from a legacy response', async () => {
+        client.sendRequest = vi.fn().mockImplementation(async () => ({
+            statusCode: 200,
+            json: { featureFlagPayloads: { 'test-flag': '[1,"two"]' } },
+        }))
+        const callback = vi.fn()
+
+        featureFlags.getRemoteConfigPayload('test-flag', callback)
+        await vi.runAllTimersAsync()
+
+        expect(callback).toHaveBeenCalledWith([1, 'two'])
+    })
+
+    it.each(['constructor', '__proto__', 'toString'])(
+        'returns no remote config payload for a %s flag without one',
+        async (key) => {
+            client.sendRequest = vi.fn().mockImplementation(async () => ({
+                statusCode: 200,
+                json: { flags: { [key]: { key, enabled: true, metadata: { id: 1, version: 1 } } } },
+            }))
+            const callback = vi.fn()
+
+            featureFlags.getRemoteConfigPayload(key, callback)
+            await vi.runAllTimersAsync()
+
+            expect(callback).toHaveBeenCalledWith(undefined)
+        }
+    )
+
     it('isolates remote config payload callback failures', async () => {
         client.sendRequest = vi.fn().mockImplementation(async () => ({
             statusCode: 200,

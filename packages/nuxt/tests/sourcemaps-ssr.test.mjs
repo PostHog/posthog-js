@@ -8,12 +8,20 @@
 // Also covers PostHog/posthog-js#4275: public sourcemaps must be uploaded and
 // deleted before Nitro generates its public-asset manifest.
 //
-// Portability: avoids `import('../src/module.ts')` because Node 20 (declared
-// in package.json `engines`) cannot strip TS types. Instead reads module.ts
+// Portability: avoids `import('../src/module.ts')` so the test doesn't depend
+// on Node's TypeScript type stripping. Instead reads module.ts
 // as text and rewrites the TS-specific bits into a runnable function, the
 // same approach used by vue-plugin.test.mjs.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import vm from 'node:vm'
+import {
+  buildHogEnv,
+  hogMissingCredentials,
+  MISSING_CREDENTIALS_WARNING,
+  sourcemapFailureMessage,
+  undeletedSourcemapsMessage,
+} from '@posthog/plugin-utils'
 
 // Normalize CRLF → LF so the single-line and end-of-line regexes below work
 // identically on Windows and POSIX checkouts.
@@ -21,7 +29,7 @@ const source = readFileSync(new URL('../src/module.ts', import.meta.url), 'utf8'
 
 const executableSource = source
   // Strip every static import — all type-only or replaced by injected stubs below.
-  .replace(/^import .*$/gm, '')
+  .replace(/^import [^'"]*'[^']+'$/gm, '')
   // Strip `declare module '...' { ... }` augmentation blocks (type-only).
   .replace(/^declare module [^{]*\{[\s\S]+?^\}\n/gm, '')
   // Strip `interface Foo { ... }` and `export interface Foo { ... }` blocks.
@@ -37,12 +45,16 @@ const executableSource = source
   .replace(/\(directory: string, sourcemapsConfig: SourcemapsConfig\)/g, '(directory, sourcemapsConfig)')
   .replace(/\(sourcemapsConfig: SourcemapsConfig\)/g, '(sourcemapsConfig)')
   .replace(/\(args: string\[\]\)/g, '(args)')
-  .replace('(directory: string)', '(directory)')
+  .replace(/\(directory: string\)/g, '(directory)')
+  .replace('(value: unknown, path: string): UnsupportedOption[]', '(value, path)')
+  .replace('const problems: string[] = []', 'const problems = []')
   .replace(/(let \w*[sS]ourcemapsError): unknown/g, '$1')
   .replace('(event: { name: string })', '(event)')
+  .replace('(context: string, error: unknown)', '(context, error)')
   .replace(/\): string \{/g, ') {')
   .replace(/\): boolean \{/g, ') {')
   .replace(/let (outputDir|publicDir|serverDir): string \| undefined/g, 'let $1')
+  .replace('let cliEnv: NodeJS.ProcessEnv | undefined', 'let cliEnv')
   .replace(/const processOptions: string\[\] = /g, 'const processOptions = ')
   // `import.meta.url` is not available inside `new Function`; the value is
   // only fed to stubbed createResolver/fileURLToPath which ignore it.
@@ -61,7 +73,21 @@ const publicFiles = [
   'node_modules/dep.js.map',
 ]
 
+// `true` fails every attempt with exit 1, 'once' only the first, 'needs-person' every attempt with
+// exit 3 (hog without credentials), and an array gives each attempt's exit code, 0 succeeding.
+function failUpload(mode, attempt, message) {
+  const exitCode = Array.isArray(mode)
+    ? (mode[attempt] ?? 0)
+    : mode === 'needs-person'
+      ? 3
+      : mode === 'once'
+        ? Number(attempt === 0)
+        : Number(Boolean(mode))
+  if (exitCode !== 0) throw Object.assign(new Error(message), { exitCode })
+}
+
 function loadModule({
+  files = publicFiles,
   failPublicUpload = false,
   failServerUpload = false,
   failDelete,
@@ -69,9 +95,11 @@ function loadModule({
   existingDirs = [],
   publicDir = '/build/.output/public',
   serverDir = '/build/.output/server',
+  spawnCalls = [],
+  env = {},
 } = {}) {
-  const spawnCalls = []
   const deletedFiles = []
+  const logs = { error: [], warn: [] }
   let publicUploadAttempts = 0
   const pluginCalls = []
   const serverPluginCalls = []
@@ -82,20 +110,26 @@ function loadModule({
     addImportsDir: () => {},
     createResolver: () => ({ resolve: (p) => p }),
     getNuxtVersion: () => nuxtVersion,
-    resolveBinaryPath: () => '/fake/posthog-cli',
-    spawnLocal: async (bin, args) => {
-      spawnCalls.push({ bin, args: [...args] })
-      if (failPublicUpload && args.includes('upload') && args.includes(publicDir)) {
-        if (failPublicUpload !== 'once' || publicUploadAttempts++ === 0) throw new Error('public upload failed')
+    buildHogEnv: (options) => buildHogEnv(options, env),
+    resolveCliBinaryPath: (configured) => configured ?? '/fake/hog',
+    hogStdio: () => 'inherit',
+    // The real check, without the environment of whoever runs the test.
+    hogMissingCredentials: (error, config) => hogMissingCredentials(error, config, {}),
+    MISSING_CREDENTIALS_WARNING,
+    sourcemapFailureMessage,
+    undeletedSourcemapsMessage,
+    spawnLocal: async (bin, args, { env }) => {
+      spawnCalls.push({ bin, args: [...args], env })
+      if (args.includes('upload') && args.includes(publicDir)) {
+        failUpload(failPublicUpload, publicUploadAttempts++, 'public upload failed')
       }
-      if (failServerUpload && args.includes('upload') && args.includes(serverDir)) {
-        throw new Error('server upload failed')
+      if (args.includes('upload') && args.includes(serverDir)) {
+        failUpload(failServerUpload, 0, 'server upload failed')
       }
       return { code: 0 }
     },
     existsSync: (path) => existingDirs.includes(path),
-    readdir: async (_directory, options) =>
-      options?.recursive ? publicFiles : publicFiles.filter((file) => !file.includes('/')),
+    readdir: async (_directory, options) => (options?.recursive ? files : files.filter((file) => !file.includes('/'))),
     rm: async (path) => {
       if (path === failDelete) throw new Error('EACCES')
       await new Promise((resolve) => setTimeout(resolve, 5))
@@ -104,14 +138,14 @@ function loadModule({
     sep: '/',
     fileURLToPath: (u) => u,
     dirname: (p) => p,
-    console: { error: () => {}, warn: () => {} },
+    console: { error: (...args) => logs.error.push(args), warn: (...args) => logs.warn.push(args) },
   }
   const factory = new Function(...Object.keys(stubs), executableSource)
   const mod = factory(...Object.values(stubs))
-  return { mod, spawnCalls, deletedFiles, pluginCalls, serverPluginCalls }
+  return { mod, spawnCalls, deletedFiles, logs, pluginCalls, serverPluginCalls }
 }
 
-async function runRegistration({ nuxtVersion, compatibilityVersion }) {
+async function runRegistration({ nuxtVersion, compatibilityVersion, clientLoading }) {
   const { mod, pluginCalls, serverPluginCalls } = loadModule({ nuxtVersion })
   const nuxt = {
     options: {
@@ -126,6 +160,7 @@ async function runRegistration({ nuxtVersion, compatibilityVersion }) {
     {
       host: 'https://us.i.posthog.com',
       publicKey: 'phc_test',
+      clientLoading,
       clientConfig: {},
       serverConfig: {},
     },
@@ -147,6 +182,143 @@ for (const { nuxtVersion, compatibilityVersion, expectedServerPlugin } of [
   assert.deepEqual(serverPluginCalls, [expectedServerPlugin])
 }
 
+for (const [clientLoading, expectedClientPlugin] of [
+  ['eager', './runtime/vue-plugin'],
+  ['lazy', './runtime/vue-plugin-lazy'],
+]) {
+  const { pluginCalls } = await runRegistration({ nuxtVersion: '4.1.2', clientLoading })
+  assert.deepEqual(pluginCalls, [{ src: expectedClientPlugin, mode: 'client' }])
+}
+
+function setupWithConfig({ clientConfig = {}, serverConfig = {}, prepare = false, dev = true, sourcemaps }) {
+  const { mod } = loadModule()
+  const nuxt = {
+    options: { dev, _prepare: prepare, runtimeConfig: { public: {} } },
+    hook() {},
+    hooks: { afterEach() {} },
+  }
+  mod.setup({ host: 'https://us.i.posthog.com', publicKey: 'phc_test', clientConfig, serverConfig, sourcemaps }, nuxt)
+  return nuxt.options.runtimeConfig
+}
+
+for (const { config, expectedPath } of [
+  { config: { serverConfig: { before_send: () => null } }, expectedPath: 'posthogConfig.serverConfig.before_send' },
+  { config: { serverConfig: { beforeSend: [() => null] } }, expectedPath: 'posthogConfig.serverConfig.beforeSend.0' },
+  { config: { clientConfig: { before_send: () => null } }, expectedPath: 'posthogConfig.clientConfig.before_send' },
+  {
+    config: { clientConfig: { session_recording: { maskTextFn: (text) => text } } },
+    expectedPath: 'posthogConfig.clientConfig.session_recording.maskTextFn',
+  },
+]) {
+  assert.throws(
+    () => setupWithConfig(config),
+    (error) => error.message.includes(expectedPath),
+    `a function at ${expectedPath} fails the module setup`
+  )
+}
+assert.throws(
+  () => setupWithConfig({ clientConfig: { loaded: () => {} }, serverConfig: { before_send: () => null } }),
+  /posthogConfig\.clientConfig\.loaded, posthogConfig\.serverConfig\.before_send/
+)
+// `nuxt prepare` runs on install, where a config error must not fail the install.
+assert.doesNotThrow(() => setupWithConfig({ serverConfig: { before_send: () => null }, prepare: true }))
+const removedSourcemapsOption = { enabled: true, projectId: '123', envId: '123' }
+assert.throws(
+  () => setupWithConfig({ dev: false, sourcemaps: removedSourcemapsOption }),
+  /sourcemaps\.envId was removed/
+)
+assert.doesNotThrow(() => setupWithConfig({ dev: false, prepare: true, sourcemaps: removedSourcemapsOption }))
+
+class ServerPolicy {
+  flushAt = 1
+  before_send() {
+    return null
+  }
+}
+assert.throws(
+  () => setupWithConfig({ serverConfig: new ServerPolicy() }),
+  (error) => error.message.includes('posthogConfig.serverConfig') && error.message.includes('ServerPolicy'),
+  'a class instance in serverConfig fails the module setup'
+)
+assert.throws(
+  () => setupWithConfig({ clientConfig: { autocapture: { url_allowlist: [/x/] } } }),
+  (error) =>
+    error.message.includes('posthogConfig.clientConfig.autocapture.url_allowlist.0') &&
+    error.message.includes('RegExp'),
+  'a RegExp in clientConfig fails the module setup'
+)
+assert.throws(
+  () => setupWithConfig({ clientConfig: { session_recording: { nested: { seen: new Map() } } } }),
+  (error) => error.message.includes('posthogConfig.clientConfig.session_recording.nested.seen (Map)'),
+  'a nested Map in clientConfig fails the module setup'
+)
+assert.throws(
+  () => setupWithConfig({ serverConfig: { since: new Date(0) } }),
+  (error) => error.message.includes('posthogConfig.serverConfig.since (Date)'),
+  'a Date in serverConfig fails the module setup'
+)
+assert.throws(
+  () =>
+    setupWithConfig({
+      serverConfig: {
+        custom: new (class {
+          x = 1
+        })(),
+      },
+    }),
+  (error) => error.message.includes('posthogConfig.serverConfig.custom (object)') && !error.message.includes('()'),
+  'an anonymous class instance is labelled object'
+)
+assert.doesNotThrow(
+  () => setupWithConfig({ clientConfig: vm.runInNewContext('({ capture_pageview: false })') }),
+  'a plain object from another realm is accepted'
+)
+assert.throws(
+  () => setupWithConfig({ clientConfig: { session_recording: { blockClass: /x/ } } }),
+  (error) =>
+    error.message.includes('posthogConfig.clientConfig.session_recording.blockClass (RegExp)') &&
+    error.message.includes('autocapture.url_allowlist') &&
+    error.message.includes('url_ignorelist') &&
+    error.message.includes('Flags such as i are not kept'),
+  'the non-plain message names where a string pattern works and that flags are lost'
+)
+assert.throws(
+  () => setupWithConfig({ clientConfig: { nested: { child: Object.create({ x: 1 }) } } }),
+  (error) => error.message.includes('posthogConfig.clientConfig.nested.child (Object)'),
+  'an object inheriting from a plain object is rejected'
+)
+assert.throws(
+  () =>
+    setupWithConfig({
+      clientConfig: { autocapture: { url_allowlist: [/x/] } },
+      serverConfig: { before_send: () => null },
+    }),
+  (error) =>
+    error.message.includes('posthogConfig.serverConfig.before_send cannot be a function') &&
+    error.message.includes('posthogConfig.clientConfig.autocapture.url_allowlist.0 (RegExp)'),
+  'a function and a RegExp are both reported'
+)
+assert.doesNotThrow(() => setupWithConfig({ clientConfig: { url_allowlist: [/x/] }, prepare: true }))
+assert.doesNotThrow(() =>
+  setupWithConfig({
+    clientConfig: { a: { b: [1, 'two', null, { c: true }] }, bare: Object.assign(Object.create(null), { d: 1 }) },
+    serverConfig: { list: [[1], []], empty: {} },
+  })
+)
+assert.deepEqual(
+  setupWithConfig({
+    clientConfig: { capture_pageview: false, ui_host: null },
+    serverConfig: { flushAt: 1, requestContext: true },
+  }),
+  {
+    public: {
+      posthog: { publicKey: 'phc_test', host: 'https://us.i.posthog.com', debug: undefined },
+      posthogClientConfig: { capture_pageview: false, ui_host: null },
+    },
+    posthogServerConfig: { flushAt: 1, requestContext: true },
+  }
+)
+
 async function runLifecycle({
   ssr,
   deleteAfterUpload,
@@ -158,14 +330,26 @@ async function runLifecycle({
   publicDir = '/build/.output/public',
   serverDir = '/build/.output/server',
   sourcemaps = {},
+  inheritedSourcemaps = {},
+  files,
+  spawnCalls,
+  env,
 }) {
-  const { mod, spawnCalls, deletedFiles } = loadModule({
+  const {
+    mod,
+    spawnCalls: calls,
+    deletedFiles,
+    logs,
+  } = loadModule({
+    files,
+    spawnCalls,
     failPublicUpload,
     failServerUpload,
     failDelete,
     publicDir,
     serverDir,
     existingDirs: serverBundleOnDisk ? [serverDir] : [],
+    env,
   })
   const hooks = {}
   const afterEachHooks = []
@@ -189,14 +373,14 @@ async function runLifecycle({
       debug: false,
       clientConfig: {},
       serverConfig: {},
-      cliBinaryPath: '/fake/posthog-cli',
-      sourcemaps: {
+      cliBinaryPath: '/fake/hog',
+      sourcemaps: Object.assign(Object.create(inheritedSourcemaps), {
         enabled: true,
         personalApiKey: 'phx_test',
         projectId: '123',
         deleteAfterUpload,
         ...sourcemaps,
-      },
+      }),
     },
     nuxt
   )
@@ -235,11 +419,11 @@ async function runLifecycle({
     closeError ??= error
   }
 
-  return Object.assign(spawnCalls, { deletedFiles, closeError, laterCloseHookRan })
+  return Object.assign(calls, { deletedFiles, logs, closeError, laterCloseHookRan })
 }
 
 function findCall(calls, op, directory) {
-  return calls.find((c) => c.args.includes(op) && c.args.includes('--directory') && c.args.includes(directory))
+  return calls.find((c) => c.args[0] === 'error-tracking' && c.args[1] === op && c.args[2] === directory)
 }
 
 // A Nitro server bundle is injected and uploaded whenever it is on disk, in SSR mode
@@ -306,6 +490,43 @@ for (const call of releaseCalls) {
     `expected the configured release on every CLI call. Got: ${dump}`
   )
 }
+
+// The removed sourcemap options must stop the build before any upload. Ignoring `envId` would
+// upload to whatever project HOG_PROJECT_ID points at.
+for (const [option, replacement] of [
+  ['envId', 'projectId'],
+  ['version', 'releaseVersion'],
+  ['project', 'releaseName'],
+]) {
+  for (const [source, config] of [
+    ['own', { sourcemaps: { [option]: 'old-value' } }],
+    ['inherited', { inheritedSourcemaps: { [option]: 'old-value' } }],
+  ]) {
+    const spawnCalls = []
+    let setupError
+    try {
+      await runLifecycle({ ssr: true, ...config, spawnCalls })
+    } catch (error) {
+      setupError = error
+    }
+    assert.match(
+      String(setupError?.message),
+      new RegExp(`sourcemaps\\.${option}.*sourcemaps\\.${replacement}`),
+      `${source} ${option}: expected setup to fail and name the replacement`
+    )
+    assert.deepEqual(spawnCalls, [], `${source} ${option}: expected no hog runs`)
+  }
+}
+
+// hog fails inject and upload on a directory with no sourcemaps, such as an API-only app's
+// public directory, so the module skips those directories rather than failing the build.
+const noMapCalls = await runLifecycle({ ssr: true, files: ['index.html', 'robots.txt'] })
+assert.deepEqual(
+  noMapCalls.map((c) => c.args),
+  [],
+  `no sourcemaps: expected no hog runs. Got: ${JSON.stringify(noMapCalls.map((c) => c.args))}`
+)
+assert.equal(noMapCalls.closeError, undefined, 'no sourcemaps: expected the build to pass')
 
 const retainedMapCalls = await runLifecycle({ ssr: true, deleteAfterUpload: false })
 const retainedMapDump = JSON.stringify(retainedMapCalls.map((c) => c.args))
@@ -399,8 +620,9 @@ assert.equal(
   `failed server upload: expected the public upload retry to still run. Got: ${failedServerUploadDump}`
 )
 
-// By default the build fails once the close hooks have run, after the maps were deleted and the
-// remaining uploads were attempted. With failOnError: false, the same failures leave the build passing.
+// By default the build fails once the close hooks have run, after the maps that weren't uploaded were
+// deleted and the remaining uploads were attempted. With failOnError: false, the same failures leave
+// the build passing.
 for (const failure of [{ failPublicUpload: true }, { failServerUpload: true }]) {
   const failed = await runLifecycle({ ssr: true, ...failure })
   const dump = JSON.stringify(failed.map((c) => c.args))
@@ -410,12 +632,83 @@ for (const failure of [{ failPublicUpload: true }, { failServerUpload: true }]) 
   )
   assert.ok(failed.laterCloseHookRan, 'expected later close hooks to run before the build fails')
   assert.ok(findCall(failed, 'upload', '/build/.output/server'), `expected the server upload. Got: ${dump}`)
-  assert.equal(failed.deletedFiles.length, failure.failPublicUpload ? 2 : 0)
+  const failedDir = failure.failPublicUpload ? '/build/.output/public' : '/build/.output/server'
+  assert.deepEqual(failed.deletedFiles, [`${failedDir}/_nuxt/entry.js.map`, `${failedDir}/_nuxt/entry.css.map`])
   assert.equal(
     (await runLifecycle({ ssr: true, ...failure, sourcemaps: { failOnError: false } })).closeError,
     undefined
   )
 }
+
+// A build that sets only posthog-cli's dry run uploads nothing, and failOnError decides whether it fails.
+const legacyDryRun = { POSTHOG_CLI_DRY_RUN: '1' }
+const legacyDryRunFailed = await runLifecycle({ ssr: true, env: legacyDryRun })
+assert.match(String(legacyDryRunFailed.closeError), /Rename it to HOG_DRY_RUN/)
+assert.equal(findCall(legacyDryRunFailed, 'upload', '/build/.output/public'), undefined)
+const legacyDryRunContinued = await runLifecycle({ ssr: true, env: legacyDryRun, sourcemaps: { failOnError: false } })
+assert.equal(legacyDryRunContinued.closeError, undefined)
+assert.ok(legacyDryRunContinued.logs.error.some((args) => String(args).includes('Rename it to HOG_DRY_RUN')))
+
+// A build can't log in, so when the build gives hog no credentials (exit 3 without a key) the build
+// passes even with failOnError on, and the maps that weren't uploaded are deleted so they don't ship.
+const keyless = { personalApiKey: undefined }
+const noCredentials = await runLifecycle({
+  ssr: true,
+  failPublicUpload: 'needs-person',
+  failServerUpload: 'needs-person',
+  sourcemaps: keyless,
+})
+assert.equal(noCredentials.closeError, undefined, 'no credentials: expected the build to pass')
+assert.deepEqual(noCredentials.deletedFiles.sort(), [
+  '/build/.output/public/_nuxt/entry.css.map',
+  '/build/.output/public/_nuxt/entry.js.map',
+  '/build/.output/server/_nuxt/entry.css.map',
+  '/build/.output/server/_nuxt/entry.js.map',
+])
+// A build that passes logs no errors: hog prints why it stopped, and the module says the build continues.
+assert.deepEqual(noCredentials.logs.error, [])
+assert.ok(noCredentials.logs.warn.some(([line]) => String(line).includes(MISSING_CREDENTIALS_WARNING)))
+
+// With a key, exit 3 means the key needs fixing, such as a missing scope, so failOnError decides.
+const rejectedKey = await runLifecycle({ ssr: true, failPublicUpload: 'needs-person' })
+assert.match(String(rejectedKey.closeError), /continue the build\): public upload failed/)
+
+// Maps that were neither uploaded nor deleted would ship, so a failed deletion fails the build
+// even when only credentials were missing, and even with failOnError: false.
+for (const failOnError of [true, false]) {
+  const undeleted = await runLifecycle({
+    ssr: true,
+    failPublicUpload: 'needs-person',
+    failServerUpload: 'needs-person',
+    failDelete: '/build/.output/public/_nuxt/entry.js.map',
+    sourcemaps: { ...keyless, failOnError },
+  })
+  // A failed public deletion doesn't stop the server maps from being deleted.
+  assert.ok(undeleted.deletedFiles.includes('/build/.output/server/_nuxt/entry.js.map'))
+  assert.match(
+    String(undeleted.closeError),
+    /could not be deleted, so the build was stopped to avoid publishing them: \/build\/\.output\/public\/_nuxt\/entry\.js\.map/
+  )
+  assert.ok(undeleted.laterCloseHookRan, 'expected later close hooks to run before the build fails')
+}
+
+// Each failed upload counts on its own: one that only lacked credentials doesn't hide another that failed.
+const publicFailedServerKeyless = await runLifecycle({
+  ssr: true,
+  failPublicUpload: true,
+  failServerUpload: 'needs-person',
+  sourcemaps: keyless,
+})
+assert.match(String(publicFailedServerKeyless.closeError), /continue the build\): public upload failed/)
+
+// The retry's result replaces the first attempt's: a retry that fails fails the build.
+const retryFailedAfterNoCredentials = await runLifecycle({
+  ssr: true,
+  deleteAfterUpload: false,
+  failPublicUpload: [3, 1],
+  sourcemaps: keyless,
+})
+assert.match(String(retryFailedAfterNoCredentials.closeError), /continue the build\): public upload failed/)
 
 // With the maps kept, the close-hook retry decides: a successful retry passes the build.
 const retried = await runLifecycle({
@@ -430,5 +723,22 @@ const retryFailed = await runLifecycle({
   failPublicUpload: true,
 })
 assert.match(String(retryFailed.closeError), /continue the build\): public upload failed/)
+
+// Without a personal API key, hog must be left to log in with the CI job's OIDC token, which a
+// HOG_PERSONAL_API_KEY would override. The SDK's ingestion host becomes the app host those logins
+// are for.
+const keylessCalls = await runLifecycle({ ssr: true, sourcemaps: { personalApiKey: undefined } })
+for (const call of keylessCalls) {
+  assert.equal(call.env.HOG_PERSONAL_API_KEY, undefined, `expected no key. Got: ${JSON.stringify(call.args)}`)
+  assert.equal(call.env.HOG_PROJECT_ID, '123')
+  assert.equal(call.env.HOG_HOST, 'https://us.posthog.com')
+}
+
+const keyedCalls = await runLifecycle({ ssr: true })
+assert.ok(keyedCalls.length > 0)
+for (const call of keyedCalls) {
+  assert.equal(call.env.HOG_PERSONAL_API_KEY, 'phx_test')
+  assert.equal(call.env.HOG_HOST, 'https://us.posthog.com')
+}
 
 console.log('ok sourcemaps-ssr.test.mjs')

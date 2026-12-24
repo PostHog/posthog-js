@@ -34,10 +34,13 @@ const PINNED_KINDS = {
     surveys: true,
     logs: true,
     conversations: true,
-    'product-tours': true,
     'dead-clicks-autocapture': true,
     'intercom-integration': true,
     'crisp-chat-integration': true,
+    'web-experiments': true,
+    webmcp: true,
+    metrics: true,
+    'network-metrics': true,
 } satisfies Record<Exclude<PostHogExtensionKind, 'toolbar' | 'remote-config'>, true>
 
 describe('extension integrity', () => {

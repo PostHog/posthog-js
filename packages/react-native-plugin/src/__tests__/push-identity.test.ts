@@ -8,7 +8,7 @@ const pushMock = vi.hoisted(() => ({
 }))
 
 vi.mock('react-native', () => ({
-  NativeModules: { PosthogReactNativePlugin: pushMock.nativeModule },
+  TurboModuleRegistry: { get: () => pushMock.nativeModule },
   NativeEventEmitter: class {
     addListener(event: string, handler: (payload: any) => void) {
       pushMock.listeners[event] = handler

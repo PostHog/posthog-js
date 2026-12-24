@@ -64,6 +64,41 @@ if (posthogJsVersion === unpublishedPosthogJs) {
   }
 }
 
+// With clientLoading: 'lazy', posthog-js must be in a chunk that no static import reaches from the entry chunk,
+// and that some chunk imports dynamically.
+function assertPostHogJsIsLazyLoaded(page) {
+  const clientDir = join(fixtureDir, '.output', 'public', '_nuxt')
+  const entry = page.match(/<script type="module" src="\/_nuxt\/([^"]+\.js)"/)?.[1]
+  assert.ok(entry, 'entry chunk not found in the rendered page')
+  const sources = new Map(
+    readdirSync(clientDir)
+      .filter((filename) => filename.endsWith('.js'))
+      .map((filename) => [filename, readFileSync(join(clientDir, filename), 'utf8')])
+  )
+  const posthogChunks = [...sources].filter(([, source]) => source.includes('PostHog was initialized without a token'))
+  assert.equal(posthogChunks.length, 1, `expected posthog-js in one chunk, found ${posthogChunks.map(([f]) => f)}`)
+  const [posthogChunk] = posthogChunks[0]
+
+  const staticallyReachable = new Set()
+  const pending = [entry]
+  while (pending.length) {
+    const chunk = pending.pop()
+    if (staticallyReachable.has(chunk)) continue
+    assert.ok(sources.has(chunk), `cannot inspect statically imported chunk ${chunk}`)
+    staticallyReachable.add(chunk)
+    for (const [, imported] of sources.get(chunk).matchAll(/(?:\bfrom|\bimport)\s*[`"']\.\/([^`"']+\.js)[`"']/g)) {
+      pending.push(imported)
+    }
+  }
+  assert.ok(!staticallyReachable.has(posthogChunk), 'posthog-js is statically imported from the entry chunk')
+  assert.ok(
+    [...sources.values()].some((source) =>
+      new RegExp(`\\bimport\\(\\s*[\`"']\\./${posthogChunk.replace('.', '\\.')}[\`"']`).test(source)
+    ),
+    'posthog-js is not dynamically imported'
+  )
+}
+
 try {
   const packagesToWaitFor = new Map()
   function packBuiltPackage(root, name, localDependencies = {}) {
@@ -92,8 +127,12 @@ try {
       readdirSync(stage).find((filename) => filename.endsWith('.tgz'))
     )
   }
-  // On capture-v1, @posthog/nuxt stays on posthog-node 5 from npm, so only nuxt itself is packed.
-  const packageTarball = packBuiltPackage(packageRoot, 'nuxt-package')
+  // @posthog/plugin-utils is packed with the module because a change to the module can need a plugin-utils
+  // export that npm doesn't have yet.
+  const pluginUtilsTarball = packBuiltPackage(join(packageRoot, '..', 'plugin-utils'), 'plugin-utils-package')
+  const packageTarball = packBuiltPackage(packageRoot, 'nuxt-package', {
+    '@posthog/plugin-utils': `file:${pluginUtilsTarball}`,
+  })
   let resolveCapture
   const capture = new Promise((resolve) => {
     resolveCapture = resolve
@@ -103,10 +142,10 @@ try {
     for await (const chunk of request) {
       chunks.push(chunk)
     }
-    if (request.url === '/batch/') {
+    if (request.url?.startsWith('/i/v1/analytics/events')) {
       resolveCapture(Buffer.concat(chunks).toString())
     }
-    response.end('{}')
+    response.end('{"results":{}}')
   })
   captureServer.listen(0, '127.0.0.1')
   await once(captureServer, 'listening')
@@ -131,13 +170,14 @@ try {
     )
   )
   // unhead 3.5.x sets its Vite config in a configResolved hook that Vite skips under applyToEnvironment, so `nuxt build` crashes.
+  // A dependency resolves rolldown 1.5.0 while vite 8.4 needs ~1.4.0, and rolldown refuses built-in plugins from another version.
   writeFileSync(
     join(fixtureDir, 'pnpm-workspace.yaml'),
-    "overrides:\n  unhead: 3.4.3\n  '@unhead/vue': 3.4.3\n  '@unhead/bundler': 3.4.3\n"
+    "overrides:\n  unhead: 3.4.3\n  '@unhead/vue': 3.4.3\n  '@unhead/bundler': 3.4.3\n  rolldown: 1.4.0\n"
   )
   writeFileSync(
     join(fixtureDir, 'nuxt.config.mjs'),
-    `export default defineNuxtConfig({ modules: ['@posthog/nuxt'], posthogConfig: { publicKey: 'phc_test', host: '${posthogHost}', serverConfig: { enableExceptionAutocapture: true, flushAt: 100, flushInterval: 0, disableCompression: true, disableRemoteConfig: true } } })\n`
+    `export default defineNuxtConfig({ modules: ['@posthog/nuxt'], posthogConfig: { publicKey: 'phc_test', host: '${posthogHost}', clientLoading: 'lazy', serverConfig: { enableExceptionAutocapture: true, flushAt: 100, flushInterval: 0, disableCompression: true, disableRemoteConfig: true } } })\n`
   )
   mkdirSync(join(fixtureDir, 'server', 'plugins'), { recursive: true })
   writeFileSync(
@@ -147,6 +187,15 @@ try {
 
   await waitForPackages(packagesToWaitFor)
   execFileSync('pnpm', ['install', '--ignore-scripts', '--no-frozen-lockfile'], { cwd: fixtureDir, stdio: 'inherit' })
+  const nuxtConfigPath = join(fixtureDir, 'nuxt.config.mjs')
+  const nuxtConfig = readFileSync(nuxtConfigPath, 'utf8')
+  writeFileSync(nuxtConfigPath, nuxtConfig.replace('serverConfig: {', 'serverConfig: { before_send: () => null,'))
+  assert.throws(
+    () => execFileSync('pnpm', ['exec', 'nuxt', 'build'], { cwd: fixtureDir, stdio: 'pipe' }),
+    (error) => `${error.stdout}${error.stderr}`.includes('posthogConfig.serverConfig.before_send cannot be a function'),
+    'a function in serverConfig fails the build'
+  )
+  writeFileSync(nuxtConfigPath, nuxtConfig)
   execFileSync('pnpm', ['exec', 'nuxt', 'build'], { cwd: fixtureDir, stdio: 'inherit' })
 
   const nuxtPort = await availablePort()
@@ -163,7 +212,8 @@ try {
   })
 
   const nuxtHost = `http://127.0.0.1:${nuxtPort}`
-  await waitForServer(nuxtHost)
+  const page = await (await waitForServer(nuxtHost)).text()
+  assertPostHogJsIsLazyLoaded(page)
   nuxtServer.kill('SIGUSR2')
   await new Promise((resolve) => setTimeout(resolve, 100))
   const exit = once(nuxtServer, 'exit')

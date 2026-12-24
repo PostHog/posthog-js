@@ -24,4 +24,8 @@ if (typeof performance === 'undefined' || typeof performance.now !== 'function')
 import './surveys'
 import './exception-autocapture'
 import './tracing-headers'
+import './web-experiments'
+import './webmcp'
+import './metrics'
+import './network-metrics'
 import './array.no-external'

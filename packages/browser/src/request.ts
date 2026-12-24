@@ -1,6 +1,6 @@
 import { each, find } from '@posthog/browser-common/utils/general-utils'
 import Config from './config'
-import { Compression, RequestWithOptions, RequestResponse } from './types'
+import type { RequestWithOptions, RequestResponse } from './types'
 import { formDataToQuery, getQueryParam, jsonStringify } from '@posthog/browser-common/utils/request-utils'
 
 import { logger } from '@posthog/browser-common/utils/logger'
@@ -8,13 +8,16 @@ import {
     AbortController,
     CompressionStream,
     fetch,
+    location,
     navigator,
+    window,
     XMLHttpRequest,
 } from '@posthog/browser-common/utils/globals'
 import { gzipSync, strToU8 } from 'fflate'
 
 import { _base64Encode } from '@posthog/browser-common/utils/encode-utils'
 import {
+    Compression,
     createNamedError,
     gzipCompress,
     isArray,
@@ -61,7 +64,7 @@ const KEEP_ALIVE_THRESHOLD = SIXTY_FOUR_KILOBYTES * 0.8
 let pendingKeepaliveBytes = 0
 let nativeAsyncGzipDisabled = false
 
-const removeURLParam = (url: string, param: string): string => {
+export const removeURLParam = (url: string, param: string): string => {
     const [urlWithoutHash, hash] = url.split('#')
     const [baseUrl, search] = urlWithoutHash.split('?')
 
@@ -346,6 +349,18 @@ const xhr = (options: TransportRequestOptions) => {
     req.send(body)
 }
 
+// Send at most the page's origin, for domain checks, never its path or query. Setting `referrer` and not
+// `referrerPolicy` leaves the page's own policy, such as `no-referrer`, in charge of whether it is sent.
+// `location.origin` comes from the URL, so it is only usable when it is also the document's real origin: about:
+// documents report 'null', and sandboxed frames have an opaque origin, where WebKit would send the full URL instead.
+// Pages can overwrite `window.origin`, so compare against it but never send it.
+const getReferrerOptions = (): Pick<RequestInit, 'referrer' | 'referrerPolicy'> => {
+    const origin = location?.origin
+    return origin && origin !== 'null' && origin === window?.origin
+        ? { referrer: `${origin}/` }
+        : { referrerPolicy: 'strict-origin' }
+}
+
 const _fetch = (options: TransportRequestOptions & { _keepaliveDisabled?: boolean }) => {
     const encodedRequest = encodeRequest(options)
     if (!encodedRequest) {
@@ -448,8 +463,7 @@ const _fetch = (options: TransportRequestOptions & { _keepaliveDisabled?: boolea
         const fetchOptions: RequestInit = {
             method: options?.method || 'GET',
             headers,
-            // Keep the referring origin for domain checks without sending the page path or query.
-            referrerPolicy: 'strict-origin',
+            ...getReferrerOptions(),
             body,
             signal: aborter?.signal,
             ...options.fetchOptions,

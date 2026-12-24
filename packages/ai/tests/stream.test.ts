@@ -1,5 +1,5 @@
 import { Stream as OpenAIStream } from 'openai/streaming'
-import { monitoredStreamTee } from '../src/stream'
+import { monitoredStreamTee, sdkStreamFactory } from '../src/stream'
 
 interface TestStream<Item> extends AsyncIterable<Item> {
   controller?: AbortController
@@ -257,5 +257,48 @@ describe('monitorStream', () => {
     await Promise.all(pending.map((result) => expect(result).rejects.toBe(sourceError)))
     await expect(monitoringPromise).resolves.toBe(sourceError)
     expect(sourceNext).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('sdkStreamFactory', () => {
+  const collect = async <Item>(stream: AsyncIterable<Item>): Promise<Item[]> => {
+    const items: Item[] = []
+    for await (const item of stream) {
+      items.push(item)
+    }
+    return items
+  }
+
+  test('rebuilds an SDK Stream subclass', async () => {
+    const controller = new AbortController()
+    const source = new OpenAIStream(async function* () {
+      yield 1
+    }, controller)
+
+    const rebuilt = sdkStreamFactory<number, OpenAIStream<number>>(source)(async function* () {
+      yield 2
+      yield 3
+    }, controller)
+
+    expect(rebuilt).toBeInstanceOf(OpenAIStream)
+    expect(await collect(rebuilt)).toEqual([2, 3])
+  })
+
+  test('falls back to a plain async iterable for a bare generator', async () => {
+    const controller = new AbortController()
+    const source = Object.assign(
+      (async function* () {
+        yield 1
+      })(),
+      { controller }
+    )
+
+    const rebuilt = sdkStreamFactory<number, typeof source>(source)(async function* () {
+      yield 2
+    }, controller)
+
+    expect(rebuilt).not.toBeInstanceOf(OpenAIStream)
+    expect(rebuilt.controller).toBe(controller)
+    expect(await collect(rebuilt)).toEqual([2])
   })
 })

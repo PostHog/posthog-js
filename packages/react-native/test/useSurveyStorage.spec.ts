@@ -77,4 +77,48 @@ describe('useSurveyStorage', () => {
       vi.useFakeTimers()
     }
   })
+
+  it('clears lastSeenSurveyDate in memory when surveysReset fires after reset()', async () => {
+    vi.useRealTimers()
+    try {
+      const ready = Promise.resolve()
+      const persisted = new Map<string, unknown>([
+        [PostHogPersistedProperty.SurveyLastSeenDate, '2026-01-15T12:00:00.000Z'],
+        [PostHogPersistedProperty.SurveysSeen, JSON.stringify(['survey-a'])],
+      ])
+      const listeners = new Map<string, () => void>()
+      const mockPostHog = {
+        ready: vi.fn(() => ready),
+        getPersistedProperty: vi.fn((property: string) => persisted.get(property)),
+        setPersistedProperty: vi.fn(),
+        on: vi.fn((event: string, cb: () => void) => {
+          listeners.set(event, cb)
+          return () => listeners.delete(event)
+        }),
+      } as unknown as PostHog
+      const wrapper = ({ children }: { children: React.ReactNode }) =>
+        React.createElement(PostHogContext.Provider, { value: { client: mockPostHog } }, children)
+
+      const { result } = renderHook(() => useSurveyStorage(), { wrapper })
+      await act(async () => {
+        await ready
+      })
+
+      expect(result.current.lastSeenSurveyDate).toEqual(new Date('2026-01-15T12:00:00.000Z'))
+      expect(result.current.seenSurveys).toEqual(['survey-a'])
+
+      persisted.delete(PostHogPersistedProperty.SurveyLastSeenDate)
+      persisted.delete(PostHogPersistedProperty.SurveysSeen)
+
+      await act(async () => {
+        listeners.get('surveysReset')?.()
+        await ready
+      })
+
+      expect(result.current.lastSeenSurveyDate).toBeUndefined()
+      expect(result.current.seenSurveys).toEqual([])
+    } finally {
+      vi.useFakeTimers()
+    }
+  })
 })

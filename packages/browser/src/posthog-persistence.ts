@@ -6,12 +6,19 @@ import {
     createLocalPlusCookieStore,
     getCookiePersistedProperties,
     getCookiePersistedPropertiesMetadata,
+    getCookiePersistedPropertiesMetadataName,
     getCookiePersistedPropertiesMetadataState,
     getCookiePropertiesFingerprint,
     getSafeCookieProperties,
     localStore,
     memoryStore,
+    parseCookieValue,
+    readRawDocumentCookie,
     sessionStore,
+    StorageReadContext,
+    StorageWriteContext,
+    withStorageReadContext,
+    withStorageWriteContext,
 } from './storage'
 import { PersistentStore, PostHogConfig, Properties } from './types'
 import { document, window } from '@posthog/browser-common/utils/globals'
@@ -40,7 +47,11 @@ import {
     USER_STATE_ANONYMOUS,
     USER_STATE_IDENTIFIED,
 } from './constants'
-import { getPersistenceKeyPolicy, PERSISTENCE_STORAGE_GROUPS, PersistenceStorageGroup } from './persistence-key-policy'
+import {
+    getRuntimePersistenceKeyPolicy,
+    PERSISTENCE_STORAGE_GROUPS,
+    PersistenceStorageGroup,
+} from './persistence-key-policy'
 
 // The "freshness" key each split group stamps when its server payload is
 // (re)loaded. A group entry carrying an older timestamp than the main blob is a
@@ -83,6 +94,13 @@ const MAX_COOKIE_PERSON_INFO_FIELD_SIZE = 1000
 
 const truncateForCookie = (value: string): string => {
     // Persistence JSON-stringifies and URI-encodes this value, so raw character count is not its cookie size.
+    if (
+        value.length <= MAX_COOKIE_PERSON_INFO_FIELD_SIZE &&
+        encodeURIComponent(JSON.stringify(value).slice(1, -1)).length <= MAX_COOKIE_PERSON_INFO_FIELD_SIZE
+    ) {
+        return value
+    }
+
     let result = ''
     let encodedLength = 0
     for (const character of value) {
@@ -152,6 +170,8 @@ const parseStorageValue = (value: string | null): Properties => {
     return isObject(parsed) ? parsed : {}
 }
 
+const V1_FLAG_METADATA_MEMBERS_TO_OMIT = ['config_version', 'rule_type', 'rule_id', 'variant_key', 'forced_variant']
+
 // V1 flags need only their legacy rendering across page loads: their typed value and metadata
 // repeat the legacy members, and only config version 2 records are read for flag events. Keep
 // the v4 details in memory, but store each v1 record as released versions do. An older version
@@ -163,21 +183,48 @@ const compactV1FlagDetails = (props: Properties): Properties => {
     if (!isObject(details)) {
         return props
     }
+    let needsCompaction = false
+    for (const key in details) {
+        if (Object.prototype.hasOwnProperty.call(details, key)) {
+            const detail = details[key]
+            if (isObject(detail) && 'value' in detail && detail.metadata?.config_version === 1) {
+                needsCompaction = true
+                break
+            }
+        }
+    }
+    if (!needsCompaction) {
+        return props
+    }
+    const compactedDetails: Properties = {}
+    for (const key in details) {
+        if (!Object.prototype.hasOwnProperty.call(details, key)) {
+            continue
+        }
+        const detail = details[key]
+        let nextDetail = detail
+        if (isObject(detail) && 'value' in detail && detail.metadata?.config_version === 1) {
+            const legacy: Properties = { ...detail, metadata: { ...detail.metadata } }
+            delete legacy.value
+            for (let i = 0; i < V1_FLAG_METADATA_MEMBERS_TO_OMIT.length; i++) {
+                delete legacy.metadata[V1_FLAG_METADATA_MEMBERS_TO_OMIT[i]]
+            }
+            nextDetail = legacy
+        }
+        if (key === '__proto__') {
+            Object.defineProperty(compactedDetails, key, {
+                value: nextDetail,
+                writable: true,
+                enumerable: true,
+                configurable: true,
+            })
+        } else {
+            compactedDetails[key] = nextDetail
+        }
+    }
     return {
         ...props,
-        [PERSISTENCE_FEATURE_FLAG_DETAILS]: Object.fromEntries(
-            Object.entries(details).map(([key, detail]) => {
-                if (!isObject(detail) || !('value' in detail) || detail.metadata?.config_version !== 1) {
-                    return [key, detail]
-                }
-                const legacy: Properties = { ...detail, metadata: { ...detail.metadata } }
-                delete legacy.value
-                for (const member of ['config_version', 'rule_type', 'rule_id', 'variant_key', 'forced_variant']) {
-                    delete legacy.metadata[member]
-                }
-                return [key, legacy]
-            })
-        ),
+        [PERSISTENCE_FEATURE_FLAG_DETAILS]: compactedDetails,
     }
 }
 
@@ -216,7 +263,7 @@ const isArrayContentsEqual = (arr1: readonly string[], arr2: readonly string[]):
 
 const clearStaleEventProperties = (props: Properties, cookieProperties: Properties): void => {
     each(props, (_value, key) => {
-        const policy = getPersistenceKeyPolicy(key)
+        const policy = getRuntimePersistenceKeyPolicy(key)
         if ((!policy || policy.exposure === 'event') && !Object.prototype.hasOwnProperty.call(cookieProperties, key)) {
             delete props[key]
         }
@@ -289,7 +336,8 @@ export class PostHogPersistence {
     private _crossTabFeatureFlagIdentityMismatch = false
     private _metaIdentifierChangePending = new Set<string>()
     // Storage as it was when the Meta identifiers in `props` last matched it.
-    private _metaIdentifierStorageSnapshot: string | undefined
+    // `undefined` means uninitialized; `null` means the key was observed absent.
+    private _metaIdentifierStorageSnapshot: string | null | undefined
     private readonly _crossTabFeatureFlagHandlers = new Set<() => void>()
     private _onStorage?: (event: StorageEvent) => void
 
@@ -416,6 +464,7 @@ export class PostHogPersistence {
                 } else {
                     // A sibling removed the entry (reset or opt-out), so its Meta identifiers go too.
                     this._mergeMetaIdentifierProperties({})
+                    this._rememberMetaIdentifierStorageSnapshot(null)
                 }
                 return false
             }
@@ -426,6 +475,7 @@ export class PostHogPersistence {
 
         if (slot === MAIN_STORAGE_SLOT) {
             this._mergeMetaIdentifierProperties(nextEntry)
+            this._rememberMetaIdentifierStorageSnapshot(storageValue)
         }
         const identityEntry = slot === MAIN_STORAGE_SLOT ? nextEntry : localStore._parse(this._name)
         if (identityEntry && this._hasCrossTabFeatureFlagIdentityMismatch(identityEntry)) {
@@ -474,7 +524,7 @@ export class PostHogPersistence {
     private _mergeCrossTabFeatureFlagProperties(nextEntry: Properties, slot: StorageSlot, notify: boolean): boolean {
         let changed = false
         CROSS_TAB_FEATURE_FLAG_KEYS.forEach((prop) => {
-            const group = getPersistenceKeyPolicy(prop)?.storageGroup
+            const group = getRuntimePersistenceKeyPolicy(prop)?.storageGroup
             if (
                 (slot === MAIN_STORAGE_SLOT && this._splitStorage && group) ||
                 (slot !== MAIN_STORAGE_SLOT && group !== slot)
@@ -532,43 +582,65 @@ export class PostHogPersistence {
 
     // A sibling subdomain writes only the cookie, so no storage event reaches this tab.
     // localStorage wins in this mode: the cookie fills a Meta identifier this tab lacks.
-    private _adoptMetaIdentifiersFromCookie(): void {
+    private _adoptMetaIdentifiersFromCookie(): {
+        observed: boolean
+        value?: string
+    } {
         if (!this._metaIdentifierCookieSyncEnabled()) {
-            return
+            return { observed: false }
         }
         let cookieValue: string | undefined
         try {
             cookieValue = cookieStore._get(this._name) || undefined
         } catch {
-            return
+            return { observed: false }
         }
         if (!cookieValue || cookieValue === this._lastSeenMetaIdentifierCookieValue) {
-            return
+            return { observed: true, value: cookieValue }
         }
         this._lastSeenMetaIdentifierCookieValue = cookieValue
         let cookieEntry: Properties
         try {
             cookieEntry = getSafeCookieProperties(JSON.parse(cookieValue))
         } catch {
-            return
+            return { observed: true, value: cookieValue }
         }
         META_IDENTIFIER_PERSISTENCE_KEYS.forEach((prop) => {
             if (prop in cookieEntry && !(prop in this.props) && !this._metaIdentifierChangePending.has(prop)) {
                 this._setProp(prop, cookieEntry[prop], false)
             }
         })
+        return { observed: true, value: cookieValue }
     }
 
     // Advance the snapshot only when the cookie holds exactly what this write put there,
     // so a sibling write landing right after ours stays eligible for the next reconciliation.
-    private _rememberMetaIdentifierCookieValue(props: Properties): void {
+    private _rememberMetaIdentifierCookieValue(props: Properties, serializedCookie?: string): void {
         if (!this._metaIdentifierCookieSyncEnabled()) {
             return
         }
+        if (serializedCookie === '') {
+            return
+        }
         try {
-            const expected = JSON.stringify(
-                getCookiePersistedProperties(props, this._config.cookie_persisted_properties || [])
-            )
+            let expected: string
+            if (!isUndefined(serializedCookie)) {
+                expected = serializedCookie
+            } else {
+                const cookieProperties = getCookiePersistedProperties(
+                    props,
+                    this._config.cookie_persisted_properties || []
+                )
+                // The store writes no cookie for an empty set, so there is nothing of ours to read back.
+                if (isEmptyObject(cookieProperties)) {
+                    return
+                }
+                expected = JSON.stringify(cookieProperties)
+            }
+            // The snapshot ends as `expected` whatever the cookie holds, so skip reading it back.
+            if (expected === this._lastSeenMetaIdentifierCookieValue) {
+                return
+            }
             const current = cookieStore._get(this._name) || undefined
             if (current === expected) {
                 this._lastSeenMetaIdentifierCookieValue = current
@@ -630,7 +702,7 @@ export class PostHogPersistence {
                     const mainCarriesGroup =
                         mainChanged &&
                         CROSS_TAB_FEATURE_FLAG_KEYS.some(
-                            (key) => getPersistenceKeyPolicy(key)?.storageGroup === group && key in mainFallback
+                            (key) => getRuntimePersistenceKeyPolicy(key)?.storageGroup === group && key in mainFallback
                         )
                     if (groupValue === groupState.storageValue && !mainCarriesGroup) {
                         return
@@ -658,7 +730,7 @@ export class PostHogPersistence {
 
     private _setCrossTabFeatureFlagChangesPending(key: string, changes: Set<string> | true): void {
         this._pendingCrossTabFeatureFlagChanges.set(key, changes)
-        const policy = getPersistenceKeyPolicy(key)
+        const policy = getRuntimePersistenceKeyPolicy(key)
         if (!policy?.volatile) {
             const group = this._splitStorage ? policy?.storageGroup : undefined
             this._slotWriteState(group || MAIN_STORAGE_SLOT).fingerprint = undefined
@@ -680,8 +752,11 @@ export class PostHogPersistence {
             const mainValue = localStore._get(this._name)
             const mainEntry = parseStorageValue(mainValue)
             this._slotWriteState(MAIN_STORAGE_SLOT).storageValue = mainValue
+            if (!this._disabled) {
+                this._rememberMetaIdentifierStorageSnapshot(mainValue)
+            }
             CROSS_TAB_FEATURE_FLAG_KEYS.forEach((key) => {
-                const group = this._splitStorage ? getPersistenceKeyPolicy(key)?.storageGroup : undefined
+                const group = this._splitStorage ? getRuntimePersistenceKeyPolicy(key)?.storageGroup : undefined
                 const groupValue = group ? localStore._get(this._groupEntryName(group)) : null
                 if (group) {
                     const groupState = this._slotWriteState(group)
@@ -741,7 +816,7 @@ export class PostHogPersistence {
         let durableValue = previousValue
         if (this._splitStorageEligible) {
             try {
-                const group = this._splitStorage ? getPersistenceKeyPolicy(key)?.storageGroup : undefined
+                const group = this._splitStorage ? getRuntimePersistenceKeyPolicy(key)?.storageGroup : undefined
                 const storageKey = group ? this._groupEntryName(group) : this._name
                 durableValue = parseStorageValue(localStore._get(storageKey))[key]
             } catch {}
@@ -833,6 +908,9 @@ export class PostHogPersistence {
                 const customCookieProperties = this._config.cookie_persisted_properties || []
                 const metadata = getCookiePersistedPropertiesMetadata(cookieProperties, customCookieProperties)
                 const expectedFingerprint = JSON.stringify(cookieProperties) + '|' + JSON.stringify(metadata)
+                if (expectedFingerprint === this._lastSeenCookiePropertiesFingerprint) {
+                    return
+                }
                 // `localStorage+cookie._set` reports localStorage success even if
                 // its best-effort cookie mirror fails. Advance the observed
                 // fingerprint only when the shared cookie actually contains this
@@ -864,28 +942,39 @@ export class PostHogPersistence {
      * non-empty cookie snapshot was observed.
      */
     syncCookieProperties(): boolean {
-        return this._syncCookieProperties(this._config)
+        return this._syncCookieProperties(this._config).changed
     }
 
-    private _syncCookieProperties(config: PostHogConfig, ignoreDisabled: boolean = false): boolean {
+    private _syncCookieProperties(
+        config: PostHogConfig,
+        ignoreDisabled: boolean = false
+    ): { changed: boolean; observed: boolean; cookieValue?: string; metadataValue?: string } {
         if (
             (this._disabled && !ignoreDisabled) ||
             this._cookieSyncSuppressed ||
             !config.cookieWinsOnConflict ||
             config.persistence.toLowerCase() !== 'localstorage+cookie'
         ) {
-            return false
+            return { changed: false, observed: false }
         }
 
         let cookieValue: string | undefined
+        let metadataValue: string | undefined
+        let cookieObserved = false
         try {
-            cookieValue = cookieStore._get(this._name) || undefined
+            const rawCookie = readRawDocumentCookie()
+            if (!isNull(rawCookie) && !isUndefined(rawCookie)) {
+                cookieValue = parseCookieValue(rawCookie, this._name) || undefined
+                metadataValue =
+                    parseCookieValue(rawCookie, getCookiePersistedPropertiesMetadataName(this._name)) || undefined
+                cookieObserved = true
+            }
         } catch {}
         if (!cookieValue || cookieValue === this._lastSeenMainCookieValue) {
             // Ignore sidecar-only changes. Metadata is meaningful only together
             // with a new main snapshot, and treating it as a sibling identity
             // update could roll back a local write when the main mirror failed.
-            return false
+            return { changed: false, observed: cookieObserved, cookieValue, metadataValue }
         }
         const cookieFingerprint = getCookiePropertiesFingerprint(this._name, cookieValue)
 
@@ -893,13 +982,13 @@ export class PostHogPersistence {
         try {
             cookieProperties = getSafeCookieProperties(JSON.parse(cookieValue))
         } catch {
-            return false
+            return { changed: false, observed: false }
         }
         // If the main cookie changed while its metadata was read, retry on the
         // next synchronization rather than applying the old values while marking
         // the new snapshot as observed.
-        if ((cookieStore._get(this._name) || undefined) !== cookieValue) {
-            return false
+        if ((parseCookieValue(readRawDocumentCookie(true), this._name) || undefined) !== cookieValue) {
+            return { changed: false, observed: false }
         }
         this._lastSeenCookiePropertiesFingerprint = cookieFingerprint
         this._lastSeenMainCookieValue = cookieValue
@@ -919,7 +1008,7 @@ export class PostHogPersistence {
             }
         })
         if (isEmptyObject(cookieProperties)) {
-            return false
+            return { changed: false, observed: false }
         }
         const hasValidCookieIdentity =
             DISTINCT_ID in cookieProperties ||
@@ -1006,10 +1095,13 @@ export class PostHogPersistence {
             }
             this._deleteProp(ALIAS_ID_KEY)
         }
-        return true
+        return { changed: true, observed: false }
     }
 
     consumeCookieIdentityChange(): boolean {
+        if (!this._cookieIdentityChangePending && !this._config.cookieWinsOnConflict) {
+            return false
+        }
         const pendingName = getCookieIdentityChangePendingName(this._name)
         const changed = this._cookieIdentityChangePending || !!sessionStore._get(pendingName)
         this._cookieIdentityChangePending = false
@@ -1150,11 +1242,15 @@ export class PostHogPersistence {
         return this._splitStorageEligible && !!config['split_storage']
     }
 
+    _isCookieOnly(): boolean {
+        return this._storage === cookieStore
+    }
+
     properties(): Properties {
         const p: Properties = {}
 
         each(this.props, (v, k) => {
-            const policy = getPersistenceKeyPolicy(k)
+            const policy = getRuntimePersistenceKeyPolicy(k)
 
             if (!policy || policy.exposure === 'event') {
                 if (policy?.shouldSkipFromEventProperties?.(v)) {
@@ -1193,7 +1289,13 @@ export class PostHogPersistence {
                 })
             } catch {}
         }
-        const entry = this._storage._parse(this._name)
+        const readContext: StorageReadContext | undefined =
+            !this._disabled && !this._splitStorageEligible
+                ? { name: this._name, rawValue: undefined, hasValue: false }
+                : undefined
+        const entry = readContext
+            ? withStorageReadContext(readContext, () => this._storage._parse(this._name))
+            : this._storage._parse(this._name)
 
         if (entry) {
             this.props = extend({}, entry)
@@ -1239,7 +1341,7 @@ export class PostHogPersistence {
                 // localStorage slot before a future load can restore it again.
                 const affectedGroups = new Set<PersistenceStorageGroup>()
                 COOKIE_IDENTITY_BOUND_LOCAL_PROPERTIES.forEach((key) => {
-                    const group = getPersistenceKeyPolicy(key)?.storageGroup
+                    const group = getRuntimePersistenceKeyPolicy(key)?.storageGroup
                     if (group) {
                         affectedGroups.add(group)
                     }
@@ -1250,7 +1352,7 @@ export class PostHogPersistence {
                     }
                     const groupProps: Properties = {}
                     each(this.props, (value, key) => {
-                        if (getPersistenceKeyPolicy(key)?.storageGroup === group) {
+                        if (getRuntimePersistenceKeyPolicy(key)?.storageGroup === group) {
                             groupProps[key] = value
                         }
                     })
@@ -1271,8 +1373,18 @@ export class PostHogPersistence {
         // A write can durably adopt the new main-cookie identity before core has
         // cleared the separate session persistence. Keep that cleanup pending
         // across reloads in this browser tab.
-        if (sessionStore._get(getCookieIdentityChangePendingName(this._name))) {
+        if (this._ownsSplitStorage && sessionStore._get(getCookieIdentityChangePendingName(this._name))) {
             this._cookieIdentityChangePending = true
+        }
+
+        if (readContext) {
+            const propsMatchLoadedSnapshot =
+                !!entry || META_IDENTIFIER_PERSISTENCE_KEYS.every((key) => !(key in this.props))
+            if (propsMatchLoadedSnapshot && readContext.hasValue && !isUndefined(readContext.rawValue)) {
+                this._rememberMetaIdentifierStorageSnapshot(readContext.rawValue)
+            } else {
+                this._metaIdentifierStorageSnapshot = undefined
+            }
         }
 
         // `_parse()` may have read a different cookie than a reread here if a
@@ -1332,7 +1444,7 @@ export class PostHogPersistence {
     // Checked before the group entry is merged in, so it sees only the main blob's
     // own keys (sibling groups carry a different storageGroup and never match).
     private _mainCarriesGroupKey(group: PersistenceStorageGroup): boolean {
-        return Object.keys(this.props).some((key) => getPersistenceKeyPolicy(key)?.storageGroup === group)
+        return Object.keys(this.props).some((key) => getRuntimePersistenceKeyPolicy(key)?.storageGroup === group)
     }
 
     private _groupEntryIsStale(group: PersistenceStorageGroup, groupEntry: Properties): boolean {
@@ -1377,7 +1489,7 @@ export class PostHogPersistence {
             if (this._metaIdentifierChangePending.has(prop)) {
                 return
             }
-            const group = this._splitStorage ? getPersistenceKeyPolicy(prop)?.storageGroup : undefined
+            const group = this._splitStorage ? getRuntimePersistenceKeyPolicy(prop)?.storageGroup : undefined
             const entry = group ? localStore._parse(this._groupEntryName(group)) : readMainEntry()
             if (entry && prop in entry) {
                 this._setProp(prop, entry[prop], false)
@@ -1427,6 +1539,21 @@ export class PostHogPersistence {
         this._metaIdentifierStorageSnapshot = this._metaIdentifierChangePending.size === 0 ? snapshot : undefined
     }
 
+    private _rememberMainSlotMetaIdentifierSnapshot(writtenValue?: string): void {
+        if (isString(writtenValue)) {
+            this._rememberMetaIdentifierStorageSnapshot(writtenValue)
+            return
+        }
+        if (this._splitStorageEligible) {
+            const storageValue = this._slotState[MAIN_STORAGE_SLOT]?.storageValue
+            if (isString(storageValue) || isNull(storageValue)) {
+                this._rememberMetaIdentifierStorageSnapshot(storageValue)
+                return
+            }
+        }
+        this._rememberMetaIdentifierStorageSnapshot()
+    }
+
     /**
      * Adopt a sibling's Meta identifiers before capture builds person properties: a debounced
      * write may not have landed, and a sibling's write is readable before its storage event.
@@ -1442,14 +1569,18 @@ export class PostHogPersistence {
     }
 
     // Stores that get no storage event for sibling writes (sessionStorage is shared by same-origin
-    // frames, memory by same-page instances).
+    // frames, memory by same-page instances). Secondary sessionPersistence never stores Meta
+    // identifiers, so only primary persistence instances refresh them.
     private _usesMetaIdentifierSnapshotRefresh(): boolean {
-        return this._storage === cookieStore || this._storage === sessionStore || this._storage === memoryStore
+        return (
+            this._ownsSplitStorage &&
+            (this._storage === cookieStore || this._storage === sessionStore || this._storage === memoryStore)
+        )
     }
 
-    private _storageSnapshot(): string | undefined {
+    private _storageSnapshot(): string | null | undefined {
         const snapshot = this._storage._get(this._name)
-        return isString(snapshot) ? snapshot : undefined
+        return isString(snapshot) || isNull(snapshot) ? snapshot : undefined
     }
 
     /**
@@ -1506,8 +1637,16 @@ export class PostHogPersistence {
         // otherwise be overwritten by this tab's pending stale whole-blob save.
         // A transaction ending suppression owns its complete snapshot and must
         // not adopt a sibling write that arrived while it was in progress.
+        let observedCookie: { observed: boolean; value?: string; metadataValue?: string } = { observed: false }
         if (!forceSuppressedSnapshot) {
-            this.syncCookieProperties()
+            const cookieSyncResult = this._syncCookieProperties(this._config)
+            if (cookieSyncResult.observed) {
+                observedCookie = {
+                    observed: true,
+                    value: cookieSyncResult.cookieValue,
+                    metadataValue: cookieSyncResult.metadataValue,
+                }
+            }
             if (this._usesMetaIdentifierSnapshotRefresh()) {
                 this.refreshMetaIdentifiers()
             }
@@ -1527,28 +1666,31 @@ export class PostHogPersistence {
             return
         }
         if (!forceSuppressedSnapshot) {
-            this._adoptMetaIdentifiersFromCookie()
+            const metaCookieObservation = this._adoptMetaIdentifiersFromCookie()
+            if (metaCookieObservation.observed) {
+                observedCookie = metaCookieObservation
+            }
         }
         if (this._splitStorage) {
-            this._writeNowSplit()
+            this._writeNowSplit(observedCookie)
             if (crossTabPropertiesChanged) {
                 this._crossTabFeatureFlagHandlers.forEach((handler) => handler())
             }
             return
         }
 
-        const writeResult = this._writeEntry(this._storage, this._name, this.props, MAIN_STORAGE_SLOT)
-        if (writeResult === 'written') {
+        const writeOutcome = this._writeEntry(this._storage, this._name, this.props, MAIN_STORAGE_SLOT, observedCookie)
+        if (writeOutcome.result === 'written') {
             this._rememberCurrentCookieProperties(this.props)
-            this._rememberMetaIdentifierCookieValue(this.props)
+            this._rememberMetaIdentifierCookieValue(this.props, writeOutcome.serializedCookie)
         }
-        if (writeResult !== 'failed') {
+        if (writeOutcome.result !== 'failed') {
             this._pendingCrossTabFeatureFlagChanges.clear()
             this._localIdentityChangePending = false
             this._metaIdentifierChangePending.clear()
         }
-        if (writeResult === 'written') {
-            this._rememberMetaIdentifierStorageSnapshot()
+        if (writeOutcome.result === 'written') {
+            this._rememberMainSlotMetaIdentifierSnapshot(writeOutcome.writtenValue)
         }
         if (crossTabPropertiesChanged) {
             this._crossTabFeatureFlagHandlers.forEach((handler) => handler())
@@ -1566,24 +1708,24 @@ export class PostHogPersistence {
     // group fingerprints precisely because cookies can never carry a group entry;
     // routing one to a cookie store would make a cookie-option change silently
     // skip a needed rewrite.
-    private _writeNowSplit(): void {
+    private _writeNowSplit(observedCookie: { observed: boolean; value?: string; metadataValue?: string }): void {
         const { main, groups } = this._partitionProps()
-        const mainWriteResult = this._writeEntry(this._storage, this._name, main, MAIN_STORAGE_SLOT)
-        if (mainWriteResult === 'written') {
+        const mainWriteOutcome = this._writeEntry(this._storage, this._name, main, MAIN_STORAGE_SLOT, observedCookie)
+        if (mainWriteOutcome.result === 'written') {
             this._rememberCurrentCookieProperties(main)
-            this._rememberMetaIdentifierCookieValue(main)
+            this._rememberMetaIdentifierCookieValue(main, mainWriteOutcome.serializedCookie)
         }
-        if (mainWriteResult !== 'failed') {
+        if (mainWriteOutcome.result !== 'failed') {
             this._localIdentityChangePending = false
             this._metaIdentifierChangePending.clear()
             CROSS_TAB_FEATURE_FLAG_KEYS.forEach((key) => {
-                if (!getPersistenceKeyPolicy(key)?.storageGroup) {
+                if (!getRuntimePersistenceKeyPolicy(key)?.storageGroup) {
                     this._pendingCrossTabFeatureFlagChanges.delete(key)
                 }
             })
         }
-        if (mainWriteResult === 'written') {
-            this._rememberMetaIdentifierStorageSnapshot()
+        if (mainWriteOutcome.result === 'written') {
+            this._rememberMainSlotMetaIdentifierSnapshot(mainWriteOutcome.writtenValue)
         }
         for (const group of PERSISTENCE_STORAGE_GROUPS) {
             const groupProps = groups[group]
@@ -1592,7 +1734,7 @@ export class PostHogPersistence {
             // we keep writing it (even when empty) so a later clear actually lands.
             if (isEmptyObject(groupProps) && !this._slotState[group]?.persisted) {
                 CROSS_TAB_FEATURE_FLAG_KEYS.forEach((key) => {
-                    if (getPersistenceKeyPolicy(key)?.storageGroup === group) {
+                    if (getRuntimePersistenceKeyPolicy(key)?.storageGroup === group) {
                         this._pendingCrossTabFeatureFlagChanges.delete(key)
                     }
                 })
@@ -1601,11 +1743,14 @@ export class PostHogPersistence {
             // `_writeEntry` marks the slot `persisted` (on `_slotState`) only
             // after a confirmed-successful `_set`, so a failed (e.g. quota) write
             // does not falsely mark the group as materialized on disk.
-            const groupWriteResult = this._writeEntry(localStore, this._groupEntryName(group), groupProps, group)
-            if (groupWriteResult !== 'failed') {
+            const groupWriteOutcome = this._writeEntry(localStore, this._groupEntryName(group), groupProps, group)
+            if (groupWriteOutcome.result !== 'failed') {
                 CROSS_TAB_FEATURE_FLAG_KEYS.forEach((key) => {
-                    const policy = getPersistenceKeyPolicy(key)
-                    if (policy?.storageGroup === group && (groupWriteResult === 'written' || !policy.volatile)) {
+                    const policy = getRuntimePersistenceKeyPolicy(key)
+                    if (
+                        policy?.storageGroup === group &&
+                        (groupWriteOutcome.result === 'written' || !policy.volatile)
+                    ) {
                         this._pendingCrossTabFeatureFlagChanges.delete(key)
                     }
                 })
@@ -1617,7 +1762,7 @@ export class PostHogPersistence {
         const main: Properties = {}
         const groups: Record<PersistenceStorageGroup, Properties> = { flags: {}, surveys: {} }
         each(this.props, (value, key) => {
-            const group = getPersistenceKeyPolicy(key)?.storageGroup
+            const group = getRuntimePersistenceKeyPolicy(key)?.storageGroup
             if (group) {
                 groups[group][key] = value
             } else {
@@ -1637,19 +1782,40 @@ export class PostHogPersistence {
     // seed it before the cookie options are even resolved, and keeps it stable
     // across the cookie-option setters that run during construction, so an
     // unchanged flag entry is neither re-serialized nor re-broadcast.
-    private _entryFingerprint(props: Properties, slot: StorageSlot): string {
+    private _entryFingerprintAndSerialized(
+        props: Properties,
+        slot: StorageSlot
+    ): { fingerprint: string; serialized: string | undefined } {
         if (slot === MAIN_STORAGE_SLOT) {
-            return JSON.stringify(props) + '|' + this._expire_days + '|' + this._cross_subdomain + '|' + this._secure
+            const serialized = JSON.stringify(props)
+            return {
+                fingerprint: serialized + '|' + this._expire_days + '|' + this._cross_subdomain + '|' + this._secure,
+                serialized,
+            }
         }
         // Volatile keys count by presence only: a write triggered by a real
         // content change records a fingerprint that stays valid while the
         // volatile values keep moving between writes, but adding or deleting a
         // volatile key still changes the fingerprint so the entry writes through.
+        let hasVolatile = false
         const stable: Properties = {}
         each(props, (value, key) => {
-            stable[key] = getPersistenceKeyPolicy(key)?.volatile ? VOLATILE_FINGERPRINT_PLACEHOLDER : value
+            if (getRuntimePersistenceKeyPolicy(key)?.volatile) {
+                hasVolatile = true
+                stable[key] = VOLATILE_FINGERPRINT_PLACEHOLDER
+            } else {
+                stable[key] = value
+            }
         })
-        return JSON.stringify(stable)
+        const fingerprint = JSON.stringify(stable)
+        return {
+            fingerprint,
+            serialized: hasVolatile ? undefined : fingerprint,
+        }
+    }
+
+    private _entryFingerprint(props: Properties, slot: StorageSlot): string {
+        return this._entryFingerprintAndSerialized(props, slot).fingerprint
     }
 
     // No-op rejection: skip the write when nothing that affects this entry has
@@ -1666,8 +1832,9 @@ export class PostHogPersistence {
         storage: PersistentStore,
         name: string,
         props: Properties,
-        slot: StorageSlot
-    ): StorageWriteResult {
+        slot: StorageSlot,
+        observedCookie?: { observed: boolean; value?: string; metadataValue?: string }
+    ): { result: StorageWriteResult; serializedCookie?: string; writtenValue?: string } {
         const state = this._slotWriteState(slot)
         // Fast path for group slots (localStorage-only): when nothing in the
         // group changed since its last successful write, skip the JSON.stringify
@@ -1675,25 +1842,39 @@ export class PostHogPersistence {
         // it is small, changes on nearly every write, and carries cookie options
         // in its fingerprint, so it always serializes.
         if (slot !== MAIN_STORAGE_SLOT && !state.dirty && !isUndefined(state.fingerprint)) {
-            return 'skipped'
+            return { result: 'skipped' }
         }
 
         // Every store gets v1 flag records in their legacy shape. Fingerprint the same projection
         // we write; the live props stay intact.
         let storedProps = props
         let fingerprint: string | undefined
+        let serialized: string | undefined
         try {
             storedProps = compactV1FlagDetails(props)
-            fingerprint = this._entryFingerprint(storedProps, slot)
+            const encoded = this._entryFingerprintAndSerialized(storedProps, slot)
+            fingerprint = encoded.fingerprint
+            serialized = encoded.serialized
             if (fingerprint === state.fingerprint) {
                 state.dirty = false
-                return 'skipped'
+                return { result: 'skipped' }
             }
         } catch {
             // serialization failed (BigInt / circular ref); fall through to
             // storage._set, which handles the error itself, but don't cache an
             // un-fingerprinted write.
             fingerprint = undefined
+            serialized = undefined
+        }
+
+        const writeContext: StorageWriteContext = {
+            value: storedProps,
+            serialized,
+            writtenValue: undefined,
+            observedCookieName: slot === MAIN_STORAGE_SLOT ? name : undefined,
+            observedCookieValue: slot === MAIN_STORAGE_SLOT ? observedCookie?.value : undefined,
+            observedCookieMetadataValue: slot === MAIN_STORAGE_SLOT ? observedCookie?.metadataValue : undefined,
+            hasObservedCookie: slot === MAIN_STORAGE_SLOT && !!observedCookie?.observed,
         }
 
         // Record the fingerprint (and clear the dirty flag, mark persisted) only
@@ -1701,7 +1882,16 @@ export class PostHogPersistence {
         // swallow quota errors, so caching ahead of a failed write would skip
         // every future retry and silently lose the entry.
         if (
-            storage._set(name, storedProps, this._expire_days, this._cross_subdomain, this._secure, this._config.debug)
+            withStorageWriteContext(writeContext, () =>
+                storage._set(
+                    name,
+                    storedProps,
+                    this._expire_days,
+                    this._cross_subdomain,
+                    this._secure,
+                    this._config.debug
+                )
+            )
         ) {
             state.dirty = false
             if (slot !== MAIN_STORAGE_SLOT) {
@@ -1714,9 +1904,15 @@ export class PostHogPersistence {
                 state.fingerprint = fingerprint
             }
             if (this._splitStorageEligible) {
-                state.storageValue = localStore._get(name)
+                state.storageValue = !isUndefined(writeContext.writtenValue)
+                    ? writeContext.writtenValue
+                    : localStore._get(name)
             }
-            return 'written'
+            return {
+                result: 'written',
+                serializedCookie: writeContext.serializedCookie,
+                writtenValue: writeContext.writtenValue,
+            }
         } else if (this._config.debug) {
             // The durable write did not land (e.g. localStorage quota). The slot
             // stays dirty / un-fingerprinted so the next save retries it; surface
@@ -1724,7 +1920,7 @@ export class PostHogPersistence {
             // otherwise silently strand the flag cache — is visible.
             logger.warn(`failed to persist storage entry "${name}"; will retry on next save`)
         }
-        return 'failed'
+        return { result: 'failed' }
     }
 
     // `keepGroupEntries` is set by the cookie-option setters (set_secure /
@@ -1779,6 +1975,11 @@ export class PostHogPersistence {
         this._lastSeenCookiePropertiesFingerprint = undefined
         this._lastSeenMainCookieValue = undefined
         this._lastSeenMetaIdentifierCookieValue = undefined
+        if (this._disabled) {
+            this._metaIdentifierStorageSnapshot = undefined
+        } else {
+            this._rememberMetaIdentifierStorageSnapshot(null)
+        }
     }
 
     // removes the storage entry and deletes all loaded data
@@ -1894,6 +2095,14 @@ export class PostHogPersistence {
     set_initial_person_info(): void {
         if (this.props[INITIAL_CAMPAIGN_PARAMS] || this.props[INITIAL_REFERRER_INFO]) {
             // the user has initial properties stored the previous way, don't save them again
+            return
+        }
+
+        this.syncCookieProperties()
+        if (
+            Object.prototype.hasOwnProperty.call(this.props, INITIAL_PERSON_INFO) &&
+            this.props[INITIAL_PERSON_INFO] !== 'None'
+        ) {
             return
         }
 
@@ -2134,7 +2343,7 @@ export class PostHogPersistence {
         // remote load and would otherwise force a rewrite of the large entry per
         // load. Deletions still dirty (see _deleteProp): presence is part of the
         // fingerprint, the moving value is not.
-        if (!getPersistenceKeyPolicy(prop)?.volatile) {
+        if (!getRuntimePersistenceKeyPolicy(prop)?.volatile) {
             this._markGroupDirty(prop)
         }
     }
@@ -2156,7 +2365,7 @@ export class PostHogPersistence {
     // Mark the prop's storage group dirty so its entry is re-serialized on the
     // next write. Props with no group live in the main blob, which always writes.
     private _markGroupDirty(prop: string): void {
-        const group = getPersistenceKeyPolicy(prop)?.storageGroup
+        const group = getRuntimePersistenceKeyPolicy(prop)?.storageGroup
         if (group) {
             this._slotWriteState(group).dirty = true
         }

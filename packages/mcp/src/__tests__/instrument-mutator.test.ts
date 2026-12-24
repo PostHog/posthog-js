@@ -3,7 +3,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CallToolRequestSchema, CallToolResultSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { instrumentMutator } from '../index'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
 
 /**
  * `instrumentMutator` is the point-free form for framework `serverMutator` hooks
@@ -48,7 +48,7 @@ describe('instrumentMutator', () => {
         { method: 'tools/call', params: { name: 'echo', arguments: { text: 'hi' } } },
         CallToolResultSchema
       )
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
 
       const calls = eventCapture.findCapturesByEvent('$mcp_tool_call')
       expect(calls).toHaveLength(1)

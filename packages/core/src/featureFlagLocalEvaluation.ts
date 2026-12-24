@@ -16,6 +16,8 @@ export type MatchFeatureFlagPropertyOptions = {
   semverParsingPolicy?: FeatureFlagSemverParsingPolicy
   /** Only version 2 enables explicit equality; absent/other versions use service legacy matching. */
   propertyMatchingVersion?: number
+  /** Keys the caller knows are absent. A listed key is absent even when `propertyValues` has a value for it. */
+  knownAbsentKeys?: ReadonlySet<string>
 }
 
 export type FeatureFlagVariant = {
@@ -41,6 +43,42 @@ const NULL_VALUES_ALLOWED_OPERATORS = [
   'not_ends_with',
   'regex',
   'not_regex',
+]
+
+// Operators that match a known-absent key, like the flags service. Every other operator does not match.
+const KNOWN_ABSENT_MATCHING_OPERATORS = [
+  'is_not_set',
+  'is_not',
+  'not_icontains',
+  'not_starts_with',
+  'not_ends_with',
+  'not_regex',
+]
+
+// Operators the local evaluator implements, as handled by assertFeatureFlagFilterSupported.
+const LOCALLY_SUPPORTED_OPERATORS = [
+  ...KNOWN_ABSENT_MATCHING_OPERATORS,
+  'is_set',
+  'exact',
+  'icontains',
+  'starts_with',
+  'ends_with',
+  'regex',
+  'gt',
+  'gte',
+  'lt',
+  'lte',
+  'is_date_after',
+  'is_date_before',
+  'semver_eq',
+  'semver_neq',
+  'semver_gt',
+  'semver_gte',
+  'semver_lt',
+  'semver_lte',
+  'semver_tilde',
+  'semver_caret',
+  'semver_wildcard',
 ]
 
 // This value is intentionally larger than Number.MAX_SAFE_INTEGER. Changing its rounding changes
@@ -252,13 +290,72 @@ function exactMatchString(value: unknown): string {
 // Both engines treat escaped spaces and ASCII punctuation as literals, except Rust's \< and \> word boundaries.
 const LITERAL_ESCAPED_PUNCTUATION = /[\x20-\x2f:;=?@\x5b-\x60\x7b-\x7e]/
 
+// The flags service compiles a pattern in the subset with Rust's `regex` crate, whose program must
+// fit in 10 MiB, so it rejects a pattern that JavaScript accepts once it holds too many atoms. A
+// Unicode class is the costliest atom: the service compiles at most 209 copies of `\w`, about
+// 2,000 of `\d` and 10,000 of `.`, against 145,000 ASCII classes or 327,000 literals. These bounds
+// keep under half of the `\w` limit, and leave room for the ASCII atoms beside them.
+const MAX_UNICODE_CLASS_COPIES = 100
+const MAX_ATOM_COPIES = 10_000
+// The service rejects groups nested 64 deep. JavaScript accepts them.
+const MAX_GROUP_DEPTH = 32
+
+// An atom, an anchor, or a group with everything in it.
+type RegexTerm = {
+  // The copies of atoms, and of atoms that are Unicode classes, that it compiles to.
+  atoms: number
+  unicodeClasses: number
+  // Whether it can consume input, and whether it holds a repetition of variable length.
+  consumes: boolean
+  variable: boolean
+  // Whether it holds an anchor or a group that consumes nothing, which repeating it would quantify.
+  zeroWidthPart: boolean
+}
+
+function newRegexTerm(atoms: number, unicodeClasses: number, consumes: boolean): RegexTerm {
+  return { atoms, unicodeClasses, consumes, variable: false, zeroWidthPart: false }
+}
+
+// Adds `copies` copies of the term to the group, and returns whether the group still fits the bounds.
+function addRegexTerm(group: RegexTerm, term: RegexTerm, copies: number = 1): boolean {
+  group.atoms += term.atoms * copies
+  group.unicodeClasses += term.unicodeClasses * copies
+  group.consumes ||= term.consumes
+  group.variable ||= term.variable
+  group.zeroWidthPart ||= term.zeroWidthPart
+  return group.atoms <= MAX_ATOM_COPIES && group.unicodeClasses <= MAX_UNICODE_CLASS_COPIES
+}
+
+function readRegexRepetition(pattern: string, index: number): { length: number; min: number; max: number } | null {
+  const character = pattern[index]
+  if (character === '*') return { length: 1, min: 0, max: Infinity }
+  if (character === '+') return { length: 1, min: 1, max: Infinity }
+  if (character === '?') return { length: 1, min: 0, max: 1 }
+  const counts = /^\{(\d+)(?:,(\d*))?\}/.exec(pattern.slice(index))
+  // JavaScript reads a malformed repetition such as `a{,2}` as literal text, and accepts counts
+  // above 4,294,967,295, which the flags service rejects.
+  if (!counts || counts.slice(1).some((count) => Number(count) > 0xffffffff)) return null
+  const min = Number(counts[1])
+  const max = counts[2] === undefined ? min : counts[2] === '' ? Infinity : Number(counts[2])
+  return { length: counts[0].length, min, max }
+}
+
+/**
+ * The character classes of a pattern in the portable subset, for a stricter syntax check, or null
+ * when the flags service and JavaScript could disagree on the pattern.
+ */
 function getPortableRegexClasses(pattern: string): string[] | null {
   const classes: string[] = []
+  // The innermost open group is last. A group is added to its parent when it closes.
+  const groups: RegexTerm[] = [newRegexTerm(0, 0, false)]
+  // What a repetition here would repeat, or null where there is nothing to repeat.
+  let term: RegexTerm | null = null
   let classStart = -1
-  let previousToken = ''
+  let classHasUnicode = false
   for (let index = 0; index < pattern.length; index++) {
     const character = pattern[index]
     if (character.charCodeAt(0) > 0x7f) return null
+    const group = groups[groups.length - 1]
     if (character === '\\') {
       const escaped = pattern[++index]
       if (escaped === undefined) break
@@ -268,48 +365,94 @@ function getPortableRegexClasses(pattern: string): string[] | null {
       } else if (!'dDsSwWbBfnrtv'.includes(escaped) && !LITERAL_ESCAPED_PUNCTUATION.test(escaped)) {
         return null
       }
+      const isUnicodeClass = 'dDsSwW'.includes(escaped)
+      if (classStart !== -1) {
+        classHasUnicode ||= isUnicodeClass
+        continue
+      }
       // Word boundaries can exhaust the service's backtracking limit even for short ASCII values.
-      if (classStart === -1 && 'bB'.includes(escaped)) return null
-      previousToken = 'literal'
+      if ('bB'.includes(escaped)) return null
+      term = newRegexTerm(1, isUnicodeClass ? 1 : 0, true)
+      if (!addRegexTerm(group, term)) return null
+      continue
+    }
+
+    if (classStart !== -1) {
+      if (character === '[') return null
+      if (character === ']') {
+        const contentStart = classStart + (pattern[classStart + 1] === '^' ? 2 : 1)
+        if (index === contentStart) return null
+        classes.push(pattern.slice(classStart, index + 1))
+        classStart = -1
+        // A negated class holds most of Unicode, like a class that holds a shorthand.
+        term = newRegexTerm(1, classHasUnicode ? 1 : 0, true)
+        if (!addRegexTerm(group, term)) return null
+      } else if (['&&', '--', '~~'].includes(pattern.slice(index, index + 2))) {
+        return null
+      }
       continue
     }
 
     if (character === '[') {
-      if (classStart !== -1) return null
       classStart = index
-    } else if (character === ']' && classStart !== -1) {
-      const contentStart = classStart + (pattern[classStart + 1] === '^' ? 2 : 1)
-      if (index === contentStart) return null
-      classes.push(pattern.slice(classStart, index + 1))
-      classStart = -1
-      previousToken = 'literal'
-      continue
-    } else if (classStart !== -1) {
-      if (['&&', '--', '~~'].includes(pattern.slice(index, index + 2))) return null
-      continue
-    } else if (character === '(' && pattern[index + 1] === '?') {
-      if (pattern[index + 2] !== ':') return null
-      index += 2
-    } else if (character === '{') {
-      // Rust reads `{n}` with nothing before it as literal text. JavaScript rejects it.
-      // The flags service rejects repetition counts above 4,294,967,295. JavaScript accepts them.
-      const repetition = /^\{(\d+)(?:,(\d*))?\}/.exec(pattern.slice(index))
-      if (
-        !repetition ||
-        ['', '|', '('].includes(previousToken) ||
-        repetition.slice(1).some((count) => Number(count) > 0xffffffff)
-      ) {
-        return null
+      classHasUnicode = pattern[index + 1] === '^'
+    } else if (character === '(') {
+      if (pattern[index + 1] === '?') {
+        if (pattern[index + 2] !== ':') return null
+        index += 2
       }
-    } else if ('*+?}'.includes(character) && (pattern[index + 1] === '+' || pattern[index + 1] === '{')) {
-      return null
+      if (groups.length > MAX_GROUP_DEPTH) return null
+      groups.push(newRegexTerm(0, 0, false))
+      term = null
+    } else if (character === ')') {
+      if (groups.length > 1) {
+        term = groups.pop() as RegexTerm
+        term.zeroWidthPart ||= !term.consumes
+        if (!addRegexTerm(groups[groups.length - 1], term)) return null
+      } else if (term === null || !term.zeroWidthPart) {
+        // Both engines reject an unmatched parenthesis. One after a term that a repetition would
+        // defer keeps that term.
+        term = newRegexTerm(0, 0, true)
+      }
+    } else if (character === '|') {
+      term = null
+    } else if ('*+?{'.includes(character)) {
+      const repetition = readRegexRepetition(pattern, index)
+      if (!repetition) return null
+      // Rust accepts possessive and stacked repetitions such as `a++` and `a*{2}`. JavaScript rejects them.
+      if (pattern[index + repetition.length] === '+' || pattern[index + repetition.length] === '{') return null
+      index += repetition.length - 1
+      if (term === null) {
+        // Rust reads `{n}` with nothing before it as literal text. JavaScript rejects it.
+        if (character === '{') return null
+        // Otherwise this makes a repetition lazy, or both engines reject it.
+        continue
+      }
+      // JavaScript rejects a repeated anchor such as `^?`. Rust rejects a repeated empty group such
+      // as `(?:)*`. Repeating a group that holds either, such as `(?:^)*`, quantifies an assertion.
+      if (term.zeroWidthPart) return null
+      // A repeated group that holds a variable-length repetition, such as `(a+)+`, can backtrack
+      // exponentially in JavaScript, while the service matches it in linear time.
+      if (repetition.max > 1 && term.variable) return null
+      // A repetition compiles to as many copies as its maximum, or one more than its minimum.
+      const copies = repetition.max === Infinity ? repetition.min + 1 : repetition.max
+      if (!addRegexTerm(group, term, Math.max(copies, 1) - 1)) return null
+      group.variable ||= repetition.min !== repetition.max
+      term = null
+    } else if (character === '^' || character === '$') {
+      term = newRegexTerm(0, 0, false)
+      term.zeroWidthPart = true
+      addRegexTerm(group, term)
+    } else {
+      // A literal `}` before `+` or `{` reads like the end of a stacked repetition, so it defers too.
+      if (character === '}' && (pattern[index + 1] === '+' || pattern[index + 1] === '{')) return null
+      term = newRegexTerm(1, character === '.' ? 1 : 0, true)
+      if (!addRegexTerm(group, term)) return null
     }
-    // JavaScript rejects a repeated anchor such as `^?`. Rust accepts it.
-    // Rust rejects a repeated empty group such as `(?:)*`. JavaScript accepts it.
-    if ('*+?{'.includes(character) && ['^', '$', 'empty group'].includes(previousToken)) return null
-    previousToken = character === ')' && ['(', 'empty group'].includes(previousToken) ? 'empty group' : character
   }
-  return classes
+  // Groups still open belong to no parent yet. Both engines reject them, but count them anyway.
+  const total = newRegexTerm(0, 0, false)
+  return groups.every((group) => addRegexTerm(total, group)) ? classes : null
 }
 
 // Adapters must preserve regex uncertainty across variant rules without changing missing-context fallback.
@@ -322,7 +465,8 @@ function regexRequiresServerEvaluation(message: string): InconclusiveMatchError 
 function matchFeatureFlagRegex(pattern: string, value: string): boolean | null {
   if (pattern === '') return true
 
-  // Rust uses Unicode scalar semantics and additional syntax. Keep local matching to the shared ASCII subset.
+  // Rust uses Unicode scalar semantics, additional syntax and other limits. Keep local matching to
+  // the shared ASCII subset that both engines compile and match within their limits.
   const characterClasses = getPortableRegexClasses(pattern)
   if (characterClasses === null) {
     throw regexRequiresServerEvaluation('Regex syntax requires server evaluation')
@@ -576,6 +720,19 @@ export function matchFeatureFlagProperty(
   propertyValues: Record<string, any>,
   options: MatchFeatureFlagPropertyOptions = {}
 ): boolean {
+  if (options.knownAbsentKeys?.has(property.key)) {
+    const operator = property.operator || 'exact'
+    // The flags service reads a JSON null condition value as omitted, which it never resolves
+    // for a value-requiring operator, so neither may the known-absent table.
+    if (property.value == null && operator !== 'is_set' && operator !== 'is_not_set') {
+      throw new InconclusiveMatchError(`Operator ${operator} requires a condition value`)
+    }
+    if (!LOCALLY_SUPPORTED_OPERATORS.includes(operator)) {
+      throw new InconclusiveMatchError(`Unknown operator: ${property.operator}`)
+    }
+    // Like the flags service, resolve without parsing or validating a present condition value.
+    return KNOWN_ABSENT_MATCHING_OPERATORS.includes(operator)
+  }
   try {
     return matchPropertyValue(property, propertyValues, options)
   } catch (e) {

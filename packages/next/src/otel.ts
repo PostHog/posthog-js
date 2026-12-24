@@ -1,7 +1,9 @@
 import type { IPostHog } from 'posthog-node'
 import { PostHogContextSpanProcessor, enrichCurrentSpan } from 'posthog-node/otel'
 import type { CreatePostHogConfig } from './server/createPostHog.js'
-import { getConfiguredPostHogClient, resolvePostHogRequest } from './server/getPostHog.js'
+import { createOptedOutPostHogProxy, guardSingletonMutators } from './server/getPostHog.js'
+import { getConfiguredPostHogClient, resolvePostHogRequest } from './server/requestScope.js'
+import { getProjectTokenOption } from './shared/config.js'
 
 export interface PostHogSpanContext {
     /** Add this processor to the application's existing Node.js tracer provider before it handles requests. */
@@ -20,16 +22,20 @@ export function createPostHogSpanContext(config: CreatePostHogConfig = {}): Post
 
     return {
         createContextSpanProcessor() {
-            pendingProcessor ??= getConfiguredPostHogClient(config.apiKey, config.options).then(
-                ({ client }) => new PostHogContextSpanProcessor(client)
-            )
+            pendingProcessor ??= getConfiguredPostHogClient(
+                getProjectTokenOption(config),
+                config.options,
+                'createPostHogSpanContext'
+            ).then(({ client }) => new PostHogContextSpanProcessor(client))
             return pendingProcessor
         },
         async withPostHogContext(work) {
-            const { client, contextData } = await resolvePostHogRequest(
-                config.apiKey,
+            const { client, contextData, optedOut } = await resolvePostHogRequest(
+                getProjectTokenOption(config),
                 config.options,
-                config.getDistinctId
+                config.getDistinctId,
+                config.consent,
+                'createPostHogSpanContext'
             )
             return client.withContext(
                 contextData ?? {},
@@ -37,7 +43,7 @@ export function createPostHogSpanContext(config: CreatePostHogConfig = {}): Post
                     if (contextData) {
                         enrichCurrentSpan(client)
                     }
-                    return await work(client)
+                    return await work(optedOut ? createOptedOutPostHogProxy(client) : guardSingletonMutators(client))
                 },
                 { fresh: true }
             )

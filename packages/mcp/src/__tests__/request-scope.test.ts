@@ -117,6 +117,7 @@ describe('a custom event captured while a request is handled', () => {
   let loaded: Sdk | undefined
 
   afterEach(async () => {
+    vi.doUnmock('node:async_hooks')
     await loaded?.capture.stop()
     loaded = undefined
   })
@@ -130,31 +131,28 @@ describe('a custom event captured while a request is handled', () => {
       caller('alice', loaded.sdk.encodeSessionId({ sessionId: 'ses_alice', clientName: 'alice-client' }))
     )
     await send(method, caller('bob'))
-    await new Promise((r) => setTimeout(r, 50))
+    await loaded.utils.waitForCaptures()
 
     expectCustomEventsAttributed(loaded, runtime, ['alice', 'bob'])
   })
 
   it.each(runtimes)('never takes another caller when calls overlap (%s)', async (runtime) => {
     loaded = await loadSdk(runtime)
-    const gates = new Map<string, () => void>()
-    const send = createServer(loaded, (name) => new Promise<void>((resolve) => gates.set(name, resolve)))
-    const until = async (name: string): Promise<void> => {
-      while (!gates.has(name)) await new Promise((r) => setTimeout(r, 5))
-    }
+    const gates = new loaded.utils.Gates()
+    const send = createServer(loaded, gates.park)
 
     const alice = send(
       'tools/call',
       caller('alice', loaded.sdk.encodeSessionId({ sessionId: 'ses_alice', clientName: 'alice-client' }))
     )
-    await until('alice')
+    await gates.reached('alice')
     const bob = send('tools/call', caller('bob'))
-    await until('bob')
-    gates.get('alice')!()
+    await gates.reached('bob')
+    gates.release('alice')
     await alice
-    gates.get('bob')!()
+    gates.release('bob')
     await bob
-    await new Promise((r) => setTimeout(r, 50))
+    await loaded.utils.waitForCaptures()
 
     expectCustomEventsAttributed(loaded, runtime, ['alice', 'bob'])
   })

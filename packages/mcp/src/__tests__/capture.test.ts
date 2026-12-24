@@ -11,7 +11,7 @@ import {
 import { instrument } from '../index'
 import { MCPAnalyticsEventType } from '../extensions/event-types'
 import type { MCPRequestLike, MCPServerLike } from '../types'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
 
 function makeMockLowLevelServer(): MCPServerLike {
   return {
@@ -68,21 +68,22 @@ describe('capture', () => {
     await eventCapture.stop()
   })
 
-  it('stamps a timestamp on the captured event', async () => {
-    const server = makeMockLowLevelServer()
-    const analytics = instrument(server, fakePostHog())
+  it('stamps the time of the capture on the captured event', async () => {
+    const sent: Array<{ event: string; timestamp?: Date }> = []
+    const analytics = instrument(makeMockLowLevelServer(), {
+      ...fakePostHog(),
+      capture: (message: { event: string; timestamp?: Date }) => sent.push(message),
+    })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-03-04T05:06:07.890Z'))
 
-    const eventCapture = new EventCapture()
-    await eventCapture.start()
-    const before = Date.now()
+      await analytics.capture({ event: 'tick' })
 
-    await analytics.capture({ event: 'tick' })
-
-    const [event] = eventCapture.getEvents()
-    expect(event.timestamp).toBeInstanceOf(Date)
-    expect((event.timestamp as Date).getTime()).toBeGreaterThanOrEqual(before)
-
-    await eventCapture.stop()
+      expect(sent).toMatchObject([{ event: 'tick', timestamp: new Date('2026-03-04T05:06:07.890Z') }])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
@@ -149,7 +150,7 @@ describe('eventOptions', () => {
       }
       await client.request({ method: 'resources/list', params: {} }, ListResourcesResultSchema)
       await client.request({ method: 'resources/read', params: { uri: 'file:///guide.md' } }, ReadResourceResultSchema)
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
     } finally {
       await clientTransport.close()
       await serverTransport.close()

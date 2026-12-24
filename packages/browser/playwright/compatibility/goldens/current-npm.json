@@ -6968,6 +6968,7 @@
                         "storage": {
                             "local": {
                                 "__ph_opt_in_out_phc_COMPAT": "1",
+                                "__ph_opt_in_out_phc_COMPAT_out_at": "1704067200000",
                                 "ph_phc_COMPAT_posthog": {
                                     "$active_feature_flags": [
                                         "compat-enabled",
@@ -16829,16 +16830,6 @@
                                 "path": "/array/phc_COMPAT/config",
                                 "query": {},
                                 "status": 200
-                            },
-                            {
-                                "method": "GET",
-                                "path": "/static/exception-autocapture.js",
-                                "query": {
-                                    "v": [
-                                        "<core-version>"
-                                    ]
-                                },
-                                "status": 200
                             }
                         ],
                         "snapshots": []
@@ -21544,6 +21535,7 @@
                                     },
                                     "$feature_flag_request_id": "generated-id-10",
                                     "$heatmaps_enabled_server_side": true,
+                                    "$heatmaps_url_allowlist": null,
                                     "$initial_person_info": {
                                         "r": "$direct",
                                         "u": "<fixture-origin>/"
@@ -32231,6 +32223,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -32863,6 +32856,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -34779,6 +34773,7 @@
                                                                 },
                                                                 "maskTextClass": "ph-mask",
                                                                 "maskTextSelector": ".ph-mask",
+                                                                "maxDepth": 100,
                                                                 "recordCrossOriginIframes": false,
                                                                 "slimDOMOptions": {}
                                                             }
@@ -35620,6 +35615,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -37861,6 +37857,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -37912,7 +37909,7 @@
                                                             "disable_external_dependency_loading": false,
                                                             "disable_persistence": false,
                                                             "disable_product_tours": false,
-                                                            "disable_session_recording": true,
+                                                            "disable_session_recording": false,
                                                             "disable_surveys": true,
                                                             "disable_surveys_automatic_display": true,
                                                             "disable_web_experiments": true,
@@ -38391,6 +38388,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -38442,7 +38440,7 @@
                                                         "disable_external_dependency_loading": false,
                                                         "disable_persistence": false,
                                                         "disable_product_tours": false,
-                                                        "disable_session_recording": true,
+                                                        "disable_session_recording": false,
                                                         "disable_surveys": true,
                                                         "disable_surveys_automatic_display": true,
                                                         "disable_web_experiments": true,
@@ -40669,6 +40667,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -41301,6 +41300,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -44072,6 +44072,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -44943,6 +44944,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -47511,6 +47513,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -48117,6 +48120,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -50233,6 +50237,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -50806,6 +50811,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -53306,6 +53312,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -53357,7 +53364,7 @@
                                                             "disable_external_dependency_loading": false,
                                                             "disable_persistence": false,
                                                             "disable_product_tours": false,
-                                                            "disable_session_recording": true,
+                                                            "disable_session_recording": false,
                                                             "disable_surveys": true,
                                                             "disable_surveys_automatic_display": true,
                                                             "disable_web_experiments": true,
@@ -53764,6 +53771,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -53815,7 +53823,7 @@
                                                         "disable_external_dependency_loading": false,
                                                         "disable_persistence": false,
                                                         "disable_product_tours": false,
-                                                        "disable_session_recording": true,
+                                                        "disable_session_recording": false,
                                                         "disable_surveys": true,
                                                         "disable_surveys_automatic_display": true,
                                                         "disable_web_experiments": true,
@@ -56875,6 +56883,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -57410,6 +57419,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -57998,6 +58008,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -58576,6 +58587,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -60669,6 +60681,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -61696,6 +61709,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -76950,6 +76964,7 @@
                         "storage": {
                             "local": {
                                 "__ph_opt_in_out_phc_COMPAT": "1",
+                                "__ph_opt_in_out_phc_COMPAT_out_at": "1704067200000",
                                 "ph_phc_COMPAT_posthog": {
                                     "$active_feature_flags": [
                                         "compat-enabled",
@@ -89170,6 +89185,7 @@
                         "storage": {
                             "local": {
                                 "__ph_opt_in_out_phc_COMPAT": "1",
+                                "__ph_opt_in_out_phc_COMPAT_out_at": "1704067200000",
                                 "ph_phc_COMPAT_posthog": {
                                     "$active_feature_flags": [
                                         "compat-enabled",
@@ -99103,16 +99119,6 @@
                                 "path": "/array/phc_COMPAT/config",
                                 "query": {},
                                 "status": 200
-                            },
-                            {
-                                "method": "GET",
-                                "path": "/static/exception-autocapture.js",
-                                "query": {
-                                    "v": [
-                                        "<core-version>"
-                                    ]
-                                },
-                                "status": 200
                             }
                         ],
                         "snapshots": []
@@ -103818,6 +103824,7 @@
                                     },
                                     "$feature_flag_request_id": "generated-id-10",
                                     "$heatmaps_enabled_server_side": true,
+                                    "$heatmaps_url_allowlist": null,
                                     "$initial_person_info": {
                                         "r": "$direct",
                                         "u": "<fixture-origin>/"
@@ -114499,6 +114506,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -115119,6 +115127,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -117029,6 +117038,7 @@
                                                                 },
                                                                 "maskTextClass": "ph-mask",
                                                                 "maskTextSelector": ".ph-mask",
+                                                                "maxDepth": 100,
                                                                 "recordCrossOriginIframes": false,
                                                                 "slimDOMOptions": {}
                                                             }
@@ -117870,6 +117880,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -120111,6 +120122,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -120162,7 +120174,7 @@
                                                             "disable_external_dependency_loading": false,
                                                             "disable_persistence": false,
                                                             "disable_product_tours": false,
-                                                            "disable_session_recording": true,
+                                                            "disable_session_recording": false,
                                                             "disable_surveys": true,
                                                             "disable_surveys_automatic_display": true,
                                                             "disable_web_experiments": true,
@@ -120641,6 +120653,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -120692,7 +120705,7 @@
                                                         "disable_external_dependency_loading": false,
                                                         "disable_persistence": false,
                                                         "disable_product_tours": false,
-                                                        "disable_session_recording": true,
+                                                        "disable_session_recording": false,
                                                         "disable_surveys": true,
                                                         "disable_surveys_automatic_display": true,
                                                         "disable_web_experiments": true,
@@ -122919,6 +122932,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -123551,6 +123565,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -126322,6 +126337,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -127193,6 +127209,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -129761,6 +129778,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -130367,6 +130385,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -132483,6 +132502,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -133056,6 +133076,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -135556,6 +135577,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -135607,7 +135629,7 @@
                                                             "disable_external_dependency_loading": false,
                                                             "disable_persistence": false,
                                                             "disable_product_tours": false,
-                                                            "disable_session_recording": true,
+                                                            "disable_session_recording": false,
                                                             "disable_surveys": true,
                                                             "disable_surveys_automatic_display": true,
                                                             "disable_web_experiments": true,
@@ -136014,6 +136036,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -136065,7 +136088,7 @@
                                                         "disable_external_dependency_loading": false,
                                                         "disable_persistence": false,
                                                         "disable_product_tours": false,
-                                                        "disable_session_recording": true,
+                                                        "disable_session_recording": false,
                                                         "disable_surveys": true,
                                                         "disable_surveys_automatic_display": true,
                                                         "disable_web_experiments": true,
@@ -139125,6 +139148,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -139660,6 +139684,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -140248,6 +140273,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -140826,6 +140852,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -142919,6 +142946,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -143946,6 +143974,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -159200,6 +159229,7 @@
                         "storage": {
                             "local": {
                                 "__ph_opt_in_out_phc_COMPAT": "1",
+                                "__ph_opt_in_out_phc_COMPAT_out_at": "1704067200000",
                                 "ph_phc_COMPAT_posthog": {
                                     "$active_feature_flags": [
                                         "compat-enabled",
@@ -171420,6 +171450,7 @@
                         "storage": {
                             "local": {
                                 "__ph_opt_in_out_phc_COMPAT": "1",
+                                "__ph_opt_in_out_phc_COMPAT_out_at": "1704067200000",
                                 "ph_phc_COMPAT_posthog": {
                                     "$active_feature_flags": [
                                         "compat-enabled",
@@ -181281,16 +181312,6 @@
                                 "path": "/array/phc_COMPAT/config",
                                 "query": {},
                                 "status": 200
-                            },
-                            {
-                                "method": "GET",
-                                "path": "/static/exception-autocapture.js",
-                                "query": {
-                                    "v": [
-                                        "<core-version>"
-                                    ]
-                                },
-                                "status": 200
                             }
                         ],
                         "snapshots": []
@@ -185996,6 +186017,7 @@
                                     },
                                     "$feature_flag_request_id": "generated-id-10",
                                     "$heatmaps_enabled_server_side": true,
+                                    "$heatmaps_url_allowlist": null,
                                     "$initial_person_info": {
                                         "r": "$direct",
                                         "u": "<fixture-origin>/"
@@ -196675,6 +196697,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -197337,6 +197360,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -199291,6 +199315,7 @@
                                                                 },
                                                                 "maskTextClass": "ph-mask",
                                                                 "maskTextSelector": ".ph-mask",
+                                                                "maxDepth": 100,
                                                                 "recordCrossOriginIframes": false,
                                                                 "slimDOMOptions": {}
                                                             }
@@ -200132,6 +200157,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -202373,6 +202399,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -202424,7 +202451,7 @@
                                                             "disable_external_dependency_loading": false,
                                                             "disable_persistence": false,
                                                             "disable_product_tours": false,
-                                                            "disable_session_recording": true,
+                                                            "disable_session_recording": false,
                                                             "disable_surveys": true,
                                                             "disable_surveys_automatic_display": true,
                                                             "disable_web_experiments": true,
@@ -202903,6 +202930,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -202954,7 +202982,7 @@
                                                         "disable_external_dependency_loading": false,
                                                         "disable_persistence": false,
                                                         "disable_product_tours": false,
-                                                        "disable_session_recording": true,
+                                                        "disable_session_recording": false,
                                                         "disable_surveys": true,
                                                         "disable_surveys_automatic_display": true,
                                                         "disable_web_experiments": true,
@@ -205181,6 +205209,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -205813,6 +205842,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -208584,6 +208614,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -209455,6 +209486,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -212023,6 +212055,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -212629,6 +212662,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -214745,6 +214779,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -215318,6 +215353,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -217818,6 +217854,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -217869,7 +217906,7 @@
                                                             "disable_external_dependency_loading": false,
                                                             "disable_persistence": false,
                                                             "disable_product_tours": false,
-                                                            "disable_session_recording": true,
+                                                            "disable_session_recording": false,
                                                             "disable_surveys": true,
                                                             "disable_surveys_automatic_display": true,
                                                             "disable_web_experiments": true,
@@ -218276,6 +218313,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -218327,7 +218365,7 @@
                                                         "disable_external_dependency_loading": false,
                                                         "disable_persistence": false,
                                                         "disable_product_tours": false,
-                                                        "disable_session_recording": true,
+                                                        "disable_session_recording": false,
                                                         "disable_surveys": true,
                                                         "disable_surveys_automatic_display": true,
                                                         "disable_web_experiments": true,
@@ -221387,6 +221425,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -221922,6 +221961,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -222510,6 +222550,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -223088,6 +223129,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -225181,6 +225223,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -226208,6 +226251,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -241462,6 +241506,7 @@
                         "storage": {
                             "local": {
                                 "__ph_opt_in_out_phc_COMPAT": "1",
+                                "__ph_opt_in_out_phc_COMPAT_out_at": "1704067200000",
                                 "ph_phc_COMPAT_posthog": {
                                     "$active_feature_flags": [
                                         "compat-enabled",

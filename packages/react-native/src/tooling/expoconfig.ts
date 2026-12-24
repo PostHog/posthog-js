@@ -10,7 +10,9 @@ const {
   withAppBuildGradle,
   withBaseMod,
   withDangerousMod,
+  withAndroidManifest,
   withGradleProperties,
+  withInfoPlist,
   withXcodeProject,
 } = require('@expo/config-plugins')
 
@@ -19,7 +21,8 @@ const {
 // property the plugin writes, or that half of the build ignores the option: 1.4.0 is the first
 // version that reads posthog.dotenvFile. 1.6.0 is the first version that ignores
 // posthog.releaseMode with a deprecation warning, so the R8 mapping always binds to the release.
-const POSTHOG_ANDROID_GRADLE_PLUGIN_VERSION = '1.8.0'
+// 1.9.0 is the first version that uploads with hog when it's installed.
+const POSTHOG_ANDROID_GRADLE_PLUGIN_VERSION = '1.9.0'
 // 1.8.0 adds the native-symbol conflict options written into the extension below.
 const POSTHOG_ANDROID_GRADLE_PLUGIN_NATIVE_SYMBOLS_VERSION = [1, 8]
 
@@ -71,7 +74,7 @@ export const POSTHOG_RELEASE_MODES: PostHogReleaseMode[] = ['symbol-set', 'event
 // beats POSTHOG_RELEASE_MODE at build time, so this reads the variable rather than leaving an Expo
 // build with no way to opt out. Undefined means nothing configured a mode: the prebuild then writes
 // nothing, and the build scripts apply the event default themselves, which they can soften to a
-// bound upload when the installed posthog-cli predates the flag. An unrecognized value stops the
+// bound upload when they fall back to a posthog-cli that predates the flag. An unrecognized value stops the
 // prebuild rather than falling back, so a typo cannot silently leave a build binding its maps to a
 // release it meant to keep independent.
 export function resolveReleaseModeProp(releaseMode?: string, environmentMode?: string): PostHogReleaseMode | undefined {
@@ -800,8 +803,8 @@ const POSTHOG_FORCE_EXPORT = 'export POSTHOG_FORCE=1'
 const POSTHOG_RELEASE_MODE_EXPORT_PREFIX = 'export POSTHOG_RELEASE_MODE='
 
 // Exported before the wrapped command so posthog-xcode.sh — and any outer wrapper that re-invokes
-// it — sees them. posthog-cli reads POSTHOG_RELEASE_MODE itself, so one export covers the hermes
-// clone and upload alike.
+// it — sees them. The scripts pass the mode to hog as --release-mode, and posthog-cli reads
+// POSTHOG_RELEASE_MODE itself, so one export covers the hermes clone and upload alike.
 function buildBundlePhaseExports(skipOnConflict: boolean, releaseMode?: PostHogReleaseMode, force = false): string[] {
   const exports: string[] = []
   if (skipOnConflict) {
@@ -1042,7 +1045,7 @@ export function addDsymUploadBuildPhase(
 }
 
 export function disableUserScriptSandboxing(xcodeProject: any): void {
-  // posthog-cli reads .git/ for release auto-detection, which the Xcode 14+ user script
+  // hog and posthog-cli read .git/ for release auto-detection, which the Xcode 14+ user script
   // sandbox blocks. Applies to all configs in the main app's .xcodeproj (Pods project is
   // separate and untouched).
   const configurations = xcodeProject.pbxXCBuildConfigurationSection()
@@ -1054,7 +1057,9 @@ export function disableUserScriptSandboxing(xcodeProject: any): void {
   }
 }
 
-const POSTHOG_DOTENV_BUILD_SETTING = 'POSTHOG_CLI_DOTENV_FILE'
+// posthog-cli reads the first and hog the second. Setting both keeps posthog-xcode.sh from warning
+// that a setting the plugin owns is a posthog-cli variable to rename.
+const POSTHOG_DOTENV_BUILD_SETTINGS = ['POSTHOG_CLI_DOTENV_FILE', 'HOG_DOTENV_FILE']
 const POSTHOG_DOTENV_GRADLE_PROPERTY = 'posthog.dotenvFile'
 
 // Strips a leading ./ so relative props join cleanly onto their per-platform prefix.
@@ -1083,20 +1088,22 @@ export function buildIosDotenvFileBuildSetting(dotenvFile: string): string {
   return '"' + value.replace(/(["\\])/g, '\\$1') + '"'
 }
 
-// Xcode exports build settings as env vars to every Run Script phase, so one
-// setting feeds both the bundle-phase hermes upload and the dSYM upload phase;
-// posthog-cli (>= 0.8.4) reads POSTHOG_CLI_DOTENV_FILE itself, no script
-// changes needed. Removing the prop removes the setting again so changes take
-// effect without a clean prebuild.
+// Xcode exports build settings as env vars to every Run Script phase, so the
+// settings feed both the bundle-phase hermes upload and the dSYM upload phase;
+// posthog-cli (>= 0.8.4) reads POSTHOG_CLI_DOTENV_FILE and hog HOG_DOTENV_FILE.
+// Removing the prop removes the settings again so changes take effect without
+// a clean prebuild.
 export function applyDotenvFileBuildSetting(xcodeProject: any, dotenvFile?: string): void {
   const configurations = xcodeProject.pbxXCBuildConfigurationSection()
   for (const key in configurations) {
     const configuration = configurations[key]
     if (configuration && configuration.buildSettings) {
-      if (dotenvFile) {
-        configuration.buildSettings[POSTHOG_DOTENV_BUILD_SETTING] = buildIosDotenvFileBuildSetting(dotenvFile)
-      } else {
-        delete configuration.buildSettings[POSTHOG_DOTENV_BUILD_SETTING]
+      for (const setting of POSTHOG_DOTENV_BUILD_SETTINGS) {
+        if (dotenvFile) {
+          configuration.buildSettings[setting] = buildIosDotenvFileBuildSetting(dotenvFile)
+        } else {
+          delete configuration.buildSettings[setting]
+        }
       }
     }
   }
@@ -1157,11 +1164,96 @@ const withPostHogGradleProperties = (config: any, dotenvFile?: string, releaseMo
   })
 }
 
+/** Settings for {@link PostHogPluginProps.earlyNativeSetup}. */
+export type PostHogEarlyNativeSetupProps = {
+  /** Your PostHog project token, which starts with `phc_`. Use the one you pass to `posthog-react-native`. */
+  projectToken: string
+  /** Your PostHog host. Default: `https://us.i.posthog.com`. */
+  host?: string
+}
+
+const EARLY_SETUP_KEY_PREFIX = 'com.posthog.posthog.'
+
+const EARLY_SETUP_HOST_KEY = `${EARLY_SETUP_KEY_PREFIX}POSTHOG_HOST`
+
+function earlyNativeSetupEntries(props: PostHogEarlyNativeSetupProps): [string, string][] {
+  const projectToken = props.projectToken.trim()
+  // The token ships inside the app, so a personal API key must never get there. Not echoed, since
+  // build logs are often shared.
+  if (projectToken.startsWith('phx_')) {
+    throw new Error(
+      '[posthog-react-native] earlyNativeSetup.projectToken is a personal API key ("phx_..."). Use the project token ("phc_...").'
+    )
+  }
+  const entries: [string, string][] = [[`${EARLY_SETUP_KEY_PREFIX}PROJECT_TOKEN`, projectToken]]
+  if (props.host?.trim()) {
+    entries.push([EARLY_SETUP_HOST_KEY, props.host.trim()])
+  }
+  return entries
+}
+
+/** Writes the Info.plist keys `@posthog/react-native-plugin` reads to set PostHog up at launch. */
+export function applyEarlyNativeSetupInfoPlist(
+  infoPlist: Record<string, unknown>,
+  props: PostHogEarlyNativeSetupProps
+) {
+  const entries = earlyNativeSetupEntries(props)
+  // A host an earlier prebuild wrote would otherwise outlive its removal from the config.
+  delete infoPlist[EARLY_SETUP_HOST_KEY]
+  for (const [key, value] of entries) {
+    infoPlist[key] = value
+  }
+  return infoPlist
+}
+
+/** Writes the AndroidManifest `<meta-data>` `@posthog/react-native-plugin` reads to set PostHog up at launch. */
+export function applyEarlyNativeSetupAndroidManifest(manifest: any, props: PostHogEarlyNativeSetupProps) {
+  const entries = earlyNativeSetupEntries(props)
+  const application = AndroidConfig.Manifest.getMainApplicationOrThrow(manifest)
+  // A host an earlier prebuild wrote would otherwise outlive its removal from the config.
+  AndroidConfig.Manifest.removeMetaDataItemFromMainApplication(application, EARLY_SETUP_HOST_KEY)
+  for (const [key, value] of entries) {
+    AndroidConfig.Manifest.addMetaDataItemToMainApplication(application, key, value)
+  }
+  return manifest
+}
+
+const withEarlyNativeSetup = (config: any, props?: PostHogEarlyNativeSetupProps) => {
+  if (!props?.projectToken?.trim()) {
+    return config
+  }
+  config = withInfoPlist(config, (config: any) => {
+    applyEarlyNativeSetupInfoPlist(config.modResults, props)
+    return config
+  })
+  return withAndroidManifest(config, (config: any) => {
+    applyEarlyNativeSetupAndroidManifest(config.modResults, props)
+    return config
+  })
+}
+
 type PostHogPluginProps = {
+  /**
+   * Sets up the native PostHog SDK at app launch, before JS runs, so events native code captures
+   * early, such as iOS App Intents and Android App Functions, aren't dropped. Needs
+   * `@posthog/react-native-plugin`. Writes `com.posthog.posthog.*` keys into Info.plist and
+   * AndroidManifest.xml.
+   *
+   * Default: not set, so native is set up when JS starts.
+   *
+   * Removing this option leaves the keys in native folders an earlier prebuild generated, so run
+   * `npx expo prebuild --clean` afterwards.
+   *
+   * ```json
+   * ["posthog-react-native/expo", { "earlyNativeSetup": { "projectToken": "phc_..." } }]
+   * ```
+   */
+  earlyNativeSetup?: PostHogEarlyNativeSetupProps
+
   /**
    * Whether to disable Xcode's user script sandboxing (ENABLE_USER_SCRIPT_SANDBOXING=NO).
    *
-   * posthog-cli reads .git/ during sourcemap uploads for release auto-detection;
+   * hog and posthog-cli read .git/ during sourcemap uploads for release auto-detection;
    * sandboxing (on by default in Xcode 14+) blocks that, so uploads lose git info
    * or fail silently.
    *
@@ -1199,7 +1291,8 @@ type PostHogPluginProps = {
   /**
    * Whether to skip uploads whose content already exists in PostHog instead of failing the build.
    *
-   * Appends `--skip-on-conflict` to `posthog-cli hermes upload` on iOS and Android. When
+   * Appends `--skip-on-conflict` to the Hermes source map upload (`hog error-tracking upload`, or
+   * `posthog-cli hermes upload` without hog) on iOS and Android. When
    * `uploadNativeSymbols` is enabled, also sets `POSTHOG_SKIP_ON_CONFLICT=1` in the iOS dSYM
    * upload build phase; posthog-ios's `upload-symbols.sh` forwards it as `--skip-on-conflict`
    * to `posthog-cli dsym upload` on posthog-ios >= 3.64.7 (with posthog-cli >= 0.7.12) and
@@ -1207,7 +1300,7 @@ type PostHogPluginProps = {
    * also sets the Gradle plugin's shared default for native symbol and ProGuard mapping uploads
    * (>= 1.8.0). Explicit upload task settings can override it.
    *
-   * Mutually exclusive with `force`: posthog-cli rejects the two flags together, so enabling
+   * Mutually exclusive with `force`: hog and posthog-cli reject the two flags together, so enabling
    * both stops the prebuild.
    *
    * Default: false.
@@ -1218,7 +1311,8 @@ type PostHogPluginProps = {
    * Whether to overwrite uploads whose content already exists in PostHog instead of failing the
    * build.
    *
-   * Appends `--force` to `posthog-cli hermes upload` on iOS and Android. When
+   * Appends `--force` to the Hermes source map upload (`hog error-tracking upload`, or
+   * `posthog-cli hermes upload` without hog) on iOS and Android. When
    * `uploadNativeSymbols` is enabled, also sets `POSTHOG_FORCE=1` in the iOS dSYM upload build
    * phase; posthog-ios's `upload-symbols.sh` forwards it as `--force` to `posthog-cli dsym upload`
    * on versions that read the variable and ignores it on older ones, where dSYM conflicts keep
@@ -1227,7 +1321,7 @@ type PostHogPluginProps = {
    * `uploadNativeSymbols: { includeSource: true }` already overwrites native symbols unless
    * `skipOnConflict` is enabled.
    *
-   * Mutually exclusive with `skipOnConflict`: posthog-cli rejects the two flags together, so
+   * Mutually exclusive with `skipOnConflict`: hog and posthog-cli reject the two flags together, so
    * enabling both stops the prebuild.
    *
    * Default: false.
@@ -1235,17 +1329,22 @@ type PostHogPluginProps = {
   force?: boolean
 
   /**
-   * Path to a dotenv file with POSTHOG_CLI_* credentials (API key, project id,
-   * optional host), relative to the project root — or absolute.
+   * Path to a dotenv file with CLI credentials (API key, project id, optional
+   * host), relative to the project root — or absolute. hog reads the `HOG_*`
+   * names (`HOG_PERSONAL_API_KEY`, `HOG_PROJECT_ID`, `HOG_HOST`) and posthog-cli
+   * the `POSTHOG_CLI_*` ones. When the file has no `HOG_PERSONAL_API_KEY`, the
+   * Hermes upload hands its `POSTHOG_CLI_*` values to hog, with a warning to
+   * rename them.
    *
-   * The path reaches every upload hook as POSTHOG_CLI_DOTENV_FILE: on iOS as a
-   * build setting (Xcode exports it to the bundle and dSYM script phases), on
-   * Android as a `posthog.dotenvFile` entry in android/gradle.properties read
-   * by the SDK's `posthog.gradle` hermes upload and, on gradle plugin >= 1.4.0,
-   * by the `com.posthog.android` mapping upload. Process env always wins inside
+   * The path reaches every upload hook: on iOS as the POSTHOG_CLI_DOTENV_FILE
+   * and HOG_DOTENV_FILE build settings (Xcode exports them to the bundle and
+   * dSYM script phases), on Android as a `posthog.dotenvFile` entry in
+   * android/gradle.properties read by the SDK's `posthog.gradle` hermes upload
+   * and, on gradle plugin >= 1.4.0, by the `com.posthog.android` mapping upload. Process env always wins inside
    * the CLI; a missing file is a warning, not a build failure.
    *
-   * Requires posthog-cli >= 0.8.4 — older CLIs ignore the variable and fall
+   * hog reads the path as HOG_DOTENV_FILE. Without hog, the Hermes upload
+   * requires posthog-cli >= 0.8.4. Older CLIs ignore the variable and fall
    * back to their other credential sources. With `disableSandboxing: false`,
    * Xcode's script sandbox can block reading the file, which is a hard CLI
    * error (an unreadable-but-present file does not fall through).
@@ -1279,11 +1378,13 @@ type PostHogPluginProps = {
    *
    * When this prop is absent, the prebuild reads `POSTHOG_RELEASE_MODE`; set the variable before
    * you run the prebuild. A configured mode is written into the build files and beats the variable
-   * at build time. With neither configured, the prebuild writes nothing, the build scripts apply
-   * the `event` default at build time, and `POSTHOG_RELEASE_MODE` also still works there.
+   * at build time. With neither configured, the prebuild writes nothing, and `POSTHOG_RELEASE_MODE`
+   * still works at build time. Without any of them, hog takes the mode from `HOG_RELEASE_MODE` or
+   * `posthog.json` and otherwise uses `event`, and posthog-cli gets the `event` default.
    *
-   * Event mode needs posthog-cli >= 0.16.0, which carries `--release-mode` on the `hermes`
-   * commands. A configured `event` fails the build on an older one and names the upgrade. The
+   * The build scripts run hog when it is installed, and pass it `--release-mode` only for a mode
+   * configured here or in `POSTHOG_RELEASE_MODE`. Without hog, event mode needs posthog-cli >= 0.16.0, which carries
+   * `--release-mode` on the `hermes` commands. A configured `event` fails the build on an older one and names the upgrade. The
    * unconfigured default softens instead: the build warns and uploads the maps bound to the
    * release, as it did before the default changed. That floor lives in posthog-xcode.sh and
    * posthog.gradle: update them and this line together.
@@ -1392,11 +1493,11 @@ const withIosPlugin = (config: any, props: PostHogPluginProps = {}) => {
 }
 
 const withPostHogPlugin = (config: any, rawProps: PostHogPluginProps = {}) => {
-  // posthog-cli declares --skip-on-conflict and --force mutually exclusive. Stop the prebuild
+  // hog and posthog-cli declare --skip-on-conflict and --force mutually exclusive. Stop the prebuild
   // rather than writing build files the build then fails on.
   if (rawProps.skipOnConflict === true && rawProps.force === true) {
     throw new Error(
-      '[posthog-react-native] skipOnConflict and force cannot both be enabled: posthog-cli accepts only one of --skip-on-conflict and --force'
+      '[posthog-react-native] skipOnConflict and force cannot both be enabled: hog and posthog-cli accept only one of --skip-on-conflict and --force'
     )
   }
   const props = {
@@ -1417,6 +1518,7 @@ const withPostHogPlugin = (config: any, rawProps: PostHogPluginProps = {}) => {
   // Runs unconditionally so removing the prop also removes the managed entry.
   config = withPostHogGradleProperties(config, props.dotenvFile, props.releaseMode)
   config = withMainActivityNewIntent(config, props.patchMainActivityNewIntent !== false)
+  config = withEarlyNativeSetup(config, props.earlyNativeSetup)
   return withIosPlugin(config, props)
 }
 
@@ -1449,3 +1551,5 @@ module.exports.POSTHOG_RELEASE_MODES = POSTHOG_RELEASE_MODES
 module.exports.resolveReleaseModeProp = resolveReleaseModeProp
 module.exports.updateHermesReleaseModeGradleProperties = updateHermesReleaseModeGradleProperties
 module.exports.updateMainActivityNewIntentOverride = updateMainActivityNewIntentOverride
+module.exports.applyEarlyNativeSetupInfoPlist = applyEarlyNativeSetupInfoPlist
+module.exports.applyEarlyNativeSetupAndroidManifest = applyEarlyNativeSetupAndroidManifest

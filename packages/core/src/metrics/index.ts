@@ -141,6 +141,16 @@ export class PostHogMetrics {
     })
   }
 
+  /** @internal Aggregates a sample that already went through beforeSend, so the hook runs once per sample. */
+  _captureFiltered(sample: MetricSample): void {
+    this._capture(sample, true)
+  }
+
+  /** @internal What is waiting to be sent, so a host can tell whether a flush has anything to do. */
+  get _pendingCount(): number {
+    return this._series.size
+  }
+
   /** Sends everything aggregated so far without waiting for the flush interval. */
   flush(): Promise<void> {
     const prev = this._flushPromise
@@ -225,12 +235,12 @@ export class PostHogMetrics {
     this._boundsConflictWarned = new Set()
   }
 
-  private _capture(sample: MetricSample): void {
+  private _capture(sample: MetricSample, alreadyFiltered = false): void {
     if (this._instance.isDisabled || this._instance.optedOut) {
       return
     }
 
-    const filtered = this._runBeforeSend(sample)
+    const filtered = alreadyFiltered ? sample : this._runBeforeSend(sample)
     if (filtered === null) {
       return
     }

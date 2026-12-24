@@ -1,3 +1,18 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-          package="com.posthogreactnativeplugin">
+  xmlns:tools="http://schemas.android.com/tools">
+
+  <application>
+    <!-- PostHogEarlySetupInitializer does nothing unless the app's manifest has
+         com.posthog.posthog.PROJECT_TOKEN. To remove this initializer, add this provider
+         with tools:node="remove" on its meta-data in the app's manifest. -->
+    <provider
+      android:name="androidx.startup.InitializationProvider"
+      android:authorities="${applicationId}.androidx-startup"
+      android:exported="false"
+      tools:node="merge">
+      <meta-data
+        android:name="com.posthogreactnativeplugin.PostHogEarlySetupInitializer"
+        android:value="androidx.startup" />
+    </provider>
+  </application>
 </manifest>

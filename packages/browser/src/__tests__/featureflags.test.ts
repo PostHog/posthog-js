@@ -8,6 +8,7 @@ import { isNumber, isUndefined, MINIMAL_FLAG_CALLED_EVENT_CAMPAIGN_PROPERTIES } 
 import { PostHogConfig } from '../types'
 import type { PostHog } from '../posthog-core'
 import { createMockPostHog, createPosthogInstance } from './helpers/posthog-instance'
+import { LinkedFlagMatching, TriggerGroupMatching } from '@posthog/browser-common/replay/trigger-matching'
 import { SimpleEventEmitter } from '@posthog/browser-common/utils/simple-event-emitter'
 import { uuidv7 } from '@posthog/browser-common/utils/uuidv7'
 import { CAMPAIGN_PARAMS } from '@posthog/browser-common/utils/event-utils'
@@ -753,6 +754,363 @@ describe('updateFlags', () => {
     })
 })
 
+const setUpFlagsEndpoint = async (
+    evaluatedAt: () => number | undefined,
+    readFlagFromCallback = false,
+    config: Partial<PostHogConfig> = {}
+): Promise<{ posthog: PostHog; flagsRequests: () => number }> => {
+    const posthog = await createPosthogInstance(uuidv7(), { feature_flag_cache_ttl_ms: 1000, ...config })
+    if (readFlagFromCallback) {
+        posthog.onFeatureFlags(() => {
+            posthog.getFeatureFlag('the-flag')
+        })
+    }
+    let flagsRequests = 0
+    posthog._send_request = vi.fn(({ url, callback }) => {
+        if (String(url).includes('/flags')) {
+            flagsRequests++
+            const value = evaluatedAt()
+            callback?.({
+                statusCode: 200,
+                json: { featureFlags: { 'the-flag': true }, ...(isNumber(value) ? { evaluatedAt: value } : {}) },
+            })
+        }
+    }) as PostHog['_send_request']
+    posthog.featureFlags.reloadFeatureFlags()
+    await vi.advanceTimersByTimeAsync(50)
+    return { posthog, flagsRequests: () => flagsRequests }
+}
+
+describe('stale cache refresh from an onFeatureFlags callback', () => {
+    beforeEach(() => {
+        vi.spyOn(window.console, 'warn').mockImplementation(() => {})
+    })
+
+    const countFlagsRequestsPerLoad = async (
+        evaluatedAt: () => number | undefined
+    ): Promise<{ firstLoad: number; laterLoad: number }> => {
+        const { posthog, flagsRequests } = await setUpFlagsEndpoint(evaluatedAt, true)
+        await vi.advanceTimersByTimeAsync(450)
+        const firstLoad = flagsRequests()
+        vi.setSystemTime(Date.now() + 5000)
+        posthog.featureFlags.reloadFeatureFlags()
+        await vi.advanceTimersByTimeAsync(500)
+        return { firstLoad, laterLoad: flagsRequests() - firstLoad }
+    }
+
+    it.each([
+        ['the response has no evaluatedAt', () => undefined],
+        ['evaluatedAt is older than the TTL', () => Date.now() - 10000],
+    ])('does not loop when %s', async (_name, evaluatedAt) => {
+        expect(await countFlagsRequestsPerLoad(evaluatedAt)).toEqual({ firstLoad: 1, laterLoad: 1 })
+    })
+
+    it('loads once when evaluatedAt is fresh', async () => {
+        expect(await countFlagsRequestsPerLoad(() => Date.now())).toEqual({ firstLoad: 1, laterLoad: 1 })
+    })
+
+    it('a read outside a callback after a stale load refreshes once', async () => {
+        const { flagsRequests, posthog } = await setUpFlagsEndpoint(() => Date.now() - 10000, true)
+        await vi.advanceTimersByTimeAsync(450)
+        const afterLoad = flagsRequests()
+        for (let i = 0; i < 5; i++) {
+            posthog.getFeatureFlag('the-flag')
+            await vi.advanceTimersByTimeAsync(100)
+        }
+        expect(flagsRequests() - afterLoad).toBe(1)
+    })
+
+    it('does not warn about a reload inside an onFeatureFlags callback', async () => {
+        vi.spyOn(window.console, 'log').mockImplementation(() => {})
+        await setUpFlagsEndpoint(() => Date.now() - 10000, true, { debug: true })
+        await vi.advanceTimersByTimeAsync(450)
+        const warnings = vi.mocked(window.console.warn).mock.calls.map((args) => args.join(' '))
+        expect(warnings.some((message) => message.includes('inside an onFeatureFlags'))).toBe(false)
+    })
+
+    it('refreshes again from a read after a later load leaves the cache fresh', async () => {
+        let evaluatedAt: number | undefined = undefined
+        const { posthog, flagsRequests } = await setUpFlagsEndpoint(() => evaluatedAt)
+        posthog.getFeatureFlag('the-flag')
+        await vi.advanceTimersByTimeAsync(50)
+        expect(flagsRequests()).toBe(2)
+
+        evaluatedAt = Date.now()
+        posthog.featureFlags.reloadFeatureFlags()
+        await vi.advanceTimersByTimeAsync(50)
+        expect(posthog.getFeatureFlag('the-flag')).toBe(true)
+        expect(flagsRequests()).toBe(3)
+
+        vi.setSystemTime(Date.now() + 5000)
+        evaluatedAt = Date.now()
+        expect(posthog.getFeatureFlag('the-flag')).toBeUndefined()
+        await vi.advanceTimersByTimeAsync(50)
+        expect(flagsRequests()).toBe(4)
+        expect(posthog.getFeatureFlag('the-flag')).toBe(true)
+    })
+})
+
+describe('stale refresh re-arm after a freshness transition outside a load', () => {
+    beforeEach(() => {
+        vi.spyOn(window.console, 'warn').mockImplementation(() => {})
+    })
+
+    type FlagsEndpoint = { flagsRequests: () => number; setEvaluatedAt: (value: number) => void }
+
+    const answerFlags = (posthog: PostHog, initialEvaluatedAt: number): FlagsEndpoint => {
+        let evaluatedAt = initialEvaluatedAt
+        let flagsRequests = 0
+        posthog._send_request = vi.fn(({ url, callback }) => {
+            if (String(url).includes('/flags')) {
+                flagsRequests++
+                callback?.({ statusCode: 200, json: { featureFlags: { 'the-flag': true }, evaluatedAt } })
+            }
+        }) as PostHog['_send_request']
+        return {
+            flagsRequests: () => flagsRequests,
+            setEvaluatedAt: (value) => {
+                evaluatedAt = value
+            },
+        }
+    }
+
+    const staleTtlConfig = { feature_flag_cache_ttl_ms: 1000, remote_config_refresh_interval_ms: 0 }
+
+    const loadStaleFlagsAndRefreshOnce = async (posthog: PostHog, endpoint: FlagsEndpoint): Promise<void> => {
+        posthog.featureFlags.reloadFeatureFlags()
+        await vi.advanceTimersByTimeAsync(50)
+        expect(posthog.getFeatureFlag('the-flag')).toBeUndefined()
+        await vi.advanceTimersByTimeAsync(50)
+        expect(endpoint.flagsRequests()).toBe(2)
+    }
+
+    const expectOneRefreshAfterExpiry = async (
+        posthog: PostHog,
+        endpoint: FlagsEndpoint,
+        advanceMs: number
+    ): Promise<void> => {
+        vi.setSystemTime(Date.now() + advanceMs)
+        endpoint.setEvaluatedAt(Date.now())
+        expect(posthog.getFeatureFlag('the-flag')).toBeUndefined()
+        await vi.advanceTimersByTimeAsync(50)
+        expect(endpoint.flagsRequests()).toBe(3)
+        expect(posthog.getFeatureFlag('the-flag')).toBe(true)
+    }
+
+    const setUpTwoTabs = async () => {
+        const persistenceName = uuidv7()
+        const config = { ...staleTtlConfig, persistence: 'localStorage' as const, persistence_name: persistenceName }
+        const tabA = await createPosthogInstance(uuidv7(), config)
+        const tabB = await createPosthogInstance(uuidv7(), config)
+        const endpointA = answerFlags(tabA, Date.now() - 10000)
+        answerFlags(tabB, Date.now())
+        const adoptSnapshotFromTabB = async (): Promise<void> => {
+            tabB.featureFlags.reloadFeatureFlags()
+            await vi.advanceTimersByTimeAsync(50)
+            window.dispatchEvent(
+                new StorageEvent('storage', { key: 'ph_' + persistenceName, storageArea: window.localStorage })
+            )
+        }
+        return { tabA, endpointA, adoptSnapshotFromTabB }
+    }
+
+    it('re-arms after adopting a fresh cross-tab snapshot', async () => {
+        const { tabA, endpointA, adoptSnapshotFromTabB } = await setUpTwoTabs()
+        await loadStaleFlagsAndRefreshOnce(tabA, endpointA)
+
+        await adoptSnapshotFromTabB()
+        expect(tabA.getFeatureFlag('the-flag')).toBe(true)
+
+        await expectOneRefreshAfterExpiry(tabA, endpointA, 5000)
+    })
+
+    it('re-arms after adopting a fresh cross-tab snapshot without a read while fresh', async () => {
+        const { tabA, endpointA, adoptSnapshotFromTabB } = await setUpTwoTabs()
+        await loadStaleFlagsAndRefreshOnce(tabA, endpointA)
+
+        await adoptSnapshotFromTabB()
+
+        await expectOneRefreshAfterExpiry(tabA, endpointA, 5000)
+    })
+
+    it('re-arms after set_config raises the TTL and the cache becomes fresh', async () => {
+        const posthog = await createPosthogInstance(uuidv7(), staleTtlConfig)
+        const endpoint = answerFlags(posthog, Date.now() - 10000)
+        await loadStaleFlagsAndRefreshOnce(posthog, endpoint)
+
+        posthog.set_config({ feature_flag_cache_ttl_ms: 20000 })
+        expect(posthog.getFeatureFlag('the-flag')).toBe(true)
+
+        await expectOneRefreshAfterExpiry(posthog, endpoint, 15000)
+    })
+
+    it('re-arms after set_config raises the TTL without a read while fresh', async () => {
+        const posthog = await createPosthogInstance(uuidv7(), staleTtlConfig)
+        const endpoint = answerFlags(posthog, Date.now() - 10000)
+        await loadStaleFlagsAndRefreshOnce(posthog, endpoint)
+
+        posthog.set_config({ feature_flag_cache_ttl_ms: 20000 })
+
+        await expectOneRefreshAfterExpiry(posthog, endpoint, 15000)
+    })
+
+    it('re-arms after a backward clock correction makes the cache fresh', async () => {
+        const posthog = await createPosthogInstance(uuidv7(), staleTtlConfig)
+        const base = Date.now()
+        const endpoint = answerFlags(posthog, base)
+        vi.setSystemTime(base + 10000)
+        await loadStaleFlagsAndRefreshOnce(posthog, endpoint)
+
+        vi.setSystemTime(base + 200)
+        expect(posthog.getFeatureFlag('the-flag')).toBe(true)
+
+        await expectOneRefreshAfterExpiry(posthog, endpoint, 4800)
+    })
+
+    it('re-arms after reset even when the reload after the reset fails', async () => {
+        const posthog = await createPosthogInstance(uuidv7(), staleTtlConfig)
+        const endpoint = answerFlags(posthog, Date.now() - 10000)
+        await loadStaleFlagsAndRefreshOnce(posthog, endpoint)
+
+        const answerStaleFlags = posthog._send_request
+        posthog._send_request = vi.fn(({ url, callback }) => {
+            if (String(url).includes('/flags')) {
+                posthog._send_request = answerStaleFlags
+                callback?.({ statusCode: 500, json: {} })
+            }
+        }) as PostHog['_send_request']
+        posthog.reset()
+        await vi.advanceTimersByTimeAsync(50)
+        expect(posthog._send_request).toBe(answerStaleFlags)
+
+        endpoint.setEvaluatedAt(Date.now())
+        expect(posthog.getFeatureFlag('the-flag')).toBeUndefined()
+        await vi.advanceTimersByTimeAsync(50)
+        expect(endpoint.flagsRequests()).toBe(3)
+        expect(posthog.getFeatureFlag('the-flag')).toBe(true)
+    })
+})
+
+describe('replay flags are observed, not read', () => {
+    beforeEach(() => {
+        vi.spyOn(window.console, 'warn').mockImplementation(() => {})
+        vi.spyOn(window.console, 'error').mockImplementation(() => {})
+    })
+
+    const exposureEvents = (capture: { mock: { calls: unknown[][] } }): unknown[][] =>
+        capture.mock.calls.filter(([event]) => event === '$feature_flag_called' || event === '$experiment_exposure')
+
+    const linkTo = (posthog: PostHog, flag: string | { flag: string; variant: string } = 'test-flag') => {
+        const matching = new LinkedFlagMatching(posthog)
+        const onStarted = vi.fn()
+        matching.onConfig({ linkedFlag: flag } as any, onStarted)
+        return { matching, onStarted }
+    }
+
+    const triggerGroup = (posthog: PostHog, id: string, flag: string, onStarted = vi.fn()) =>
+        new TriggerGroupMatching(
+            posthog,
+            { id, name: id, sampleRate: 1, conditions: { matchType: 'any', flag } },
+            onStarted
+        )
+
+    const setUp = async () => {
+        const posthog = await createPosthogInstance()
+        const capture = vi.spyOn(posthog, 'capture')
+        return { posthog, capture }
+    }
+
+    it.each<[string, string | boolean, string | { flag: string; variant: string }, boolean]>([
+        ['true', true, 'test-flag', true],
+        ['false', false, 'test-flag', false],
+        ['variant', 'control', { flag: 'test-flag', variant: 'control' }, true],
+    ])('V1 %s linked flag: no event', async (_label, value, flag, activates) => {
+        const { posthog, capture } = await setUp()
+        const { onStarted } = linkTo(posthog, flag)
+        posthog.updateFlags({ 'test-flag': value })
+
+        expect(exposureEvents(capture)).toHaveLength(0)
+        expect(onStarted).toHaveBeenCalledTimes(activates ? 1 : 0)
+    })
+
+    it('V2 three groups on one flag: no event', async () => {
+        const { posthog, capture } = await setUp()
+        const onStarted = vi.fn()
+        const groups = ['a', 'b', 'c'].map((id) => triggerGroup(posthog, id, 'test-flag', onStarted))
+        posthog.updateFlags({ 'test-flag': true })
+
+        expect(exposureEvents(capture)).toHaveLength(0)
+        expect(onStarted).toHaveBeenCalledTimes(3)
+        groups.forEach((group) => group.stop())
+    })
+
+    it('flags reload: no event', async () => {
+        const { posthog, capture } = await setUp()
+        linkTo(posthog)
+        posthog.updateFlags({ 'test-flag': true })
+        posthog.updateFlags({ 'test-flag': false })
+        posthog.updateFlags({ 'test-flag': true })
+
+        expect(exposureEvents(capture)).toHaveLength(0)
+    })
+
+    it('opt out then opt in: no event', async () => {
+        const { posthog, capture } = await setUp()
+        linkTo(posthog)
+        posthog.updateFlags({ 'test-flag': true })
+        posthog.opt_out_capturing()
+        posthog.updateFlags({ 'test-flag': false })
+        posthog.opt_in_capturing({ captureEventName: false })
+        posthog.updateFlags({ 'test-flag': true })
+
+        expect(exposureEvents(capture)).toHaveLength(0)
+    })
+
+    it('an app read of the linked experiment flag still sends one flag-called event and one exposure', async () => {
+        const { posthog, capture } = await setUp()
+        const body = {
+            flags: {
+                'pricing-page': {
+                    key: 'pricing-page',
+                    value: 'annual',
+                    reason: { code: 'experiment_split', condition_index: 0, description: 'Matched rule 1' },
+                    metadata: {
+                        id: 77,
+                        version: 3,
+                        config_version: 2,
+                        description: null,
+                        payload: null,
+                        has_experiment: true,
+                        rule_type: 'experiment',
+                        rule_id: '7f3c2a10-8d4e-4b6a-9c21-5e0f1a2b3c4d',
+                        variant_key: 'annual-first',
+                    },
+                },
+            },
+            errorsWhileComputingFlags: false,
+            requestId: 'request-id',
+            evaluatedAt: 1_800_000_000_000,
+        }
+        posthog._send_request = vi.fn(({ url, callback }) => {
+            if (String(url).includes('/flags')) {
+                callback?.({ statusCode: 200, json: body })
+            }
+        }) as PostHog['_send_request']
+        linkTo(posthog, 'pricing-page')
+        const groups = [triggerGroup(posthog, 'a', 'pricing-page')]
+        posthog.featureFlags.reloadFeatureFlags()
+        await vi.advanceTimersByTimeAsync(50)
+
+        expect(exposureEvents(capture)).toHaveLength(0)
+
+        posthog.getFeatureFlag('pricing-page')
+        const names = capture.mock.calls.map(([event]) => event)
+        expect(names.filter((name) => name === '$feature_flag_called')).toHaveLength(1)
+        expect(names.filter((name) => name === '$experiment_exposure')).toHaveLength(1)
+        groups.forEach((group) => group.stop())
+    })
+})
+
 describe('minimal $feature_flag_called events', () => {
     beforeEach(() => {
         // Events are dropped via before_send (expected warn) and bootstrap flags go through
@@ -799,6 +1157,16 @@ describe('minimal $feature_flag_called events', () => {
 
     const findFlagCalledEvent = (events: any[]) => events.find((e) => e.event === '$feature_flag_called')
 
+    const sessionDeviceProperties = [
+        '$browser',
+        '$browser_version',
+        '$os',
+        '$os_version',
+        '$device_type',
+        '$viewport_width',
+        '$viewport_height',
+    ]
+
     it('sends exactly the allowlisted properties when gated and the flag has no experiment', async () => {
         const { posthog, events } = await createInstanceWithCapturedEvents({}, 'minimal-flag-snapshot-token')
         // Super properties must be structurally excluded from the minimal event
@@ -828,16 +1196,22 @@ describe('minimal $feature_flag_called events', () => {
                 '$feature_flag_evaluated_at',
                 '$groups',
                 '$current_url',
-                '$pathname',
                 // session-level attribution props survive minimization so a flag-called
                 // event firing first doesn't null out the session's UTM/channel
                 '$referring_domain',
+                // session-level device context survives minimization. A flag-called event
+                // that starts a session must not blank the session's initial browser, OS and device.
+                ...sessionDeviceProperties,
                 '$session_id',
                 '$window_id',
                 '$lib',
                 '$lib_version',
                 '$device_id',
                 '$process_person_profile',
+                // inputs cookieless ingestion hashes, kept whether or not cookieless mode is on
+                '$raw_user_agent',
+                '$host',
+                '$timezone',
             ].sort()
         )
         expect(event.properties).toMatchObject({
@@ -852,7 +1226,15 @@ describe('minimal $feature_flag_called events', () => {
         })
         expect(event.$set_once).toBeUndefined()
         expect(
-            normalizeCaptureResult(event, ['distinct_id', '$device_id', '$session_id', '$window_id', '$lib_version'])
+            normalizeCaptureResult(event, [
+                'distinct_id',
+                '$device_id',
+                '$session_id',
+                '$window_id',
+                '$lib_version',
+                '$raw_user_agent',
+                '$timezone',
+            ])
         ).toMatchSnapshot()
     })
 
@@ -886,6 +1268,23 @@ describe('minimal $feature_flag_called events', () => {
         expect(event.properties).not.toHaveProperty('unrelated_superproperty')
     })
 
+    it('keeps the device and browser properties the sessions table reads from the first event of a session', async () => {
+        const { posthog, events } = await createInstanceWithCapturedEvents()
+        posthog.featureFlags.receivedFeatureFlags(
+            gatedFlagsResponse({ minimalFlagCalledEvents: true, hasExperiment: false })
+        )
+
+        posthog.capture('full event')
+        expect(posthog.getFeatureFlag('test-flag')).toBe(true)
+
+        const fullEvent = events.find((e) => e.event === 'full event')
+        const flagCalled = findFlagCalledEvent(events)
+        for (const key of sessionDeviceProperties) {
+            expect(fullEvent.properties[key]).toBeTruthy()
+            expect(flagCalled.properties[key]).toEqual(fullEvent.properties[key])
+        }
+    })
+
     it('strips the timestamp-override props when captured with an explicit timestamp', async () => {
         const { posthog, events } = await createInstanceWithCapturedEvents()
         posthog.featureFlags.receivedFeatureFlags(
@@ -912,18 +1311,97 @@ describe('minimal $feature_flag_called events', () => {
                 '$feature_flag_has_experiment',
                 '$feature_flag_request_id',
                 '$current_url',
-                '$pathname',
                 '$referring_domain',
+                ...sessionDeviceProperties,
                 '$session_id',
                 '$window_id',
                 '$lib',
                 '$lib_version',
                 '$device_id',
                 '$process_person_profile',
+                '$raw_user_agent',
+                '$host',
+                '$timezone',
             ].sort()
         )
         // The transport-level timestamp itself is untouched by minimization
         expect(event.timestamp).toEqual(overrideTimestamp)
+    })
+
+    it.each([
+        ['always', { cookieless_mode: 'always' }, () => {}],
+        [
+            'on_reject after opt-out',
+            { cookieless_mode: 'on_reject' },
+            (posthog: PostHog) => posthog.opt_out_capturing(),
+        ],
+    ])(
+        'keeps the properties cookieless ingestion hashes in cookieless mode %s',
+        async (_, config, enterCookielessMode) => {
+            const { posthog, events } = await createInstanceWithCapturedEvents(config)
+            enterCookielessMode(posthog)
+            posthog.register({ $cookieless_extra: 'extra-hash-input', super_prop: 'super_value' })
+            posthog.featureFlags.receivedFeatureFlags(
+                gatedFlagsResponse({ minimalFlagCalledEvents: true, hasExperiment: false })
+            )
+
+            expect(posthog.getFeatureFlag('test-flag')).toBe(true)
+
+            const event = findFlagCalledEvent(events)
+            expect(event).toBeDefined()
+            expect(Object.keys(event.properties).sort()).toEqual(
+                [
+                    'token',
+                    'distinct_id',
+                    '$cookieless_mode',
+                    '$raw_user_agent',
+                    '$host',
+                    '$timezone',
+                    '$cookieless_extra',
+                    '$feature_flag',
+                    '$feature_flag_response',
+                    '$feature_flag_has_experiment',
+                    '$feature_flag_id',
+                    '$feature_flag_version',
+                    '$feature_flag_request_id',
+                    '$feature_flag_evaluated_at',
+                    '$current_url',
+                    '$referring_domain',
+                    ...sessionDeviceProperties,
+                    '$lib',
+                    '$lib_version',
+                    '$device_id',
+                    '$process_person_profile',
+                ].sort()
+            )
+            expect(event.properties).toMatchObject({
+                $cookieless_mode: true,
+                $raw_user_agent: expect.stringMatching(/\S/),
+                $host: expect.stringMatching(/\S/),
+                $timezone: expect.stringMatching(/\S/),
+                $cookieless_extra: 'extra-hash-input',
+            })
+        }
+    )
+
+    it('keeps the cookieless hash properties outside cookieless mode', async () => {
+        const { posthog, events } = await createInstanceWithCapturedEvents()
+        posthog.register({ $cookieless_extra: 'extra-hash-input' })
+        posthog.featureFlags.receivedFeatureFlags(
+            gatedFlagsResponse({ minimalFlagCalledEvents: true, hasExperiment: false })
+        )
+
+        expect(posthog.getFeatureFlag('test-flag')).toBe(true)
+
+        const event = findFlagCalledEvent(events)
+        expect(event).toBeDefined()
+        expect(event.properties).not.toHaveProperty('$cookieless_mode')
+        expect(event.properties).toMatchObject({
+            $raw_user_agent: expect.stringMatching(/\S/),
+            $host: expect.stringMatching(/\S/),
+            $timezone: expect.stringMatching(/\S/),
+            $cookieless_extra: 'extra-hash-input',
+        })
     })
 
     it('sends the full event when gated but the flag has an experiment', async () => {
@@ -1010,6 +1488,7 @@ describe('minimal $feature_flag_called events', () => {
         expect(event.properties).not.toHaveProperty('$feature/test-flag')
         expect(event.properties).not.toHaveProperty('$active_feature_flags')
         expect(event.properties).not.toHaveProperty('$used_bootstrap_value')
-        expect(event.properties).not.toHaveProperty('$browser')
+        expect(event.properties).not.toHaveProperty('$browser_language')
+        expect(event.properties).not.toHaveProperty('$pathname')
     })
 })

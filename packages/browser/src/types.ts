@@ -3,24 +3,16 @@
 // Licensed under the MIT License: https://github.com/getsentry/sentry-javascript/blob/develop/LICENSE
 
 import { PostHog } from './posthog-core'
-// only importing types here, so won't affect the bundle
-// oxlint-disable-next-line posthog-js/no-external-replay-imports
-import type { SAMPLED } from './extensions/replay/external/triggerMatching'
-import {
-    Compression,
-    type RemoteConfig,
-    type RemoteConfigResult as BrowserCommonRemoteConfigResult,
-    type SessionRecordingRemoteConfig,
-} from '@posthog/browser-common'
+import { Compression, type RemoteConfigResult as BrowserCommonRemoteConfigResult } from '@posthog/browser-common'
 
-// Extension class types for __extensionClasses (type-only, no bundle impact)
+// Extension class types for extensionClasses (type-only, no bundle impact)
 import type { ExtensionConstructor } from './extensions/types'
 import type { Autocapture } from './autocapture'
 import type { DeadClicksAutocapture } from './extensions/dead-clicks-autocapture'
 import type { ExceptionObserver } from './extensions/exception-autocapture'
 import type { HistoryAutocapture } from './extensions/history-autocapture'
 import type { TracingHeaders } from './extensions/tracing-headers'
-import type { WebVitalsAutocapture } from './extensions/web-vitals'
+import type { WebVitalsAutocapture } from '@posthog/browser-common/web-vitals'
 import type { SessionRecording } from './extensions/replay/session-recording'
 import type { Heatmaps } from './heatmaps'
 import type { PostHogProductTours } from './posthog-product-tours'
@@ -130,12 +122,15 @@ export type { LogSdkContext } from '@posthog/core'
 export { Compression }
 export type {
     RemoteConfig,
+    HeatmapsRemoteConfig,
     FlagVariant,
     SessionRecordingRemoteConfig,
     SessionRecordingUrlTrigger,
     SessionRecordingEventTrigger,
     SessionRecordingTriggerPropertyFilter,
     SessionRecordingTriggerGroup,
+    SessionRecordingPersistedConfig,
+    SessionStartReason,
     NetworkRecordOptions,
     PropertyMatchType,
     ErrorTrackingSuppressionRule,
@@ -211,32 +206,41 @@ export type PostHogConfig = Omit<BasePostHogConfig, 'loaded'> & {
     disableDeviceModel?: boolean
 
     /**
-     * Internal: Extension class overrides for tree-shaking support.
-     * When provided, these classes are used instead of the default imports.
-     * This enables entrypoints to control which extensions are bundled.
-     * @internal
+     * Extension classes to enroll with the slim bundle (`posthog-js/dist/module.slim`),
+     * or to override the default extension classes.
+     *
+     * Pass extension bundles imported from `posthog-js/dist/extension-bundles`,
+     * such as `SessionReplayExtensions` or `AnalyticsExtensions`.
      */
-    __extensionClasses?: {
-        exceptions?: ExtensionConstructor<PostHogExceptions>
-        historyAutocapture?: ExtensionConstructor<HistoryAutocapture>
-        tracingHeaders?: ExtensionConstructor<TracingHeaders>
-        siteApps?: ExtensionConstructor<SiteApps>
-        sessionRecording?: ExtensionConstructor<SessionRecording>
-        autocapture?: ExtensionConstructor<Autocapture>
-        productTours?: ExtensionConstructor<PostHogProductTours>
-        heatmaps?: ExtensionConstructor<Heatmaps>
-        webVitalsAutocapture?: ExtensionConstructor<WebVitalsAutocapture>
-        exceptionObserver?: ExtensionConstructor<ExceptionObserver>
-        deadClicksAutocapture?: ExtensionConstructor<DeadClicksAutocapture>
-        surveys?: ExtensionConstructor<BrowserSurveys>
-        toolbar?: ExtensionConstructor<Toolbar>
-        experiments?: ExtensionConstructor<WebExperiments>
-        conversations?: ExtensionConstructor<PostHogConversations>
-        featureFlags?: ExtensionConstructor<PostHogFeatureFlags>
-        logs?: ExtensionConstructor<PostHogLogs>
-        metrics?: ExtensionConstructor<PostHogMetrics>
-        webMCP?: ExtensionConstructor<WebMCP>
-    }
+    extensionClasses?: ExtensionClasses
+
+    /**
+     * @deprecated Use `extensionClasses` instead.
+     */
+    __extensionClasses?: ExtensionClasses
+}
+
+type ExtensionClasses = {
+    exceptions?: ExtensionConstructor<PostHogExceptions>
+    historyAutocapture?: ExtensionConstructor<HistoryAutocapture>
+    tracingHeaders?: ExtensionConstructor<TracingHeaders>
+    siteApps?: ExtensionConstructor<SiteApps>
+    sessionRecording?: ExtensionConstructor<SessionRecording>
+    autocapture?: ExtensionConstructor<Autocapture>
+    /** @deprecated Product tours has been removed. */
+    productTours?: ExtensionConstructor<PostHogProductTours>
+    heatmaps?: ExtensionConstructor<Heatmaps>
+    webVitalsAutocapture?: ExtensionConstructor<WebVitalsAutocapture>
+    exceptionObserver?: ExtensionConstructor<ExceptionObserver>
+    deadClicksAutocapture?: ExtensionConstructor<DeadClicksAutocapture>
+    surveys?: ExtensionConstructor<BrowserSurveys>
+    toolbar?: ExtensionConstructor<Toolbar>
+    experiments?: ExtensionConstructor<WebExperiments>
+    conversations?: ExtensionConstructor<PostHogConversations>
+    featureFlags?: ExtensionConstructor<PostHogFeatureFlags>
+    logs?: ExtensionConstructor<PostHogLogs>
+    metrics?: ExtensionConstructor<PostHogMetrics>
+    webMCP?: ExtensionConstructor<WebMCP>
 }
 
 // See https://nextjs.org/docs/app/api-reference/functions/fetch#fetchurl-options
@@ -304,35 +308,6 @@ export interface QueuedRequestWithOptions extends RequestWithOptions {
 // Used explicitly for retriable requests
 export interface RetriableRequestWithOptions extends QueuedRequestWithOptions {
     retriesPerformedSoFar?: number
-}
-
-/** the config stored in persistence when session recording remote config is received */
-export type SessionRecordingPersistedConfig = Omit<
-    SessionRecordingRemoteConfig,
-    | 'recordCanvas'
-    | 'canvasFps'
-    | 'canvasQuality'
-    | 'networkPayloadCapture'
-    | 'sampleRate'
-    | 'minimumDurationMilliseconds'
-> & {
-    /**
-     * Used to determine if the persisted config is still valid or we need to wait for a new one
-     * only accepts undefined since older versions of the library didn't set this.
-     */
-    cache_timestamp?: number
-    enabled: boolean
-    networkPayloadCapture: SessionRecordingRemoteConfig['networkPayloadCapture'] & {
-        capturePerformance: RemoteConfig['capturePerformance']
-    }
-    canvasRecording: {
-        enabled: SessionRecordingRemoteConfig['recordCanvas']
-        fps: SessionRecordingRemoteConfig['canvasFps']
-        quality: SessionRecordingRemoteConfig['canvasQuality']
-    }
-    // we don't allow string config here
-    sampleRate: number | null
-    minimumDurationMilliseconds: number | null | undefined
 }
 
 /**
@@ -410,16 +385,6 @@ export type ErrorEventArgs = [
 // and to avoid relying on a frequently changing @sentry/types dependency
 // but provided as an array of literal types, so we can constrain the level below
 export const severityLevels = ['fatal', 'error', 'warning', 'log', 'info', 'debug'] as const
-
-export type SessionStartReason =
-    | 'sampling_overridden'
-    | 'recording_initialized'
-    | 'linked_flag_matched'
-    | 'linked_flag_overridden'
-    | typeof SAMPLED
-    | 'session_id_changed'
-    | 'url_trigger_matched'
-    | 'event_trigger_matched'
 
 export type OverrideConfig = {
     sampling: boolean

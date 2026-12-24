@@ -1,5 +1,104 @@
 # @posthog/nextjs-config
 
+## 2.0.1
+
+### Patch Changes
+
+- [#6220](https://github.com/PostHog/posthog-js/pull/6220) [`01065b1`](https://github.com/PostHog/posthog-js/commit/01065b11a90f12024f2022a9e3ac6a91146fcb69) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Mark `posthog-js` in `@posthog/nextjs-config` and `webpack` in `@posthog/webpack-plugin` as optional peer dependencies so `@posthog/next` apps install and type-check without peer warnings.
+  (2026-12-21)
+- Updated dependencies [[`01065b1`](https://github.com/PostHog/posthog-js/commit/01065b11a90f12024f2022a9e3ac6a91146fcb69)]:
+  - @posthog/webpack-plugin@2.0.1
+
+## 2.0.0
+
+### Major Changes
+
+- [#6204](https://github.com/PostHog/posthog-js/pull/6204) [`8ef0b78`](https://github.com/PostHog/posthog-js/commit/8ef0b783b26e36cbfb5aa816b71636bb09035389) Thanks [@rafaeelaudibert](https://github.com/rafaeelaudibert)! - The sourcemap plugins drop the posthog-cli compatibility paths they kept while moving to hog, and the options that were already deprecated. See the [migration guide](https://posthog.com/docs/cli/migrating) before you upgrade.
+  - A `cliBinaryPath` that points at posthog-cli now fails the build. Point it at hog, or remove it to use the hog the plugin installs. With sourcemaps on, the webpack, Rollup and Next.js plugins check it when they load, so dev servers such as `next dev` and `vite` fail too.
+  - The plugins no longer read posthog-cli's environment variables. Rename `POSTHOG_CLI_DRY_RUN` to `HOG_DRY_RUN`, `POSTHOG_CLIENT_RATE_LIMIT` to `HOG_RATE_LIMIT`, `POSTHOG_CLI_SOURCEMAP_UPLOAD_CONCURRENCY` to `HOG_UPLOAD_CONCURRENCY`, `POSTHOG_RELEASE_MODE` to `HOG_RELEASE_MODE` and `POSTHOG_HOME` to `HOG_HOME`. A build that turns `POSTHOG_CLI_DRY_RUN` on without setting `HOG_DRY_RUN` fails, so it can't upload by mistake. Values posthog-cli read as false, such as `0` or `false`, are ignored. The other old names are ignored without a warning.
+  - Every PostHog Cloud build uploads to the app host (`us.posthog.com` or `eu.posthog.com`), including builds with a personal API key. If your build's network only allows `us.i.posthog.com` or `eu.i.posthog.com`, allow the app host for your region before you upgrade.
+  - The webpack, Rollup and Next.js plugins remove `envId`, `sourcemaps.project` and `sourcemaps.version`, as `@posthog/nuxt` 2.0.0 already did. Use `projectId`, `sourcemaps.releaseName` and `sourcemaps.releaseVersion`. A config that still sets one fails when the plugin loads, including in dev servers and with sourcemaps off.
+  - `@posthog/rollup-plugin` exports its options type as `PluginConfig`, not `PostHogRollupPluginOptions`.
+  - `@posthog/plugin-utils` removes `resolveBinaryPath`, `buildLocalBinaryPaths` and the `cwd` option of `resolveConfig`.
+  - The plugins get hog through `@posthog/plugin-utils` and no longer depend on `hog` directly. (2026-12-17)
+
+- [#6205](https://github.com/PostHog/posthog-js/pull/6205) [`2c32820`](https://github.com/PostHog/posthog-js/commit/2c328206873c24e9c4e30479cd04a94cc9493585) Thanks [@rafaeelaudibert](https://github.com/rafaeelaudibert)! - - `withPostHogConfig` is typed as the async config function it returns, not `NextConfig`. Code that reads or sets `NextConfig` fields on the result, such as `withPostHogConfig(...).webpack`, now fails to compile. Spreading the result or passing it to another wrapper can still compile, but it drops the PostHog build hooks, so make `withPostHogConfig(...)` the outermost wrapper in `next.config`.
+  - `@posthog/nextjs-config` keeps deleted server source maps out of output file tracing on Next 13.2 to 14 as well, where Next reads the setting under `experimental`. Before, only Next 15 and later got the exclusion.
+  - `@posthog/rollup-plugin` handles a failed upload like the webpack plugin. With `deleteAfterUpload`, it deletes the JS and CSS source maps so they don't ship, then fails the build. Set the new `sourcemaps.failOnError: false` to log the error and continue instead. Watch builds always log and keep running. A release that can't be resolved is handled the same way, instead of failing the build mid-render.
+  - With `deleteAfterUpload`, `@posthog/rollup-plugin` also deletes `.css.map` files after a successful upload, as the webpack plugin does. A build that skips the upload for missing credentials now deletes every JS and CSS map, including maps with a custom `sourcemapFileNames`, not only `<chunk>.js.map`.
+  - `@posthog/rollup-plugin` declares an `exports` map, so only the package root and `package.json` can be imported. Deep imports such as `@posthog/rollup-plugin/dist/index.js` stop resolving.
+  - `@posthog/plugin-utils` no longer exports `buildSourcemapCliArgs`, `spawnLocalCapture` or `CapturedRun`. `sourcemaps.failOnError` moves into its shared config, and `ResolvedPluginConfig.sourcemaps.failOnError`, which `@posthog/webpack-plugin` re-exports, is now a required `boolean`. (2026-12-17)
+
+### Patch Changes
+
+- Updated dependencies [[`8ef0b78`](https://github.com/PostHog/posthog-js/commit/8ef0b783b26e36cbfb5aa816b71636bb09035389), [`2c32820`](https://github.com/PostHog/posthog-js/commit/2c328206873c24e9c4e30479cd04a94cc9493585), [`8fc0ac7`](https://github.com/PostHog/posthog-js/commit/8fc0ac79e9013f2b2e65e3009b0986e4c5075d5d)]:
+  - @posthog/plugin-utils@3.0.0
+  - @posthog/webpack-plugin@2.0.0
+  - posthog-js@1.466.1
+
+## 1.14.2
+
+### Patch Changes
+
+- [#6151](https://github.com/PostHog/posthog-js/pull/6151) [`cdc4330`](https://github.com/PostHog/posthog-js/commit/cdc43305e1752274b5fbfd509dedbebba65ce442) Thanks [@ablaszkiewicz](https://github.com/ablaszkiewicz)! - The webpack plugin now uploads source maps as soon as webpack writes them, ahead of other plugins' steps at that point, and deletes them only when the build is done. Before, it uploaded at the end of the build, after a plugin such as Sentry's had already deleted the browser maps. A Next.js app that also uses `@sentry/nextjs` then uploaded no browser maps, its client stack traces stayed minified, and hog reported that it found no artifacts. Turbopack builds are unchanged.
+  (2026-12-10)
+- Updated dependencies [[`79225af`](https://github.com/PostHog/posthog-js/commit/79225af498bfd3d2fb9c2a4176906c978a60ec6f), [`79225af`](https://github.com/PostHog/posthog-js/commit/79225af498bfd3d2fb9c2a4176906c978a60ec6f), [`cdc4330`](https://github.com/PostHog/posthog-js/commit/cdc43305e1752274b5fbfd509dedbebba65ce442)]:
+  - posthog-js@1.458.7
+  - @posthog/webpack-plugin@1.10.2
+
+## 1.14.1
+
+### Patch Changes
+
+- [#6121](https://github.com/PostHog/posthog-js/pull/6121) [`9c1a810`](https://github.com/PostHog/posthog-js/commit/9c1a810df00b18351753a095708cc3c3137b51dd) Thanks [@ablaszkiewicz](https://github.com/ablaszkiewicz)! - A build no longer fails when it gives hog no credentials, such as before `hog auth login` or in a pull-request build without the key: it skips the source map upload, deletes the maps when `deleteAfterUpload` is on, and keeps building whatever `failOnError` says. A CI run that its OIDC trust policy doesn't cover counts as having no credentials too, including one whose policy stopped matching, since hog can't tell it from a run the policy leaves out, such as a pull request. A build with a personal API key, in its environment or in the file `HOG_DOTENV_FILE` names, still follows `failOnError` when hog stops for a person, because the key needs fixing. The skip prints a warning rather than an error. Maps that were neither uploaded nor deleted now stop the build in the rollup plugin and Nuxt too, Nuxt also deletes server maps that weren't uploaded, and the webpack plugin deletes a map that `output.sourceMapFilename` put in another folder.
+  (2026-12-10)
+- Updated dependencies [[`9c1a810`](https://github.com/PostHog/posthog-js/commit/9c1a810df00b18351753a095708cc3c3137b51dd), [`66a4ed5`](https://github.com/PostHog/posthog-js/commit/66a4ed50f3c652eccf536d303658907f6dbdc894)]:
+  - @posthog/plugin-utils@2.2.1
+  - @posthog/webpack-plugin@1.10.1
+  - posthog-js@1.458.6
+
+## 1.14.0
+
+### Minor Changes
+
+- [#6042](https://github.com/PostHog/posthog-js/pull/6042) [`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e) Thanks [@marandaneto](https://github.com/marandaneto)! - Require Node.js 22.22.0 or later. Node.js 20 is end-of-life and its OpenSSL 3.0 can't negotiate post-quantum (ML-KEM) TLS key exchange.
+  (2026-12-04)
+
+### Patch Changes
+
+- Updated dependencies [[`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e)]:
+  - @posthog/webpack-plugin@1.10.0
+  - @posthog/plugin-utils@2.2.0
+
+## 1.13.1
+
+### Patch Changes
+
+- [#6022](https://github.com/PostHog/posthog-js/pull/6022) [`d57ce48`](https://github.com/PostHog/posthog-js/commit/d57ce485bcf35e20d57848f7ee024c29644854c4) Thanks [@marandaneto](https://github.com/marandaneto)! - Delete Turbopack sourcemaps in readable folders even when another folder under `.next` cannot be read, and log the folders that could not be read instead of skipping the cleanup silently.
+  (2026-12-02)
+
+- [#6019](https://github.com/PostHog/posthog-js/pull/6019) [`d4b44f3`](https://github.com/PostHog/posthog-js/commit/d4b44f3a768c4115db390450e527aa2a97d23960) Thanks [@marandaneto](https://github.com/marandaneto)! - Honour `sourcemaps.failOnError: false` on Turbopack builds: a failed release resolution or sourcemap upload logs the error and continues the build, after deleting the maps that were not uploaded.
+  (2026-12-02)
+- Updated dependencies [[`d4b44f3`](https://github.com/PostHog/posthog-js/commit/d4b44f3a768c4115db390450e527aa2a97d23960)]:
+  - @posthog/webpack-plugin@1.9.1
+
+## 1.13.0
+
+### Minor Changes
+
+- [#5960](https://github.com/PostHog/posthog-js/pull/5960) [`24021c1`](https://github.com/PostHog/posthog-js/commit/24021c121ae0b62220e4684b08195bf1b093a1e2) Thanks [@rafaeelaudibert](https://github.com/rafaeelaudibert)! - The sourcemap plugins now run hog, PostHog's new CLI, instead of posthog-cli.
+
+  In GitHub Actions, GitLab.com and Depot CI you no longer need a personal API key: run `hog ci setup` once in your repository, remove `personalApiKey`, and uploads use the job's OIDC token.
+
+  If you set posthog-cli environment variables, rename them to their `HOG_` names. The old names still work for now, with a warning. A `cliBinaryPath` that points at posthog-cli is ignored, also with a warning, and hog runs instead. hog comes from an optional dependency, so don't install with `--omit=optional`. The [migration guide](https://posthog.com/docs/cli/migrating) has the details. (2026-12-01)
+
+### Patch Changes
+
+- Updated dependencies [[`69ff0d0`](https://github.com/PostHog/posthog-js/commit/69ff0d0d639aac30a0cc941650f73244e88134af), [`24021c1`](https://github.com/PostHog/posthog-js/commit/24021c121ae0b62220e4684b08195bf1b093a1e2)]:
+  - posthog-js@1.456.5
+  - @posthog/plugin-utils@2.1.0
+  - @posthog/webpack-plugin@1.9.0
+
 ## 1.12.2
 
 ### Patch Changes

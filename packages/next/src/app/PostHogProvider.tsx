@@ -4,8 +4,17 @@ import { isUndefined } from '@posthog/core'
 import { ClientPostHogProvider } from '../client/ClientPostHogProvider.js'
 import { cookies } from 'next/headers.js'
 import type { PostHogOptions } from 'posthog-node'
-import { getOrCreateNodeClient } from '../server/clientCache.node.js'
-import { NEXTJS_CLIENT_DEFAULTS, resolveApiKey, resolveHostOrDefault } from '../shared/config.js'
+import { getOrCreateNodeClient, getRegisteredNodeHost, resolveNodeProjectToken } from '../server/clientCache.node.js'
+import { awaitRequestIO } from '../server/requestIO.js'
+import {
+    getProjectTokenOption,
+    isUsableClientProjectToken,
+    normalizeConfigValue,
+    resolveClientOptions,
+    resolveHost,
+    sanitizePublicRegisteredHost,
+    type ProjectTokenOptions,
+} from '../shared/config.js'
 import { readPostHogCookie, isOptedOut } from '../shared/cookie.js'
 
 type AllFlagsOptions = {
@@ -28,15 +37,16 @@ export interface BootstrapFlagsConfig {
     groupProperties?: AllFlagsOptions['groupProperties']
 }
 
-export interface PostHogProviderProps {
-    /**
-     * PostHog project API key (starts with phc_).
-     * If omitted, reads from `NEXT_PUBLIC_POSTHOG_KEY` env var.
-     */
-    apiKey?: string
+export interface PostHogProviderProps extends ProjectTokenOptions {
     /** Optional posthog-js configuration overrides. */
     clientOptions?: Partial<PostHogConfig>
-    /** Options passed to the posthog-node client used for server-side flag evaluation. */
+    /**
+     * Options passed to the posthog-node client used for server-side flag evaluation.
+     *
+     * @deprecated Configure shared `posthog-node` options once via `registerPostHog({ serverOptions })`
+     * in `instrumentation.ts` (supported out of the box in Next.js 15+, and in Next.js 13.2–14 with
+     * `experimental: { instrumentationHook: true }`) and omit `serverOptions` here.
+     */
     serverOptions?: Partial<PostHogOptions>
     /**
      * Enable server-side feature flag evaluation for bootstrap.
@@ -68,30 +78,27 @@ export interface PostHogProviderProps {
  * require this provider as an ancestor.
  */
 export async function PostHogProvider({
-    apiKey: apiKeyProp,
     clientOptions,
     serverOptions,
     bootstrapFlags,
     children,
+    ...tokenOptions
 }: PostHogProviderProps) {
-    const apiKey = resolveApiKey(apiKeyProp)
-    if (!apiKey) {
+    const projectToken = resolveNodeProjectToken(getProjectTokenOption(tokenOptions))
+    if (!projectToken || !isUsableClientProjectToken(projectToken)) {
         return <>{children}</>
     }
 
-    if (!apiKey.startsWith('phc_')) {
+    const explicitOrEnvHost = resolveHost(clientOptions?.api_host)
+    const rawRegisteredHost = getRegisteredNodeHost(projectToken)
+    const registeredHost = sanitizePublicRegisteredHost(rawRegisteredHost)
+    if (!explicitOrEnvHost && rawRegisteredHost && !registeredHost) {
         // oxlint-disable-next-line no-console
         console.warn(
-            `[PostHog Next.js] apiKey "${apiKey}" does not start with "phc_". This may not be a valid PostHog project API key.`
+            '[PostHog Next.js] Registered server host is not safe to forward to the browser (e.g., contains URL credentials or uses a non-http(s) scheme) — set NEXT_PUBLIC_POSTHOG_HOST or clientOptions.api_host.'
         )
     }
-
-    const host = resolveHostOrDefault(clientOptions?.api_host)
-    const resolvedOptions: Partial<PostHogConfig> = {
-        ...NEXTJS_CLIENT_DEFAULTS,
-        ...clientOptions,
-        ...(host ? { api_host: host } : {}),
-    }
+    const resolvedOptions = resolveClientOptions(clientOptions, registeredHost)
 
     let bootstrap: BootstrapConfig | undefined
 
@@ -99,9 +106,10 @@ export async function PostHogProvider({
         // Keep Next.js dynamic-rendering control flow outside our error handler.
         // During static generation, cookies() throws a framework signal that must reach Next.js.
         const cookieStore = await cookies()
+        await awaitRequestIO()
 
         try {
-            bootstrap = await evaluateFlags(cookieStore, apiKey, resolvedOptions, bootstrapFlags, serverOptions)
+            bootstrap = await evaluateFlags(cookieStore, projectToken, resolvedOptions, bootstrapFlags, serverOptions)
 
             // Only disable the first-load fetch when we actually have bootstrap data.
             // If evaluateFlags returned undefined (no cookie, opted-out), the client
@@ -117,7 +125,7 @@ export async function PostHogProvider({
     }
 
     return (
-        <ClientPostHogProvider apiKey={apiKey} options={resolvedOptions}>
+        <ClientPostHogProvider projectToken={projectToken} options={resolvedOptions}>
             {children}
         </ClientPostHogProvider>
     )
@@ -159,16 +167,16 @@ function mergeBootstrap(
 
 async function evaluateFlags(
     cookieStore: Awaited<ReturnType<typeof cookies>>,
-    apiKey: string,
+    projectToken: string,
     options: Partial<PostHogConfig> | undefined,
     bootstrapFlags: boolean | BootstrapFlagsConfig,
     serverOptions?: Partial<PostHogOptions>
 ): Promise<BootstrapConfig | undefined> {
-    if (isOptedOut(cookieStore, apiKey, options)) {
+    if (isOptedOut(cookieStore, projectToken, options)) {
         return undefined
     }
 
-    const cookieState = readPostHogCookie(cookieStore, apiKey)
+    const cookieState = readPostHogCookie(cookieStore, projectToken)
     if (!cookieState) {
         return undefined
     }
@@ -181,9 +189,16 @@ async function evaluateFlags(
         return undefined
     }
 
-    const host = resolveHostOrDefault(serverOptions?.host)
-    const nodeOptions: Partial<PostHogOptions> = { ...serverOptions, ...(host ? { host } : {}) }
-    const client = await getOrCreateNodeClient(apiKey, nodeOptions)
+    const explicitHost = normalizeConfigValue(serverOptions?.host)
+    const { host: _ignoredHost, ...restServerOptions } = serverOptions ?? {}
+    const nodeOptions: Partial<PostHogOptions> | undefined =
+        serverOptions || explicitHost
+            ? {
+                  ...restServerOptions,
+                  ...(explicitHost ? { host: explicitHost } : {}),
+              }
+            : undefined
+    const client = await getOrCreateNodeClient(projectToken, nodeOptions, { callerLabel: 'PostHogProvider' })
 
     const { flags: flagKeys, ...flagOptions } = typeof bootstrapFlags === 'object' ? bootstrapFlags : {}
     const allFlagsOptions: AllFlagsOptions = { ...flagOptions, ...(flagKeys ? { flagKeys } : {}) }

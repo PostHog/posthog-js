@@ -3,7 +3,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { instrument } from '../index'
 import { MCP_SESSION_HEADER, encodeSessionId } from '../extensions/session-token'
 import type { CompatibleRequestHandlerExtra, MCPServerLike } from '../types'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
 
 /**
  * Rule 3 of the spec's "Session identity" for a one-client connection (stdio): the
@@ -12,8 +12,6 @@ import { EventCapture, fakePostHog } from './test-utils'
  */
 
 type Step = { call: number } | { wait: number } | { list: true } | { custom: true }
-
-const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 10))
 
 let release: () => void = () => {}
 let gate: Promise<void> = Promise.resolve()
@@ -70,7 +68,7 @@ describe('one-client connection session rotation', () => {
       } else {
         await capture('mark')
       }
-      await settle()
+      await waitForCaptures()
     }
   }
 
@@ -133,7 +131,7 @@ describe('one-client connection session rotation', () => {
     await call({})
     release()
     await running
-    await settle()
+    await waitForCaptures()
 
     expectGroups('aaa')
   })
@@ -150,7 +148,7 @@ describe('one-client connection session rotation', () => {
     release()
     await earlier
     await call({})
-    await settle()
+    await waitForCaptures()
 
     expectGroups('aaa')
   })
@@ -165,7 +163,7 @@ describe('one-client connection session rotation', () => {
     await call({})
     vi.advanceTimersByTime(40 * 60_000)
     await call({})
-    await settle()
+    await waitForCaptures()
 
     expectGroups('ab')
   })
@@ -187,7 +185,7 @@ describe('one-client connection session rotation', () => {
     await call()
     vi.advanceTimersByTime(40 * 60_000)
     await call()
-    await settle()
+    await waitForCaptures()
 
     expectGroups('aa')
   })

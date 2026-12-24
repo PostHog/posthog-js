@@ -40,6 +40,7 @@ import type {
   StartSpanOptions,
   TraceSdkContext,
   UnresolvedFlagReason,
+  PostHogFlagsKnownAbsentPropertyKeys,
 } from '@posthog/core'
 import {
   AllFlagsOptions,
@@ -76,6 +77,7 @@ import {
   parsedFlagRecordOf,
   readFlagRecords,
 } from './flags-response'
+import { resolveAiTraceSampleRate, sampleAiTraceEvent } from './ai-trace-sampling'
 import {
   applyFlagEventCapture,
   buildConfigVersion2FlagEvents,
@@ -86,23 +88,25 @@ import {
 import {
   type FeatureFlagEvaluationContext,
   FeatureFlagsPoller,
+  groupsInRequest,
   InconclusiveMatchError,
+  isUsableGroupKey,
   RequiresServerEvaluation,
 } from './extensions/feature-flags/feature-flags'
 import ErrorTracking from './extensions/error-tracking'
 import { getActiveTraceProperties } from './extensions/error-tracking/trace-context'
 import { PostHogMemoryStorage } from './storage-memory'
 import { ContextData, ContextOptions, IPostHogContext } from './extensions/context/types'
-import { V1CaptureSender, type V1CaptureSenderConfig } from './capture-v1/sender'
-import { AI_CAPTURE_ENDPOINT, ANALYTICS_CAPTURE_ENDPOINT, type CaptureEndpoint } from './capture-v1/types'
-import type { CaptureError } from './capture-v1/errors'
+import { AiEventCap, V1CaptureSender, type V1CaptureSenderConfig } from '@posthog/core/capture-v1'
+import { AI_CAPTURE_ENDPOINT, ANALYTICS_CAPTURE_ENDPOINT, type CaptureEndpoint } from '@posthog/core/capture-v1'
+import type { CaptureError } from '@posthog/core/capture-v1'
 import { RemoteConfigPayloadError } from './remote-config-errors'
 import { CaptureLane, type CaptureLaneConfig } from './capture-lane/lane'
-import { AI_MAX_PROPERTIES_BYTES, ANALYTICS_MAX_EVENT_BYTES, CAPTURE_BATCH_TARGET_BYTES } from './capture-lane/limits'
+import { ANALYTICS_MAX_EVENT_BYTES, CAPTURE_BATCH_TARGET_BYTES } from './capture-lane/limits'
 import { type CaptureSettings, resolveCaptureSettings } from './capture-lane/settings'
-import { type CaptureCompressor, resolveCaptureCodec, webCompressor } from './capture-v1/compression'
-import { canonicalizeUuid, eventUuidv7 } from './capture-v1/uuid'
-import { readEventOptions } from './capture-v1/transform'
+import { type CaptureCompressor, resolveCaptureCodec, webCompressor } from '@posthog/core/capture-v1'
+import { canonicalizeUuid, eventUuidv7 } from '@posthog/core/capture-v1'
+import { readEventOptions } from '@posthog/core/capture-v1'
 import {
   dropIdentifyStyleLegacyPersonProfile,
   fillIdentifyStylePersonProfile,
@@ -120,15 +124,43 @@ import { DEFAULT_EMAIL_REQUEST_MAX_RETRIES, DEFAULT_EMAIL_REQUEST_TIMEOUT_MS, Em
 import type { Emails } from './emails/types'
 import { resolveNodeLogsConfig } from './logs-config'
 
-// Standard local evaluation rate limit is 600 per minute (10 per second),
-// so the fastest a poller should ever be set is 100ms.
-const MINIMUM_POLLING_INTERVAL = 100
+const MINIMUM_POLLING_INTERVAL = 5 * 1000
+// setTimeout fires after 1ms for any delay above this, which would defeat the minimum.
+const MAXIMUM_POLLING_INTERVAL = 2147483647
+// The end of an exit flush's budget kept for cancelled sends to hand their records back to the queues.
+const EXIT_FLUSH_SETTLE_MS = 500
 const THIRTY_SECONDS = 30 * 1000
 const MAX_CACHE_SIZE = 50 * 1000
 
 const WAITUNTIL_DEBOUNCE_MS = 50
 const WAITUNTIL_MAX_WAIT_MS = 500
 const DEFAULT_NODE_HOST = 'https://us.i.posthog.com'
+
+// Returns null when automatic polling is disabled (null or 0).
+function resolveFeatureFlagsPollingInterval(
+  interval: number | null | undefined,
+  warn: (message: string) => void
+): number | null {
+  if (interval === null || interval === 0) {
+    return null
+  }
+  if (typeof interval !== 'number' || Number.isNaN(interval)) {
+    return THIRTY_SECONDS
+  }
+  if (interval < MINIMUM_POLLING_INTERVAL) {
+    warn(
+      `featureFlagsPollingInterval ${interval}ms is below the minimum, so it was raised to ${MINIMUM_POLLING_INTERVAL}ms. Set it to 0 or null to disable automatic polling.`
+    )
+    return MINIMUM_POLLING_INTERVAL
+  }
+  if (interval > MAXIMUM_POLLING_INTERVAL) {
+    warn(
+      `featureFlagsPollingInterval ${interval}ms is above the maximum timer delay, so it was lowered to ${MAXIMUM_POLLING_INTERVAL}ms. Set it to 0 or null to disable automatic polling.`
+    )
+    return MAXIMUM_POLLING_INTERVAL
+  }
+  return interval
+}
 
 // Process-wide dedup for deprecation warnings — without this, calling a deprecated
 // method in a loop would spam logs. Matches Python's `warnings.warn` default-dedup behavior.
@@ -360,6 +392,12 @@ type PrepareEventOptions = {
   contextSession?: boolean
   /** Properties that only the call sets: no layer fills them. */
   callOnlyProperties?: readonly string[]
+  /**
+   * The event is about a visitor who opted out, so no context or registered property or option fills it, and it takes
+   * no active trace: any of those can identify the visitor. Its own properties and options, and the SDK's metadata such
+   * as `$lib`, stay.
+   */
+  forOptedOutVisitor?: boolean
   /** Set the `distinct_id` property to the resolved distinct id. */
   distinctIdProperty?: boolean
   /** How a config version 2 flag event fixes its properties; see `flag-events.ts`. */
@@ -419,6 +457,71 @@ function buildFlagEventProperties(flagValues: Record<string, FeatureFlagValue> |
   return additionalProperties
 }
 
+// The flags service rejects longer lists, so they fail here instead of on a remote fallback.
+const MAX_KNOWN_ABSENT_PROPERTY_KEYS = 1000
+// Persons-table fields such as `created_at` are not person properties, so known absence never hides them.
+const PERSON_METADATA_KEY_PREFIX = '__posthog_person_metadata__'
+
+type KnownAbsentPropertyKeys = {
+  /** The caller's lists, unchanged, for the `/flags` request. */
+  request: PostHogFlagsKnownAbsentPropertyKeys
+  person?: ReadonlySet<string>
+  groups?: Record<string, ReadonlySet<string>>
+}
+
+/** Throws when a list is over the flags service limit; never truncates. */
+function readKnownAbsentPropertyKeys(options: {
+  personPropertyKeysKnownAbsent?: string[]
+  groupPropertyKeysKnownAbsent?: Record<string, string[]>
+}): KnownAbsentPropertyKeys {
+  // Copies, so the keys sent to `/flags` are the ones validated and used locally.
+  const personPropertyKeysKnownAbsent = options.personPropertyKeysKnownAbsent?.slice()
+  const groupPropertyKeysKnownAbsent = options.groupPropertyKeysKnownAbsent
+    ? Object.fromEntries(
+        Object.entries(options.groupPropertyKeysKnownAbsent)
+          // Plain JavaScript callers can pass an undefined list; skip it as the `/flags` body does.
+          .filter(([, keys]) => keys !== undefined)
+          .map(([groupType, keys]) => [groupType, keys.slice()])
+      )
+    : undefined
+  const result: KnownAbsentPropertyKeys = {
+    request: { personPropertyKeysKnownAbsent, groupPropertyKeysKnownAbsent },
+  }
+  if (personPropertyKeysKnownAbsent) {
+    if (personPropertyKeysKnownAbsent.length > MAX_KNOWN_ABSENT_PROPERTY_KEYS) {
+      throw new Error(`personPropertyKeysKnownAbsent allows at most ${MAX_KNOWN_ABSENT_PROPERTY_KEYS} keys`)
+    }
+    result.person = new Set(personPropertyKeysKnownAbsent.filter((key) => !key.startsWith(PERSON_METADATA_KEY_PREFIX)))
+  }
+  if (groupPropertyKeysKnownAbsent) {
+    // No prototype, so a group type such as `constructor` has no inherited entry.
+    const groups: Record<string, ReadonlySet<string>> = Object.create(null)
+    for (const [groupType, keys] of Object.entries(groupPropertyKeysKnownAbsent)) {
+      if (keys.length > MAX_KNOWN_ABSENT_PROPERTY_KEYS) {
+        throw new Error(
+          `groupPropertyKeysKnownAbsent allows at most ${MAX_KNOWN_ABSENT_PROPERTY_KEYS} keys per group type`
+        )
+      }
+      groups[groupType] = new Set(keys)
+    }
+    result.groups = groups
+  }
+  return result
+}
+
+/**
+ * @internal The exception capture that only one runtime can do, such as for the errors of `Bun.serve` handlers. It starts
+ * with exception autocapture.
+ */
+export type RuntimeExceptionCapture = {
+  stop: () => void
+  /**
+   * Captures the errors waiting for the end of the turn, and returns the flushes of the other clients that got one. An
+   * error that the app's async error handler still handles keeps waiting for it, unless `force` is set, as at shutdown.
+   */
+  capturePending: (force?: boolean) => Array<() => Promise<void>>
+}
+
 // The actual exported Nodejs API.
 export abstract class PostHogBackendClient extends PostHogCoreStateless implements IPostHog {
   private _memoryStorage = new PostHogMemoryStorage()
@@ -441,8 +544,14 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   // Created on first use, so a client that never calls captureAi has no AI lane.
   private readonly _captureLanes = new Map<CaptureEndpoint, CaptureLane>()
   private readonly _captureSettings: CaptureSettings
+  private readonly _aiEventCap: AiEventCap
+  private readonly _aiTraceSampleRate: number | undefined
   private _emails?: EmailSender
   private _isShutdown = false
+  // Batches and events delivered when the last exit flush started. Undefined until the first one.
+  private _deliveredAtLastExitFlush?: number
+  // Capture lanes without a flush timer that hold queued events.
+  private _lanesHoldingWithoutTimer = 0
   /** Whether this client captures full AI content: see `enableFullAiCapture` in `PostHogOptions`. */
   public readonly enableFullAiCapture: boolean
   /** Whether PostHog AI integrations redact content: see `privacyMode` in `PostHogOptions`. */
@@ -563,16 +672,22 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     this._captureSettings = resolveCaptureSettings(normalizedOptions, (message) =>
       console.error(`[PostHog] ${message}`)
     )
+    // console.warn, not this._logger: the logger only prints in debug mode.
+    this._aiEventCap = new AiEventCap(this._captureSettings.ai.maxEventBytes, (message) =>
+      console.warn(`[PostHog] ${message}`)
+    )
+    this._aiTraceSampleRate = resolveAiTraceSampleRate(normalizedOptions.aiTraceSampleRate, (message) =>
+      console.warn(`[PostHog] ${message}`)
+    )
     this.enableFullAiCapture = normalizedOptions.enableFullAiCapture === true
     this.privacyMode = normalizedOptions.privacyMode === true
     this.context = this.initializeContext()
 
-    this.options.featureFlagsPollingInterval =
-      typeof normalizedOptions.featureFlagsPollingInterval === 'number'
-        ? Math.max(normalizedOptions.featureFlagsPollingInterval, MINIMUM_POLLING_INTERVAL)
-        : normalizedOptions.featureFlagsPollingInterval === null
-          ? null
-          : THIRTY_SECONDS
+    // console.warn, not this._logger: the logger only prints in debug mode, and the interval is changed.
+    this.options.featureFlagsPollingInterval = resolveFeatureFlagsPollingInterval(
+      normalizedOptions.featureFlagsPollingInterval,
+      (message) => console.warn(`[PostHog] ${message}`)
+    )
 
     if (typeof normalizedOptions.waitUntilDebounceMs === 'number') {
       this.options.waitUntilDebounceMs = Math.max(normalizedOptions.waitUntilDebounceMs, 0)
@@ -592,6 +707,11 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       const shouldEnableLocalEvaluation = normalizedOptions.enableLocalEvaluation !== false
 
       if (shouldEnableLocalEvaluation) {
+        if (this.options.featureFlagsPollingInterval === null) {
+          console.warn(
+            '[PostHog] Automatic feature flag definition polling is disabled (featureFlagsPollingInterval is 0 or null). Definitions refresh only when you call reloadFeatureFlags().'
+          )
+        }
         this.featureFlagsPoller = new FeatureFlagsPoller({
           pollingInterval: this.options.featureFlagsPollingInterval,
           personalApiKey: normalizedOptions.personalApiKey,
@@ -620,7 +740,19 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     this.errorTracking = new ErrorTracking(this, normalizedOptions, this._logger)
     this._distinctIdHasSentFlagCalls = new Map()
     this.maxCacheSize = normalizedOptions.maxCacheSize || MAX_CACHE_SIZE
+    if (!this.disabled) {
+      this.registerExitFlush()
+    }
   }
+
+  /** Arranges to send what is still queued when the process exits on its own. Only the Node entrypoint can. */
+  protected registerExitFlush(): void {}
+
+  /**
+   * Keeps the client alive for the exit flush while a capture lane without a flush timer holds events, since no timer
+   * does. Only the Node entrypoint has an exit flush.
+   */
+  protected holdForExitFlush(_holding: boolean): void {}
 
   /** Queues the event on its capture lane instead of the core queue. */
   protected override enqueue(
@@ -960,11 +1092,23 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
           fetch: (url, fetchOptions) => this.fetch(url, fetchOptions),
           onError: (error, summary) => this._reportCaptureLoss([error], summary),
           compress: (payload, codec) => compressor.compress(payload, codec),
+          onMaxEventBytes: endpoint === AI_CAPTURE_ENDPOINT ? (value) => this._aiEventCap.observe(value) : undefined,
         }),
         onLocalDrops: (errors, summary) => this._reportCaptureLoss(errors, summary),
         onError: (error) => this._events.emit('error', error),
         onFlush: (messages) => this._events.emit('flush', messages),
+        onAiContentRemoved: (event, bytesBeforeRemoval, bytesAfterRemoval, limit) => {
+          const over = limit === undefined ? 'too large for PostHog' : `over the ${limit} byte limit for AI events`
+          // console.warn, not this._logger: the logger only prints in debug mode. Names and sizes only, never content.
+          console.warn(
+            `[PostHog] Event ${event} has ${bytesBeforeRemoval} bytes of properties, ${over}, so it is sent without its content (${bytesAfterRemoval} bytes)`
+          )
+        },
         onBackgroundFlush: (flush) => this._onLaneBackgroundFlush(flush),
+        onHoldingWithoutTimer: (holding) => {
+          this._lanesHoldingWithoutTimer += holding ? 1 : -1
+          this.holdForExitFlush(this._lanesHoldingWithoutTimer > 0)
+        },
         logger: this._logger,
       })
       this._captureLanes.set(endpoint, lane)
@@ -986,8 +1130,9 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
         ? this._captureSettings.ai.maxQueueSize
         : Math.max(this.flushAt, this.options.maxQueueSize ?? 10000),
       targetBatchBytes: CAPTURE_BATCH_TARGET_BYTES,
-      maxEventBytes: isAi ? AI_MAX_PROPERTIES_BYTES : ANALYTICS_MAX_EVENT_BYTES,
+      maxEventBytes: isAi ? () => this._aiEventCap.limit() : () => ANALYTICS_MAX_EVENT_BYTES,
       maxEventBytesOf: isAi ? 'properties' : 'event',
+      removeAiContentWhenTooLarge: isAi,
     }
   }
 
@@ -1021,7 +1166,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     return {
       host: this.host,
       path,
-      apiKey: this.apiKey,
+      projectToken: this.projectToken,
       libraryId: this.getLibraryId(),
       libraryVersion: this.getLibraryVersion(),
       userAgent: this.getCustomUserAgent() || undefined,
@@ -1187,16 +1332,17 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
    * const client = new PostHog('phc_...', { secretKey: 'phs_...', host: 'https://eu.i.posthog.com' })
    * const { data, error } = await client.emails.send({
    *   to: 'user@example.com',
-   *   templateId: '0190f6d2-7c1e-7b3a-9f5e-1c2d3e4f5a6b',
-   *   templateData: { name: 'Ada' },
+   *   templateKey: 'welcome',
+   *   subject: 'Welcome to Acme',
+   *   html: '<p>Hi Ada, welcome to Acme.</p>',
    *   distinctId: 'user_123',
    *   idempotencyKey: 'welcome:user_123',
    * })
    * if (error) {
    *   console.error(error.code, error.message)
+   * } else {
+   *   const status = await client.emails.get(data.id) // later, for example from a job
    * }
-   *
-   * const status = await client.emails.get(data.id) // later, for example from a job
    *
    * // From a preference center: opt out of one topic, keep the rest
    * await client.emails.setPreferences({ to: 'user@example.com', topics: { newsletter: false } })
@@ -1456,7 +1602,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     event: string,
     properties: PostHogEventProperties,
     distinctId: string,
-    flagInputs: Pick<EventMessage, 'groups' | 'flags' | 'sendFeatureFlags' | 'disableGeoip'>
+    flagInputs: Pick<EventMessage, 'groups' | 'flags' | 'sendFeatureFlags' | 'disableGeoip'>,
+    withActiveTrace = true
   ): Promise<PostHogEventProperties> {
     const sdkProperties: PostHogEventProperties = {
       ...this._serviceNameProperties(),
@@ -1471,7 +1618,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     if (this._releaseId) {
       sdkProperties.$release_id = this._releaseId
     }
-    if (event === '$exception') {
+    if (event === '$exception' && withActiveTrace) {
       // Both ids or neither, so a trace id is never paired with another trace's span id.
       if (isUnsetProperty(properties, '$trace_id') && isUnsetProperty(properties, '$span_id')) {
         Object.assign(sdkProperties, await getActiveTraceProperties())
@@ -1706,6 +1853,10 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     if (uuid !== props.uuid) {
       props = { ...props, uuid }
     }
+    if (!immediate) {
+      // Prepare can wait on I/O (sampling hash, `/flags`), and the debounced flush awaits pending prepares.
+      this.scheduleDebouncedFlush()
+    }
     return this.addPendingPromise(
       this._prepareEventMessage(props, prepareOptions)
         .then(({ distinctId, event, properties, options, uuid, timestamp }) => {
@@ -1762,22 +1913,52 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   }
 
   /**
+   * @internal Starts the exception capture that only this runtime can do, such as the errors of `Bun.serve` handlers,
+   * when exception autocapture starts.
+   */
+  _startRuntimeExceptionCapture(): RuntimeExceptionCapture {
+    return { stop: () => undefined, capturePending: () => [] }
+  }
+
+  /**
+   * @internal Tells the exception capture that only this runtime can do that the app captured this error, so a capture
+   * of it that waits for an async error handler skips this project.
+   */
+  _noteExplicitCapture(_error: unknown): void {}
+
+  /**
    * Queues an exception event a framework integration built. It skips an error that exception autocapture already sent
    * to this project in this turn, and logs a failure instead of rejecting, so `shutdown()` still flushes the queue.
-   * No context or registered property fills a key in `callOnlyProperties`. Resolves once the event is queued.
+   * With `forOptedOutVisitor`, no context or registered property or option, and no active trace, fills the event. `buildEvent` asks `admit`
+   * once it has parsed the error and before it enriches the frames: an `automatic` capture goes through the exception
+   * rate limiter for request errors there, so an exception the limiter drops costs no enrichment. Resolves once the
+   * event is queued.
    * @internal
    */
   _captureIntegrationException(
     error: unknown,
-    buildEvent: () => Promise<EventMessage>,
-    callOnlyProperties?: readonly string[]
+    buildEvent: (admit: (exception: EventMessage['properties']) => boolean) => Promise<EventMessage | undefined>,
+    { forOptedOutVisitor = false, automatic = false }: { forOptedOutVisitor?: boolean; automatic?: boolean } = {}
   ): Promise<void> {
-    if (!this.errorTracking.claimExplicitCapture(error)) {
+    const alreadyAutocaptured = automatic && this.errorTracking.isAutocaptured(error)
+    const claimed = automatic
+      ? this.errorTracking.claimAutocapture(error)
+      : this.errorTracking.claimExplicitCapture(error)
+    if (!claimed) {
       return Promise.resolve()
     }
+    const admit = (exception: EventMessage['properties']): boolean => {
+      if (!automatic || !this.errorTracking.isRateLimited({ properties: exception }, true)) {
+        return true
+      }
+      if (!alreadyAutocaptured) {
+        this.errorTracking.releaseAutocapture(error)
+      }
+      return false
+    }
     return this.addPendingPromise(
-      buildEvent()
-        .then((msg) => this._sendPreparedEvent('capture', msg, false, { callOnlyProperties }))
+      buildEvent(admit)
+        .then((msg) => msg && this._sendPreparedEvent('capture', msg, false, { forOptedOutVisitor }))
         .catch((captureError) => {
           this._logger.error('Failed to capture an exception:', captureError)
         })
@@ -1886,8 +2067,9 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
    * Capture an AI event on the dedicated AI capture endpoint.
    *
    * Beta: the signature is stable; operational limits (per-event size cap,
-   * batching, endpoint) may change without notice. Delivery is async, and no
-   * redaction or truncation is applied to the payload.
+   * batching, endpoint) may change without notice. Delivery is async. The
+   * payload is sent as given, except that an event whose properties exceed the
+   * per-event size cap is sent without its content properties.
    *
    * {@label Capture}
    *
@@ -2291,7 +2473,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     personProperties: Record<string, string> = {},
     groupProperties: Record<string, Record<string, string>> = {},
     disableGeoip?: boolean,
-    flagKeysToEvaluate?: string[]
+    flagKeysToEvaluate?: string[],
+    knownAbsentPropertyKeys?: PostHogFlagsKnownAbsentPropertyKeys
   ): Promise<PostHogFeatureFlagDetails | undefined> {
     const details = await super.getFeatureFlagDetailsStateless(
       distinctId,
@@ -2299,7 +2482,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       personProperties,
       groupProperties,
       disableGeoip,
-      flagKeysToEvaluate
+      flagKeysToEvaluate,
+      knownAbsentPropertyKeys
     )
     if (details !== undefined && !isPlainObject(details.flags)) {
       const message = '/flags response has a non-object `flags` field, treating it as a failed request'
@@ -2327,6 +2511,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       groups?: Record<string, string>
       personProperties?: Properties
       groupProperties?: Record<string, Properties>
+      personPropertyKeysKnownAbsent?: string[]
+      groupPropertyKeysKnownAbsent?: Record<string, string[]>
       onlyEvaluateLocally?: boolean
       sendFeatureFlagEvents?: boolean
       disableGeoip?: boolean
@@ -2338,6 +2524,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       return undefined
     }
 
+    const knownAbsentPropertyKeys = readKnownAbsentPropertyKeys(options)
     const sendFeatureFlagEvents = options.sendFeatureFlagEvents ?? true
     // Check for overrides first - they take precedence over all evaluation
     if (this._flagOverrides !== undefined && key in this._flagOverrides) {
@@ -2355,7 +2542,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       }
     }
 
-    const { groups, disableGeoip } = options
+    const { disableGeoip } = options
+    const groups = groupsInRequest(options.groups)
     let { onlyEvaluateLocally, personProperties, groupProperties } = options
 
     const adjustedProperties = this.addLocalPersonAndGroupProperties(
@@ -2371,7 +2559,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       distinctId,
       groups,
       this.personPropertiesForLocalEvaluation(distinctId, personProperties),
-      groupProperties
+      groupProperties,
+      knownAbsentPropertyKeys
     )
 
     // set defaults
@@ -2418,6 +2607,14 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
               reason: flagReason,
               reasonCode: flag.active === false ? 'flag_disabled' : undefined,
             }
+            if (localResult.record !== undefined) {
+              // A config version 2 flag: its record is read, and its events built, as a remote one.
+              flagRecord = localResult.record.record
+              flagId = flagRecord.metadata.id
+              flagVersion = flagRecord.metadata.version
+              flagHasExperiment = flagRecord.metadata.hasExperiment
+              result.reasonCode = flagRecord.reason?.code
+            }
           }
         } catch (e) {
           if (e instanceof RequiresServerEvaluation || e instanceof InconclusiveMatchError) {
@@ -2438,7 +2635,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
         personProperties,
         groupProperties,
         disableGeoip,
-        [key]
+        [key],
+        knownAbsentPropertyKeys.request
       )
 
       if (flagsResponse === undefined) {
@@ -2620,6 +2818,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       groups?: Record<string, string>
       personProperties?: Properties
       groupProperties?: Record<string, Properties>
+      personPropertyKeysKnownAbsent?: string[]
+      groupPropertyKeysKnownAbsent?: Record<string, string[]>
       onlyEvaluateLocally?: boolean
       sendFeatureFlagEvents?: boolean
       disableGeoip?: boolean
@@ -2691,6 +2891,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       groups?: Record<string, string>
       personProperties?: Properties
       groupProperties?: Record<string, Properties>
+      personPropertyKeysKnownAbsent?: string[]
+      groupPropertyKeysKnownAbsent?: Record<string, string[]>
       onlyEvaluateLocally?: boolean
       /** @deprecated THIS OPTION HAS NO EFFECT, kept here for backwards compatibility reasons. */
       sendFeatureFlagEvents?: boolean
@@ -2905,6 +3107,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       groups?: Record<string, string>
       personProperties?: Properties
       groupProperties?: Record<string, Properties>
+      personPropertyKeysKnownAbsent?: string[]
+      groupPropertyKeysKnownAbsent?: Record<string, string[]>
       onlyEvaluateLocally?: boolean
       sendFeatureFlagEvents?: boolean
       disableGeoip?: boolean
@@ -3041,8 +3245,10 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       return { featureFlags: {}, featureFlagPayloads: {} }
     }
 
-    const { groups, disableGeoip, flagKeys } = resolvedOptions || {}
+    const { disableGeoip, flagKeys } = resolvedOptions || {}
+    const groups = groupsInRequest(resolvedOptions?.groups)
     let { onlyEvaluateLocally, personProperties, groupProperties } = resolvedOptions || {}
+    const knownAbsentPropertyKeys = readKnownAbsentPropertyKeys(resolvedOptions || {})
 
     const adjustedProperties = this.addLocalPersonAndGroupProperties(
       resolvedDistinctId,
@@ -3057,7 +3263,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       resolvedDistinctId,
       groups,
       this.personPropertiesForLocalEvaluation(resolvedDistinctId, personProperties),
-      groupProperties
+      groupProperties,
+      knownAbsentPropertyKeys
     )
 
     // set defaults
@@ -3083,7 +3290,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
         personProperties,
         groupProperties,
         disableGeoip,
-        flagKeys
+        flagKeys,
+        knownAbsentPropertyKeys.request
       )
       featureFlags = {
         ...featureFlags,
@@ -3132,7 +3340,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
    *
    * **Exposure events.** `isEnabled()` and `getFlag()` send a `$feature_flag_called` event the
    * first time each flag value is read for a user. Experiments use these events as exposures.
-   * When a remotely evaluated config version 2 flag assigns an experiment variant, the read also
+   * When a config version 2 flag assigns an experiment variant, locally or remotely, the read also
    * sends `$experiment_exposure`, once per user, groups, flag, rule and variant.
    * The client's `sendFeatureFlagEvent` option sets the default for these reads. Pass
    * `{ sendFeatureFlagEvents: true }` or `{ sendFeatureFlagEvents: false }` to a read to override
@@ -3223,8 +3431,10 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       })
     }
 
-    const { groups, disableGeoip } = resolvedOptions || {}
+    const { disableGeoip } = resolvedOptions || {}
+    const groups = groupsInRequest(resolvedOptions?.groups)
     const flagKeys = resolvedOptions?.flagKeys ?? undefined
+    const knownAbsentPropertyKeys = readKnownAbsentPropertyKeys(resolvedOptions || {})
 
     if (flagKeys?.length === 0) {
       return new FeatureFlagEvaluations({
@@ -3250,7 +3460,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       resolvedDistinctId,
       groups,
       this.personPropertiesForLocalEvaluation(resolvedDistinctId, personProperties),
-      groupProperties
+      groupProperties,
+      knownAbsentPropertyKeys
     )
 
     if (onlyEvaluateLocally == undefined) {
@@ -3271,18 +3482,22 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     if (localResult) {
       for (const [key, value] of Object.entries(localResult.response)) {
         const flagDef = this.featureFlagsPoller?.featureFlagsByKey[key]
+        // A config version 2 flag has the record a /flags?v=4 response gives, which supplies its
+        // id, version, experiment link and flag events.
+        const parsed = localResult.records[key]?.record
         records[key] = {
           key,
           enabled: value !== false,
           variant: typeof value === 'string' ? value : undefined,
           payload: localResult.payloads[key],
-          id: flagDef?.id,
-          // The local-evaluation flag definition (`PostHogFeatureFlag`) does not carry a
-          // version field; only the remote `/flags` response does via `metadata.version`.
-          version: undefined,
+          id: parsed !== undefined ? parsed.metadata.id : flagDef?.id,
+          // The version 1 local-evaluation definition is read without a version field; only the
+          // remote `/flags` response and a config version 2 record carry `metadata.version`.
+          version: parsed?.metadata.version,
           reason: 'Evaluated locally',
           locallyEvaluated: true,
-          hasExperiment: flagDef?.has_experiment,
+          hasExperiment: parsed !== undefined ? parsed.metadata.hasExperiment : flagDef?.has_experiment,
+          ...(parsed !== undefined ? { parsed } : {}),
         }
         locallyEvaluatedKeys.add(key)
       }
@@ -3302,7 +3517,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
         personProperties,
         groupProperties,
         disableGeoip,
-        flagKeys
+        flagKeys,
+        knownAbsentPropertyKeys.request
       )
       if (details) {
         this._minimalFlagCalledEvents = details.minimalFlagCalledEvents === true
@@ -4014,6 +4230,11 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     // ~1000ms by giving each phase a fresh full timeout.
     const shutdownDeadlineMs = Date.now() + (shutdownTimeoutMs ?? 30000)
     this._isShutdown = true
+    // An exit flush past its deadline must not cancel what shutdown sends.
+    this.resumeOtlpSends()
+    for (const lane of this._captureLanes.values()) {
+      lane.endDrain()
+    }
     // Sends that started before shutdown keep running alongside the flushes below, within the same budget.
     const emailsDrained = this._emails?.drain()
     // Logs drain alongside the other pipelines rather than ahead of them, so a stalled
@@ -4050,7 +4271,11 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     // Cancel any pending debounced flush — shutdown will flush directly.
     const resolve = this._consumeWaitUntilCycle()
 
-    await this.featureFlagsPoller?.stopPoller(shutdownTimeoutMs)
+    // Runs alongside the flushes below, so waiting for a flag load in progress can't use up the budget for events.
+    // Settled straight away, so a failure is never an unhandled rejection while the flushes run.
+    const pollerStopped = this.featureFlagsPoller
+      ?.stopPoller(Math.max(0, shutdownDeadlineMs - Date.now()))
+      .catch((error) => this._events.emit('error', error))
     this.errorTracking.shutdown()
     if (this._metrics) {
       // Send whatever is aggregated in the current window, then clear the flush
@@ -4090,9 +4315,89 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       }
       await emailsSettled
       await logsDrained
+      await pollerStopped
       this._distinctIdHasSentFlagCalls.clear()
       this._experimentExposuresReported.clear()
       resolve?.()
+    }
+  }
+
+  /** Events, and logs, metrics and traces batches, the endpoints have accepted. */
+  private _deliveredCount(): number {
+    let delivered = this.otlpBatchesSent
+    for (const lane of this._captureLanes.values()) {
+      delivered += lane.accepted
+    }
+    return delivered
+  }
+
+  /** Events, log records, metric series and spans waiting to be sent. */
+  private _pendingCount(): number {
+    let count =
+      (this._logs?._pendingCount ?? 0) + (this._metrics?._pendingCount ?? 0) + (this._traces?._pendingCount ?? 0)
+    for (const lane of this._captureLanes.values()) {
+      count += lane.length
+    }
+    return count
+  }
+
+  /**
+   * Sends what is queued, as a process ends on its own, without stopping the client: Node can still run more work
+   * after `beforeExit`. At `deadlineMs` the sends still in flight are cancelled and their records stay queued, so
+   * retries can't hold the process open. After the first, it runs only when something was delivered since the last
+   * one started, so a failing endpoint can't make each `beforeExit` start another, even when an `'error'` listener
+   * captures each failure. Skips a queue the endpoint asked to wait, and anything once the user opted out.
+   * Never rejects.
+   */
+  protected async flushBeforeExit(deadlineMs: number): Promise<void> {
+    let deadlineTimer: ReturnType<typeof safeSetTimeout> | undefined
+    let drained: CaptureLane[] = []
+    let cancelled = false
+    try {
+      if (this.optedOut || this._pendingCount() === 0) {
+        return
+      }
+      const delivered = this._deliveredCount()
+      if (this._deliveredAtLastExitFlush !== undefined && delivered === this._deliveredAtLastExitFlush) {
+        return
+      }
+      this._deliveredAtLastExitFlush = delivered
+      // Sends stop early enough that settling still ends by `deadlineMs`.
+      const sendDeadlineMs = deadlineMs - EXIT_FLUSH_SETTLE_MS
+      drained = [...this._captureLanes.values()]
+      const logFailure = (error: unknown): void => this._logger.error('Failed to send queued data before exit:', error)
+      const flushes = Promise.all(
+        [
+          ...drained.map((lane) => lane.drain(sendDeadlineMs)),
+          // flushInBackground, not flush: it re-arms the logs timer for what stays queued.
+          this._logs?.throttled ? undefined : this._logs?.flushInBackground(),
+          // flushCoalesced, not flush: it starts nothing while a failed send is backing off.
+          this._metrics?.flushCoalesced(),
+          this._traces?.throttled ? undefined : this._traces?.flush(),
+        ].map((flush) => flush?.catch(logFailure))
+      )
+      const deadline = new Promise<'deadline'>((resolve) => {
+        deadlineTimer = safeSetTimeout(() => resolve('deadline'), Math.max(0, sendDeadlineMs - Date.now()))
+      })
+      if ((await Promise.race([flushes, deadline])) === 'deadline' && !this._isShutdown) {
+        cancelled = true
+        this.cancelOtlpSends(new Error('PostHog exit flush deadline reached'))
+        // Cancelled sends settle at once, and what they return to the queues counts as left over.
+        await raceWithTimeout(flushes, Math.max(0, deadlineMs - Date.now()))
+      }
+    } catch (error) {
+      this._logger.error('Failed to send queued data before exit:', error)
+    } finally {
+      clearTimeout(deadlineTimer)
+      if (cancelled) {
+        this.resumeOtlpSends()
+      }
+      // A shutdown that started meanwhile owns the lanes' abort timers.
+      if (!this._isShutdown) {
+        for (const lane of drained) {
+          lane.endDrain()
+        }
+      }
     }
   }
 
@@ -4105,7 +4410,23 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       return undefined
     }
 
-    const url = `${this.host}/api/projects/@current/feature_flags/${flagKey}/remote_config?token=${encodeURIComponent(this.apiKey)}`
+    let flagKeySegment: string
+    try {
+      flagKeySegment = encodeURIComponent(flagKey)
+    } catch (error) {
+      // A key with an unpaired UTF-16 surrogate cannot be encoded
+      this._events.emit('error', error)
+      return undefined
+    }
+
+    // Checked after encoding so non-string keys that stringify to a dot segment are caught too;
+    // percent-encoding leaves `.` and `..` unchanged, and they would resolve as dot segments
+    if (flagKeySegment === '' || flagKeySegment === '.' || flagKeySegment === '..') {
+      this._events.emit('error', new Error('Remote config requires a non-empty, non-dot flag key'))
+      return undefined
+    }
+
+    const url = `${this.host}/api/projects/@current/feature_flags/${flagKeySegment}/remote_config?token=${encodeURIComponent(this.apiKey)}`
 
     const options: PostHogFetchOptions = {
       method: 'GET',
@@ -4179,10 +4500,17 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       return undefined
     }
 
+    groups = groupsInRequest(groups)
+
     // Use properties directly from options if they exist
     const finalPersonProperties = sendFeatureFlagsOptions?.personProperties || {}
     const finalGroupProperties = sendFeatureFlagsOptions?.groupProperties || {}
     const flagKeys = sendFeatureFlagsOptions?.flagKeys
+    const { personPropertyKeysKnownAbsent, groupPropertyKeysKnownAbsent } = sendFeatureFlagsOptions || {}
+    const knownAbsentPropertyKeys = readKnownAbsentPropertyKeys({
+      personPropertyKeysKnownAbsent,
+      groupPropertyKeysKnownAbsent,
+    })
 
     // Check if we should only evaluate locally
     const onlyEvaluateLocally =
@@ -4193,13 +4521,17 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       if ((this.featureFlagsPoller?.featureFlags?.length || 0) > 0) {
         const groupsWithStringValues: Record<string, string> = {}
         for (const [key, value] of Object.entries(groups || {})) {
-          groupsWithStringValues[key] = String(value)
+          if (isUsableGroupKey(value)) {
+            groupsWithStringValues[key] = String(value)
+          }
         }
 
         return await this.getAllFlags(distinctId, {
           groups: groupsWithStringValues,
           personProperties: finalPersonProperties,
           groupProperties: finalGroupProperties,
+          personPropertyKeysKnownAbsent,
+          groupPropertyKeysKnownAbsent,
           disableGeoip,
           onlyEvaluateLocally: true,
           flagKeys,
@@ -4214,13 +4546,17 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     if ((this.featureFlagsPoller?.featureFlags?.length || 0) > 0) {
       const groupsWithStringValues: Record<string, string> = {}
       for (const [key, value] of Object.entries(groups || {})) {
-        groupsWithStringValues[key] = String(value)
+        if (isUsableGroupKey(value)) {
+          groupsWithStringValues[key] = String(value)
+        }
       }
 
       return await this.getAllFlags(distinctId, {
         groups: groupsWithStringValues,
         personProperties: finalPersonProperties,
         groupProperties: finalGroupProperties,
+        personPropertyKeysKnownAbsent,
+        groupPropertyKeysKnownAbsent,
         disableGeoip,
         onlyEvaluateLocally: true,
         flagKeys,
@@ -4234,7 +4570,9 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
         groups,
         finalPersonProperties,
         finalGroupProperties,
-        disableGeoip
+        disableGeoip,
+        undefined,
+        knownAbsentPropertyKeys.request
       )
     ).flags
   }
@@ -4247,7 +4585,14 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   ): { allPersonProperties: Properties; allGroupProperties: Record<string, Properties> } {
     const allPersonProperties = { ...(personProperties || {}) }
 
+    // Properties of a group type without a key still give the flags service group context and the
+    // values that group filters of that group type read.
     const allGroupProperties: Record<string, Properties> = {}
+    for (const [groupName, properties] of Object.entries(groupProperties || {})) {
+      if (properties != null) {
+        allGroupProperties[groupName] = properties
+      }
+    }
     if (groups) {
       for (const groupName of Object.keys(groups)) {
         allGroupProperties[groupName] = {
@@ -4268,13 +4613,16 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     distinctId: string,
     groups?: Record<string, string>,
     personProperties?: Properties,
-    groupProperties?: Record<string, Properties>
+    groupProperties?: Record<string, Properties>,
+    knownAbsentPropertyKeys?: KnownAbsentPropertyKeys
   ): FeatureFlagEvaluationContext {
     return {
       distinctId,
       groups: groups || {},
       personProperties: personProperties || {},
       groupProperties: groupProperties || {},
+      personPropertyKeysKnownAbsent: knownAbsentPropertyKeys?.person,
+      groupPropertyKeysKnownAbsent: knownAbsentPropertyKeys?.groups,
       evaluationCache: {},
     }
   }
@@ -4429,7 +4777,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
    * @remarks
    * The result has the same shape as the message passed in: `options` holds the event's options
    * after every layer filled them, and `uuid`, `timestamp` and `disableGeoip` are top-level fields.
-   * Rejects with `null` when `beforeSend` drops the event.
+   * Rejects with `null` when `beforeSend` or `aiTraceSampleRate` drops the event.
    *
    * @example
    * ```ts
@@ -4495,6 +4843,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       eventProperties.distinct_id = eventDistinctId
     }
     if (
+      !prepareOptions.forOptedOutVisitor &&
       (prepareOptions.contextSession ?? true) &&
       contextData?.sessionId &&
       isUnsetProperty(eventProperties, '$session_id')
@@ -4509,22 +4858,28 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       fillProperties(eventProperties, [{ $geoip_disable: disableGeoip }])
     }
 
-    fillProperties(eventProperties, [contextProperties, globalProperties], prepareOptions.callOnlyProperties)
+    if (!prepareOptions.forOptedOutVisitor) {
+      fillProperties(eventProperties, [contextProperties, globalProperties], prepareOptions.callOnlyProperties)
+    }
+    if (!(await sampleAiTraceEvent(event, eventProperties, this._aiTraceSampleRate))) {
+      this._logger.info(`Event '${event}' was dropped by aiTraceSampleRate`)
+      return Promise.reject(null)
+    }
     fillProperties(eventProperties, [
-      await this._sdkEventProperties(event, eventProperties, eventDistinctId, {
-        groups,
-        flags,
-        sendFeatureFlags,
-        disableGeoip,
-      }),
+      await this._sdkEventProperties(
+        event,
+        eventProperties,
+        eventDistinctId,
+        { groups, flags, sendFeatureFlags, disableGeoip },
+        !prepareOptions.forOptedOutVisitor
+      ),
     ])
     fillLibraryProperties(eventProperties, libraryId, libraryVersion)
 
     const filledOptions: Record<string, JsonType> = { ...callOptions }
     fillIdentifyStylePersonProfile(event, filledOptions, callerPersonProfile, resolvedDistinctId !== undefined)
     fillOptions(filledOptions, [
-      contextOptions,
-      globalOptions,
+      ...(prepareOptions.forOptedOutVisitor ? [] : [contextOptions, globalOptions]),
       resolvedDistinctId !== undefined ? undefined : { process_person_profile: false },
     ])
     dropIdentifyStyleLegacyPersonProfile(event, filledOptions, eventProperties)

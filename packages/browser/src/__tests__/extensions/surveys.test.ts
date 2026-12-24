@@ -97,7 +97,7 @@ describe('SurveyManager', () => {
         expect(getSurveyRenderContext(mockPostHog)!.client!.getExtension).toHaveBeenCalledWith(
             FeatureFlagsCommonExtension
         )
-        expect(registeredFeatureFlags.isFeatureEnabled).toHaveBeenCalledWith('linked-flag-key', { send_event: true })
+        expect(registeredFeatureFlags.isFeatureEnabled).toHaveBeenCalledWith('linked-flag-key', { send_event: false })
         expect(registeredFeatureFlags.getFeatureFlag).toHaveBeenCalledWith('linked-flag-key', { send_event: false })
         expect(mockPostHog.featureFlags.isFeatureEnabled).not.toHaveBeenCalled()
     })
@@ -107,7 +107,7 @@ describe('SurveyManager', () => {
 
         expect(surveyManager.checkSurveyEligibility(survey).eligible).toBe(true)
         expect(mockPostHog.featureFlags.isFeatureEnabled).toHaveBeenCalledWith('linked-flag-key', {
-            send_event: true,
+            send_event: false,
         })
     })
 

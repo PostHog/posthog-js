@@ -2,7 +2,8 @@ import { ErrorTracking, isArray, isFunction, isNull, isUndefined, removeTrailing
 import type { PostHog } from 'posthog-node'
 import { cookieStoreFromHeader, isOptedOut, readPostHogCookie } from '../shared/cookie.js'
 import type { PostHogCookieState } from '../shared/cookie.js'
-import { resolveApiKey, resolveHostOrDefault } from '../shared/config.js'
+import { getProjectTokenOption, normalizeConfigValue, resolveProjectToken } from '../shared/config.js'
+import type { ClientCacheOptions } from './clientCache.js'
 import {
     buildContextData,
     POSTHOG_DISTINCT_ID_HEADER,
@@ -14,8 +15,10 @@ import type { NextRequestErrorContext, NextRequestErrorRequest, OnRequestErrorOp
 interface PostHogExceptionCaptureClient {
     captureExceptionImmediate(
         error: unknown,
-        distinctId?: string,
-        additionalProperties?: Record<string, unknown>
+        options?: {
+            distinctId?: string
+            properties?: Record<string, unknown>
+        }
     ): Promise<void>
     captureImmediate(message: {
         event: string
@@ -29,7 +32,15 @@ interface PostHogExceptionCaptureClient {
 
 type ServerOptions = NonNullable<OnRequestErrorOptions['serverOptions']>
 
-type GetOrCreateClient = (apiKey: string, options?: ServerOptions) => Promise<PostHogExceptionCaptureClient>
+type GetOrCreateClient = (
+    projectToken: string,
+    options?: ServerOptions,
+    cacheOptions?: Pick<ClientCacheOptions, 'callerLabel' | 'ignoredMismatchKeys'>
+) => Promise<PostHogExceptionCaptureClient>
+
+type ResolveProjectToken = (explicitProjectToken?: unknown) => string | undefined
+
+type GetEffectiveClientOptions = (projectToken: string) => ServerOptions | undefined
 
 type HeaderValue = string | string[] | null | undefined
 
@@ -61,14 +72,26 @@ export async function captureNextRequestError(
     request: NextRequestErrorRequest,
     context: NextRequestErrorContext,
     options: OnRequestErrorOptions,
-    getOrCreateClient: GetOrCreateClient
+    getOrCreateClient: GetOrCreateClient,
+    resolveToken: ResolveProjectToken = resolveProjectToken,
+    callerLabel = 'onRequestError',
+    getEffectiveOptions?: GetEffectiveClientOptions
 ): Promise<void> {
     // Only for middleware and proxy errors: a route handler that throws the same error object was not captured by
     // the wrapper.
     if (isPreviouslyCapturedError(error) || (isProxyContext(context) && isProxyCapturedError(error))) {
         return
     }
-    await sendNextRequestError(error, request, context, options, getOrCreateClient)
+    await sendNextRequestError(
+        error,
+        request,
+        context,
+        options,
+        getOrCreateClient,
+        resolveToken,
+        callerLabel,
+        getEffectiveOptions
+    )
 }
 
 /** Captures a request error whether or not it was captured before. */
@@ -77,50 +100,62 @@ export async function sendNextRequestError(
     request: NextRequestErrorRequest,
     context: NextRequestErrorContext,
     options: OnRequestErrorOptions,
-    getOrCreateClient: GetOrCreateClient
+    getOrCreateClient: GetOrCreateClient,
+    resolveToken: ResolveProjectToken = resolveProjectToken,
+    callerLabel = 'onRequestError',
+    getEffectiveOptions?: GetEffectiveClientOptions
 ): Promise<void> {
     if (options.disabled) {
         return
     }
 
-    const apiKey = resolveApiKey(options.apiKey)
-    if (!apiKey) {
+    const projectToken = resolveToken(getProjectTokenOption(options))
+    if (!projectToken) {
         return
     }
 
     const cookieHeader = getHeader(request.headers, 'cookie')
     const cookieStore = cookieStoreFromHeader(cookieHeader ?? '')
-    if (isOptedOut(cookieStore, apiKey, options.consent)) {
+    if (isOptedOut(cookieStore, projectToken, options.consent)) {
         return
     }
 
-    const identity = resolveRequestIdentity(request.headers, readPostHogCookie(cookieStore, apiKey))
+    const identity = resolveRequestIdentity(request.headers, readPostHogCookie(cookieStore, projectToken))
     const distinctId = identity.distinctId
-    const shouldStripUrlHash = options.serverOptions?.disable_capture_url_hashes === true
+    const effectiveServerOptions = getEffectiveOptions?.(projectToken) ?? options.serverOptions
+    const shouldStripUrlHash =
+        (effectiveServerOptions?.disableCaptureUrlHashes ?? effectiveServerOptions?.disable_capture_url_hashes) === true
     let properties = buildExceptionProperties(error, request, context, identity.properties, shouldStripUrlHash)
 
-    let beforeCaptureResult: Awaited<ReturnType<NonNullable<OnRequestErrorOptions['beforeCapture']>>> | undefined
-    try {
-        beforeCaptureResult = await options.beforeCapture?.({ error, request, context, distinctId, properties })
-    } catch (captureError) {
-        // oxlint-disable-next-line no-console
-        console.warn('[PostHog Next.js] Failed to run beforeCapture for server-side exception:', captureError)
-        return
-    }
-    if (beforeCaptureResult === false) {
-        return
-    }
-    if (beforeCaptureResult && typeof beforeCaptureResult === 'object') {
-        properties = { ...properties, ...beforeCaptureResult }
+    if (options.beforeCapture) {
+        let beforeCaptureResult: Awaited<ReturnType<NonNullable<OnRequestErrorOptions['beforeCapture']>>> | undefined
+        try {
+            beforeCaptureResult = await options.beforeCapture({ error, request, context, distinctId, properties })
+        } catch (captureError) {
+            // oxlint-disable-next-line no-console
+            console.warn('[PostHog Next.js] Failed to run beforeCapture for server-side exception:', captureError)
+            return
+        }
+        if (beforeCaptureResult === false) {
+            return
+        }
+        if (beforeCaptureResult && typeof beforeCaptureResult === 'object') {
+            properties = { ...properties, ...beforeCaptureResult }
+        }
     }
 
     let client: PostHogExceptionCaptureClient
     try {
-        const host = resolveHostOrDefault(options.host ?? options.serverOptions?.host)
-        client = await getOrCreateClient(apiKey, {
-            ...options.serverOptions,
-            host,
-        })
+        const explicitHost = normalizeConfigValue(options.host) ?? normalizeConfigValue(options.serverOptions?.host)
+        const { host: _serverOptionsHost, ...restServerOptions } = options.serverOptions ?? {}
+        const clientOptions =
+            options.serverOptions || explicitHost
+                ? {
+                      ...restServerOptions,
+                      ...(explicitHost ? { host: explicitHost } : {}),
+                  }
+                : undefined
+        client = await getOrCreateClient(projectToken, clientOptions, { callerLabel })
     } catch (captureError) {
         // oxlint-disable-next-line no-console
         console.warn('[PostHog Next.js] Failed to capture server-side exception:', captureError)
@@ -129,12 +164,20 @@ export async function sendNextRequestError(
 
     try {
         await (isProxyContext(context)
-            ? captureUnhandledMiddlewareError(client, error, distinctId, properties)
-            : client.captureExceptionImmediate(error, distinctId, properties))
+            ? captureUnhandledMiddlewareError(client, error, distinctId, properties, `nextjs.${context.routeType}`)
+            : client.captureExceptionImmediate(error, { distinctId, properties }))
     } catch (captureError) {
         // oxlint-disable-next-line no-console
         console.warn('[PostHog Next.js] Failed to capture server-side exception:', captureError)
     }
+}
+
+function isReservedExceptionProperty(key: string): boolean {
+    return (
+        (key.startsWith('$exception_') && key !== '$exception_fingerprint') ||
+        key === '$debug_images' ||
+        key === '$cymbal_errors'
+    )
 }
 
 /**
@@ -146,8 +189,12 @@ async function captureUnhandledMiddlewareError(
     client: PostHogExceptionCaptureClient,
     error: unknown,
     distinctId: string | undefined,
-    properties: Record<string, unknown>
+    properties: Record<string, unknown>,
+    exceptionSource: string
 ): Promise<void> {
+    const userProperties = Object.fromEntries(
+        Object.entries(properties).filter(([key]) => !isReservedExceptionProperty(key))
+    )
     const builder = client.getErrorPropertiesBuilder()
     const exceptionProperties = builder.buildFromUnknown(error, {
         mechanism: { type: 'middleware', handled: false },
@@ -158,7 +205,12 @@ async function captureUnhandledMiddlewareError(
     await client.captureImmediate({
         event: '$exception',
         distinctId,
-        properties: { ...exceptionProperties, ...properties, ...(releaseId ? { $release_id: releaseId } : {}) },
+        properties: {
+            ...exceptionProperties,
+            ...userProperties,
+            $exception_source: exceptionSource,
+            ...(releaseId ? { $release_id: releaseId } : {}),
+        },
         _originatedFromCaptureException: true,
     })
 }
@@ -309,7 +361,9 @@ function normalizeRequestPath(
     }
 }
 
-function isProxyContext(context: NextRequestErrorContext): boolean {
+function isProxyContext(
+    context: NextRequestErrorContext
+): context is NextRequestErrorContext & { routeType: 'middleware' | 'proxy' } {
     return context.routeType === 'middleware' || context.routeType === 'proxy'
 }
 

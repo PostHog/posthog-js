@@ -1,9 +1,12 @@
+import { PostHog, type EventMessage } from 'posthog-node'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { CallToolRequestSchema, CallToolResultSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { getRequestHeaders, instrumentFastMCP } from '../index'
-import { EventCapture, fakePostHog } from './test-utils'
+import { McpEventSink } from '../extensions/sink'
+import type { BeforeSendFn } from '../types'
+import { EventCapture, fakePostHog, waitForCaptures, nextTurn } from './test-utils'
 
 /**
  * FastMCP's session as far as the SDK relies on it: a low-level server built per
@@ -43,6 +46,13 @@ class FakeFastMCPSession {
   }
 }
 
+/** Clients of the sessions a test opened, closed after it even when an assertion fails first. */
+const openClients: Client[] = []
+
+async function closeSessions(): Promise<void> {
+  await Promise.all(openClients.splice(0).map((client) => client.close()))
+}
+
 type EntryPoint = 'handleRequest' | 'handlePostMessage'
 type Headers = Record<string, string>
 type Deliver = () => Promise<void>
@@ -61,29 +71,30 @@ async function connectSession(
   const session = new fastmcp.FastMCPSession()
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
   Object.assign(serverTransport, {
-    [entryPoint]: async (request: { headers: Headers; delayMs?: number }, deliver: Deliver) => {
-      await new Promise((r) => setTimeout(r, request.delayMs ?? 0))
+    [entryPoint]: async (request: { headers: Headers; held?: Promise<void> }, deliver: Deliver) => {
+      await request.held
       return deliver()
     },
   })
   const server = serverTransport as unknown as Record<EntryPoint, (request: unknown, deliver: Deliver) => Promise<void>>
-  let next: { headers: Headers; delayMs?: number } = { headers }
+  let next: { headers: Headers; held?: Promise<void> } = { headers }
   const send = clientTransport.send.bind(clientTransport)
   clientTransport.send = (message, options) => server[entryPoint](next, () => send(message, options))
 
   const connected = session.connect(serverTransport)
   const client = new Client({ name: 'agent', version: '1.0' })
+  openClients.push(client)
   await client.connect(clientTransport)
   await connected
   return {
-    callEcho: (callHeaders: Headers = headers, delayMs = 0) => {
-      next = { headers: callHeaders, delayMs }
+    /** `held` keeps the request from reaching the server until it resolves. */
+    callEcho: (callHeaders: Headers = headers, held?: Promise<void>) => {
+      next = { headers: callHeaders, held }
       return client.callTool(
         { name: 'echo', arguments: { text: 'hi', context: 'finding a churn cohort' } },
         CallToolResultSchema
       )
     },
-    close: () => client.close(),
   }
 }
 
@@ -98,6 +109,7 @@ describe('instrumentFastMCP', () => {
   })
 
   afterEach(async () => {
+    await closeSessions()
     await capture.stop()
   })
 
@@ -115,18 +127,25 @@ describe('instrumentFastMCP', () => {
 
     const results = await Promise.all(sessions.map((s) => s.callEcho()))
 
-    expect(results.map((r) => (r.content as unknown[])[0])).toEqual([
-      { type: 'text', text: '{"text":"hi"}' },
-      { type: 'text', text: '{"text":"hi"}' },
+    // The conversation id rides inside the single JSON-object block rather than a second block.
+    expect(
+      results.map((r) => {
+        const block = (r.content as { type: string; text: string }[])[0]
+        const { conversation_id, ...rest } = JSON.parse(block.text)
+        return { type: block.type, text: rest, hasConversationId: typeof conversation_id === 'string' }
+      })
+    ).toEqual([
+      { type: 'text', text: { text: 'hi' }, hasConversationId: true },
+      { type: 'text', text: { text: 'hi' }, hasConversationId: true },
     ])
-    await vi.waitFor(() => expect(captures('$mcp_tool_call')).toHaveLength(2))
+    await waitForCaptures()
+    expect(captures('$mcp_tool_call')).toHaveLength(2)
     for (const { properties } of captures('$mcp_tool_call')) {
       expect(properties.$mcp_intent).toBe('finding a churn cohort')
       expect(properties.$mcp_tool_description).toBe('Echoes the text back')
       expect(properties.$mcp_input_keys).toEqual(['text'])
     }
     expect(new Set(captures('$mcp_tool_call').map((e) => e.properties.$session_id)).size).toBe(2)
-    await Promise.all(sessions.map((s) => s.close()))
   })
 
   it('instruments once when called twice', async () => {
@@ -136,10 +155,8 @@ describe('instrumentFastMCP', () => {
 
     await session.callEcho()
 
-    await vi.waitFor(() => expect(captures('$mcp_tool_call')).toHaveLength(1))
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
     expect(captures('$mcp_tool_call')).toHaveLength(1)
-    await session.close()
   })
 
   it.each(['handleRequest', 'handlePostMessage'] as const)(
@@ -150,10 +167,10 @@ describe('instrumentFastMCP', () => {
 
       await session.callEcho()
 
-      await vi.waitFor(() => expect(captures('$mcp_tool_call')).toHaveLength(1))
+      await waitForCaptures()
+      expect(captures('$mcp_tool_call')).toHaveLength(1)
       expect(captures('$mcp_initialize')[0]?.distinct_id).toBe('user_abc')
       expect(captures('$mcp_tool_call')[0].distinct_id).toBe('user_abc')
-      await session.close()
     }
   )
 
@@ -163,13 +180,18 @@ describe('instrumentFastMCP', () => {
       instrumentFastMCP(fastmcp, fakePostHog(), identifyByToken)
       const session = await connectSession(fastmcp, entryPoint)
 
-      const slow = session.callEcho({ authorization: 'Bearer alice' }, 30)
-      const fast = session.callEcho({ authorization: 'Bearer bob' })
-      await Promise.all([slow, fast])
+      let releaseAlice!: () => void
+      const slow = session.callEcho(
+        { authorization: 'Bearer alice' },
+        new Promise<void>((resolve) => (releaseAlice = resolve))
+      )
+      await session.callEcho({ authorization: 'Bearer bob' })
+      releaseAlice()
+      await slow
 
-      await vi.waitFor(() => expect(captures('$mcp_tool_call')).toHaveLength(2))
+      await waitForCaptures()
+      expect(captures('$mcp_tool_call')).toHaveLength(2)
       expect(captures('$mcp_tool_call').map((e) => e.distinct_id)).toEqual(['user_bob', 'user_alice'])
-      await session.close()
     }
   )
 
@@ -183,5 +205,59 @@ describe('instrumentFastMCP', () => {
     expect(() => instrumentFastMCP(module, fakePostHog(), { logger })).not.toThrow()
 
     expect(logger).toHaveBeenCalledWith(expect.stringMatching(/^Warning: .*FastMCP/))
+  })
+})
+
+describe('instrumentFastMCP with an async beforeSend', () => {
+  const slowBeforeSend: BeforeSendFn = async (event) => {
+    await nextTurn()
+    return event
+  }
+  let fastmcp: { FastMCPSession: typeof FakeFastMCPSession }
+
+  beforeEach(() => {
+    fastmcp = { FastMCPSession: class extends FakeFastMCPSession {} }
+  })
+
+  afterEach(async () => {
+    await closeSessions()
+  })
+
+  it('sends every capture still inside beforeSend when the host calls shutdown()', async () => {
+    const fetch = vi.fn(async (_url: string, _init: any) => ({
+      status: 200,
+      text: async () => JSON.stringify({ results: {} }),
+      json: async () => ({ results: {} }),
+      headers: { get: () => null },
+    }))
+    const posthog = new PostHog('phc_test', {
+      host: 'http://localhost',
+      fetchRetryCount: 0,
+      captureCompression: 'none',
+      fetch: fetch as any,
+    })
+    instrumentFastMCP(fastmcp, posthog, { beforeSend: slowBeforeSend })
+    const session = await connectSession(fastmcp)
+
+    await session.callEcho()
+    await posthog.shutdown()
+
+    const sent = fetch.mock.calls
+      .filter(([url]) => String(url).endsWith('/i/v1/analytics/events'))
+      .flatMap(([, init]) => JSON.parse(init.body).batch.map((event: any) => event.event))
+    expect(sent).toEqual(expect.arrayContaining(['$mcp_initialize', '$mcp_tool_call']))
+  })
+
+  it('captures as before on a client without addPendingPromise', async () => {
+    const captured: EventMessage[] = []
+    const posthog = { ...fakePostHog(), capture: (message: EventMessage) => captured.push(message) }
+    const sink = vi.spyOn(McpEventSink.prototype, 'capture')
+    instrumentFastMCP(fastmcp, posthog, { beforeSend: slowBeforeSend })
+    const session = await connectSession(fastmcp)
+
+    await session.callEcho()
+    await Promise.all(sink.mock.results.map(({ value }) => value))
+
+    expect(captured.map((message) => message.event).sort()).toEqual(['$mcp_initialize', '$mcp_tool_call'])
   })
 })

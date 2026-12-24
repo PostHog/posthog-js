@@ -5,6 +5,7 @@
 //
 // Emits the matrix assertions. --json prints one machine-readable line for
 // matrix.mjs; without it, a human-readable list.
+import { fetchWithin, touch, waitForEvents } from '../shared/lifecycle.mjs'
 
 const argv = process.argv.slice(2)
 const arg = (name, fallback) => {
@@ -72,7 +73,7 @@ async function rpc(method, params = {}) {
     if (method !== 'initialize') headers['mcp-protocol-version'] = LEGACY
   }
 
-  const res = await fetch(`${URL_BASE}/mcp`, { method: 'POST', headers, body: JSON.stringify(body) })
+  const res = await fetchWithin(`${URL_BASE}/mcp`, { method: 'POST', headers, body: JSON.stringify(body) })
   const got = res.headers.get('mcp-session-id')
   seenSessionHeaders.push({ method, header: got })
   if (got && !sessionHeader) sessionHeader = got
@@ -95,11 +96,12 @@ async function rpc(method, params = {}) {
 async function notify(method, params = {}) {
   const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }
   if (sessionHeader) headers['mcp-session-id'] = sessionHeader
-  await fetch(`${URL_BASE}/mcp`, {
+  const res = await fetchWithin(`${URL_BASE}/mcp`, {
     method: 'POST',
     headers,
     body: JSON.stringify({ jsonrpc: '2.0', method, params }),
   })
+  await res.body?.cancel()
 }
 
 const textOf = (r) => (r?.result?.content ?? []).map((c) => c.text ?? '').join('\n')
@@ -118,7 +120,7 @@ const HANDLE_PATTERN = new RegExp(`"conversation_id"\\s*:\\s*"(${UUID})"`, 'i')
 const handleFrom = (r) => textOf(r).match(HANDLE_PATTERN)?.[1]
 
 async function scenario() {
-  await fetch(`${URL_BASE}/__reset`).catch(() => {})
+  await touch(`${URL_BASE}/__reset`).catch(() => {})
 
   if (LANE === '2025') {
     await rpc('initialize', { protocolVersion: LEGACY, capabilities: {}, clientInfo: CLIENT_INFO })
@@ -140,7 +142,12 @@ async function scenario() {
   await rpc('tools/call', { name: 'add', arguments: withHandle({ a: 2, b: 3 }) })
   await rpc('tools/call', { name: 'fail_always', arguments: withHandle({}) })
 
-  const state = await fetch(`${URL_BASE}/__events`).then((r) => r.json())
+  // Four tool calls, and the $exception the failing one raises.
+  const state = await waitForEvents(
+    URL_BASE,
+    ({ events }) =>
+      events.filter((e) => e.event === '$mcp_tool_call').length >= 4 && events.some((e) => e.event === '$exception')
+  )
   return { list, second, handle, ...state }
 }
 

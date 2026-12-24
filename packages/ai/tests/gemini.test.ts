@@ -1,5 +1,8 @@
+import { GoogleGenAI } from '@google/genai'
 import { PostHog } from 'posthog-node'
-import PostHogGemini from '../src/gemini'
+import PostHogGemini, { WrappedModels, wrapGoogleGenAI } from '../src/gemini'
+import { resetDeprecationWarnings } from '../src/deprecation'
+import { isInstrumented } from '../src/instrument'
 import { version } from '../package.json'
 import {
   EVENT_OPTION_CASES,
@@ -24,15 +27,19 @@ vi.mock('posthog-node', () => {
   }
 })
 
+const genai = vi.hoisted(() => ({ lastClient: undefined as any }))
+
 vi.mock('@google/genai', () => {
   class MockGoogleGenAI {
     models: any
+    apiClient = { clientOptions: { httpOptions: {} } }
     constructor() {
       this.models = {
         generateContent: vi.fn(),
         generateContentStream: vi.fn(),
         embedContent: vi.fn(),
       }
+      genai.lastClient = this
     }
   }
 
@@ -52,19 +59,36 @@ const mockGenerateContentStream = (chunks: any[]) => {
   })
 }
 
-describe('PostHogGemini - Jest test suite', () => {
+const ENTRIES = ['class', 'wrap'] as const
+
+const createClient = (entry: (typeof ENTRIES)[number], posthog: PostHog, options: Record<string, unknown> = {}) => {
+  if (entry === 'class') {
+    const client: any = new PostHogGemini({ apiKey: 'test-api-key', ...options, posthog })
+    return { client, raw: genai.lastClient }
+  }
+  const raw: any = new GoogleGenAI({ apiKey: 'test-api-key', ...options })
+  return { client: wrapGoogleGenAI(raw, { posthog }) as any, raw }
+}
+
+describe.each(ENTRIES)('PostHogGemini (%s entry)', (entry) => {
   let mockPostHogClient: PostHog
-  let client: PostHogGemini
+  let client: any
+  let raw: any
+
+  async function* streamChunks(params: any): AsyncGenerator<any> {
+    if (entry === 'class') {
+      yield* client.models.generateContentStream(params)
+    } else {
+      yield* await client.models.generateContentStream(params)
+    }
+  }
 
   beforeEach(() => {
     vi.clearAllMocks()
 
     // Reset the default mocks
     mockPostHogClient = new (PostHog as any)()
-    client = new PostHogGemini({
-      apiKey: 'test-api-key',
-      posthog: mockPostHogClient as any,
-    })
+    ;({ client, raw } = createClient(entry, mockPostHogClient))
 
     // Some default generate content mock
     mockGeminiResponse = {
@@ -135,10 +159,10 @@ describe('PostHogGemini - Jest test suite', () => {
     ]
 
     // Mock the generateContent method
-    ;(client as any).client.models.generateContent = vi.fn().mockResolvedValue(mockGeminiResponse)
+    raw.models.generateContent = vi.fn().mockResolvedValue(mockGeminiResponse)
 
     // Mock the generateContentStream method
-    ;(client as any).client.models.generateContentStream = mockGenerateContentStream(mockGeminiStreamResponse)
+    raw.models.generateContentStream = mockGenerateContentStream(mockGeminiStreamResponse)
   })
 
   test('basic content generation', async () => {
@@ -193,7 +217,7 @@ describe('PostHogGemini - Jest test suite', () => {
       ],
       usageMetadata: {},
     }
-    ;(client as any).client.models.generateContent = vi.fn().mockResolvedValue(mockGeminiResponse)
+    raw.models.generateContent = vi.fn().mockResolvedValue(mockGeminiResponse)
     const request = {
       model: 'gemini-2.0-flash-001',
       contents: [
@@ -207,7 +231,7 @@ describe('PostHogGemini - Jest test suite', () => {
     const response = await client.models.generateContent(request)
 
     expect(response).toBe(mockGeminiResponse)
-    expect((client as any).client.models.generateContent).toHaveBeenCalledWith(request)
+    expect(raw.models.generateContent).toHaveBeenCalledWith(request)
     const properties = (mockPostHogClient.capture as vi.Mock).mock.calls[0][0].properties
     expect(JSON.stringify(properties['$ai_input'])).not.toContain(binary)
     expect(JSON.stringify(properties['$ai_output_choices'])).not.toContain(binary)
@@ -216,7 +240,7 @@ describe('PostHogGemini - Jest test suite', () => {
   })
 
   test('streaming content generation', async () => {
-    const stream = client.models.generateContentStream({
+    const stream = streamChunks({
       model: 'gemini-2.0-flash-001',
       contents: 'Write a short poem',
       posthogDistinctId: 'test-id',
@@ -263,7 +287,7 @@ describe('PostHogGemini - Jest test suite', () => {
   })
 
   test('captures accumulated usage when the consumer stops reading the stream', async () => {
-    const stream = client.models.generateContentStream({
+    const stream = streamChunks({
       model: 'gemini-2.0-flash-001',
       contents: 'Write a short poem',
       posthogDistinctId: 'test-id',
@@ -329,7 +353,7 @@ describe('PostHogGemini - Jest test suite', () => {
 
   test('preserves the provider error when captureImmediate rejects', async () => {
     const providerError = new Error('provider failed')
-    ;(client as any).client.models.generateContent = vi.fn().mockRejectedValue(providerError)
+    raw.models.generateContent = vi.fn().mockRejectedValue(providerError)
     ;(mockPostHogClient.captureImmediate as vi.Mock).mockRejectedValue(new Error('telemetry failed'))
 
     const rejection = await client.models
@@ -345,7 +369,7 @@ describe('PostHogGemini - Jest test suite', () => {
   })
 
   test('counts tool-use prompt tokens as input tokens', async () => {
-    ;(client as any).client.models.generateContent = vi.fn().mockResolvedValue({
+    raw.models.generateContent = vi.fn().mockResolvedValue({
       candidates: [{ content: { parts: [{ text: 'Answer' }] }, finishReason: 'STOP' }],
       usageMetadata: {
         promptTokenCount: 15,
@@ -367,7 +391,7 @@ describe('PostHogGemini - Jest test suite', () => {
   })
 
   test('counts tool-use prompt tokens as input tokens when streaming', async () => {
-    ;(client as any).client.models.generateContentStream = mockGenerateContentStream([
+    raw.models.generateContentStream = mockGenerateContentStream([
       {
         text: 'Answer',
         candidates: [{ content: { parts: [{ text: 'Answer' }] }, finishReason: 'STOP' }],
@@ -380,7 +404,7 @@ describe('PostHogGemini - Jest test suite', () => {
       },
     ])
 
-    const stream = await client.models.generateContentStream({
+    const stream = streamChunks({
       model: 'gemini-2.0-flash-001',
       contents: 'Search the web',
       posthogDistinctId: 'test-id',
@@ -394,7 +418,7 @@ describe('PostHogGemini - Jest test suite', () => {
   })
 
   test('does not count Google Search retrieval tokens as input tokens', async () => {
-    ;(client as any).client.models.generateContent = vi.fn().mockResolvedValue({
+    raw.models.generateContent = vi.fn().mockResolvedValue({
       candidates: [
         {
           content: { parts: [{ text: 'Answer' }] },
@@ -423,7 +447,7 @@ describe('PostHogGemini - Jest test suite', () => {
   })
 
   test('counts URL context tokens as input tokens when Google Search also ran', async () => {
-    ;(client as any).client.models.generateContent = vi.fn().mockResolvedValue({
+    raw.models.generateContent = vi.fn().mockResolvedValue({
       candidates: [
         {
           content: { parts: [{ text: 'Answer' }] },
@@ -453,7 +477,7 @@ describe('PostHogGemini - Jest test suite', () => {
   })
 
   test('does not count Google Search retrieval tokens when grounding arrives after usage in a stream', async () => {
-    ;(client as any).client.models.generateContentStream = mockGenerateContentStream([
+    raw.models.generateContentStream = mockGenerateContentStream([
       {
         text: 'Answer',
         candidates: [{ content: { parts: [{ text: 'Answer' }] } }],
@@ -507,7 +531,7 @@ describe('PostHogGemini - Jest test suite', () => {
       },
     ],
   ])('does not count Google Search retrieval tokens when Search shows up only as %s', async (_, groundingMetadata) => {
-    ;(client as any).client.models.generateContent = vi.fn().mockResolvedValue({
+    raw.models.generateContent = vi.fn().mockResolvedValue({
       candidates: [{ content: { parts: [{ text: 'Answer' }] }, finishReason: 'STOP', groundingMetadata }],
       usageMetadata: {
         promptTokenCount: 15,
@@ -524,7 +548,7 @@ describe('PostHogGemini - Jest test suite', () => {
   })
 
   test('still counts File Search retrievedContext tool-use tokens as input tokens', async () => {
-    ;(client as any).client.models.generateContent = vi.fn().mockResolvedValue({
+    raw.models.generateContent = vi.fn().mockResolvedValue({
       candidates: [
         {
           content: { parts: [{ text: 'Answer' }] },
@@ -553,7 +577,7 @@ describe('PostHogGemini - Jest test suite', () => {
   })
 
   test('counts tool-use prompt tokens as input tokens when Google Search and Code Execution both ran', async () => {
-    ;(client as any).client.models.generateContent = vi.fn().mockResolvedValue({
+    raw.models.generateContent = vi.fn().mockResolvedValue({
       candidates: [
         {
           content: {
@@ -586,7 +610,7 @@ describe('PostHogGemini - Jest test suite', () => {
   })
 
   test('uses grounding metadata from a late chunk when a stream errors', async () => {
-    ;(client as any).client.models.generateContentStream = vi.fn().mockImplementation(() => {
+    raw.models.generateContentStream = vi.fn().mockImplementation(() => {
       return (async function* () {
         yield {
           text: 'Answer',
@@ -638,8 +662,8 @@ describe('PostHogGemini - Jest test suite', () => {
     }
 
     const streamProperties = async (chunks: any[]) => {
-      ;(client as any).client.models.generateContentStream = mockGenerateContentStream(chunks)
-      for await (const _chunk of client.models.generateContentStream({
+      raw.models.generateContentStream = mockGenerateContentStream(chunks)
+      for await (const _chunk of streamChunks({
         model: 'gemini-2.5-flash-image',
         contents: 'Draw a small red square',
         posthogDistinctId: 'test-id',
@@ -674,7 +698,7 @@ describe('PostHogGemini - Jest test suite', () => {
       let now = 1_000
       const dateNow = vi.spyOn(Date, 'now').mockImplementation(() => now)
       try {
-        ;(client as any).client.models.generateContentStream = vi.fn().mockImplementation(() =>
+        raw.models.generateContentStream = vi.fn().mockImplementation(() =>
           (async function* () {
             now = 1_500
             yield imageChunk('A'.repeat(2000))
@@ -683,7 +707,7 @@ describe('PostHogGemini - Jest test suite', () => {
             yield finalChunk
           })()
         )
-        for await (const _chunk of client.models.generateContentStream({
+        for await (const _chunk of streamChunks({
           model: 'gemini-2.5-flash-image',
           contents: 'Draw a small red square',
           posthogDistinctId: 'test-id',
@@ -706,9 +730,79 @@ describe('PostHogGemini - Jest test suite', () => {
     })
   })
 
+  describe('streamed SDK chunks', () => {
+    // Chunks built from the SDK class, whose `text` getter calls console.warn
+    // for non-text parts and for more than one candidate.
+    const sdkChunk = async (candidates: any[]) => {
+      const { GenerateContentResponse } = await vi.importActual<typeof import('@google/genai')>('@google/genai')
+      return Object.assign(new GenerateContentResponse(), {
+        candidates,
+        usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 3, totalTokenCount: 8 },
+      })
+    }
+
+    test.each([
+      {
+        name: 'text and a function call',
+        candidates: [
+          {
+            content: {
+              role: 'model',
+              parts: [{ text: 'Checking.' }, { functionCall: { name: 'getWeather', args: { city: 'Paris' } } }],
+            },
+          },
+        ],
+        text: 'Checking.',
+      },
+      {
+        name: 'text and inline data',
+        candidates: [
+          {
+            content: {
+              role: 'model',
+              parts: [{ text: 'Here it is.' }, { inlineData: { mimeType: 'image/png', data: 'AAAA' } }],
+            },
+          },
+        ],
+        text: 'Here it is.',
+      },
+      {
+        name: 'two candidates',
+        candidates: [
+          { content: { role: 'model', parts: [{ text: 'First.' }] } },
+          { content: { role: 'model', parts: [{ text: 'Second.' }] } },
+        ],
+        text: 'First.',
+      },
+    ])('a chunk with $name is captured without a console warning', async ({ candidates, text }) => {
+      const chunks = [
+        await sdkChunk(candidates),
+        await sdkChunk([{ content: { role: 'model', parts: [] }, finishReason: 'STOP' }]),
+      ]
+      raw.models.generateContentStream = mockGenerateContentStream(chunks)
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        for await (const _chunk of streamChunks({
+          model: 'gemini-2.5-flash',
+          contents: 'What is the weather in Paris?',
+          posthogDistinctId: 'test-id',
+        })) {
+          // consume
+        }
+        expect(warn).not.toHaveBeenCalled()
+      } finally {
+        warn.mockRestore()
+      }
+
+      const properties = (mockPostHogClient.capture as vi.Mock).mock.calls[0][0].properties
+      const content = properties['$ai_output_choices'][0].content
+      expect(content.find((block: any) => block.type === 'text')?.text).toBe(text)
+    })
+  })
+
   test('preserves output inline data when the client enables multimodal capture', async () => {
     const base64Data = 'A'.repeat(2000)
-    ;(client as any).client.models.generateContent = vi.fn().mockResolvedValue({
+    raw.models.generateContent = vi.fn().mockResolvedValue({
       candidates: [
         {
           content: {
@@ -737,7 +831,7 @@ describe('PostHogGemini - Jest test suite', () => {
 
   test('redacts output inline data when the client does not enable multimodal capture', async () => {
     const base64Data = 'A'.repeat(2000)
-    ;(client as any).client.models.generateContent = vi.fn().mockResolvedValue({
+    raw.models.generateContent = vi.fn().mockResolvedValue({
       candidates: [
         {
           content: {
@@ -767,7 +861,7 @@ describe('PostHogGemini - Jest test suite', () => {
   test('error handling', async () => {
     const error = new Error('API Error')
     ;(error as any).status = 400
-    ;(client as any).client.models.generateContent = vi.fn().mockRejectedValue(error)
+    raw.models.generateContent = vi.fn().mockRejectedValue(error)
 
     await expect(
       client.models.generateContent({
@@ -837,12 +931,12 @@ describe('PostHogGemini - Jest test suite', () => {
         if (method === 'generateContent') {
           await client.models.generateContent(params)
         } else {
-          for await (const _chunk of client.models.generateContentStream(params)) {
+          for await (const _chunk of streamChunks(params)) {
             // Consume the stream so its generation event is captured.
           }
         }
 
-        expect((client as any).client.models[method]).toHaveBeenCalledWith({ model: params.model, contents })
+        expect(raw.models[method]).toHaveBeenCalledWith({ model: params.model, contents })
         expect(contents).toEqual(originalContents)
         expect(mockPostHogClient.capture).toHaveBeenCalledTimes(1)
         const { properties } = (mockPostHogClient.capture as vi.Mock).mock.calls[0][0]
@@ -889,7 +983,7 @@ describe('PostHogGemini - Jest test suite', () => {
         if (method === 'generateContent') {
           await client.models.generateContent(params)
         } else {
-          for await (const _chunk of client.models.generateContentStream(params)) {
+          for await (const _chunk of streamChunks(params)) {
             // Consume the stream so its generation event is captured.
           }
         }
@@ -932,7 +1026,7 @@ describe('PostHogGemini - Jest test suite', () => {
         if (method === 'generateContent') {
           await client.models.generateContent(params)
         } else {
-          for await (const _chunk of client.models.generateContentStream(params)) {
+          for await (const _chunk of streamChunks(params)) {
             // Consume the stream so its generation event is captured.
           }
         }
@@ -979,7 +1073,7 @@ describe('PostHogGemini - Jest test suite', () => {
         if (method === 'generateContent') {
           await client.models.generateContent(params)
         } else {
-          for await (const _chunk of client.models.generateContentStream(params)) {
+          for await (const _chunk of streamChunks(params)) {
             // Consume the stream so its generation event is captured.
           }
         }
@@ -1033,12 +1127,12 @@ describe('PostHogGemini - Jest test suite', () => {
         if (method === 'generateContent') {
           await client.models.generateContent(params)
         } else {
-          for await (const _chunk of client.models.generateContentStream(params)) {
+          for await (const _chunk of streamChunks(params)) {
             // Consume the stream so its generation event is captured.
           }
         }
 
-        expect((client as any).client.models[method]).toHaveBeenCalledWith({ model: params.model, contents })
+        expect(raw.models[method]).toHaveBeenCalledWith({ model: params.model, contents })
         expect(contents[0].parts[0].functionResponse.response).toEqual(large)
         const { properties } = (mockPostHogClient.capture as vi.Mock).mock.calls[0][0]
         const captured = properties['$ai_input'][0].content
@@ -1077,7 +1171,7 @@ describe('PostHogGemini - Jest test suite', () => {
       if (method === 'generateContent') {
         await client.models.generateContent(params)
       } else {
-        for await (const _chunk of client.models.generateContentStream(params)) {
+        for await (const _chunk of streamChunks(params)) {
           // Consume the stream so its generation event is captured.
         }
       }
@@ -1115,19 +1209,30 @@ describe('PostHogGemini - Jest test suite', () => {
   })
 
   test('vertex ai configuration', () => {
-    const vertexClient = new PostHogGemini({
+    const { client: vertexClient } = createClient(entry, mockPostHogClient, {
       vertexai: true,
       project: 'test-project',
       location: 'us-central1',
-      posthog: mockPostHogClient as any,
     })
 
-    expect(vertexClient).toBeInstanceOf(PostHogGemini)
+    expect(isInstrumented(vertexClient)).toBe(true)
     expect(vertexClient.models).toBeDefined()
   })
 
+  test('generateContentStream keeps the stream shape of the entry', async () => {
+    const result = client.models.generateContentStream({ model: 'gemini-2.0-flash-001', contents: 'Hello' })
+
+    if (entry === 'class') {
+      expect(result).not.toBeInstanceOf(Promise)
+      expect(typeof result[Symbol.asyncIterator]).toBe('function')
+    } else {
+      expect(result).toBeInstanceOf(Promise)
+      expect(typeof (await result)[Symbol.asyncIterator]).toBe('function')
+    }
+  })
+
   test('streaming tracks time to first token', async () => {
-    const stream = client.models.generateContentStream({
+    const stream = streamChunks({
       model: 'gemini-2.0-flash-001',
       contents: 'Write a short poem',
       posthogDistinctId: 'test-ttft-user',
@@ -1202,9 +1307,9 @@ describe('PostHogGemini - Jest test suite', () => {
     ]
 
     // Update mock to use function call stream
-    ;(client as any).client.models.generateContentStream = mockGenerateContentStream(mockStreamWithFunctions)
+    raw.models.generateContentStream = mockGenerateContentStream(mockStreamWithFunctions)
 
-    const stream = client.models.generateContentStream({
+    const stream = streamChunks({
       model: 'gemini-2.0-flash-001',
       contents: 'What is the weather?',
       posthogDistinctId: 'test-id',
@@ -1283,9 +1388,9 @@ describe('PostHogGemini - Jest test suite', () => {
     ]
 
     // Update mock
-    ;(client as any).client.models.generateContentStream = mockGenerateContentStream(mockMultipleTextChunks)
+    raw.models.generateContentStream = mockGenerateContentStream(mockMultipleTextChunks)
 
-    const stream = client.models.generateContentStream({
+    const stream = streamChunks({
       model: 'gemini-2.0-flash-001',
       contents: 'Tell me a story',
       posthogDistinctId: 'test-id',
@@ -1329,7 +1434,7 @@ describe('PostHogGemini - Jest test suite', () => {
       ],
       usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 9, thoughtsTokenCount: 30 },
     }
-    ;(client as any).client.models.generateContent = vi.fn().mockResolvedValue(mockGeminiResponse)
+    raw.models.generateContent = vi.fn().mockResolvedValue(mockGeminiResponse)
 
     await client.models.generateContent({
       model: 'gemini-2.5-flash',
@@ -1378,9 +1483,9 @@ describe('PostHogGemini - Jest test suite', () => {
         usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 9, thoughtsTokenCount: 30 },
       },
     ]
-    ;(client as any).client.models.generateContentStream = mockGenerateContentStream(thoughtChunks)
+    raw.models.generateContentStream = mockGenerateContentStream(thoughtChunks)
 
-    const stream = client.models.generateContentStream({
+    const stream = streamChunks({
       model: 'gemini-2.5-flash',
       contents: 'Is 391 prime?',
       config: { thinkingConfig: { includeThoughts: true } },
@@ -1401,6 +1506,46 @@ describe('PostHogGemini - Jest test suite', () => {
       },
     ])
     expect(properties['$ai_reasoning_tokens']).toBe(30)
+  })
+
+  test('streaming starts the time to first token at the first thought part', async () => {
+    let now = 1_000
+    const dateNow = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    try {
+      raw.models.generateContentStream = vi.fn().mockImplementation(() =>
+        (async function* () {
+          now = 1_200
+          yield {
+            text: undefined,
+            candidates: [{ content: { role: 'model', parts: [{ text: 'Hmm', thought: true }] } }],
+          }
+          now = 5_000
+          yield {
+            text: undefined,
+            candidates: [{ content: { role: 'model', parts: [{ text: ' more', thought: true }] } }],
+          }
+          now = 9_000
+          yield {
+            text: 'Answer',
+            candidates: [{ content: { role: 'model', parts: [{ text: 'Answer' }] }, finishReason: 'STOP' }],
+          }
+        })()
+      )
+      for await (const _chunk of streamChunks({
+        model: 'gemini-2.5-flash',
+        contents: 'Is 391 prime?',
+        config: { thinkingConfig: { includeThoughts: true } },
+        posthogDistinctId: 'test-id',
+      })) {
+        // drain
+      }
+    } finally {
+      dateNow.mockRestore()
+    }
+
+    const { properties } = (mockPostHogClient.capture as vi.Mock).mock.calls[0][0]
+    expect(properties['$ai_time_to_first_token']).toBe(0.2)
+    expect(properties['$ai_latency']).toBe(8)
   })
 
   test('anonymous user - $process_person_profile set to false', async () => {
@@ -1446,7 +1591,7 @@ describe('PostHogGemini - Jest test suite', () => {
         posthogOptions: USER_EVENT_OPTIONS,
       })
 
-      expect((client as any).client.models.generateContent).toHaveBeenCalledWith({
+      expect(raw.models.generateContent).toHaveBeenCalledWith({
         model: 'gemini-2.0-flash-001',
         contents: 'Hello',
       })
@@ -1495,7 +1640,7 @@ describe('PostHogGemini - Jest test suite', () => {
   })
 
   test('streaming with systemInstruction parameter', async () => {
-    const stream = client.models.generateContentStream({
+    const stream = streamChunks({
       model: 'gemini-2.0-flash-001',
       contents: 'Tell me about AI',
       config: { systemInstruction: 'You are an AI expert.' },
@@ -1528,7 +1673,7 @@ describe('PostHogGemini - Jest test suite', () => {
           cachedContentTokenCount: 25000,
         },
       }
-      ;(client as any).client.models.generateContent = vi.fn().mockResolvedValue(mockGeminiResponse)
+      raw.models.generateContent = vi.fn().mockResolvedValue(mockGeminiResponse)
 
       await client.models.generateContent({
         model: 'gemini-2.0-flash-001',
@@ -1551,7 +1696,7 @@ describe('PostHogGemini - Jest test suite', () => {
           cachedContentTokenCount: 25000,
         },
       }
-      ;(client as any).client.models.generateContent = vi.fn().mockResolvedValue(mockGeminiResponse)
+      raw.models.generateContent = vi.fn().mockResolvedValue(mockGeminiResponse)
 
       await client.models.generateContent({
         model: 'gemini-2.0-flash-001',
@@ -1576,7 +1721,7 @@ describe('PostHogGemini - Jest test suite', () => {
           cachedContentTokenCount: 25000,
         },
       }
-      ;(client as any).client.models.generateContent = vi.fn().mockResolvedValue(mockGeminiResponse)
+      raw.models.generateContent = vi.fn().mockResolvedValue(mockGeminiResponse)
 
       await client.models.generateContent({
         model: 'gemini-2.0-flash-001',
@@ -1594,7 +1739,7 @@ describe('PostHogGemini - Jest test suite', () => {
     })
 
     test('omits the cache reporting flag when no tokens were cached', async () => {
-      ;(client as any).client.models.generateContent = vi.fn().mockResolvedValue(mockGeminiResponse)
+      raw.models.generateContent = vi.fn().mockResolvedValue(mockGeminiResponse)
 
       await client.models.generateContent({
         model: 'gemini-2.0-flash-001',
@@ -1641,7 +1786,7 @@ describe('PostHogGemini - Jest test suite', () => {
       } as any
 
       // Update the mock to use the new response
-      ;(client as any).client.models.generateContent = vi.fn().mockResolvedValue(mockGeminiResponse)
+      raw.models.generateContent = vi.fn().mockResolvedValue(mockGeminiResponse)
 
       await client.models.generateContent({
         model: 'gemini-2.0-flash-001',
@@ -1688,9 +1833,9 @@ describe('PostHogGemini - Jest test suite', () => {
       ] as any
 
       // Re-mock the generateContentStream method with new chunks
-      ;(client as any).client.models.generateContentStream = mockGenerateContentStream(mockGeminiStreamResponse)
+      raw.models.generateContentStream = mockGenerateContentStream(mockGeminiStreamResponse)
 
-      const stream = client.models.generateContentStream({
+      const stream = streamChunks({
         model: 'gemini-2.0-flash-001',
         contents: 'Search query',
         posthogDistinctId: 'test-user',
@@ -1842,7 +1987,7 @@ describe('PostHogGemini - Jest test suite', () => {
       } as any
 
       // Update the mock to use the new response
-      ;(client as any).client.models.generateContent = vi.fn().mockResolvedValue(mockGeminiResponse)
+      raw.models.generateContent = vi.fn().mockResolvedValue(mockGeminiResponse)
 
       await client.models.generateContent({
         model: 'gemini-2.0-flash-001',
@@ -1885,7 +2030,7 @@ describe('PostHogGemini - Jest test suite', () => {
           totalTokenCount: 10,
         },
       } as any
-      ;(client as any).client.models.generateContent = vi.fn().mockResolvedValue(mockGeminiResponse)
+      raw.models.generateContent = vi.fn().mockResolvedValue(mockGeminiResponse)
 
       await client.models.generateContent({
         model: 'gemini-2.5-flash-preview-tts',
@@ -1911,7 +2056,7 @@ describe('PostHogGemini - Jest test suite', () => {
       expect(properties['$ai_model']).toBe('gemini-2.5-flash-preview-tts')
       expect(properties['$ai_input']).toEqual([{ role: 'user', content: [{ type: 'text', text: 'Say hello' }] }])
 
-      const generateContentCall = ((client as any).client.models.generateContent as vi.Mock).mock.calls[0][0]
+      const generateContentCall = (raw.models.generateContent as vi.Mock).mock.calls[0][0]
       expect(generateContentCall.config.responseModalities).toEqual(['AUDIO'])
       expect(generateContentCall.config.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe('Kore')
     })
@@ -1930,7 +2075,7 @@ describe('PostHogGemini - Jest test suite', () => {
     }
 
     test('basic embedding', async () => {
-      ;(client as any).client.models.embedContent = vi.fn().mockResolvedValue(mockEmbedResponse)
+      raw.models.embedContent = vi.fn().mockResolvedValue(mockEmbedResponse)
 
       const response = await client.models.embedContent({
         model: 'gemini-embedding-001',
@@ -1957,13 +2102,13 @@ describe('PostHogGemini - Jest test suite', () => {
       expect(properties['$ai_base_url']).toBe('https://generativelanguage.googleapis.com')
       expect(properties['foo']).toBe('bar')
 
-      const embedCall = ((client as any).client.models.embedContent as vi.Mock).mock.calls[0][0]
+      const embedCall = (raw.models.embedContent as vi.Mock).mock.calls[0][0]
       expect(embedCall.model).toBe('gemini-embedding-001')
       expect(embedCall.contents).toBe('Hello world')
     })
 
     test('extracts token counts from Vertex AI statistics', async () => {
-      ;(client as any).client.models.embedContent = vi.fn().mockResolvedValue(mockEmbedResponseWithStats)
+      raw.models.embedContent = vi.fn().mockResolvedValue(mockEmbedResponseWithStats)
 
       await client.models.embedContent({
         model: 'gemini-embedding-001',
@@ -1976,7 +2121,7 @@ describe('PostHogGemini - Jest test suite', () => {
     })
 
     test('returns 0 tokens when no statistics available', async () => {
-      ;(client as any).client.models.embedContent = vi.fn().mockResolvedValue(mockEmbedResponse)
+      raw.models.embedContent = vi.fn().mockResolvedValue(mockEmbedResponse)
 
       await client.models.embedContent({
         model: 'gemini-embedding-001',
@@ -1989,7 +2134,7 @@ describe('PostHogGemini - Jest test suite', () => {
     })
 
     test('privacy mode redacts input', async () => {
-      ;(client as any).client.models.embedContent = vi.fn().mockResolvedValue(mockEmbedResponse)
+      raw.models.embedContent = vi.fn().mockResolvedValue(mockEmbedResponse)
 
       await client.models.embedContent({
         model: 'gemini-embedding-001',
@@ -2004,7 +2149,7 @@ describe('PostHogGemini - Jest test suite', () => {
 
     test('error handling captures event and rethrows', async () => {
       const mockError = new Error('API error')
-      ;(client as any).client.models.embedContent = vi.fn().mockRejectedValue(mockError)
+      raw.models.embedContent = vi.fn().mockRejectedValue(mockError)
 
       await expect(
         client.models.embedContent({
@@ -2022,7 +2167,7 @@ describe('PostHogGemini - Jest test suite', () => {
     })
 
     test('passes config through to underlying call', async () => {
-      ;(client as any).client.models.embedContent = vi.fn().mockResolvedValue(mockEmbedResponse)
+      raw.models.embedContent = vi.fn().mockResolvedValue(mockEmbedResponse)
 
       await client.models.embedContent({
         model: 'gemini-embedding-001',
@@ -2031,12 +2176,12 @@ describe('PostHogGemini - Jest test suite', () => {
         config: { outputDimensionality: 64 },
       })
 
-      const embedCall = ((client as any).client.models.embedContent as vi.Mock).mock.calls[0][0]
+      const embedCall = (raw.models.embedContent as vi.Mock).mock.calls[0][0]
       expect(embedCall.config).toEqual({ outputDimensionality: 64 })
     })
 
     test('no distinct id sets $process_person_profile to false', async () => {
-      ;(client as any).client.models.embedContent = vi.fn().mockResolvedValue(mockEmbedResponse)
+      raw.models.embedContent = vi.fn().mockResolvedValue(mockEmbedResponse)
 
       await client.models.embedContent({
         model: 'gemini-embedding-001',
@@ -2063,7 +2208,7 @@ describe('PostHogGemini - Jest test suite', () => {
       tool_use_id: 'combined_call',
       content: combined.slice(0, 5000) + '... [truncated]',
     })
-    expect((client as any).client.models.generateContent).toHaveBeenCalledWith({ model: 'gemini-synthetic', contents })
+    expect(raw.models.generateContent).toHaveBeenCalledWith({ model: 'gemini-synthetic', contents })
     expect(functionResponse.parts).toBe(parts)
     expect(functionResponse.response).toBe(response)
   })
@@ -2104,4 +2249,198 @@ describe('PostHogGemini - Jest test suite', () => {
       expect(part.inlineData.data).toBe('U0hPUlQ=')
     }
   )
+})
+
+describe('PostHogGemini - wrapGoogleGenAI', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  test('wraps a client without interactions', async () => {
+    const posthog = new (PostHog as any)()
+    const raw: any = new GoogleGenAI({ apiKey: 'test-api-key' })
+    raw.models.generateContent = vi.fn().mockResolvedValue({
+      candidates: [{ content: { parts: [{ text: 'Hi' }] }, finishReason: 'STOP' }],
+      usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
+    })
+    const wrapped: any = wrapGoogleGenAI(raw, { posthog })
+
+    expect(wrapped.interactions).toBeUndefined()
+    await wrapped.models.generateContent({ model: 'gemini-2.0-flash-001', contents: 'Hello', posthogDistinctId: 'u' })
+
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+    expect(posthog.capture.mock.calls[0][0].properties['$ai_output_choices']).toEqual([
+      { role: 'assistant', content: [{ type: 'text', text: 'Hi' }] },
+    ])
+  })
+})
+
+describe('PostHogGemini - deprecated class', () => {
+  beforeEach(() => resetDeprecationWarnings())
+
+  const response = {
+    text: 'Hi',
+    candidates: [{ content: { parts: [{ text: 'Hi' }] }, finishReason: 'STOP' }],
+    usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
+  }
+  const params = { model: 'gemini-2.0-flash-001', contents: 'Hello' }
+
+  test('returns an instrumented PostHogGoogleGenAI instance', () => {
+    const client = new PostHogGemini({ apiKey: 'test-api-key', posthog: new (PostHog as any)() })
+
+    expect(client instanceof PostHogGemini).toBe(true)
+    expect(isInstrumented(client)).toBe(true)
+  })
+
+  test('keeps a subclass with private fields working and captures once', async () => {
+    class Mine extends PostHogGemini {
+      #secret = 1
+      helper() {
+        return this.#secret
+      }
+      ask() {
+        return this.models.generateContent({ ...params, posthogDistinctId: 'u' })
+      }
+    }
+    const posthog = new (PostHog as any)()
+    const client = new Mine({ apiKey: 'test-api-key', posthog })
+    const generateContent = vi.mocked(genai.lastClient.models.generateContent).mockResolvedValue(response)
+
+    expect(client.helper()).toBe(1)
+    expect(client instanceof Mine).toBe(true)
+    await client.ask()
+
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+    expect(Object.keys(generateContent.mock.calls[0][0]).filter((key) => key.startsWith('posthog'))).toEqual([])
+  })
+
+  test('wrapGoogleGenAI returns an SDK-shaped proxy over the raw client for its own posthog client', async () => {
+    const posthog = new (PostHog as any)()
+    const client = new PostHogGemini({ apiKey: 'test-api-key', posthog })
+    const sdkClient = genai.lastClient
+    sdkClient.models.generateContent.mockResolvedValue(response)
+    sdkClient.models.generateContentStream.mockResolvedValue((async function* () {})())
+
+    const wrapped: any = wrapGoogleGenAI(client, { posthog })
+
+    expect(wrapped).not.toBe(client)
+    expect(wrapped.apiClient).toBe(sdkClient.apiClient)
+    expect(wrapGoogleGenAI(wrapped, { posthog })).toBe(wrapped)
+    expect(wrapped.models.generateContentStream(params)).toBeInstanceOf(Promise)
+    await wrapped.models.generateContent(params)
+    expect(sdkClient.models.generateContent).toHaveBeenCalledTimes(1)
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+  })
+
+  test('wrapGoogleGenAI captures to another posthog client only', async () => {
+    const posthog = new (PostHog as any)()
+    const other = new (PostHog as any)()
+    const client = new PostHogGemini({ apiKey: 'test-api-key', posthog })
+    genai.lastClient.models.generateContent.mockResolvedValue(response)
+
+    await wrapGoogleGenAI(client, { posthog: other }).models.generateContent(params)
+
+    expect(posthog.capture).not.toHaveBeenCalled()
+    expect(other.capture).toHaveBeenCalledTimes(1)
+  })
+
+  test('wrapGoogleGenAI with another posthog client instruments the SDK client the class created', async () => {
+    const posthog = new (PostHog as any)()
+    const other = new (PostHog as any)()
+    const client = new PostHogGemini({ apiKey: 'test-api-key', posthog })
+    const sdkClient = genai.lastClient
+    sdkClient.apiClient.clientOptions.httpOptions.timeout = 1234
+    sdkClient.models.generateContent.mockResolvedValue(response)
+
+    const rewrapped: any = wrapGoogleGenAI(client, { posthog: other })
+
+    expect(rewrapped.apiClient.clientOptions.httpOptions.timeout).toBe(1234)
+    await rewrapped.models.generateContent(params)
+    expect(sdkClient.models.generateContent).toHaveBeenCalledTimes(1)
+    expect(posthog.capture).not.toHaveBeenCalled()
+    expect(other.capture).toHaveBeenCalledTimes(1)
+  })
+
+  test('reports the SDK version Interactions needs when the client has none', async () => {
+    const posthog = new (PostHog as any)()
+    const client: any = new PostHogGemini({ apiKey: 'test-api-key', posthog })
+
+    await expect(
+      client.interactions.create({ model: 'gemini-2.5-flash', input: 'Hello', posthogDistinctId: 'u' })
+    ).rejects.toThrow('Gemini Interactions requires @google/genai 2.18.0 or newer')
+
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+    expect(posthog.capture.mock.calls[0][0].properties).toMatchObject({
+      $ai_model: 'gemini-2.5-flash',
+      $ai_is_error: true,
+    })
+  })
+
+  test('warns once per class', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const posthog = new (PostHog as any)()
+    new PostHogGemini({ apiKey: 'test-api-key', posthog })
+    new PostHogGemini({ apiKey: 'test-api-key', posthog })
+    wrapGoogleGenAI(new GoogleGenAI({ apiKey: 'test-api-key' }), { posthog })
+
+    expect(warn.mock.calls).toEqual([
+      [
+        '[PostHog AI] PostHogGoogleGenAI is deprecated and will be removed in the next major version. Wrap your own client instead: wrapGoogleGenAI(new GoogleGenAI(options), { posthog }).',
+      ],
+    ])
+    warn.mockRestore()
+  })
+})
+
+describe('WrappedModels - deprecated class', () => {
+  const response = {
+    text: 'Hi',
+    candidates: [{ content: { parts: [{ text: 'Hi' }] }, finishReason: 'STOP' }],
+    usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
+  }
+
+  test('captures the covered methods of the client it was given', async () => {
+    const posthog = new (PostHog as any)()
+    const client = new GoogleGenAI({ apiKey: 'test-api-key' })
+    vi.mocked(client.models.generateContent).mockResolvedValue(response as any)
+    const models = new WrappedModels(client, posthog)
+
+    expect(models instanceof WrappedModels).toBe(true)
+    await models.generateContent({ model: 'gemini-2.0-flash-001', contents: 'Hello', posthogDistinctId: 'u' })
+
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+  })
+
+  test('keeps the methods of a subclass', async () => {
+    class MyModels extends WrappedModels {
+      ask() {
+        return this.generateContent({ model: 'gemini-2.0-flash-001', contents: 'Hello' })
+      }
+    }
+    const posthog = new (PostHog as any)()
+    const client = new GoogleGenAI({ apiKey: 'test-api-key' })
+    vi.mocked(client.models.generateContent).mockResolvedValue(response as any)
+
+    await new MyModels(client, posthog).ask()
+
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+  })
+
+  test('lets a subclass override generateContent and reach the instrumented one through super', async () => {
+    class Marked extends WrappedModels {
+      async generateContent(params: any): Promise<any> {
+        return { marker: true, result: await super.generateContent(params) }
+      }
+    }
+    const posthog = new (PostHog as any)()
+    const client = new GoogleGenAI({ apiKey: 'test-api-key' })
+    vi.mocked(client.models.generateContent).mockResolvedValue(response as any)
+
+    const result = await new Marked(client, posthog).generateContent({
+      model: 'gemini-2.0-flash-001',
+      contents: 'Hello',
+    })
+
+    expect(result.marker).toBe(true)
+    expect(result.result.text).toBe('Hi')
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+  })
 })

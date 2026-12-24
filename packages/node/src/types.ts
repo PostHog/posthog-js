@@ -17,7 +17,7 @@ import type {
   TracesConfig,
 } from '@posthog/core'
 import { ContextData, ContextOptions } from './extensions/context/types'
-import type { V1EventOptions } from './capture-v1/types'
+import type { V1EventOptions } from '@posthog/core/capture-v1'
 
 /** Processing options sent with an event to capture v1. */
 export type EventOptions = V1EventOptions
@@ -70,6 +70,22 @@ export type SendFeatureFlagsOptions = {
   personProperties?: Properties
   /** Group properties keyed by group type for evaluating group-targeted flags. */
   groupProperties?: Record<string, Properties>
+  /**
+   * Person property keys you know this person doesn't have. Local evaluation treats a listed key as
+   * absent even when `personProperties` has a value for it, so `is_not_set` and the negated
+   * operators match and every other supported operator doesn't, without a `/flags` request. A filter
+   * with an operator the SDK can't evaluate locally, or with an operator that needs a value but has
+   * none, still falls back to `/flags`.
+   * The list is sent to `/flags` when evaluation falls back to it. At most 1000 keys, counting
+   * duplicates; with a longer list no flags are evaluated and the event is sent without flag properties.
+   */
+  personPropertyKeysKnownAbsent?: string[]
+  /**
+   * Group property keys you know each group doesn't have, by group type name. A key applies only to
+   * its own group type. Otherwise follows `personPropertyKeysKnownAbsent`, with the 1000-key limit
+   * applying to each group type's list.
+   */
+  groupPropertyKeysKnownAbsent?: Record<string, string[]>
   /** Restrict evaluation to these flag keys. */
   flagKeys?: string[]
 }
@@ -213,6 +229,22 @@ export type BaseFlagEvaluationOptions = {
   personProperties?: Properties
   /** Group properties keyed by group type for evaluating group-targeted flags. */
   groupProperties?: Record<string, Properties>
+  /**
+   * Person property keys you know this person doesn't have. Local evaluation treats a listed key as
+   * absent even when `personProperties` has a value for it, so `is_not_set` and the negated
+   * operators match and every other supported operator doesn't, without a `/flags` request. A filter
+   * with an operator the SDK can't evaluate locally, or with an operator that needs a value but has
+   * none, still falls back to `/flags`.
+   * The list is sent to `/flags` when evaluation falls back to it. At most 1000 keys, counting
+   * duplicates; a longer list throws an error and no flags are evaluated.
+   */
+  personPropertyKeysKnownAbsent?: string[]
+  /**
+   * Group property keys you know each group doesn't have, by group type name. A key applies only to
+   * its own group type. Otherwise follows `personPropertyKeysKnownAbsent`, with the 1000-key limit
+   * applying to each group type's list.
+   */
+  groupPropertyKeysKnownAbsent?: Record<string, string[]>
   /** Skip remote fallback and omit flags that local definitions cannot resolve. */
   onlyEvaluateLocally?: boolean
   /** Overrides the client's `disableGeoip` setting for this evaluation call. */
@@ -393,6 +425,16 @@ export type PostHogOptions = Omit<
    */
   captureAiMaxQueueSize?: number
   /**
+   * The largest `captureAi` event to send whole, in bytes of its serialized `properties`. A larger event
+   * is sent without `$ai_input`, `$ai_output`, `$ai_output_choices`, `$ai_input_state`, `$ai_output_state`
+   * and `$ai_tools`, with `$ai_content_removal_reason: 'event_too_large'` and `$ai_event_bytes_before_removal`
+   * set. PostHog tells the SDK your project's cap, and the SDK uses the lower of the two. A value above
+   * 48000000 uses 48000000, and a value below 1 uses the default.
+   *
+   * @default your project's cap, 12000000 until PostHog names it
+   */
+  captureAiMaxEventBytes?: number
+  /**
    * Timeout in milliseconds for each `captureAi` request. Analytics capture requests use `requestTimeout`.
    *
    * @default 30000
@@ -497,20 +539,29 @@ export type PostHogOptions = Omit<
    *
    * Needed only when `host` is not PostHog Cloud, for example a reverse proxy, which must not
    * receive the secret key. On PostHog Cloud, the client derives `https://us.posthog.com` or
-   * `https://eu.posthog.com` from `host`.
+   * `https://eu.posthog.com` from `host`. When `host` is not PostHog Cloud and `appHost` is not set,
+   * every `posthog.emails` call fails with `missing_app_host` and sends nothing. A self-hosted PostHog
+   * needs a version from 2026-11-18 or later, and an older one answers email calls with a 404.
+   *
+   * With `enableLocalEvaluation` on, the client polls flag definitions from `host` with `secretKey`,
+   * and `getRemoteConfigPayload()` always sends `secretKey` to `host`. When `host` is a proxy that
+   * must not see the key, set `enableLocalEvaluation: false` and don't call `getRemoteConfigPayload()`
+   * on this client.
    */
   appHost?: string
   /**
-   * Timeout in milliseconds for each `emails.send` request. Each attachment upload is one request,
-   * so raise it when large files upload slowly.
+   * Timeout in milliseconds for each `posthog.emails` request: a send, a status read, a preferences
+   * change, or one attachment upload. Raise it when large files upload slowly. Rendering a `react`
+   * element has the same limit. `shutdown()` doesn't wait past its own timeout for a request still
+   * in flight, so keep this below the shutdown timeout, 30 seconds by default.
    *
    * @default 15000
    */
   emailRequestTimeoutMs?: number
   /**
-   * Number of retries for an `emails.send` after a network error, a rate limit, or an
-   * unavailable service. Every retry sends the same idempotency key. Set to 0 when a job
-   * runner already retries the send.
+   * Number of retries for a `posthog.emails` call after a network error, a rate limit, or an
+   * unavailable service. Every retry of a send or a batch carries the same idempotency keys. Set to 0
+   * when a job runner already retries the send. A call's own `maxRetries` overrides it.
    *
    * @default 2
    */
@@ -521,7 +572,7 @@ export type PostHogOptions = Omit<
    * Renders the `react` element of an `emails.send`. Set it when you bundle your app, such as
    * for Cloudflare Workers, Convex, or Vercel Edge: posthog-node doesn't bundle `@react-email/render`,
    * so apps that never send `react` don't carry it. Without it, posthog-node loads
-   * `@react-email/render` from `node_modules` when a send has `react`.
+   * `@react-email/render` from `node_modules` when a send has `react`. Needs posthog-node 6.2.0 or later.
    *
    * @example
    * ```ts
@@ -543,9 +594,12 @@ export type PostHogOptions = Omit<
   enableExceptionAutocapture?: boolean
   /**
    * The interval in milliseconds between polls for refreshing feature flag definitions. Defaults to 30 seconds.
-   * The minimum is 100 ms, and a lower value is raised to it.
-   * Set to null to disable automatic polling. Definitions are still loaded on initialization;
+   * The minimum is 5000 ms (5 seconds); a lower value, including a negative one, is raised to it with a warning.
+   * The maximum is 2147483647 ms (about 24.8 days), the longest delay setTimeout supports; a higher value is lowered to it with a warning.
+   * Set to 0 or null to disable automatic polling. Definitions are still loaded on initialization;
    * call reloadFeatureFlags() to refresh them manually. Until refreshed, local evaluation uses the last loaded definitions.
+   * When polling is disabled, the client logs a warning at startup. If the initial load fails, flag reads retry it
+   * no more than once every 5 seconds, doubling up to 60 seconds, until a load succeeds.
    */
   featureFlagsPollingInterval?: number | null
   /**
@@ -614,6 +668,28 @@ export type PostHogOptions = Omit<
    * @deprecated Use `beforeSend` instead. This property will be removed in the next major version.
    */
   before_send?: BeforeSendFn | BeforeSendFn[]
+  /**
+   * Keeps this fraction (0 to 1) of AI traces and drops the rest, deciding per `$ai_trace_id`
+   * so every event in a trace is kept or dropped together.
+   *
+   * Applies to events whose name starts with `$ai_` and that carry a non-blank string
+   * `$ai_trace_id`, including one from `withContext()` or `register()`, on every capture method and
+   * the `@posthog/ai` integrations. Other events (including `$exception` events from `@posthog/ai`)
+   * and AI events without a string trace id are always sent. The `@posthog/ai` OpenTelemetry span
+   * processor and exporter are not sampled.
+   *
+   * Sampling runs before feature flag evaluation and `beforeSend`, so a dropped event makes no
+   * `/flags` request and the hook never sees it. `captureAi()` still returns the event's uuid, and
+   * `prepareEventMessage()` rejects with `null`. Kept events get `$ai_trace_sample_rate` set to this
+   * rate; a rate of 1 turns sampling off and adds no property. PostHog does not yet scale counts or
+   * costs by it.
+   *
+   * When unset, `POSTHOG_AI_TRACE_SAMPLE_RATE` is read. A value that is not a number from 0 to 1
+   * logs one warning and turns sampling off.
+   *
+   * @default undefined (no sampling)
+   */
+  aiTraceSampleRate?: number
   /**
    * Evaluation contexts for feature flags.
    * When set, only feature flags that have at least one matching evaluation tag
@@ -733,6 +809,8 @@ export type PostHogOptions = Omit<
    * Capture full AI content: PostHog AI wrapper events route through the
    * dedicated AI capture endpoint, skip string truncation, and pass media
    * (base64 / data URIs) through unredacted. Privacy mode always wins.
+   * When this client is passed as `client` to `@posthog/ai`'s `PostHogSpanProcessor` for the same
+   * project, it also keeps base64 media in the OpenTelemetry spans that processor exports.
    * Defaults to false.
    */
   enableFullAiCapture?: boolean
@@ -869,7 +947,7 @@ export interface IPostHog {
   /**
    * Capture an AI event on the dedicated AI capture endpoint (`/i/v1/ai/events`).
    *
-   * Beta: the signature is stable, while operational limits (per-event size cap, batching, endpoint) may change without notice. Delivery is async with no redaction or truncation.
+   * Beta: the signature is stable, while operational limits (per-event size cap, batching, endpoint) may change without notice. Delivery is async. The payload is sent as given, except that an event whose properties exceed the per-event size cap is sent without its content properties.
    *
    * @param props - AI event payload including `event`, optional `distinctId`, `properties`, `groups`, `flags`, and `options`
    * @returns The event UUID, or `undefined` when the client is disabled
@@ -942,6 +1020,8 @@ export interface IPostHog {
    * @param groups optional - what groups are currently active (group analytics). Required if the flag depends on groups.
    * @param personProperties optional - what person properties are known. Used to compute flags locally when definitions are available.
    * @param groupProperties optional - what group properties are known. Used to compute flags locally when definitions are available.
+   * @param personPropertyKeysKnownAbsent optional - person property keys known to be absent. See {@link BaseFlagEvaluationOptions}.
+   * @param groupPropertyKeysKnownAbsent optional - group property keys known to be absent, by group type. See {@link BaseFlagEvaluationOptions}.
    * @param onlyEvaluateLocally optional - whether to only evaluate the flag locally. Defaults to false.
    * @param sendFeatureFlagEvents optional - whether to send feature flag events. Used for Experiments. Defaults to true.
    *
@@ -957,6 +1037,8 @@ export interface IPostHog {
       groups?: Record<string, string>
       personProperties?: Properties
       groupProperties?: Record<string, Properties>
+      personPropertyKeysKnownAbsent?: string[]
+      groupPropertyKeysKnownAbsent?: Record<string, string[]>
       onlyEvaluateLocally?: boolean
       sendFeatureFlagEvents?: boolean
     }
@@ -973,6 +1055,8 @@ export interface IPostHog {
    * @param groups optional - what groups are currently active (group analytics). Required if the flag depends on groups.
    * @param personProperties optional - what person properties are known. Used to compute flags locally when definitions are available.
    * @param groupProperties optional - what group properties are known. Used to compute flags locally when definitions are available.
+   * @param personPropertyKeysKnownAbsent optional - person property keys known to be absent. See {@link BaseFlagEvaluationOptions}.
+   * @param groupPropertyKeysKnownAbsent optional - group property keys known to be absent, by group type. See {@link BaseFlagEvaluationOptions}.
    * @param onlyEvaluateLocally optional - whether to only evaluate the flag locally. Defaults to false.
    * @param sendFeatureFlagEvents optional - whether to send feature flag events. Used for Experiments. Defaults to true.
    *
@@ -988,6 +1072,8 @@ export interface IPostHog {
       groups?: Record<string, string>
       personProperties?: Properties
       groupProperties?: Record<string, Properties>
+      personPropertyKeysKnownAbsent?: string[]
+      groupPropertyKeysKnownAbsent?: Record<string, string[]>
       onlyEvaluateLocally?: boolean
       sendFeatureFlagEvents?: boolean
     }
@@ -1015,6 +1101,8 @@ export interface IPostHog {
    * @param matchValue The flag value previously obtained from calling `getFeatureFlag()`. Can be a string or boolean.
    *                   To avoid extra network calls, pass this parameter when you can.
    * @param options: dict with optional parameters below
+   * @param personPropertyKeysKnownAbsent optional - person property keys known to be absent. See {@link BaseFlagEvaluationOptions}.
+   * @param groupPropertyKeysKnownAbsent optional - group property keys known to be absent, by group type. See {@link BaseFlagEvaluationOptions}.
    * @param onlyEvaluateLocally optional - whether to only evaluate the flag locally. Defaults to false.
    *
    * @returns payload of a json type object
@@ -1027,6 +1115,8 @@ export interface IPostHog {
     distinctId: string,
     matchValue?: FeatureFlagValue,
     options?: {
+      personPropertyKeysKnownAbsent?: string[]
+      groupPropertyKeysKnownAbsent?: Record<string, string[]>
       onlyEvaluateLocally?: boolean
     }
   ): Promise<JsonType | undefined>
@@ -1191,8 +1281,8 @@ export interface IPostHog {
   readonly metrics: Metrics
 
   /**
-   * @description The `posthog.emails` API: sends transactional email from PostHog email templates.
-   * Needs `secretKey`, a project secret API key with the `transactional_email:write` scope.
+   * @description The `posthog.emails` API: sends transactional email from PostHog templates or from content
+   * your code rendered, reads send status, and sets topic preferences. Needs `secretKey`.
    */
   readonly emails: Emails
 

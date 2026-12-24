@@ -48,7 +48,7 @@ type TestPlugin = {
     }
     writeBundle: {
         sequential: true
-        handler: (options: OutputOptions, bundle: Record<string, unknown>) => Promise<void>
+        handler: (this: unknown, options: OutputOptions, bundle: Record<string, unknown>) => Promise<void>
     }
 }
 
@@ -247,7 +247,7 @@ describe('posthogRollupPlugin', () => {
 
             it('still injects chunk ids when no release can be resolved', async () => {
                 // Chunk ids alone still symbolicate, so a build with no identifiable release warns
-                // instead of failing, the way posthog-cli does.
+                // instead of failing, the way hog does.
                 vi.mocked(resolveReleaseId).mockResolvedValue(undefined)
                 const plugin = testPlugin(eventOptions)
                 const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -532,6 +532,8 @@ describe('posthogRollupPlugin', () => {
         })
 
         afterEach(async () => {
+            vi.restoreAllMocks()
+            vi.unstubAllEnvs()
             await fs.rm(dir, { recursive: true, force: true })
         })
 
@@ -544,8 +546,12 @@ describe('posthogRollupPlugin', () => {
         it('uploads without mutating and deletes maps itself when deleteAfterUpload is on', async () => {
             const plugin = testPlugin(options)
             const before = await fs.readFile(path.join(dir, 'index.js'), 'utf8')
+            await fs.writeFile(path.join(dir, 'index.css.map'), '{}')
 
-            await plugin.writeBundle.handler({ dir } as OutputOptions, bundle)
+            await plugin.writeBundle.handler({ dir } as OutputOptions, {
+                ...bundle,
+                'index.css.map': { type: 'asset' },
+            })
 
             expect(runSourcemapCli).toHaveBeenCalledWith(
                 expect.anything(),
@@ -553,6 +559,71 @@ describe('posthogRollupPlugin', () => {
             )
             expect(await fs.readFile(path.join(dir, 'index.js'), 'utf8')).toBe(before)
             await expect(fs.access(path.join(dir, 'index.js.map'))).rejects.toThrow()
+            await expect(fs.access(path.join(dir, 'index.css.map'))).rejects.toThrow()
+        })
+
+        it.each([true, false])('handles Vite worker maps with deleteAfterUpload: %s', async (deleteAfterUpload) => {
+            const plugin = testPlugin({ ...options, sourcemaps: { deleteAfterUpload } })
+            const workerMap = path.join(dir, 'worker.js.map')
+            const unrelatedMap = path.join(dir, 'other.js.map')
+            await fs.writeFile(workerMap, '{}')
+            await fs.writeFile(unrelatedMap, '{}')
+
+            await plugin.writeBundle.handler({ dir } as OutputOptions, {
+                ...bundle,
+                'worker.js': { type: 'asset' },
+                'worker.js.map': { type: 'asset' },
+                'other.js.map': { type: 'asset' },
+            })
+
+            expect(runSourcemapCli).toHaveBeenCalledWith(
+                expect.anything(),
+                expect.objectContaining({ filePaths: [path.join(dir, 'index.js')] })
+            )
+            await expect(fs.access(unrelatedMap)).resolves.toBeUndefined()
+            if (deleteAfterUpload) {
+                await expect(fs.access(workerMap)).rejects.toThrow()
+            } else {
+                await expect(fs.access(workerMap)).resolves.toBeUndefined()
+            }
+        })
+
+        it('deletes only asset maps in an output with no chunks to upload', async () => {
+            const plugin = testPlugin(options)
+            vi.spyOn(console, 'log').mockImplementation(() => {})
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+            await fs.writeFile(path.join(dir, 'style.css.map'), '{}')
+            await fs.writeFile(path.join(dir, 'prebuilt.js.map'), '{}')
+            await fs.writeFile(path.join(dir, 'worker.mjs.map'), '{}')
+
+            await plugin.writeBundle.handler({ dir } as OutputOptions, {
+                'worker.mjs': { type: 'asset' },
+                'worker.mjs.map': { type: 'asset' },
+                'prebuilt.js': { type: 'chunk', code: 'console.log("prebuilt");' },
+                'style.css': { type: 'asset' },
+                'style.css.map': { type: 'asset' },
+            })
+
+            expect(runSourcemapCli).not.toHaveBeenCalled()
+            expect(warn).not.toHaveBeenCalled()
+            await expect(fs.access(path.join(dir, 'style.css.map'))).rejects.toThrow()
+            await expect(fs.access(path.join(dir, 'worker.mjs.map'))).rejects.toThrow()
+            await expect(fs.access(path.join(dir, 'prebuilt.js.map'))).resolves.toBeUndefined()
+        })
+
+        it('only warns when an output with no chunks to upload cannot delete a CSS map', async () => {
+            const plugin = testPlugin(options)
+            vi.spyOn(console, 'log').mockImplementation(() => {})
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+            vi.spyOn(fs, 'rm').mockRejectedValueOnce(new Error('EPERM: operation not permitted'))
+
+            const run = plugin.writeBundle.handler({ dir } as OutputOptions, {
+                'style.css': { type: 'asset' },
+                'style.css.map': { type: 'asset' },
+            })
+
+            await expect(run).resolves.toBeUndefined()
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining('failed to delete source map'))
         })
 
         it('keeps maps when deleteAfterUpload is off', async () => {
@@ -563,13 +634,113 @@ describe('posthogRollupPlugin', () => {
             await expect(fs.access(path.join(dir, 'index.js.map'))).resolves.toBeUndefined()
         })
 
-        it('keeps maps when the upload fails', async () => {
-            const plugin = testPlugin(options)
+        const watchContext = { meta: { watchMode: true } }
+
+        it.each([
+            { name: 'fails the build', sourcemaps: {}, context: undefined, fails: true },
+            {
+                name: 'continues with failOnError off',
+                sourcemaps: { failOnError: false },
+                context: undefined,
+                fails: false,
+            },
+            // A failed hook stops a watch build from rebuilding.
+            { name: 'keeps a watch build running', sourcemaps: {}, context: watchContext, fails: false },
+        ])('deletes maps and $name when the upload fails', async ({ sourcemaps, context, fails }) => {
+            const plugin = testPlugin({ ...options, sourcemaps })
+            const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+            vi.spyOn(console, 'warn').mockImplementation(() => {})
+            vi.mocked(runSourcemapCli).mockRejectedValueOnce(new Error('upload failed'))
+            await fs.writeFile(path.join(dir, 'index.css.map'), '{}')
+
+            const run = plugin.writeBundle.handler.call(context, { dir } as OutputOptions, {
+                ...bundle,
+                'index.css.map': { type: 'asset' },
+            })
+
+            if (fails) {
+                await expect(run).rejects.toThrow('set sourcemaps.failOnError to false to continue the build')
+            } else {
+                await expect(run).resolves.toBeUndefined()
+                expect(error).toHaveBeenCalledWith(expect.any(String), 'upload failed')
+            }
+            await expect(fs.access(path.join(dir, 'index.js.map'))).rejects.toThrow()
+            await expect(fs.access(path.join(dir, 'index.css.map'))).rejects.toThrow()
+        })
+
+        it('keeps maps when the upload fails and deleteAfterUpload is off', async () => {
+            const plugin = testPlugin({ ...options, sourcemaps: { deleteAfterUpload: false } })
+            vi.spyOn(console, 'error').mockImplementation(() => {})
             vi.mocked(runSourcemapCli).mockRejectedValueOnce(new Error('upload failed'))
 
             await expect(plugin.writeBundle.handler({ dir } as OutputOptions, bundle)).rejects.toThrow('upload failed')
 
             await expect(fs.access(path.join(dir, 'index.js.map'))).resolves.toBeUndefined()
+        })
+
+        it('fails even with failOnError off when maps that were not uploaded cannot be deleted', async () => {
+            // Those maps would ship the original sources with the site.
+            const plugin = testPlugin({ ...options, sourcemaps: { failOnError: false } })
+            const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+            vi.spyOn(console, 'warn').mockImplementation(() => {})
+            vi.mocked(runSourcemapCli).mockRejectedValueOnce(new Error('upload failed'))
+            vi.spyOn(fs, 'rm').mockRejectedValueOnce(new Error('EPERM: operation not permitted'))
+
+            await expect(plugin.writeBundle.handler({ dir } as OutputOptions, bundle)).rejects.toThrow(
+                'PostHog sourcemaps were not uploaded and could not be deleted'
+            )
+            // The cleanup failure stops the build, but the log still says why nothing was uploaded.
+            expect(error).toHaveBeenCalledWith(expect.any(String), 'upload failed')
+        })
+
+        it('keeps a watch build running when maps that were not uploaded cannot be deleted', async () => {
+            const plugin = testPlugin(options)
+            vi.spyOn(console, 'error').mockImplementation(() => {})
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+            vi.mocked(runSourcemapCli).mockRejectedValueOnce(new Error('upload failed'))
+            vi.spyOn(fs, 'rm').mockRejectedValueOnce(new Error('EPERM: operation not permitted'))
+
+            const run = plugin.writeBundle.handler.call(watchContext, { dir } as OutputOptions, bundle)
+
+            await expect(run).resolves.toBeUndefined()
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining('failed to delete source map'))
+        })
+
+        it('deletes custom-named and CSS maps when the upload is skipped for missing credentials', async () => {
+            vi.stubEnv('HOG_PERSONAL_API_KEY', '')
+            const plugin = testPlugin({ projectId: '1' })
+            vi.spyOn(console, 'warn').mockImplementation(() => {})
+            vi.mocked(runSourcemapCli).mockRejectedValueOnce(
+                Object.assign(new Error('no credentials'), { exitCode: 3 })
+            )
+            await fs.mkdir(path.join(dir, 'maps'))
+            await fs.writeFile(path.join(dir, 'maps', 'index.js.map'), '{}')
+            await fs.writeFile(path.join(dir, 'index.css.map'), '{}')
+
+            const run = plugin.writeBundle.handler({ dir } as OutputOptions, {
+                'index.js': { type: 'chunk', code: injectedCode, sourcemapFileName: 'maps/index.js.map' },
+                'index.css.map': { type: 'asset' },
+            })
+
+            await expect(run).resolves.toBeUndefined()
+            await expect(fs.access(path.join(dir, 'maps', 'index.js.map'))).rejects.toThrow()
+            await expect(fs.access(path.join(dir, 'index.css.map'))).rejects.toThrow()
+        })
+
+        it('uploads nothing, deletes maps and fails the build when the release cannot be resolved', async () => {
+            const plugin = testPlugin(options)
+            vi.spyOn(console, 'error').mockImplementation(() => {})
+            vi.spyOn(console, 'warn').mockImplementation(() => {})
+            vi.mocked(resolveReleaseId).mockRejectedValueOnce(new Error('release lookup failed'))
+            plugin.buildStart()
+
+            const rendered = await plugin.renderChunk.handler('console.log("app");', { fileName: 'index.js' })
+            const run = plugin.writeBundle.handler({ dir } as OutputOptions, bundle)
+
+            expect(rendered).toBeNull()
+            await expect(run).rejects.toThrow('release lookup failed')
+            expect(runSourcemapCli).not.toHaveBeenCalled()
+            await expect(fs.access(path.join(dir, 'index.js.map'))).rejects.toThrow()
         })
 
         it('excludes chunks without a chunk id from the upload', async () => {
@@ -610,7 +781,7 @@ describe('posthogRollupPlugin', () => {
             expect(runSourcemapCli).not.toHaveBeenCalled()
         })
 
-        it('keeps maps the CLI cannot discover under custom sourcemapFileNames', async () => {
+        it('selects the folder of visible maps under custom sourcemapFileNames, and keeps the maps', async () => {
             const plugin = testPlugin(options)
             await fs.mkdir(path.join(dir, 'maps'))
             await fs.writeFile(path.join(dir, 'maps', 'index.js.map'), '{}')
@@ -619,6 +790,11 @@ describe('posthogRollupPlugin', () => {
                 'index.js': { type: 'chunk', code: injectedCode, sourcemapFileName: 'maps/index.js.map' },
             })
 
+            // hog reads a map only inside the selected paths.
+            expect(runSourcemapCli).toHaveBeenCalledWith(
+                expect.anything(),
+                expect.objectContaining({ filePaths: [path.join(dir, 'index.js'), path.join(dir, 'maps')] })
+            )
             await expect(fs.access(path.join(dir, 'maps', 'index.js.map'))).resolves.toBeUndefined()
         })
     })

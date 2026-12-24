@@ -2,7 +2,7 @@
  * Pre-grouped extension bundles for tree-shaking support.
  *
  * Each bundle is self-contained: a feature plus its runtime dependencies.
- * Use these with `__extensionClasses` to control which extensions are included in your bundle.
+ * Use these with `extensionClasses` to control which extensions are included in your bundle.
  * The default `posthog-js` entrypoint includes all extensions. When using `posthog-js/slim`,
  * you can import only the bundles you need:
  *
@@ -12,7 +12,7 @@
  * import { SessionReplayExtensions, AnalyticsExtensions } from 'posthog-js/extensions'
  *
  * posthog.init('ph_key', {
- *   __extensionClasses: {
+ *   extensionClasses: {
  *     ...SessionReplayExtensions,
  *     ...AnalyticsExtensions,
  *   }
@@ -27,7 +27,7 @@ import { DeadClicksAutocapture } from './dead-clicks-autocapture'
 import { ExceptionObserver } from './exception-autocapture'
 import { HistoryAutocapture } from './history-autocapture'
 import { TracingHeaders } from './tracing-headers'
-import { WebVitalsAutocapture } from './web-vitals'
+import { BrowserWebVitalsAutocapture } from '../browser-web-vitals'
 import { SessionRecording } from './replay/session-recording'
 import { Heatmaps } from '../heatmaps'
 import { PostHogProductTours } from '../posthog-product-tours'
@@ -43,7 +43,7 @@ import { PostHogLogs } from '../posthog-logs'
 import { PostHogMetrics } from '../posthog-metrics'
 import { WebMCP } from './webmcp'
 
-type ExtensionClasses = NonNullable<PostHogConfig['__extensionClasses']>
+type ExtensionClasses = NonNullable<PostHogConfig['extensionClasses']>
 
 // Don't spread bundles into each other: the build lowers spread to a helper call that blocks tree-shaking.
 
@@ -63,7 +63,7 @@ export const AnalyticsExtensions = {
     historyAutocapture: HistoryAutocapture,
     heatmaps: Heatmaps,
     deadClicksAutocapture: DeadClicksAutocapture,
-    webVitalsAutocapture: WebVitalsAutocapture,
+    webVitalsAutocapture: BrowserWebVitalsAutocapture,
 } as const satisfies ExtensionClasses
 
 /** Exception and error capture. Requires both the observer (capture hook) and exceptions (forwarding). */
@@ -72,7 +72,7 @@ export const ErrorTrackingExtensions = {
     exceptions: PostHogExceptions,
 } as const satisfies ExtensionClasses
 
-/** In-app product tours. Includes feature flags for targeting. */
+/** @deprecated Product tours has been removed. `productTours` is a no-op stub; feature flags still load. */
 export const ProductToursExtensions = {
     productTours: PostHogProductTours,
     featureFlags: PostHogFeatureFlags,
@@ -133,7 +133,7 @@ export const AllExtensions = {
     historyAutocapture: HistoryAutocapture,
     heatmaps: Heatmaps,
     deadClicksAutocapture: DeadClicksAutocapture,
-    webVitalsAutocapture: WebVitalsAutocapture,
+    webVitalsAutocapture: BrowserWebVitalsAutocapture,
     exceptionObserver: ExceptionObserver,
     exceptions: PostHogExceptions,
     productTours: PostHogProductTours,

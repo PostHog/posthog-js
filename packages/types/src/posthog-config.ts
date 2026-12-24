@@ -548,10 +548,10 @@ export interface ErrorTrackingOptions extends ExceptionRateLimiterConfig {
     /**
      * Release identity for manual and automatically captured exceptions only.
      * Supply either a PostHog release id, or the name and version of a release that already
-     * exists in the project, as given to `posthog-cli` through `--release-name`,
+     * exists in the project, as given to `hog error-tracking` through `--release-name`,
      * `--release-version`, and optional `--build`. A Git commit SHA can be used as the version.
      * This option does not create releases. Create the release first, for example with
-     * `posthog-cli release resolve`.
+     * `hog error-tracking release`.
      *
      * Explicit event, session, or super-property release identity takes precedence over this
      * option, which takes precedence over a build-injected release id. Name/version configuration
@@ -1031,6 +1031,7 @@ export interface SessionRecordingOptions {
     /**
      * ADVANCED: the sustained mutation byte budget, in bytes per second.
      * Mutation events beyond the budget are dropped and the recording resyncs with a full snapshot.
+     * An iframe attach event may borrow up to one burst allowance per full snapshot beyond the remaining budget.
      * Only takes effect when `__mutationBytesBucketSize` is set.
      * Normally only altered alongside posthog support guidance.
      *
@@ -1040,7 +1041,7 @@ export interface SessionRecordingOptions {
 
     /**
      * ADVANCED: enables the mutation byte budget by setting its burst allowance, in bytes.
-     * Also the largest single mutation event that will be recorded.
+     * Also the largest single mutation event that will be recorded; an iframe attach event can be up to twice this.
      * Unset (the default), the byte budget is off. 1048576 (1MB) is a sensible starting point.
      * Normally only altered alongside posthog support guidance.
      *
@@ -1385,6 +1386,9 @@ export interface BrowserMetricsConfig extends MetricsConfig {
      * requests; skip them with a `name` function that returns `null`. Each transport is measured to the
      * boundary its API exposes: a `fetch` to its response headers, an
      * `XMLHttpRequest` to the end of its response body.
+     * The recording code loads lazily from `network-metrics.js`; `array.no-external.js` and `posthog-js/no-external`
+     * bundle it. `module.slim.no-external`, or any build with `disable_external_dependency_loading: true`, needs
+     * `import 'posthog-js/dist/network-metrics'`. Requests made before `network-metrics.js` loads are not recorded.
      *
      * @default undefined
      */
@@ -1406,6 +1410,22 @@ export interface BrowserMetricsConfig extends MetricsConfig {
      * The attempt records them only when the browser reports a Resource Timing entry
      * within 5 seconds of the callback that no other `/flags` request from this copy
      * of the SDK to the same URL can own.
+     *
+     * When that entry carries detailed timing in order, the attempt also splits network
+     * time into five histograms that add up to it: `posthog.flags.request.queue_duration`
+     * (time before the request is sent that is not DNS or connect, such as queueing,
+     * redirects, or waiting for a connection that started before this request),
+     * `posthog.flags.request.dns_duration`, `posthog.flags.request.connect_duration`
+     * (TCP and TLS), `posthog.flags.request.response_wait_duration` (from sending the
+     * request to the first response byte) and `posthog.flags.request.download_duration`
+     * (to the last byte). `posthog.flags.request.tls_duration` records the TLS part of
+     * connect time. These histograms add two attributes. `posthog.connection.reused` is
+     * true when the request used a connection that started before it. Its DNS and
+     * connect time are then 0. `posthog.connection.protocol` is the ALPN ID, such as `h2`.
+     * Browsers report detailed timing for a cross-origin request only when the response
+     * has a `Timing-Allow-Origin` header that allows the page's origin. An attempt that
+     * gets no response, such as one the SDK aborts on timeout, records no phases. Neither
+     * does a request that a service worker handles.
      *
      * This option, the metric names, and their attributes may change or be removed
      * in any release.
@@ -1445,7 +1465,7 @@ export interface CapturePageviewOptions {
 
 /**
  * Configuration options for the PostHog JavaScript SDK.
- * @see https://posthog.com/docs/libraries/js#config
+ * @see https://posthog.com/docs/libraries/js/config
  */
 export interface PostHogConfig {
     /** URL of your PostHog instance.
@@ -1559,7 +1579,7 @@ export interface PostHogConfig {
     cross_subdomain_cookie: boolean
 
     /**
-     * Determines how PostHog stores information about the user. See [persistence](https://posthog.com/docs/libraries/js#persistence) for details.
+     * Determines how PostHog stores information about the user. See [persistence](https://posthog.com/docs/libraries/js/persistence) for details.
      *
      * PostHog stores the distinct ID, session ID, device ID, feature flags, super properties, and some config in the browser.
      *
@@ -1647,17 +1667,16 @@ export interface PostHogConfig {
     store_google?: boolean
 
     /**
-     * Used to extend the list of campaign parameters that are saved by default.
+     * Used to extend the list of campaign parameters that are saved by default (such as `utm_source` and `utm_medium`).
      *
-     * @see {CAMPAIGN_PARAMS} from './utils/event-utils' - Default campaign parameters like utm_source, utm_medium, etc.
      * @default []
      */
     custom_campaign_params: string[]
 
     /**
-     * Used to extend the list of user agents that are blocked by default.
+     * Extends the list of user-agent substrings that PostHog blocks from capturing (case-insensitive).
+     * `posthog-js` already blocks `Chrome-Lighthouse`, but third-party SEO crawlers built on Lighthouse (such as Ahrefs or Semrush) often send an ordinary browser user agent. Add a substring unique to that tool rather than a full browser user-agent string so real visitors aren't blocked.
      *
-     * @see {DEFAULT_BLOCKED_UA_STRS} from './utils/blocked-uas' - Default list of blocked user agents.
      * @default []
      */
     custom_blocked_useragents: string[]
@@ -1685,7 +1704,7 @@ export interface PostHogConfig {
      * - An object: Capture the initial pageview and pageviews when any selected URL component changes
      *
      * With the slim bundle, history-based pageviews require `AnalyticsExtensions.historyAutocapture`
-     * from `posthog-js/extensions` in `__extensionClasses`. Without it, only the initial pageview is captured.
+     * from `posthog-js/extensions` in `extensionClasses`. Without it, only the initial pageview is captured.
      *
      * @default true (or `'history_change'` when `defaults` is `'2025-05-24'` or later)
      */
@@ -1801,7 +1820,7 @@ export interface PostHogConfig {
     disable_surveys_automatic_display: boolean
 
     /**
-     * Determines whether PostHog should disable all product tours functionality.
+     * @deprecated Product tours has been removed. This option has no effect.
      *
      * @default false
      */
@@ -1823,6 +1842,11 @@ export interface PostHogConfig {
 
     /**
      * Metrics-specific configuration options for the posthog.metrics API.
+     * The aggregator loads lazily from `metrics.js` on the first `posthog.metrics` call; up to 1000
+     * samples recorded before it arrives are queued, and samples recorded while not capturing are dropped.
+     * `array.no-external.js`, `posthog-js/no-external` and the full bundles include it. `module.slim.no-external`, or a
+     * lazy build with `disable_external_dependency_loading: true`, needs `import 'posthog-js/dist/metrics'` (snippet
+     * users switch to `array.no-external.js` or `array.full.js`).
      *
      * @default undefined
      */
@@ -1872,9 +1896,10 @@ export interface PostHogConfig {
      *
      * Claims are forwarded to products such as conversations only when
      * `identity_distinct_id` and `identity_hash` are also present. Claim
-     * verification and consumption happen server-side.
+     * verification and consumption happen server-side. Pass `expires_at`
+     * (a Unix timestamp in seconds) when the server signs the claim with an expiry.
      */
-    identity_claims?: Record<string, { value: string; hash: string }>
+    identity_claims?: Record<string, { value: string; hash: string; expires_at?: number }>
 
     /**
      * Determines whether PostHog should disable web experiments.
@@ -2036,6 +2061,7 @@ export interface PostHogConfig {
     /**
      * Determines the key for the cookie / local storage used to store the information about whether users are opted in/out of capturing.
      * When `null`, we used a key based on your token.
+     * An opt-out also stores its time under the same key with `_out_at` appended, in the same cookie / local storage.
      *
      * @default null
      * @see `ConsentManager._storageKey`
@@ -2080,6 +2106,11 @@ export interface PostHogConfig {
 
     /**
      * A function that is called when a request to the PostHog API fails.
+     *
+     * This includes requests that get no HTTP response at all, such as ones blocked by an ad blocker or lost
+     * to a network error, CORS or a timeout. Those have `statusCode` 0. `error` holds the underlying error when
+     * the transport reports one, and can be missing, for example when an XHR request fails without timing out.
+     * It is called for every failed attempt, so a request that is retried can call it more than once.
      *
      * @param error - The `RequestResponse` object that occurred.
      */
@@ -2468,7 +2499,7 @@ export interface PostHogConfig {
 
     /**
      * Overrides the URL used for client-side URL targeting: session replay URL triggers, the
-     * session replay URL blocklist, survey URL display conditions, product tour URL conditions,
+     * session replay URL blocklist, survey URL display conditions,
      * web experiment URL conditions, and autocapture URL allow/ignore lists.
      *
      * These features match against `window.location.href` directly, which does not reflect
@@ -2556,6 +2587,8 @@ export interface PostHogConfig {
     /**
      * Determines whether to capture heatmaps.
      * When set, this overrides the project setting. When unset, the project setting applies.
+     * When the project limits heatmap capture to a list of URLs, heatmap data is only sent for matching URLs,
+     * even when this is set to `true`. Heatmap data is held until the project's setting is known.
      *
      * @see {HeatmapConfig}
      * @default undefined
@@ -2581,6 +2614,9 @@ export interface PostHogConfig {
      * PostHog wraps tools registered after the SDK initializes. Tool inputs and outputs are not captured.
      * Metadata options are applied when each tool registers. Changing them does not update registered schemas;
      * re-register the tool to apply the new options.
+     * The capture code loads lazily from `webmcp.js`. Builds that cannot load external scripts, or configs with
+     * `disable_external_dependency_loading: true`, need a bundle with extensions included or
+     * `import 'posthog-js/dist/webmcp'`. Calls that finish before `webmcp.js` loads are not captured.
      *
      * @default false
      */
@@ -2614,7 +2650,12 @@ export interface PostHogConfig {
      * There are three options:
      * - `person_profiles: 'always'` - we will process persons data for all events
      * - `person_profiles: 'never'` - we won't process persons for any event. This means that anonymous users will not be merged once they sign up or login, so you lose the ability to create funnels that track users from anonymous to identified. All events (including `$identify`) will be sent with `$process_person_profile: False`.
-     * - `person_profiles: 'identified_only'` _(default)_ - we will only process persons when you call `posthog.identify`, `posthog.alias`, `posthog.setPersonProperties`, `posthog.unsetPersonProperties`, `posthog.group`, `posthog.setPersonPropertiesForFlags` or `posthog.setGroupPropertiesForFlags` Anonymous users won't get person profiles.
+     * - `person_profiles: 'identified_only'` _(default)_ - we will only process persons once you call `posthog.identify`, `posthog.alias`, `posthog.group`, `posthog.setPersonProperties`, `posthog.unsetPersonProperties`, `posthog.createPersonProfile` or `posthog.setGroupPropertiesForFlags`. Anonymous users who never trigger one of these calls won't get person profiles.
+     *
+     * Any of these calls also enables person processing for an anonymous user. This is stored and stays on until `posthog.reset()`, so the call and every later event from that user are processed and billed as identified events, even if they never sign in.
+     * This is intentional, so person properties are never lost.
+     * To keep anonymous visitors personless, pass person properties to `posthog.identify` instead of calling `posthog.setPersonProperties` before it.
+     * To target feature flags without creating a profile, use `posthog.setPersonPropertiesForFlags`.
      *
      * @default 'identified_only'
      */
@@ -2720,12 +2761,9 @@ export interface PostHogConfig {
     internal_or_test_user_hostname?: string | RegExp | null
 
     /**
-     * Display language override for Product Tours.
+     * Display language override for surveys.
      *
      * Must be a valid BCP 47 language code.
-     *
-     * In the future this will be used for Surveys and other products that
-     * deliver in-app experiences to end-users.
      */
     override_display_language?: string | null
 

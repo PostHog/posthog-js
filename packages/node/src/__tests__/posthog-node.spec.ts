@@ -1636,28 +1636,96 @@ describe('PostHog Node.js', () => {
       )
     })
 
-    it('should use minimum featureFlagsPollingInterval of 100ms if set less to less than 100', async () => {
+    it.each([98, 4999, -1, -Infinity])(
+      'raises featureFlagsPollingInterval %s to the 5000ms minimum with a warning',
+      async (featureFlagsPollingInterval) => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        posthog = new PostHog('TEST_API_KEY', {
+          host: 'http://example.com',
+          fetchRetryCount: 0,
+          personalApiKey: 'TEST_PERSONAL_API_KEY',
+          featureFlagsPollingInterval,
+          disableCompression: true,
+        })
+
+        expect(posthog.options.featureFlagsPollingInterval).toEqual(5000)
+        const intervalWarnings = warnSpy.mock.calls.filter(([line]) =>
+          String(line).includes('featureFlagsPollingInterval')
+        )
+        expect(intervalWarnings).toEqual([
+          [
+            `[PostHog] featureFlagsPollingInterval ${featureFlagsPollingInterval}ms is below the minimum, so it was raised to 5000ms. Set it to 0 or null to disable automatic polling.`,
+          ],
+        ])
+        warnSpy.mockRestore()
+      }
+    )
+
+    it.each([365 * 24 * 60 * 60 * 1000, Infinity])(
+      'caps featureFlagsPollingInterval %s above the setTimeout limit with a warning',
+      async (featureFlagsPollingInterval) => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        posthog = new PostHog('TEST_API_KEY', {
+          host: 'http://example.com',
+          fetchRetryCount: 0,
+          personalApiKey: 'TEST_PERSONAL_API_KEY',
+          featureFlagsPollingInterval,
+          disableCompression: true,
+        })
+
+        expect(posthog.options.featureFlagsPollingInterval).toEqual(2147483647)
+        const intervalWarnings = warnSpy.mock.calls.filter(([line]) =>
+          String(line).includes('featureFlagsPollingInterval')
+        )
+        expect(intervalWarnings).toEqual([
+          [
+            `[PostHog] featureFlagsPollingInterval ${featureFlagsPollingInterval}ms is above the maximum timer delay, so it was lowered to 2147483647ms. Set it to 0 or null to disable automatic polling.`,
+          ],
+        ])
+        warnSpy.mockRestore()
+      }
+    )
+
+    it.each([
+      [undefined, 30000],
+      [NaN, 30000],
+      [5000, 5000],
+    ])('resolves featureFlagsPollingInterval %s to %s without a warning', async (input, expected) => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
       posthog = new PostHog('TEST_API_KEY', {
         host: 'http://example.com',
         fetchRetryCount: 0,
         personalApiKey: 'TEST_PERSONAL_API_KEY',
-        featureFlagsPollingInterval: 98,
+        featureFlagsPollingInterval: input,
         disableCompression: true,
       })
 
-      expect(posthog.options.featureFlagsPollingInterval).toEqual(100)
+      expect(posthog.options.featureFlagsPollingInterval).toEqual(expected)
+      expect(warnSpy.mock.calls.filter(([line]) => String(line).includes('featureFlagsPollingInterval'))).toEqual([])
+      warnSpy.mockRestore()
     })
 
-    it('should use default featureFlagsPollingInterval of 30000ms if none provided', async () => {
-      posthog = new PostHog('TEST_API_KEY', {
-        host: 'http://example.com',
-        fetchRetryCount: 0,
-        personalApiKey: 'TEST_PERSONAL_API_KEY',
-        disableCompression: true,
-      })
+    it.each([0, null])(
+      'logs one warning that automatic polling is disabled when featureFlagsPollingInterval is %s',
+      async (featureFlagsPollingInterval) => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        posthog = new PostHog('TEST_API_KEY', {
+          host: 'http://example.com',
+          fetchRetryCount: 0,
+          personalApiKey: 'TEST_PERSONAL_API_KEY',
+          featureFlagsPollingInterval,
+          disableCompression: true,
+        })
 
-      expect(posthog.options.featureFlagsPollingInterval).toEqual(30000)
-    })
+        expect(posthog.options.featureFlagsPollingInterval).toBeNull()
+        expect(warnSpy.mock.calls.filter(([line]) => String(line).includes('featureFlagsPollingInterval'))).toEqual([
+          [
+            '[PostHog] Automatic feature flag definition polling is disabled (featureFlagsPollingInterval is 0 or null). Definitions refresh only when you call reloadFeatureFlags().',
+          ],
+        ])
+        warnSpy.mockRestore()
+      }
+    )
 
     it('should trim whitespace-sensitive api keys and host during initialization', async () => {
       posthog = new PostHog('  TEST_API_KEY\n', {
@@ -3755,6 +3823,61 @@ describe('PostHog Node.js', () => {
         })
       )
     })
+
+    it.each([
+      ['a/b?c#d e', 'a%2Fb%3Fc%23d%20e'],
+      ['50%', '50%25'],
+      ['a%2Fb', 'a%252Fb'],
+      ['café', 'caf%C3%A9'],
+      ['../../../users/@me/#', '..%2F..%2F..%2Fusers%2F%40me%2F%23'],
+    ])('should send the flag key %s as one path segment', async (flagKey, segment) => {
+      const client = createRemoteConfigClient()
+      mockedFetch.mockResolvedValue(remoteConfigResponse(200, JSON.stringify({ a: 1 })))
+
+      await expect(client.getRemoteConfigPayload(flagKey)).resolves.toEqual({ a: 1 })
+
+      expect(mockedFetch).toHaveBeenCalledTimes(1)
+      expect(mockedFetch.mock.calls[0][0]).toBe(
+        `http://example.com/api/projects/@current/feature_flags/${segment}/remote_config?token=TEST_API_KEY`
+      )
+    })
+
+    it('should keep the path of a host with a path in front of the encoded flag key', async () => {
+      const client = new PostHog('TEST_API_KEY', {
+        host: 'http://example.com/posthog',
+        fetchRetryCount: 0,
+        disableCompression: true,
+        personalApiKey: 'TEST_PERSONAL_API_KEY',
+        enableLocalEvaluation: false,
+      })
+      mockedFetch.mockClear()
+      mockedFetch.mockResolvedValue(remoteConfigResponse(200, JSON.stringify({ a: 1 })))
+
+      await expect(client.getRemoteConfigPayload('../../../users/@me/#')).resolves.toEqual({ a: 1 })
+
+      expect(mockedFetch).toHaveBeenCalledTimes(1)
+      expect(mockedFetch.mock.calls[0][0]).toBe(
+        'http://example.com/posthog/api/projects/@current/feature_flags/..%2F..%2F..%2Fusers%2F%40me%2F%23/remote_config?token=TEST_API_KEY'
+      )
+    })
+
+    it.each<unknown>(['', '.', '..', '\uD800', [''], ['.'], ['..'], new String('..'), { toString: () => '..' }])(
+      'should send no request, emit an error and resolve undefined for the flag key %p',
+      async (flagKey) => {
+        const client = createRemoteConfigClient()
+        mockedFetch.mockResolvedValue(remoteConfigResponse(200, JSON.stringify({ a: 1 })))
+        const errors: unknown[] = []
+        client.on('error', (error) => errors.push(error))
+
+        await expect(client.getRemoteConfigPayload(flagKey as string)).resolves.toBeUndefined()
+
+        expect(mockedFetch).not.toHaveBeenCalled()
+        expect(errors).toEqual([expect.any(Error)])
+        await expect(client.getRemoteConfigPayload('test-flag')).resolves.toEqual({ a: 1 })
+        expect(mockedFetch).toHaveBeenCalledTimes(1)
+      }
+    )
+
     it.each([
       [401, '{"detail":"Authentication failed"}'],
       [404, '{"detail":"Not found."}'],

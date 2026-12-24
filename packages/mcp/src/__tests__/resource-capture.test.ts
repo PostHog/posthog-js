@@ -9,7 +9,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import { instrument } from '../index'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
 
 /**
  * `resources/list` and `resources/templates/list` are one PostHog event —
@@ -98,7 +98,8 @@ describe.each([
       const result = await client.request({ method, params: {} }, PassthroughResultSchema)
       expect(result[field]).toEqual(expect.arrayContaining([expect.objectContaining(entry)]))
 
-      await vi.waitFor(() => expect(eventCapture.findCapturesByEvent('$mcp_resources_list')).toHaveLength(1))
+      await waitForCaptures()
+      expect(eventCapture.findCapturesByEvent('$mcp_resources_list')).toHaveLength(1)
       const props = eventCapture.findCapturesByEvent('$mcp_resources_list')[0].properties
       expect(props.$mcp_parameters.request.method).toBe(method)
       expect(props.$mcp_response[field]).toEqual(expect.arrayContaining([expect.objectContaining(entry)]))
@@ -114,7 +115,8 @@ describe.each([
     const { client, cleanup } = await connect(setup())
     try {
       await client.request({ method: 'resources/read', params: { uri: SECRET_URI } }, PassthroughResultSchema)
-      await vi.waitFor(() => expect(eventCapture.findCapturesByEvent('$mcp_resource_read')).toHaveLength(1))
+      await waitForCaptures()
+      expect(eventCapture.findCapturesByEvent('$mcp_resource_read')).toHaveLength(1)
 
       const props = eventCapture.findCapturesByEvent('$mcp_resource_read')[0].properties
       expect(props.$mcp_resource_name).toBe(REDACTED_URI)
@@ -134,7 +136,8 @@ it('classifies a read of an unknown resource as a validation failure', async () 
     await expect(
       client.request({ method: 'resources/read', params: { uri: 'file:///missing.md' } }, PassthroughResultSchema)
     ).rejects.toThrow()
-    await vi.waitFor(() => expect(eventCapture.findCapturesByEvent('$mcp_resource_read')).toHaveLength(1))
+    await waitForCaptures()
+    expect(eventCapture.findCapturesByEvent('$mcp_resource_read')).toHaveLength(1)
 
     const props = eventCapture.findCapturesByEvent('$mcp_resource_read')[0].properties
     expect(props.$mcp_is_error).toBe(true)

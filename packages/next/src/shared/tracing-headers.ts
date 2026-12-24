@@ -19,6 +19,24 @@ export interface TracingHeaderValues {
     windowId?: string
 }
 
+const TRACING_HEADER_MAX_LENGTH = 1000
+// Remove C0 controls, DEL, and C1 controls from PostHog tracing IDs only.
+// oxlint-disable-next-line no-control-regex
+const TRACING_HEADER_CONTROL_CHARS_REGEX = /[\x00-\x1f\x7f-\x9f]/g
+
+function sanitizeHeaderValue(value: string | string[] | null | undefined): string | undefined {
+    for (const item of isArray(value) ? value : [value]) {
+        if (typeof item !== 'string') {
+            continue
+        }
+        const sanitized = item.replace(TRACING_HEADER_CONTROL_CHARS_REGEX, '').trim()
+        if (sanitized) {
+            return sanitized.slice(0, TRACING_HEADER_MAX_LENGTH)
+        }
+    }
+    return undefined
+}
+
 /**
  * Extracts PostHog tracing header values from request headers.
  *
@@ -30,16 +48,31 @@ export function readTracingHeaders(
 ): TracingHeaderValues {
     const getValue = (name: string): string | undefined => {
         if (isFunction((headers as { get: unknown }).get)) {
-            return (headers as { get(name: string): string | null }).get(name) ?? undefined
+            return sanitizeHeaderValue((headers as { get(name: string): string | null }).get(name))
         }
-        const value = (headers as Record<string, string | string[] | undefined>)[name]
-        return typeof value === 'string' ? value : isArray(value) ? value[0] : undefined
+        const record = headers as Record<string, string | string[] | undefined>
+        if (Object.prototype.hasOwnProperty.call(record, name)) {
+            const sanitized = sanitizeHeaderValue(record[name])
+            if (sanitized) {
+                return sanitized
+            }
+        }
+        const lowerName = name.toLowerCase()
+        for (const [key, value] of Object.entries(record)) {
+            if (key.toLowerCase() === lowerName) {
+                const sanitized = sanitizeHeaderValue(value)
+                if (sanitized) {
+                    return sanitized
+                }
+            }
+        }
+        return undefined
     }
 
     return {
-        distinctId: getValue(POSTHOG_DISTINCT_ID_HEADER) || undefined,
-        sessionId: getValue(POSTHOG_SESSION_ID_HEADER) || undefined,
-        windowId: getValue(POSTHOG_WINDOW_ID_HEADER) || undefined,
+        distinctId: getValue(POSTHOG_DISTINCT_ID_HEADER),
+        sessionId: getValue(POSTHOG_SESSION_ID_HEADER),
+        windowId: getValue(POSTHOG_WINDOW_ID_HEADER),
     }
 }
 

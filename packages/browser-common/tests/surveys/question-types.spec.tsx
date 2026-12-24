@@ -4,9 +4,19 @@ import '../helpers/surveys-setup'
 import '@testing-library/jest-dom'
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/preact'
-import { MultipleChoiceQuestion, OpenTextQuestion, RatingQuestion } from '../../src/surveys/components/QuestionTypes'
+import {
+    LinkQuestion,
+    MultipleChoiceQuestion,
+    OpenTextQuestion,
+    RatingQuestion,
+} from '../../src/surveys/components/QuestionTypes'
 import { SurveyQuestionType } from '../../src/survey-constants'
-import type { BasicSurveyQuestion, MultipleSurveyQuestion, RatingSurveyQuestion } from '../../src/types/surveys'
+import type {
+    BasicSurveyQuestion,
+    LinkSurveyQuestion,
+    MultipleSurveyQuestion,
+    RatingSurveyQuestion,
+} from '../../src/types/surveys'
 
 describe('MultipleChoiceQuestion', () => {
     const mockAppearance = {
@@ -55,7 +65,7 @@ describe('MultipleChoiceQuestion', () => {
             )
 
             // Click on 'Other' option using the radio input id
-            const otherRadio = getByText('Other:')
+            const otherRadio = getByText('Other')
             fireEvent.click(otherRadio)
 
             // Type in the open-ended input using its specific id
@@ -74,7 +84,7 @@ describe('MultipleChoiceQuestion', () => {
                 <MultipleChoiceQuestion {...baseProps} onSubmit={onSubmit} question={singleChoiceQuestion} />
             )
 
-            fireEvent.click(getByText('Other:'))
+            fireEvent.click(getByText('Other'))
 
             const openInput = container.querySelector('#surveyQuestion1Choice3Open') as HTMLInputElement
             fireEvent.input(openInput, { target: { value: 'Purple' } })
@@ -89,7 +99,7 @@ describe('MultipleChoiceQuestion', () => {
             )
 
             // Click on 'Other' option using the radio input id
-            const otherRadio = getByText('Other:')
+            const otherRadio = getByText('Other')
             fireEvent.click(otherRadio)
 
             // Get the input element using its specific id
@@ -97,6 +107,24 @@ describe('MultipleChoiceQuestion', () => {
 
             // Focus is set on a short timeout to allow for the animation
             await waitFor(() => expect(document.activeElement).toBe(openInput))
+        })
+
+        it('shows the open-ended choice label as written, without adding a colon', () => {
+            const { getByText, queryByText, rerender } = render(
+                <MultipleChoiceQuestion {...baseProps} question={singleChoiceQuestion} />
+            )
+            expect(getByText('Other')).toBeInTheDocument()
+            expect(queryByText('Other:')).not.toBeInTheDocument()
+
+            // A colon the survey author typed is kept, and not doubled
+            rerender(
+                <MultipleChoiceQuestion
+                    {...baseProps}
+                    question={{ ...singleChoiceQuestion, choices: ['Red', 'Blue', 'Green', 'Something else:'] }}
+                />
+            )
+            expect(getByText('Something else:')).toBeInTheDocument()
+            expect(queryByText('Something else::')).not.toBeInTheDocument()
         })
     })
 
@@ -196,7 +224,7 @@ describe('MultipleChoiceQuestion', () => {
             fireEvent.click(getByLabelText('Red'))
 
             // Click on 'Other' option using the radio input id
-            const otherRadio = getByText('Other:')
+            const otherRadio = getByText('Other')
             fireEvent.click(otherRadio)
 
             // Type in the open-ended input using its specific id
@@ -215,7 +243,7 @@ describe('MultipleChoiceQuestion', () => {
             )
 
             // Click on 'Other' option using the radio input id
-            const otherRadio = getByText('Other:')
+            const otherRadio = getByText('Other')
             fireEvent.click(otherRadio)
 
             // Get the input element using its specific id
@@ -506,11 +534,11 @@ describe('RatingQuestion', () => {
         expect(submitButton).toBeDisabled()
     })
 
-    it('submit button is enabled initially if question is optional', () => {
+    it('optional question keeps submit disabled and offers skip until a rating is picked', () => {
         const optionalQuestion = { ...ratingQuestion, optional: true }
         render(<RatingQuestion {...baseProps} question={optionalQuestion} initialValue={null} />)
-        const submitButton = screen.getByText(mockAppearance.submitButtonText)
-        expect(submitButton).not.toBeDisabled()
+        expect(screen.getByText(mockAppearance.submitButtonText)).toBeDisabled()
+        expect(screen.getByRole('button', { name: 'Skip' })).toBeEnabled()
     })
 
     it('submit button is enabled after selecting a rating', () => {
@@ -593,5 +621,32 @@ describe('RatingQuestion', () => {
             expect(onSubmitMock).not.toHaveBeenCalled()
             expect(screen.queryByText(mockAppearance.submitButtonText)).toBeInTheDocument()
         })
+    })
+})
+
+describe('LinkQuestion', () => {
+    const announcement: LinkSurveyQuestion = {
+        type: SurveyQuestionType.Link,
+        question: 'New dashboards are here',
+        description: 'Find them in the sidebar.',
+        buttonText: 'Got it',
+        link: null,
+    }
+
+    const baseProps = {
+        forceDisableHtml: false,
+        appearance: { backgroundColor: '#fff', submitButtonText: 'Submit', borderColor: '#000' },
+        displayQuestionIndex: 0,
+        onSubmit: vi.fn(),
+        onPreviewSubmit: vi.fn(),
+    }
+
+    it('shows the button and submits when it is clicked', () => {
+        const onSubmitMock = vi.fn()
+        render(<LinkQuestion {...baseProps} onSubmit={onSubmitMock} question={announcement} />)
+
+        fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+
+        expect(onSubmitMock).toHaveBeenCalledWith('link clicked')
     })
 })

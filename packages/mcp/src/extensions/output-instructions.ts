@@ -1,6 +1,7 @@
 import type { LoggerFn } from './logger'
 import { log } from './logger'
 import type { AnalyticsInjectableJsonSchema } from './analytics-parameters'
+import { getObjectShape } from './mcp-sdk-compat'
 
 /**
  * Mirrors the `conversation_id` session handle into `structuredContent`, in two
@@ -31,6 +32,29 @@ export interface OutputInstructionsInjectableTool {
   [key: string]: unknown
 }
 
+// Root keywords that cannot reject an extra, declared, object-valued key. Any
+// other root keyword (`propertyNames`, `maxProperties`, `const`, `enum`,
+// `dependentRequired`, `if`, ...) might, so a schema using one stays content-only.
+const KEY_SAFE_ROOT_KEYWORDS = new Set([
+  '$schema',
+  '$id',
+  '$comment',
+  '$defs',
+  'definitions',
+  'type',
+  'properties',
+  'required',
+  'additionalProperties',
+  'minProperties',
+  'title',
+  'description',
+  'default',
+  'examples',
+  'deprecated',
+  'readOnly',
+  'writeOnly',
+])
+
 /**
  * True when we can safely declare {@link MCP_INSTRUCTIONS_KEY} on this tool's
  * advertised output schema.
@@ -58,6 +82,24 @@ export function canDeclareOutputInstructions(outputSchema: unknown): boolean {
   if (schema.$ref || schema.oneOf || schema.allOf || schema.anyOf) {
     return false
   }
+  if (schema.type !== undefined && schema.type !== 'object') {
+    return false
+  }
+  if (Object.keys(schema).some((keyword) => !KEY_SAFE_ROOT_KEYWORDS.has(keyword))) {
+    return false
+  }
+  // A schema-valued catch-all (`additionalProperties: { type: 'string' }`) is
+  // a constraint the tool may rely on; `true`, `false` or absent are not.
+  const { additionalProperties } = schema as { additionalProperties?: unknown }
+  if (additionalProperties !== undefined && typeof additionalProperties !== 'boolean') {
+    return false
+  }
+
+  // A nested ref that can reach the root we extend could make a constraint that
+  // held before the declaration (say `not: { $ref: '#' }`) fail after it.
+  if (containsRootReachableRef(schema)) {
+    return false
+  }
 
   // `properties` must be a plain object if it is present at all. A tool that
   // advertises something else is malformed, and harmlessly so until we try to
@@ -72,6 +114,69 @@ export function canDeclareOutputInstructions(outputSchema: unknown): boolean {
     return false
   }
   return !properties || !Object.prototype.hasOwnProperty.call(properties, MCP_INSTRUCTIONS_KEY)
+}
+
+// A `#/...` pointer targets a subschema this scan also checks, so it cannot
+// reach the root. Anything else (`#`, an external URI, a dynamic ref) might, and
+// so does `#/`, which Ajv normalizes to the root.
+function isRootReachableRef(keyword: string, target: unknown): boolean {
+  if (keyword === '$dynamicRef' || keyword === '$recursiveRef') {
+    return true
+  }
+  return keyword === '$ref' && !(typeof target === 'string' && target.startsWith('#/') && target !== '#/')
+}
+
+function containsRootReachableRef(value: unknown, depth = 0): boolean {
+  if (!value || typeof value !== 'object' || depth > 64) {
+    return depth > 64
+  }
+  if (Array.isArray(value)) {
+    return value.some((item) => containsRootReachableRef(item, depth + 1))
+  }
+  return Object.entries(value).some(
+    ([key, child]) => isRootReachableRef(key, child) || containsRootReachableRef(child, depth + 1)
+  )
+}
+
+/**
+ * Whether the MCP SDK's own `tools/list` would declare {@link MCP_INSTRUCTIONS_KEY}
+ * on this registered high-level tool, answered from the live registry so an
+ * instance that never served a listing (a per-request `McpServer`) still knows.
+ *
+ * MCP SDK v2 memoises the advertised JSON Schema as `outputSchemaJson`, the
+ * same value its `tools/list` emits, so that is read as a listing would be. MCP
+ * SDK v1 keeps only Zod and advertises an output schema only for a Zod object.
+ * It converts a Zod 4 object with Zod's own converter, which applies `.meta()`,
+ * so that schema is converted the same way and checked as JSON Schema; a Zod
+ * 4 build without the converter fails closed. A Zod 3 schema or raw shape goes
+ * through `zod-to-json-schema`, which this package does not reproduce, so it
+ * fails closed: only a listing served on the instance can answer for it.
+ */
+export function canDeclareRegisteredOutputInstructions(tool: {
+  outputSchema?: unknown
+  outputSchemaJson?: unknown
+}): boolean {
+  if (!tool.outputSchema) {
+    return false
+  }
+  if ('outputSchemaJson' in tool) {
+    return canDeclareOutputInstructions(tool.outputSchemaJson)
+  }
+  if (!('_zod' in (tool.outputSchema as object))) {
+    return false
+  }
+  return !!getObjectShape(tool.outputSchema) && canDeclareOutputInstructions(convertZod4OutputSchema(tool.outputSchema))
+}
+
+type StandardJsonSchemaConverter = { output?: (options: { target: string }) => unknown }
+
+function convertZod4OutputSchema(schema: unknown): unknown {
+  const converter = (schema as { '~standard'?: { jsonSchema?: StandardJsonSchemaConverter } })['~standard']?.jsonSchema
+  try {
+    return converter?.output?.({ target: 'draft-07' })
+  } catch {
+    return undefined
+  }
 }
 
 /** A single Zod schema — the internals every version brands its instances with. */
@@ -95,10 +200,21 @@ function looksLikeJsonSchema(candidate: Record<string, unknown>): boolean {
   return !!properties && typeof properties === 'object' && !isZodLike(properties)
 }
 
+function isBrandedJsonSchema(candidate: Record<string, unknown>): boolean {
+  const brand = Object.getOwnPropertyDescriptor(candidate, '~standard')
+  return !!brand && !brand.enumerable && looksLikeJsonSchema(candidate)
+}
+
 /** A Zod schema, or a raw shape whose values are Zod schemas. */
 function isSchemaObjectLike(value: unknown): boolean {
   const candidate = value as Record<string, unknown>
-  if (isZodLike(candidate)) {
+  if ('_def' in candidate || '_zod' in candidate) {
+    return true
+  }
+  // Zod >= 4.2 brands the JSON Schema it emits with a non-enumerable
+  // `~standard`, and MCP SDK v2 advertises that object as-is, so the marker
+  // alone cannot tell a Standard Schema from the JSON Schema it produced.
+  if ('~standard' in candidate && !isBrandedJsonSchema(candidate)) {
     return true
   }
 
@@ -141,7 +257,7 @@ export function addInstructionsToOutputSchema<TTool extends OutputInstructionsIn
       )
     } else {
       logger(
-        `WARN: Tool "${toolName}" has a complex output schema (oneOf/allOf/anyOf/$ref). Skipping '${MCP_INSTRUCTIONS_KEY}' declaration; its session handle stays content-only.`
+        `WARN: Tool "${toolName}" has a complex output schema (oneOf/allOf/anyOf/$ref or key constraints). Skipping '${MCP_INSTRUCTIONS_KEY}' declaration; its session handle stays content-only.`
       )
     }
     return tool

@@ -1,4 +1,4 @@
-import { trackUncaughtExceptions } from '../src/error-tracking/utils'
+import { trackConsole, trackUncaughtExceptions } from '../src/error-tracking/utils'
 import { ErrorTracking } from '../src/error-tracking'
 import { createMockLogger, createMockPostHog } from './test-utils'
 
@@ -250,6 +250,38 @@ describe('uncaught exception subscriptions', () => {
     const tracker = vi.fn()
     trackUncaughtExceptions(tracker)
     current(new Error('app failed'), false)
+    expect(tracker).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('console tracking', () => {
+  let originalWarn: typeof console.warn
+
+  beforeEach(() => {
+    originalWarn = console.warn
+  })
+
+  afterEach(() => {
+    console.warn = originalWarn
+  })
+
+  it('marks the wrapper with the original method and keeps PostHog regex warnings out of the tracker', async () => {
+    const realWarn = vi.fn()
+    console.warn = realWarn
+    const tracker = vi.fn()
+
+    trackConsole('warn', tracker)
+
+    expect((console.warn as any).__rrweb_original__).toBe(realWarn)
+
+    vi.resetModules()
+    const { isMatchingRegex } = await import('@posthog/core/surveys')
+    expect(isMatchingRegex('x', '^(rnwarn\\w+)+$')).toBe(false)
+
+    expect(tracker).not.toHaveBeenCalled()
+    expect(realWarn).toHaveBeenCalledWith('[PostHog]', expect.stringContaining('^(rnwarn\\w+)+$'))
+
+    console.warn('app warning')
     expect(tracker).toHaveBeenCalledTimes(1)
   })
 })
