@@ -632,7 +632,14 @@ function initInputObserver({
         .querySelectorAll(`input[type="radio"][name="${name}"]`)
         .forEach((el) => {
           if (el !== target) {
-            const text = (el as HTMLInputElement).value;
+            const text = maskInputValue({
+              element: el as HTMLElement,
+              maskInputOptions,
+              tagName,
+              type: getInputType(el as HTMLElement),
+              value: (el as HTMLInputElement).value,
+              maskInputFn,
+            });
             cbWithDedup(
               el,
               userTriggeredOnInput
