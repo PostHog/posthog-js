@@ -66,6 +66,33 @@ describe('general utils', () => {
             })
         })
 
+        it('keeps an object that is referenced more than once', () => {
+            const address = { city: 'long city name' }
+
+            expect(
+                _copyAndTruncateStrings({ billing: address, shipping: address, list: [address, address] }, 9)
+            ).toEqual({
+                billing: { city: 'long city' },
+                shipping: { city: 'long city' },
+                list: [{ city: 'long city' }, { city: 'long city' }],
+            })
+        })
+
+        it('still omits a cycle that sits next to a repeated object', () => {
+            const shared = { name: 'shared' }
+            const parent: Record<string, unknown> = { first: shared, second: shared }
+            parent.self = parent
+            parent.items = [parent, shared]
+
+            expect(_copyAndTruncateStrings({ parent }, 100)).toEqual({
+                parent: {
+                    first: { name: 'shared' },
+                    second: { name: 'shared' },
+                    items: [undefined, { name: 'shared' }],
+                },
+            })
+        })
+
         it.each(['name', 'message', 'stack', 'cause', 'errors'] as const)(
             'omits an unreadable Error %s without discarding sibling properties',
             (detail) => {
