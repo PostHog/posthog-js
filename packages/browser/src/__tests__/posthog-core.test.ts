@@ -1173,6 +1173,56 @@ describe('posthog core', () => {
         })
 
         describe('survey events', () => {
+            it.each(['memory', 'cookie'] as const)(
+                'keeps the seen flag out of localStorage with %s persistence and moves it on set_config',
+                (persistence) => {
+                    localStorage.clear()
+                    const { posthog } = setup({ debug: false, persistence })
+                    const key = `${SURVEY_SEEN_PREFIX}testSurveyMode_1`
+
+                    posthog.capture(SurveyEventName.SENT, {
+                        [SurveyEventProperties.SURVEY_ID]: 'testSurveyMode',
+                        [SurveyEventProperties.SURVEY_ITERATION]: 1,
+                    })
+                    posthog.capture(SurveyEventName.DISMISSED, {
+                        [SurveyEventProperties.SURVEY_ID]: 'dismissedSurvey',
+                    })
+                    expect(localStorage.getItem(key)).toBeNull()
+                    expect(localStorage.getItem(`${SURVEY_SEEN_PREFIX}dismissedSurvey`)).toBeNull()
+
+                    posthog.set_config({ persistence: 'localStorage+cookie' })
+                    expect(localStorage.getItem(key)).toBe('true')
+
+                    posthog.set_config({ persistence })
+                    expect(localStorage.getItem(key)).toBeNull()
+
+                    // Another instance on the page can keep its own survey state in localStorage.
+                    localStorage.setItem(`${SURVEY_SEEN_PREFIX}otherInstance`, 'true')
+                    posthog.reset()
+                    expect(localStorage.getItem(`${SURVEY_SEEN_PREFIX}otherInstance`)).toBe('true')
+                    localStorage.clear()
+                }
+            )
+
+            it.each(['memory', 'cookie'] as const)('moves all survey state on set_config from %s', (persistence) => {
+                localStorage.clear()
+                const { posthog } = setup({ debug: false, persistence: 'localStorage+cookie' })
+                const entries = {
+                    abandonedSurvey_testSurveyMode: 'true',
+                    inProgressSurvey_testSurveyMode: '{"surveySubmissionId":"submission"}',
+                    lastSeenSurveyDate: '2026-01-01T00:00:00.000Z',
+                }
+                Object.entries(entries).forEach(([key, value]) => localStorage.setItem(key, value))
+
+                posthog.set_config({ persistence })
+                Object.keys(entries).forEach((key) => expect(localStorage.getItem(key)).toBeNull())
+
+                posthog.set_config({ persistence: 'localStorage+cookie' })
+                Object.entries(entries).forEach(([key, value]) => expect(localStorage.getItem(key)).toBe(value))
+
+                localStorage.clear()
+            })
+
             it('sending survey sent events should mark it as seen in localStorage and set the interaction property', () => {
                 // arrange
                 const { posthog, beforeSendMock } = setup({ debug: false })

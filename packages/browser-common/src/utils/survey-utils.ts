@@ -1,8 +1,10 @@
+import { isNull } from '@posthog/core'
 import { getSurveyIterationKey } from '@posthog/core/surveys'
 
 import type { DisplaySurveyOptions, Survey } from '../types/surveys'
 import { SurveyType, DisplaySurveyType } from '../survey-constants'
 import { createLogger } from './logger'
+import { getSurveyStorage, type SurveyStorage } from './survey-storage'
 
 export { doesSurveyActivateByEvent, getSurveyInteractionProperty, isSurveyIterationBased } from '@posthog/core/surveys'
 
@@ -39,16 +41,16 @@ export const getSurveyAbandonedKey = (survey: Pick<Survey, 'id' | 'current_itera
     return getSurveyStorageKey(SURVEY_ABANDONED_PREFIX, survey)
 }
 
-export const setSurveySeenOnLocalStorage = (survey: Pick<Survey, 'id' | 'current_iteration'>) => {
+export const setSurveySeenOnLocalStorage = (survey: Pick<Survey, 'id' | 'current_iteration'>, persistence?: string) => {
     try {
         const surveySeenKey = getSurveySeenKey(survey)
-        const isSurveySeen = localStorage.getItem(surveySeenKey)
+        const isSurveySeen = getSurveyStorage(persistence).getItem(surveySeenKey)
         // if survey is already seen, no need to set it again
         if (isSurveySeen) {
             return
         }
 
-        localStorage.setItem(surveySeenKey, 'true')
+        getSurveyStorage(persistence).setItem(surveySeenKey, 'true')
     } catch (error) {
         SURVEY_LOGGER.error('Failed to persist survey seen state', error)
     }
@@ -62,4 +64,56 @@ export const DEFAULT_DISPLAY_SURVEY_OPTIONS: DisplaySurveyOptions = {
     ignoreConditions: false,
     ignoreDelay: false,
     displayType: DisplaySurveyType.Popover,
+}
+
+const getSurveyKeys = (storage: SurveyStorage, includeAbandoned?: boolean): string[] => {
+    const keys = []
+    for (let i = 0; i < storage.length; i++) {
+        const key = storage.key(i)
+        if (
+            key === 'lastSeenSurveyDate' ||
+            key?.indexOf(SURVEY_SEEN_PREFIX) === 0 ||
+            key?.indexOf(SURVEY_IN_PROGRESS_PREFIX) === 0 ||
+            (includeAbandoned && key?.indexOf(SURVEY_ABANDONED_PREFIX) === 0)
+        ) {
+            keys.push(key)
+        }
+    }
+    return keys
+}
+
+/** Clears the in-memory store, and localStorage only if `persistence` keeps survey state there. */
+export const clearSurveyStorage = (persistence?: string): void => {
+    for (const mode of ['memory', persistence]) {
+        try {
+            const storage = getSurveyStorage(mode)
+            getSurveyKeys(storage).forEach((key) => storage.removeItem(key))
+        } catch {
+            // localStorage is not always available (e.g. in cross-origin iframes); this is best-effort.
+        }
+    }
+}
+
+/** Moves survey state to the store of the new `persistence` mode. */
+export const migrateSurveyStorage = (from?: string, to?: string): void => {
+    try {
+        const source = getSurveyStorage(from)
+        const target = getSurveyStorage(to)
+        if (source === target) {
+            return
+        }
+        getSurveyKeys(source, true).forEach((key) => {
+            try {
+                const value = source.getItem(key)
+                if (!isNull(value)) {
+                    target.setItem(key, value)
+                    source.removeItem(key)
+                }
+            } catch {
+                // Best-effort per key, so a quota error on one entry doesn't stop the rest.
+            }
+        })
+    } catch {
+        // localStorage is not always available (e.g. in cross-origin iframes); this is best-effort.
+    }
 }

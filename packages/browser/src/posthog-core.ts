@@ -120,6 +120,7 @@ import {
     DEFAULT_DISPLAY_SURVEY_OPTIONS,
     getSurveyInteractionProperty,
     setSurveySeenOnLocalStorage,
+    migrateSurveyStorage,
 } from '@posthog/browser-common/utils/survey-utils'
 import {
     Compression as CoreCompression,
@@ -2198,7 +2199,7 @@ export class PostHog implements PostHogInterface {
         if (event_name === SurveyEventName.DISMISSED || event_name === SurveyEventName.SENT) {
             const surveyId = properties?.[SurveyEventProperties.SURVEY_ID]
             const surveyIteration = properties?.[SurveyEventProperties.SURVEY_ITERATION]
-            setSurveySeenOnLocalStorage({ id: surveyId, current_iteration: surveyIteration })
+            setSurveySeenOnLocalStorage({ id: surveyId, current_iteration: surveyIteration }, this.config.persistence)
             data.$set = {
                 ...data.$set,
                 [getSurveyInteractionProperty(
@@ -4562,6 +4563,7 @@ export class PostHog implements PostHogInterface {
                     this.sessionPersistence?.destroy()
                 }
                 this.persistence.update_config(this.config, oldConfig, isPersistenceDisabled)
+                migrateSurveyStorage(oldConfig.persistence, this.config.persistence)
                 if (sharesPersistence) {
                     this.sessionPersistence = this.persistence
                 } else if (this.sessionPersistence === this.persistence) {

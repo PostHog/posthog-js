@@ -53,46 +53,46 @@ describe('hasWaitPeriodPassed', () => {
 
     it('should return true when no wait period is specified', () => {
         localStorage.setItem('lastSeenSurveyDate', '2025-01-01T12:00:00Z')
-        expect(hasWaitPeriodPassed(undefined, localStorage)).toBe(true)
+        expect(hasWaitPeriodPassed(undefined)).toBe(true)
     })
 
     it('should return true when no last seen date is stored', () => {
-        expect(hasWaitPeriodPassed(7, localStorage)).toBe(true)
+        expect(hasWaitPeriodPassed(7)).toBe(true)
     })
 
     it('should return false when less than wait period has passed', () => {
         localStorage.setItem('lastSeenSurveyDate', '2025-01-10T12:00:00Z') // 5 days ago
-        expect(hasWaitPeriodPassed(7, localStorage)).toBe(false)
+        expect(hasWaitPeriodPassed(7)).toBe(false)
     })
 
     it('should return false when exactly the wait period has passed', () => {
         localStorage.setItem('lastSeenSurveyDate', '2025-01-08T12:00:00Z') // exactly 7 days ago
-        expect(hasWaitPeriodPassed(7, localStorage)).toBe(false)
+        expect(hasWaitPeriodPassed(7)).toBe(false)
     })
 
     it('should return true when more than wait period has passed', () => {
         localStorage.setItem('lastSeenSurveyDate', '2025-01-01T12:00:00Z') // 14 days ago
-        expect(hasWaitPeriodPassed(7, localStorage)).toBe(true)
+        expect(hasWaitPeriodPassed(7)).toBe(true)
     })
 
     it('should handle partial days by using Math.ceil', () => {
         localStorage.setItem('lastSeenSurveyDate', '2025-01-14T00:00:00Z') // 1.5 days ago
-        expect(hasWaitPeriodPassed(1, localStorage)).toBe(true) // Math.ceil(1.5) = 2, which is > 1
+        expect(hasWaitPeriodPassed(1)).toBe(true) // Math.ceil(1.5) = 2, which is > 1
     })
 
     it('should return false for invalid date strings', () => {
         localStorage.setItem('lastSeenSurveyDate', 'invalid-date')
-        expect(hasWaitPeriodPassed(7, localStorage)).toBe(false)
+        expect(hasWaitPeriodPassed(7)).toBe(false)
     })
 
     it('should return false when just a few hours have passed', () => {
         localStorage.setItem('lastSeenSurveyDate', '2025-01-15T06:00:00Z') // 6 hours ago
-        expect(hasWaitPeriodPassed(1, localStorage)).toBe(false) // Math.ceil(0.25) = 1, which is not > 1
+        expect(hasWaitPeriodPassed(1)).toBe(false) // Math.ceil(0.25) = 1, which is not > 1
     })
 
     it('should return true when slightly more than wait period has passed', () => {
         localStorage.setItem('lastSeenSurveyDate', '2025-01-08T11:59:59Z') // 7 days and 1 second ago
-        expect(hasWaitPeriodPassed(7, localStorage)).toBe(true)
+        expect(hasWaitPeriodPassed(7)).toBe(true)
     })
 })
 
@@ -127,14 +127,14 @@ describe('getSurveySeen', () => {
 
     describe('when survey has not been seen', () => {
         it('should return false when no localStorage entry exists', () => {
-            expect(getSurveySeen(baseSurvey, localStorage)).toBe(false)
+            expect(getSurveySeen(baseSurvey)).toBe(false)
         })
     })
 
     describe('when survey has been seen', () => {
         it('should return true for non-repeatable survey', () => {
             localStorage.setItem(`${SURVEY_SEEN_PREFIX}${baseSurvey.id}`, 'true')
-            expect(getSurveySeen(baseSurvey, localStorage)).toBe(true)
+            expect(getSurveySeen(baseSurvey)).toBe(true)
         })
 
         it('should return false for survey with SurveySchedule.Always', () => {
@@ -143,7 +143,7 @@ describe('getSurveySeen', () => {
                 schedule: SurveySchedule.Always,
             }
             localStorage.setItem(`${SURVEY_SEEN_PREFIX}${repeatableSurvey.id}`, 'true')
-            expect(getSurveySeen(repeatableSurvey, localStorage)).toBe(false)
+            expect(getSurveySeen(repeatableSurvey)).toBe(false)
         })
 
         it('should return false for survey with repeatedActivation events', () => {
@@ -159,7 +159,7 @@ describe('getSurveySeen', () => {
                 },
             }
             localStorage.setItem(`${SURVEY_SEEN_PREFIX}${eventRepeatableSurvey.id}`, 'true')
-            expect(getSurveySeen(eventRepeatableSurvey, localStorage)).toBe(false)
+            expect(getSurveySeen(eventRepeatableSurvey)).toBe(false)
         })
 
         it('should return true for survey with events but no repeatedActivation', () => {
@@ -175,7 +175,7 @@ describe('getSurveySeen', () => {
                 },
             }
             localStorage.setItem(`${SURVEY_SEEN_PREFIX}${nonRepeatableSurvey.id}`, 'true')
-            expect(getSurveySeen(nonRepeatableSurvey, localStorage)).toBe(true)
+            expect(getSurveySeen(nonRepeatableSurvey)).toBe(true)
         })
 
         it('should return true for survey with events but repeatedActivation undefined', () => {
@@ -190,7 +190,7 @@ describe('getSurveySeen', () => {
                 },
             }
             localStorage.setItem(`${SURVEY_SEEN_PREFIX}${nonRepeatableSurvey.id}`, 'true')
-            expect(getSurveySeen(nonRepeatableSurvey, localStorage)).toBe(true)
+            expect(getSurveySeen(nonRepeatableSurvey)).toBe(true)
         })
 
         it('should return false for survey that is in progress', () => {
@@ -208,7 +208,7 @@ describe('getSurveySeen', () => {
             )
             localStorage.setItem(`${SURVEY_SEEN_PREFIX}${surveyInProgress.id}`, 'true')
 
-            expect(getSurveySeen(surveyInProgress, localStorage)).toBe(false)
+            expect(getSurveySeen(surveyInProgress)).toBe(false)
         })
     })
 
@@ -225,11 +225,11 @@ describe('getSurveySeen', () => {
                 `${SURVEY_SEEN_PREFIX}${surveyWithIteration.id}_${surveyWithIteration.current_iteration}`,
                 'true'
             )
-            expect(getSurveySeen(surveyWithIteration, localStorage)).toBe(true)
+            expect(getSurveySeen(surveyWithIteration)).toBe(true)
 
             // Should not be affected by the base key
             localStorage.setItem(`${SURVEY_SEEN_PREFIX}${surveyWithIteration.id}`, 'true')
-            expect(getSurveySeen(surveyWithIteration, localStorage)).toBe(true)
+            expect(getSurveySeen(surveyWithIteration)).toBe(true)
         })
 
         it('should return false when iteration-specific key is not set', () => {
@@ -241,7 +241,7 @@ describe('getSurveySeen', () => {
 
             // Set only the base key, not the iteration-specific key
             localStorage.setItem(`${SURVEY_SEEN_PREFIX}${surveyWithIteration.id}`, 'true')
-            expect(getSurveySeen(surveyWithIteration, localStorage)).toBe(false)
+            expect(getSurveySeen(surveyWithIteration)).toBe(false)
         })
 
         it('should handle current_iteration of 0 correctly', () => {
@@ -253,7 +253,7 @@ describe('getSurveySeen', () => {
 
             // Should use base key when current_iteration is 0
             localStorage.setItem(`${SURVEY_SEEN_PREFIX}${surveyWithZeroIteration.id}`, 'true')
-            expect(getSurveySeen(surveyWithZeroIteration, localStorage)).toBe(true)
+            expect(getSurveySeen(surveyWithZeroIteration)).toBe(true)
         })
     })
 })
@@ -266,7 +266,7 @@ describe('canActivateRepeatedly', () => {
             conditions: undefined,
             current_iteration: null,
         } as Pick<Survey, 'id' | 'schedule' | 'conditions' | 'current_iteration'>
-        expect(canActivateRepeatedly(survey, localStorage)).toBe(true)
+        expect(canActivateRepeatedly(survey)).toBe(true)
     })
 
     it('should return false when survey has no events', () => {
@@ -283,7 +283,7 @@ describe('canActivateRepeatedly', () => {
                 actions: { values: [] },
             },
         } as Pick<Survey, 'id' | 'schedule' | 'conditions' | 'current_iteration'>
-        expect(canActivateRepeatedly(survey, localStorage)).toBe(false)
+        expect(canActivateRepeatedly(survey)).toBe(false)
     })
 
     it('should return true when survey has events and repeatedActivation is true', () => {
@@ -300,7 +300,7 @@ describe('canActivateRepeatedly', () => {
                 actions: { values: [] },
             },
         } as Pick<Survey, 'id' | 'schedule' | 'conditions' | 'current_iteration'>
-        expect(canActivateRepeatedly(survey, localStorage)).toBe(true)
+        expect(canActivateRepeatedly(survey)).toBe(true)
     })
 
     it('should return false when survey has events but repeatedActivation is false', () => {
@@ -317,7 +317,7 @@ describe('canActivateRepeatedly', () => {
                 actions: { values: [] },
             },
         } as Pick<Survey, 'id' | 'schedule' | 'conditions' | 'current_iteration'>
-        expect(canActivateRepeatedly(survey, localStorage)).toBe(false)
+        expect(canActivateRepeatedly(survey)).toBe(false)
     })
 })
 
@@ -782,7 +782,7 @@ describe('sendSurveyEvent', () => {
                 surveyLanguage: 'fr',
                 questionSnapshots: { q1: 'Votre avis ?' },
             }
-            setInProgressSurveyState(baseSurvey, progress, localStorage)
+            setInProgressSurveyState(baseSurvey, progress)
 
             sendSurveyEvent({
                 ...progress,
@@ -804,7 +804,7 @@ describe('sendSurveyEvent', () => {
                 sessionRecordingUrl: `https://us.posthog.com/project/${host.client!.projectToken}/replay/${host.client!.session.sessionId}`,
                 $set: { '$survey_responded/test-survey-id': true },
             })
-            expect(getInProgressSurveyState(baseSurvey, localStorage)).toEqual(completed ? null : progress)
+            expect(getInProgressSurveyState(baseSurvey)).toEqual(completed ? null : progress)
             expect(host.reloadFlags).toHaveBeenCalledTimes(completed ? 1 : 0)
         }
     )
