@@ -3572,6 +3572,9 @@ describe('Lazy SessionRecording', () => {
                     refreshSpy.mockRestore()
                 } finally {
                     delete config.persistence_save_debounce_ms
+                    // clear() cancels the pending save and removes the shared entry so a
+                    // later pagehide can't write the sibling ID into another test's session.
+                    sessionManager['_persistence'].clear()
                 }
             })
 
