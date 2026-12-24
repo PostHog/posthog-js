@@ -18,6 +18,7 @@ type JsonLdContract = {
     cases: Array<{
         name: string
         capturedDomIds: string[]
+        allowFreeText?: boolean
         input: unknown
         expected: unknown
     }>
@@ -35,7 +36,12 @@ type JsonLdContract = {
     }>
 }
 
-type SanitizeJsonLd = (text: string, isCapturedDomId?: (id: string) => boolean) => readonly [unknown, string] | null
+type SanitizeJsonLd = (
+    text: string,
+    isCapturedDomId?: (id: string) => boolean,
+    maskUrl?: (url: string) => string | undefined,
+    allowFreeText?: boolean
+) => readonly [unknown, string] | null
 
 function capturedDomIds(...ids: string[]): (id: string) => boolean {
     return (id) => ids.includes(id)
@@ -45,13 +51,16 @@ export function addJsonLdContractTests(contractValue: unknown, sanitizeJsonLd: S
     const contract = contractValue as JsonLdContract
 
     it('uses the supported sanitization contract version', () => {
-        expect(contract.schemaVersion).toBe(1)
+        expect(contract.schemaVersion).toBe(2)
     })
 
-    it.each(contract.cases)('matches the published contract: $name', ({ capturedDomIds: ids, input, expected }) => {
-        const sanitized = sanitizeJsonLd(JSON.stringify(input), capturedDomIds(...ids))
-        expect(sanitized?.[0] ?? null).toEqual(expected)
-    })
+    it.each(contract.cases)(
+        'matches the published contract: $name',
+        ({ capturedDomIds: ids, allowFreeText, input, expected }) => {
+            const sanitized = sanitizeJsonLd(JSON.stringify(input), capturedDomIds(...ids), undefined, allowFreeText)
+            expect(sanitized?.[0] ?? null).toEqual(expected)
+        }
+    )
 
     it.each(contract.typeSets)('keeps every published type in $name', ({ types }) => {
         for (const type of types) {
