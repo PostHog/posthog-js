@@ -695,6 +695,7 @@
         "_onTouchEnd",
         "_onTouchStart",
         "_onTriggerActivated",
+        "_onUnload",
         "_onUserInteraction",
         "_onVisibilityChange",
         "_onVisibilityChange_handler",
