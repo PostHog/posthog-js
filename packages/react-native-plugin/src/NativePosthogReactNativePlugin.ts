@@ -19,6 +19,8 @@ export interface Spec extends TurboModule {
   getSessionReplayDebugProperties(): Promise<UnsafeObject>
   // `{ minimumDurationMs: number | null }`: a bare nullable number crashes the old Android bridge on null.
   setSessionReplayMinimumDuration(options: UnsafeObject): Promise<void>
+  captureNetworkEvent(request: UnsafeObject, timestampMs: number, stateMeta?: UnsafeObject): Promise<boolean>
+  getSessionReplayNetworkState(): Promise<UnsafeObject | null>
   setAppLanguage(language: string | null): Promise<void>
   gzip(payload: string): Promise<string | null>
   registerPushNotificationToken(deviceToken: string, appId: string | null): Promise<void>

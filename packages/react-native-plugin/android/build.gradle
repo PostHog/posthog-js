@@ -83,15 +83,18 @@ dependencies {
   implementation "com.facebook.react:react-android"
   implementation "org.jetbrains.kotlin:kotlin-stdlib:$kotlin_version"
   // strictly: Gradle otherwise raises this version when the app or another library asks for a
-  // newer posthog-android, and this plugin, compiled against 4.4.x, then crashes at runtime. It calls
-  // posthog-android internals, which can change in a minor, so stay on 4.4.x like posthog-ios on 4.6.x.
+  // newer posthog-android, and this plugin, compiled against 4.7.x, then crashes at runtime. It calls
+  // posthog-android internals, which can change in a minor, so stay on 4.7.x like posthog-ios on 4.8.x.
   // 4.4.0 adds PostHog.captureAppFunction, which apps call for App Functions that early setup captures.
   // 4.4.2 brings the PostHogOkHttpInterceptor network timing fixes (remote gate, record fields, body-complete duration).
+  // 4.7.0 (posthog-android#1109) exposes @PostHogInternal PostHog.getReplayNetworkMirrorState,
+  // PostHog.setReplayNetworkMirrorStateListener, PostHog.captureWrapperNetworkReplayRecord, and
+  // PostHogOkHttpInterceptor(captureNetworkTelemetryProvider, captureNetworkTelemetryOffGenerationProvider).
   // api: PosthogReactNativePlugin.addBeforeSend takes posthog-android types, so the app compiles against them.
   api("com.posthog:posthog-android") {
     version {
-      strictly "[4.4.2,4.5.0)"
-      prefer "4.4.2"
+      strictly "[4.7.0,4.8.0)"
+      prefer "4.7.0"
     }
   }
   // Sets PostHog up from AndroidManifest keys before Application.onCreate.

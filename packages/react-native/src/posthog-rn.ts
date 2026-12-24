@@ -87,6 +87,7 @@ import {
   isMacOS,
   isValidSampleRate,
   isWeb,
+  NATIVE_CALL_TIMEOUT_MS,
 } from './utils'
 import { withReactNativeNavigation } from './frameworks/wix-navigation'
 import {
@@ -104,6 +105,22 @@ import {
   type SessionReplayTriggerGroupsActivation,
   type SessionReplayTriggerGroupsDecision,
 } from './session-replay/triggerGroups'
+import { type PostHogReplayNetworkCapture, runWithoutNetworkCapture } from './session-replay/network-capture'
+import {
+  type ReplayNetworkClient,
+  addTracingHeaders,
+  applyLoadedRemoteConfig,
+  getReplayNetworkCapture,
+  hasJsNetworkCaptureOptions,
+  hasNetworkCaptureBridge,
+  joinReplayNetworkCapture,
+  leaveReplayNetworkCapture,
+  nextRemoteConfigRequest,
+  onNativeSession,
+  onNativeSetup,
+  onNativeStartRecording,
+  syncReplayNetworkState,
+} from './session-replay/shared-network-capture'
 
 export { PostHogPersistedProperty }
 
@@ -136,10 +153,6 @@ function mapAppStateForLogs(state: AppStateStatus | undefined): 'foreground' | '
   return 'foreground'
 }
 
-// Upper bound on a single JS->native bridge call. Only bounds the call itself — waiting for
-// native setup happens before it — so it can be tight enough that a stuck call doesn't strand
-// the queue for the process lifetime.
-const NATIVE_CALL_TIMEOUT_MS = 10_000
 // Native config readiness has no bridge notification, so manual starts need bounded timer
 // retries as well as flags-driven retries. JS flags can finish loading before native config.
 const MANUAL_RECORDING_START_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 16000]
@@ -601,6 +614,24 @@ export class PostHog extends PostHogCoreBase {
   private _sessionReplayMacOSWarned: boolean = false
   // Last applied recording state; the native bridge is only crossed on a change.
   private _sessionReplayRecordingActive?: boolean
+  private readonly _replayNetworkClient: ReplayNetworkClient = {
+    project: `${this.projectToken}\0${this.host}`,
+    host: this.host,
+    getReplayConfig: () => this._sessionReplayOptions?.sessionReplayConfig,
+    wantsReplay: () => (this._isEnableSessionReplay() && this._sessionReplayWanted) || this._sessionReplayStartedByApp,
+    isOptedOut: () => this.optedOut,
+    getSnapshotEndpoint: () => this._getSessionReplaySnapshotEndpoint(),
+    getPersistedSessionId: () => this.getPersistedProperty<string>(PostHogPersistedProperty.SessionId),
+    getCachedRemoteConfig: () => this.getPersistedProperty(PostHogPersistedProperty.RemoteConfig),
+    logWarning: (message) => this._logger.warn(message),
+  }
+  // Every object that was in the RemoteConfig cache. Core resolves a failed load with one of them, and a
+  // successful one with an object that it never caches.
+  private _cachedRemoteConfigs = new WeakSet<object>()
+  // The number of the /config request in flight. Core gives every call made meanwhile the response of that request.
+  private _remoteConfigRequest?: number
+  private _replayNetworkBridgeUnsupportedWarned = false
+  private _replayNetworkNotAppliedWarned = false
   // True when the last evaluation wanted to record but the native start failed, so the next
   // matching trigger-group event retries it.
   private _sessionReplayStartFailed = false
@@ -1009,6 +1040,7 @@ export class PostHog extends PostHogCoreBase {
         PostHogPersistedProperty.RemoteConfig
       )
       if (cachedRemoteConfig) {
+        this._cachedRemoteConfigs.add(cachedRemoteConfig)
         this._errorTracking.onRemoteConfig(cachedRemoteConfig.errorTracking)
       }
 
@@ -1035,10 +1067,14 @@ export class PostHog extends PostHogCoreBase {
           void this._evaluateAndStartSessionReplay()
         }
         this._refreshNativeSessionReplayDebugProperties()
+        void this._syncNativeReplayNetworkState()
       })
 
-      if (options?.addTracingHeaders && options.addTracingHeaders.length > 0) {
-        patchFetchForTracingHeaders(this, options.addTracingHeaders)
+      this._joinReplayNetworkCapture()
+
+      const tracingHostnames = options?.addTracingHeaders
+      if (!this._isShutDown && tracingHostnames && tracingHostnames.length > 0) {
+        addTracingHeaders(this._replayNetworkClient, () => patchFetchForTracingHeaders(this, tracingHostnames))
       }
     }
 
@@ -1103,6 +1139,26 @@ export class PostHog extends PostHogCoreBase {
     await this._initPromise
   }
 
+  async reloadRemoteConfigAsync(): Promise<PostHogRemoteConfig | undefined> {
+    const request = (this._remoteConfigRequest ??= nextRemoteConfigRequest())
+    let response: PostHogRemoteConfig | undefined
+    try {
+      response = await super.reloadRemoteConfigAsync()
+    } finally {
+      if (this._remoteConfigRequest === request) {
+        this._remoteConfigRequest = undefined
+      }
+    }
+    if (response) {
+      // A failed load resolves with a cached config, which may be older than what native reported since.
+      if (!this._cachedRemoteConfigs.has(response)) {
+        applyLoadedRemoteConfig(this._replayNetworkClient, response, request)
+      }
+      void this._syncNativeReplayNetworkState()
+    }
+    return response
+  }
+
   private async _loadRemoteConfig(): Promise<void> {
     try {
       const response = await this.reloadRemoteConfigAsync()
@@ -1163,6 +1219,7 @@ export class PostHog extends PostHogCoreBase {
       this._sessionReplayEventTriggers = []
       this._sessionReplayTriggerGroups = null
       this._unregisterTriggerGroupsDebugProperties()
+      this._replayNetworkCapture?.onRemoteSessionRecordingDisabled()
       if (this._shouldEvaluateSessionReplay()) {
         void this._evaluateAndStartSessionReplay()
       }
@@ -1191,6 +1248,9 @@ export class PostHog extends PostHogCoreBase {
 
   setPersistedProperty<T>(key: PostHogPersistedProperty, value: T | null): void {
     const storage = this._storageForKey(key)
+    if (key === PostHogPersistedProperty.RemoteConfig && typeof value === 'object' && value !== null) {
+      this._cachedRemoteConfigs.add(value)
+    }
     if (key === PostHogPersistedProperty.SurveysInProgress && value === null) {
       const otherProjects = getOtherProjectSurveyProgress(this)
       otherProjects.length ? storage.setItem(key, otherProjects) : storage.removeItem(key)
@@ -1234,6 +1294,7 @@ export class PostHog extends PostHogCoreBase {
    */
   async _shutdown(shutdownTimeoutMs: number = 30000): Promise<void> {
     this._isShutDown = true
+    leaveReplayNetworkCapture(this._replayNetworkClient, nativeSessionOwner?._replayNetworkClient)
     if (this._tracksProjectToken) {
       this._tracksProjectToken = false
       const live = (liveProjectTokens.get(this.projectToken) ?? 1) - 1
@@ -1306,7 +1367,8 @@ export class PostHog extends PostHogCoreBase {
   }
 
   fetch(url: string, options: PostHogFetchOptions): Promise<PostHogFetchResponse> {
-    return fetch(url, options)
+    // Bypass capture even when this client does not own it: another client's replay must not record these requests.
+    return runWithoutNetworkCapture(url, () => fetch(url, options))
   }
 
   getLibraryId(): string {
@@ -2210,6 +2272,8 @@ export class PostHog extends PostHogCoreBase {
     // Cancel before super.reset() emits flags for the next, anonymous user.
     this._cancelManualRecordingStart()
     this._cancelAutomaticStartRetry()
+    const networkCapture = this._replayNetworkCapture
+    const lifecycleToken = networkCapture?.onReset()
     // The persisted activation is wiped below; the in-memory evaluator must drop its copy too,
     // or a session id kept via propertiesToKeep would carry one user's activated groups forward.
     this._triggerGroupsEvaluator.clearActivation()
@@ -2263,11 +2327,13 @@ export class PostHog extends PostHogCoreBase {
       // lands after, so native must converge on whichever identity is current by then.
       void this._enqueueNative(
         'reset',
-        (plugin) => plugin.reset(String(this.getDistinctId()), String(this.getAnonymousId())),
+        async (plugin) => {
+          await plugin.reset(String(this.getDistinctId()), String(this.getAnonymousId()))
+        },
         // Boot native when a manual register persisted a subscription; skipping the rebind
         // would leave Workflows targeting the pre-reset identity.
         this.getPersistedProperty(PostHogPersistedProperty.PushRegistered) === true
-      )
+      ).then(() => this._settleReplayNetworkLifecycle(networkCapture, lifecycleToken))
     }
     // The minimum stays until the post-reset evaluation: lowering it while recording would release the held buffer.
     // super.reset() started a new session; move native onto it before replay restarts, as optIn() does.
@@ -2584,6 +2650,7 @@ export class PostHog extends PostHogCoreBase {
    */
   optIn(): Promise<void> {
     const wasOptedOut = this.optedOut
+    this._replayNetworkCapture?.onOptIn(wasOptedOut)
     // Consent must be durable. See reset()/identify().
     const result = super.optIn()
     void this._eventsStorage.waitForPersist()
@@ -2630,6 +2697,8 @@ export class PostHog extends PostHogCoreBase {
   optOut(): Promise<void> {
     this._cancelManualRecordingStart()
     this._cancelAutomaticStartRetry()
+    const networkCapture = this._replayNetworkCapture
+    const lifecycleToken = networkCapture?.onOptOut()
     // Consent must be durable. See reset()/identify().
     const coreOptOut = super.optOut()
     this._sessionReplayStartedByApp = false
@@ -2665,14 +2734,14 @@ export class PostHog extends PostHogCoreBase {
     if (OptionalReactNativePlugin?.unregisterPushNotificationToken) {
       void this.unregisterPushNotificationToken()
     }
-    this._propagateNativeOptOut()
+    void this._propagateNativeOptOut(networkCapture, lifecycleToken)
     return result
   }
 
   // Native persists its own consent flag and only reads the JS one at setup(), so runtime
   // changes must cross the bridge or native's automatic push registration keeps running on
   // its setup-time snapshot (e.g. re-registering an OS-refreshed token after optOut()).
-  private _propagateNativeOptOut(): Promise<void> {
+  private _propagateNativeOptOut(networkCapture?: PostHogReplayNetworkCapture, lifecycleToken?: number): Promise<void> {
     if (!OptionalReactNativePlugin) {
       return Promise.resolve()
     }
@@ -2682,10 +2751,12 @@ export class PostHog extends PostHogCoreBase {
     // when another project's client took native first or shutdown() came before adoption.
     const sent = this._enqueueNative(
       'setOptOut',
-      (plugin) => plugin.setOptOut(this.optedOut),
+      async (plugin) => {
+        await plugin.setOptOut(this.optedOut)
+      },
       false,
       () => this.optedOut && this._nativeSetUpBeforeJs
-    )
+    ).then(() => this._settleReplayNetworkLifecycle(networkCapture, lifecycleToken))
     // Nothing runs setup() while opted out, so consent granted at runtime has no native
     // instance to land on. The predicate is false when opted out, so optOut() self-excludes.
     if (this._isPushNativeEnabled(this._sessionReplayOptions)) {
@@ -3458,7 +3529,9 @@ export class PostHog extends PostHogCoreBase {
     // _resetSessionId is only called if reactNativeSessionReplay not undefined, but the linter wasn't happy
     if (reactNativeSessionReplay && this._isNativeSessionOwner()) {
       reactNativeSessionReplay.endSession()
+      onNativeSession()
       reactNativeSessionReplay.startSession(sessionId)
+      onNativeSession(sessionId)
     }
   }
 
@@ -3515,6 +3588,7 @@ export class PostHog extends PostHogCoreBase {
     ) {
       try {
         OptionalReactNativePlugin.endSession()
+        onNativeSession()
         this._refreshNativeSessionReplayDebugProperties()
         this._logger.info(`Native PostHog session ended.`)
       } catch (e) {
@@ -3564,6 +3638,7 @@ export class PostHog extends PostHogCoreBase {
     // A call made while opted out does not change what opt-in restores. On macOS it's a no-op.
     if (!this.optedOut && !isMacOS()) {
       this._sessionReplayWanted = true
+      this._replayNetworkCapture?.onExplicitStart(false)
     }
     const request: ManualRecordingStartRequest = { pending: false, retryCount: 0, resumeCurrent }
     this._manualRecordingStartRequest = request
@@ -3573,7 +3648,9 @@ export class PostHog extends PostHogCoreBase {
     this._sessionReplayEvalChain = this._sessionReplayEvalChain
       .catch(() => {})
       .then(async () => {
-        await this._attemptManualRecordingStart(request)
+        if (!(await this._attemptManualRecordingStart(request))) {
+          void this._syncNativeReplayNetworkState()
+        }
       })
     await this._sessionReplayEvalChain
   }
@@ -3904,7 +3981,9 @@ export class PostHog extends PostHogCoreBase {
         return false
       }
 
+      onNativeStartRecording(this._replayNetworkClient)
       await OptionalReactNativePlugin.startRecording(resumeCurrent)
+      await this._syncNativeReplayNetworkState()
 
       if (!(await this._confirmNativeRecordingStarted())) {
         return false
@@ -3939,6 +4018,9 @@ export class PostHog extends PostHogCoreBase {
     this._cancelManualRecordingStart()
     this._cancelAutomaticStartRetry()
     this._sessionReplayStartedByApp = false
+    // Update the synchronous JS network capture mirror before the async bridge call settles.
+    const networkCapture = this._replayNetworkCapture
+    const stopToken = networkCapture?.onExplicitStop(this.optedOut) ?? null
     // Holds over an opt-in still in flight. A stop made while opted out is ignored on opt-in.
     if (!this.optedOut) {
       this._sessionReplayWanted = false
@@ -3947,7 +4029,20 @@ export class PostHog extends PostHogCoreBase {
     this._sessionReplayEvalChain = this._sessionReplayEvalChain
       .catch(() => {})
       .then(async () => {
-        const stopped = await this._stopSessionRecording(true)
+        // Native can ignore the stop, and then never reports the state that would end the hold.
+        const endStopHold = (): void => {
+          if (stopToken !== null) {
+            networkCapture?.clearPendingLocalStop(stopToken)
+          }
+        }
+        const stopped = await this._stopSessionRecording(true, endStopHold)
+        if (!stopped) {
+          endStopHold()
+          const synced = await this._syncNativeReplayNetworkState()
+          if (!synced && stopToken !== null) {
+            networkCapture?.reconcileAfterFailedStop(stopToken)
+          }
+        }
         // With replay off the groups only followed the app's recording, which has ended.
         if (!this._isEnableSessionReplay()) {
           this._sessionReplayTriggerGroups = null
@@ -3965,7 +4060,7 @@ export class PostHog extends PostHogCoreBase {
   // Shared stop path, also called by the flags-driven evaluation. A stop the app asked for
   // (stopSessionRecording(), opt-out) may stop a recording its project owns from any client,
   // but a client's own flags only stop its own recording.
-  private async _stopSessionRecording(byApp: boolean = false): Promise<boolean> {
+  private async _stopSessionRecording(byApp: boolean = false, onNativeStopped?: () => void): Promise<boolean> {
     await this._initPromise
 
     if (this.isDisabled) {
@@ -3987,6 +4082,8 @@ export class PostHog extends PostHogCoreBase {
       }
 
       await OptionalReactNativePlugin.stopRecording()
+      onNativeStopped?.()
+      await this._syncNativeReplayNetworkState()
       this._invalidateNativeSessionReplayDebugProperties({ $recording_status: 'disabled' })
       this._logger.info('Session recording stopped.')
       return true
@@ -4779,6 +4876,91 @@ export class PostHog extends PostHogCoreBase {
     )
   }
 
+  private _warnReplayNetworkBridgeUnsupported(hasMaskCallback: boolean): void {
+    if (this._replayNetworkBridgeUnsupportedWarned) {
+      return
+    }
+    this._replayNetworkBridgeUnsupportedWarned = true
+    try {
+      console.warn(
+        hasMaskCallback
+          ? '[PostHog] Session replay network capture options (captureNetworkHeaders, captureNetworkBodies, maskCapturedNetworkRequest) require a newer @posthog/react-native-plugin native build. ' +
+              'Native network telemetry is disabled so maskCapturedNetworkRequest is not bypassed; upgrade @posthog/react-native-plugin and rebuild your app.'
+          : '[PostHog] Session replay network capture options (captureNetworkHeaders, captureNetworkBodies) require a newer @posthog/react-native-plugin native build. ' +
+              'Headers and bodies will not be captured; upgrade @posthog/react-native-plugin and rebuild your app.'
+      )
+    } catch {
+      // A throwing console must not stop setup from finishing.
+    }
+  }
+
+  // Only an explicit false warns: Android and older plugin builds resolve setup() with nothing.
+  private _warnIfReplayNetworkCaptureNotApplied(setupResult: unknown): void {
+    if (
+      this._replayNetworkNotAppliedWarned ||
+      (setupResult as { networkCaptureApplied?: unknown } | null | undefined)?.networkCaptureApplied !== false ||
+      !hasJsNetworkCaptureOptions(this._sessionReplayOptions?.sessionReplayConfig)
+    ) {
+      return
+    }
+    this._replayNetworkNotAppliedWarned = true
+    try {
+      console.warn(
+        "[PostHog] Session replay network capture options (captureNetworkHeaders, captureNetworkBodies, maskCapturedNetworkRequest) don't apply, because app code set up PostHogSDK.shared on iOS. " +
+          "Headers and bodies aren't captured, and maskCapturedNetworkRequest doesn't see the requests that native network recording captures. " +
+          "To turn native network recording off, set sessionReplayConfig.captureNetworkTelemetry = false in the app's PostHogConfig."
+      )
+    } catch {
+      // A throwing console must not stop setup from finishing.
+    }
+  }
+
+  private _getSessionReplaySnapshotEndpoint(): string {
+    const cached = this.getPersistedProperty<Omit<PostHogRemoteConfig, 'surveys'>>(
+      PostHogPersistedProperty.RemoteConfig
+    )
+    const sr = cached?.sessionRecording
+    if (sr && typeof sr === 'object' && !Array.isArray(sr) && typeof sr['endpoint'] === 'string' && sr['endpoint']) {
+      return sr['endpoint']
+    }
+    const replay = this.getPersistedProperty<Record<string, JsonType>>(PostHogPersistedProperty.SessionReplay)
+    if (replay && typeof replay['endpoint'] === 'string' && replay['endpoint']) {
+      return replay['endpoint']
+    }
+    return '/s/'
+  }
+
+  private get _replayNetworkCapture(): PostHogReplayNetworkCapture | undefined {
+    return getReplayNetworkCapture(this._replayNetworkClient)
+  }
+
+  private _joinReplayNetworkCapture(): void {
+    if (isWeb() || isMacOS() || this._isShutDown || !OptionalReactNativePlugin) {
+      return
+    }
+    joinReplayNetworkCapture(this._replayNetworkClient, nativeSessionOwner?._replayNetworkClient)
+    const replayConfig = this._sessionReplayOptions?.sessionReplayConfig
+    if (hasJsNetworkCaptureOptions(replayConfig) && !hasNetworkCaptureBridge()) {
+      this._warnReplayNetworkBridgeUnsupported(typeof replayConfig?.maskCapturedNetworkRequest === 'function')
+    }
+  }
+
+  private _syncNativeReplayNetworkState(): Promise<boolean> {
+    return syncReplayNetworkState(this._replayNetworkClient)
+  }
+
+  // Takes the capture the command started with, because this client can shut down before the command settles, and the
+  // hold it left would then keep the other clients from recording. Native can also have skipped the command.
+  private async _settleReplayNetworkLifecycle(
+    networkCapture: PostHogReplayNetworkCapture | undefined,
+    lifecycleToken: number | undefined
+  ): Promise<void> {
+    if (lifecycleToken !== undefined) {
+      networkCapture?.clearPendingLocalLifecycle(lifecycleToken)
+    }
+    await this._syncNativeReplayNetworkState()
+  }
+
   /**
    * Initializes the native session replay SDK if not already initialized.
    * This is called automatically by startSessionReplay() or lazily by startSessionRecording().
@@ -4867,7 +5049,9 @@ export class PostHog extends PostHogCoreBase {
     if (this._isNativePluginInitialized() && enableSessionReplay && !this._sessionReplayNativeInitialized) {
       this._sessionReplayNativeInitialized = true
       try {
+        onNativeStartRecording(this._replayNetworkClient)
         await OptionalReactNativePlugin.startRecording(true)
+        await this._syncNativeReplayNetworkState()
       } catch (e) {
         // Left uninitialized, so the next evaluation tries the start again.
         this._sessionReplayNativeInitialized = false
@@ -4927,9 +5111,24 @@ export class PostHog extends PostHogCoreBase {
       : getRemoteConfigNumber(cachedRemoteConfig?.sessionRecording, 'sampleRate')
 
     const captureLog = localCaptureLog && remoteConsoleLogEnabled
+    // Static local ownership (sdk-specs#338): when local headers, bodies, or maskCapturedNetworkRequest
+    // is configured and the native plugin supports the JS network bridge, JS owns all network request
+    // recording and native network recording is turned off once at setup(). If the native build lacks
+    // the bridge, keep native timing unless maskCapturedNetworkRequest is configured (so native never
+    // bypasses the masking callback).
+    const replayConfig = options?.sessionReplayConfig ?? this._sessionReplayOptions?.sessionReplayConfig
+    const hasJsNetworkCaptureConfig = hasJsNetworkCaptureOptions(replayConfig)
+    const hasMaskNetworkRequestCallback = typeof replayConfig?.maskCapturedNetworkRequest === 'function'
+    const jsOwnsNetworkCapture = hasJsNetworkCaptureConfig && hasNetworkCaptureBridge()
+    if (hasJsNetworkCaptureConfig && !jsOwnsNetworkCapture) {
+      this._warnReplayNetworkBridgeUnsupported(hasMaskNetworkRequestCallback)
+    }
     // On Android the native SDK applies the remote value itself.
     const networkTimingAllowed = Platform.OS === 'android' || remoteNetworkTimingEnabled
-    const captureNetworkTelemetry = localCaptureNetworkTelemetry && networkTimingAllowed
+    const suppressNativeNetworkTelemetry = jsOwnsNetworkCapture || hasMaskNetworkRequestCallback
+    const captureNetworkTelemetry = suppressNativeNetworkTelemetry
+      ? false
+      : localCaptureNetworkTelemetry && networkTimingAllowed
 
     const localSampleRateValid =
       localSampleRate === undefined ? undefined : isValidSampleRate(localSampleRate) ? localSampleRate : undefined
@@ -4949,7 +5148,7 @@ export class PostHog extends PostHogCoreBase {
     if (localCaptureLog && !remoteConsoleLogEnabled) {
       this._logger.info('captureLog disabled by remote config (consoleLogRecordingEnabled=false).')
     }
-    if (localCaptureNetworkTelemetry && !networkTimingAllowed) {
+    if (!suppressNativeNetworkTelemetry && localCaptureNetworkTelemetry && !networkTimingAllowed) {
       this._logger.info('captureNetworkTelemetry disabled by remote config (capturePerformance.network_timing=false).')
     }
     if (localSampleRate !== undefined && localSampleRateValid === undefined) {
@@ -5057,6 +5256,10 @@ export class PostHog extends PostHogCoreBase {
         ? await OptionalReactNativePlugin.isEnabled().catch(() => false)
         : false
 
+      if (this._isShutDown) {
+        return false
+      }
+
       // setup() overwrites the native session id even when the native SDK ignores
       // it as a repeat setup, so only the owner of the native session may call it.
       if (nativeSessionOwner && nativeSessionOwner !== this && !this._canTakeOverNativeSession(nativeSessionOwner)) {
@@ -5079,6 +5282,12 @@ export class PostHog extends PostHogCoreBase {
       // Under v2 trigger groups JS owns replay, so native must not start (or, after a JS pause,
       // restart) the recorder from its own remote config: JS starts it with startRecording().
       const nativeAutoStart = enableSessionReplay && this._sessionReplayTriggerGroups === null
+      nativeSessionOwner = this
+      // Other clients can have joined or left since the config above was built.
+      sdkReplayConfig.captureNetworkTelemetry = onNativeSetup(this._replayNetworkClient, {
+        enableSessionReplay,
+        captureNetworkTelemetry,
+      })
       const pluginConfig = {
         sessionReplay: {
           enabled: nativeAutoStart,
@@ -5101,12 +5310,14 @@ export class PostHog extends PostHogCoreBase {
         },
         ...(options?.rageClickConfig && { rageClick: options.rageClickConfig }),
       }
-      nativeSessionOwner = this
-      await OptionalReactNativePlugin.setup(String(sessionId), sdkOptions, pluginConfig)
+      onNativeSession(String(sessionId))
+      const setupResult: unknown = await OptionalReactNativePlugin.setup(String(sessionId), sdkOptions, pluginConfig)
+      this._warnIfReplayNetworkCaptureNotApplied(setupResult)
       // Native resolves its own persisted opt-out over the config value passed above, so an
       // earlier optIn() keeps winning and sdkOptions.optOut alone can't opt a user back out.
       // Only an explicit optOut()/optIn() overwrites it, so re-assert JS consent every setup.
       await OptionalReactNativePlugin.setOptOut(this.optedOut)
+      await this._syncNativeReplayNetworkState()
       // A fresh native instance has no minimum override; give it one before it records.
       this._lastSentMinimumDurationMs = undefined
       await this._sendNativeMinimumDuration()

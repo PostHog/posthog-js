@@ -1,6 +1,13 @@
 package com.posthogreactnativeplugin
 
+import com.posthog.PostHogConfig
+import com.posthog.PostHogEventName
+import com.posthog.PostHogInterface
 import com.posthog.PostHogOkHttpInterceptor
+import com.posthog.internal.PostHogApi
+import com.posthog.internal.PostHogMemoryPreferences
+import com.posthog.internal.PostHogRemoteConfig
+import com.posthog.internal.replay.RRPluginEvent
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -10,11 +17,17 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.Closeable
+import java.io.IOException
 import java.lang.reflect.Proxy
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 
 class PostHogNetworkForwardingInterceptorTest {
   private class CountingInterceptor(
@@ -30,69 +43,102 @@ class PostHogNetworkForwardingInterceptorTest {
     }
   }
 
-  private val on = CountingInterceptor()
-  private val off = CountingInterceptor()
-  private val forwarder = PostHogNetworkForwardingInterceptor(on, off)
+  private class RecordedNetworkHarness : Closeable {
+    val sessionId: UUID = UUID.randomUUID()
+    val capturedUrls = CopyOnWriteArrayList<String>()
+    private val remoteExecutor = Executors.newSingleThreadExecutor()
+    val config: PostHogConfig =
+      PostHogConfig("phc_test", "http://localhost:1").apply {
+        preloadFeatureFlags = false
+        cachePreferences =
+          PostHogMemoryPreferences().apply {
+            setValue("capturePerformance", true)
+          }
+      }
 
-  @Test
-  fun `each flag value sends the call to its delegate only`() {
-    forwarder.captureNetworkTelemetry = true
-    forwarder.intercept(chain())
-    assertEquals(1, on.calls)
-    assertEquals(0, off.calls)
+    init {
+      config.remoteConfigHolder = PostHogRemoteConfig(config, PostHogApi(config), remoteExecutor)
+    }
 
-    forwarder.captureNetworkTelemetry = false
-    forwarder.intercept(chain())
-    assertEquals(1, on.calls)
-    assertEquals(1, off.calls)
+    val postHog: PostHogInterface =
+      Proxy.newProxyInstance(
+        PostHogInterface::class.java.classLoader,
+        arrayOf(PostHogInterface::class.java),
+      ) { proxy, method, args ->
+        when (method.name) {
+          "getConfig" -> config
+          "isOptOut" -> false
+          "isSessionReplayActive" -> true
+          "getSessionId" -> sessionId
+          "distinctId" -> "test-user"
+          "capture" -> {
+            val eventName = args?.getOrNull(0) as? String
+            val properties = args?.getOrNull(2) as? Map<*, *>
+            if (eventName == PostHogEventName.SNAPSHOT.event) {
+              val snapshotData = properties?.get("\$snapshot_data") as? List<*>
+              snapshotData.orEmpty().filterIsInstance<RRPluginEvent>().forEach { event ->
+                val data = event.data as? Map<*, *>
+                if (data?.get("plugin") == "rrweb/network@1") {
+                  val payload = data["payload"] as? Map<*, *>
+                  val requests = payload?.get("requests") as? List<*>
+                  requests.orEmpty().filterIsInstance<Map<*, *>>().forEach { req ->
+                    (req["name"] as? String)?.let { capturedUrls += it }
+                  }
+                }
+              }
+            }
+            Unit
+          }
+          "equals" -> proxy === args?.firstOrNull()
+          "hashCode" -> System.identityHashCode(proxy)
+          "toString" -> "FakePostHog"
+          else -> throw UnsupportedOperationException("Unexpected PostHogInterface call: ${method.name}")
+        }
+      } as PostHogInterface
+
+    fun awaitIdle() {
+      assertTrue("Timed out waiting for network capture processor", config.replayNetworkCaptureProcessor.awaitIdle())
+    }
+
+    override fun close() {
+      config.replayNetworkCaptureProcessor.awaitIdle()
+      config.replayNetworkCaptureProcessor.clearPending()
+      remoteExecutor.shutdownNow()
+    }
   }
 
-  @Test
-  fun `a flag change applies from the next call`() {
-    forwarder.intercept(chain())
-    forwarder.captureNetworkTelemetry = false
-    forwarder.intercept(chain())
-    forwarder.captureNetworkTelemetry = true
-    forwarder.intercept(chain())
-
-    assertEquals(2, on.calls)
-    assertEquals(1, off.calls)
-  }
+  private val delegate = CountingInterceptor()
 
   @Test
   fun `capture is on before any setup`() {
-    assertTrue(PostHogNetworkForwardingInterceptor(on, off).captureNetworkTelemetry)
+    assertTrue(PostHogNetworkForwardingInterceptor(delegate).captureNetworkTelemetry)
     assertTrue(PostHogNetworkForwardingInterceptor().captureNetworkTelemetry)
   }
 
   @Test
   fun `returns the delegate's response and rethrows its exception unchanged`() {
     val response = response()
-    assertSame(response, PostHogNetworkForwardingInterceptor(CountingInterceptor(response), off).intercept(chain()))
+    assertSame(response, PostHogNetworkForwardingInterceptor(CountingInterceptor(response)).intercept(chain()))
 
-    val error = java.io.IOException("offline")
+    val error = IOException("offline")
     try {
-      PostHogNetworkForwardingInterceptor(CountingInterceptor(error = error), off).intercept(chain())
+      PostHogNetworkForwardingInterceptor(CountingInterceptor(error = error)).intercept(chain())
       fail("expected the delegate's exception")
-    } catch (e: java.io.IOException) {
+    } catch (e: IOException) {
       assertSame(error, e)
     }
   }
 
   @Test
-  fun `skips Expo local file requests without invoking either delegate`() {
-    var onCalls = 0
-    var offCalls = 0
+  fun `skips Expo local file requests without invoking the delegate`() {
+    var delegateCalls = 0
     val clientForwarder =
       PostHogNetworkForwardingInterceptor(
-        captureOn = Interceptor { chain ->
-          onCalls++
-          chain.proceed(chain.request())
-        },
-        captureOff = Interceptor { chain ->
-          offCalls++
-          chain.proceed(chain.request())
-        },
+        delegate =
+          Interceptor { chain ->
+            delegateCalls++
+            chain.proceed(chain.request())
+          },
       )
     val fileInterceptor =
       Interceptor { chain ->
@@ -123,32 +169,156 @@ class PostHogNetworkForwardingInterceptorTest {
       assertEquals("local-bytes", res.body?.string())
     }
 
-    assertEquals(0, onCalls)
-    assertEquals(0, offCalls)
+    assertEquals(0, delegateCalls)
 
     clientForwarder.captureNetworkTelemetry = true
     client.newCall(Request.Builder().url("https://filesystem.local/path").build()).execute().use { assertEquals(200, it.code) }
     client.newCall(Request.Builder().url("http://filesystem.local:8080/path").build()).execute().use { assertEquals(200, it.code) }
     client.newCall(Request.Builder().url("http://user@filesystem.local/path").build()).execute().use { assertEquals(200, it.code) }
     client.newCall(Request.Builder().url("http://example.com/filesystem.local").build()).execute().use { assertEquals(200, it.code) }
-    assertEquals(4, onCalls)
-    assertEquals(0, offCalls)
+    assertEquals(4, delegateCalls)
   }
 
   @Test
-  fun `the production forwarder holds posthog-android interceptors with capture on and off`() {
+  fun `the production forwarder holds a PostHogOkHttpInterceptor delegate wired to live providers`() {
     val production = PostHogNetworkForwardingInterceptor()
 
-    assertTrue(captureFlagOf(production.captureOn))
-    assertFalse(captureFlagOf(production.captureOff))
+    assertTrue(production.delegate is PostHogOkHttpInterceptor)
+    val telemetryProvider = telemetryProviderOf(production.delegate)
+    val offGenProvider = offGenerationProviderOf(production.delegate)
+    assertNotNull(offGenProvider)
+
+    assertTrue(telemetryProvider())
+    assertEquals(0L, offGenProvider!!())
+
+    production.captureNetworkTelemetry = false
+    assertFalse(telemetryProvider())
+    assertEquals(1L, offGenProvider())
+
+    production.captureNetworkTelemetry = true
+    assertTrue(telemetryProvider())
+    assertEquals(1L, offGenProvider())
+
+    production.captureNetworkTelemetry = false
+    assertFalse(telemetryProvider())
+    assertEquals(2L, offGenProvider())
   }
 
-  private fun captureFlagOf(interceptor: Interceptor): Boolean {
-    assertTrue(interceptor is PostHogOkHttpInterceptor)
-    val field = PostHogOkHttpInterceptor::class.java.getDeclaredField("captureNetworkTelemetry")
-    field.isAccessible = true
-    return field.getBoolean(interceptor)
+  @Test
+  fun `mid-flight true to false drops the in-flight request while control request records`() {
+    RecordedNetworkHarness().use { harness ->
+      val liveForwarder = PostHogNetworkForwardingInterceptor(postHog = harness.postHog)
+      var onDownstream: (() -> Unit)? = null
+      val client = okHttpClient(liveForwarder) { onDownstream?.invoke() }
+
+      // Control request: captureNetworkTelemetry stays true throughout.
+      client.newCall(Request.Builder().url("https://api.example.com/control").build()).execute().use { res ->
+        assertEquals(200, res.code)
+        assertEquals("ok", res.body?.string())
+      }
+      harness.awaitIdle()
+      assertEquals(listOf("https://api.example.com/control"), harness.capturedUrls)
+
+      // Mid-flight true -> false: JS setup() disables native network telemetry while request is in flight.
+      harness.capturedUrls.clear()
+      onDownstream = { liveForwarder.captureNetworkTelemetry = false }
+      client.newCall(Request.Builder().url("https://api.example.com/in-flight-off").build()).execute().use { res ->
+        assertEquals(200, res.code)
+        assertEquals("ok", res.body?.string())
+      }
+      harness.awaitIdle()
+      assertTrue(harness.capturedUrls.isEmpty())
+    }
   }
+
+  @Test
+  fun `mid-flight true to false to true drops the in-flight request via off-generation and records the next`() {
+    RecordedNetworkHarness().use { harness ->
+      val liveForwarder = PostHogNetworkForwardingInterceptor(postHog = harness.postHog)
+      var onDownstream: (() -> Unit)? = null
+      val client = okHttpClient(liveForwarder) { onDownstream?.invoke() }
+
+      onDownstream = {
+        liveForwarder.captureNetworkTelemetry = false
+        liveForwarder.captureNetworkTelemetry = true
+      }
+      client.newCall(Request.Builder().url("https://api.example.com/in-flight-toggle").build()).execute().use { res ->
+        assertEquals(200, res.code)
+        assertEquals("ok", res.body?.string())
+      }
+      harness.awaitIdle()
+      assertTrue(harness.capturedUrls.isEmpty())
+
+      onDownstream = null
+      client.newCall(Request.Builder().url("https://api.example.com/after-re-enable").build()).execute().use { res ->
+        assertEquals(200, res.code)
+        assertEquals("ok", res.body?.string())
+      }
+      harness.awaitIdle()
+      assertEquals(listOf("https://api.example.com/after-re-enable"), harness.capturedUrls)
+    }
+  }
+
+  @Test
+  fun `mid-flight false to true does not record the in-flight request and records the next`() {
+    RecordedNetworkHarness().use { harness ->
+      val liveForwarder = PostHogNetworkForwardingInterceptor(postHog = harness.postHog)
+      liveForwarder.captureNetworkTelemetry = false
+      var onDownstream: (() -> Unit)? = null
+      val client = okHttpClient(liveForwarder) { onDownstream?.invoke() }
+
+      onDownstream = { liveForwarder.captureNetworkTelemetry = true }
+      client.newCall(Request.Builder().url("https://api.example.com/started-off").build()).execute().use { res ->
+        assertEquals(200, res.code)
+        assertEquals("ok", res.body?.string())
+      }
+      harness.awaitIdle()
+      assertTrue(harness.capturedUrls.isEmpty())
+
+      onDownstream = null
+      client.newCall(Request.Builder().url("https://api.example.com/started-on").build()).execute().use { res ->
+        assertEquals(200, res.code)
+        assertEquals("ok", res.body?.string())
+      }
+      harness.awaitIdle()
+      assertEquals(listOf("https://api.example.com/started-on"), harness.capturedUrls)
+    }
+  }
+
+  @Suppress("UNCHECKED_CAST")
+  private fun telemetryProviderOf(interceptor: Interceptor): () -> Boolean {
+    assertTrue(interceptor is PostHogOkHttpInterceptor)
+    val field = PostHogOkHttpInterceptor::class.java.getDeclaredField("captureNetworkTelemetryProvider")
+    field.isAccessible = true
+    return field.get(interceptor) as () -> Boolean
+  }
+
+  @Suppress("UNCHECKED_CAST")
+  private fun offGenerationProviderOf(interceptor: Interceptor): (() -> Long)? {
+    assertTrue(interceptor is PostHogOkHttpInterceptor)
+    val field = PostHogOkHttpInterceptor::class.java.getDeclaredField("captureNetworkTelemetryOffGenerationProvider")
+    field.isAccessible = true
+    return field.get(interceptor) as (() -> Long)?
+  }
+
+  private fun okHttpClient(
+    interceptor: Interceptor,
+    onDownstream: () -> Unit,
+  ): OkHttpClient =
+    OkHttpClient
+      .Builder()
+      .addInterceptor(interceptor)
+      .addInterceptor { chain ->
+        onDownstream()
+        Response
+          .Builder()
+          .request(chain.request())
+          .protocol(Protocol.HTTP_1_1)
+          .code(200)
+          .message("OK")
+          .body("ok".toResponseBody("text/plain".toMediaType()))
+          .build()
+      }.build()
 
   private companion object {
     fun response(): Response =

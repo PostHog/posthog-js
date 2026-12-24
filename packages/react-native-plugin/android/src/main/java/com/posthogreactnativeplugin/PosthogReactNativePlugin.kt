@@ -1,5 +1,6 @@
 package com.posthogreactnativeplugin
 
+import com.posthog.PostHog
 import com.posthog.PostHogBeforeSend
 import com.posthog.PostHogEvent
 import com.posthog.android.PostHogAndroidConfig
@@ -20,6 +21,19 @@ object PosthogReactNativePlugin {
    */
   @Volatile
   internal var bridgesIdentity: Boolean = true
+
+  /** The project token and host of the last JS `setup()`. */
+  @Volatile
+  internal var jsProject: Pair<String, String>? = null
+
+  /**
+   * Whether the shared instance is the JS client's project right now. Checked per use, as app code
+   * can close the instance JS set up and start another project's.
+   */
+  internal fun runsJsProject(): Boolean {
+    val (projectToken, host) = jsProject ?: return false
+    return bridgesIdentity && isSameProjectAsRunning(PostHog.getConfig(), ownConfig, projectToken, host)
+  }
 
   /**
    * Whether an opt-in is stored for early setup on the next launch. `false` when JS keeps consent

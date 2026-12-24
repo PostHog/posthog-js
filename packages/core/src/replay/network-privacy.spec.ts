@@ -701,6 +701,47 @@ describe('replay/network-privacy', () => {
       expect(scrubPayload(undefined, 'Response')).toBeUndefined()
     })
 
+    it.each([
+      ['a card number in a form body', new URLSearchParams({ pan: '4242 4242 4242 4242' }).toString()],
+      ['percent-encoded spaces', 'card=4111%201111%201111%201111'],
+      ['non-breaking spaces', 'card=4111%C2%A01111%C2%A01111%C2%A01111'],
+      ['JSON in a form body', 'data=%7B%22card%22%3A4111111111111111%7D'],
+      ['a form body in a form body', 'data=card%3D4111%2B1111%2B1111%2B1111'],
+      ['double-encoded spaces', 'data=card%253D4111%25201111%25201111%25201111'],
+      ['an SSN between encoded quotes', 'ssn=%22123-45-6789%22'],
+      ['a card number after a line break', JSON.stringify({ note: 'Card:\n4111111111111111' })],
+      ['a card number after a tab', JSON.stringify({ note: 'Card:\t4111 1111 1111 1111' })],
+      ['a card number after an escaped character', '{"note":"Card\\u00a04111\\u00a01111\\u00a01111\\u00a01111"}'],
+      ['JSON in a JSON string', JSON.stringify({ data: JSON.stringify({ note: 'Card:\n4111111111111111' }) })],
+      ['an escaped line break in a form body', 'data=%7B%22note%22%3A%22Card%3A%5Cn4111111111111111%22%7D'],
+    ])('redacts %s', (_name, body) => {
+      expect(scrubPayload(body, 'Request')).toBe('[SessionRecording] Request body redacted')
+    })
+
+    it.each([
+      ['percent-encoded', 'p%61ssword=x'],
+      ['JSON-escaped', '{"p\\u0061ssword":"x"}'],
+    ])('finds a %s credential keyword', (_name, body) => {
+      expect(scrubPayload(body, 'Request')).toBe('[SessionRecording] Request body redacted as might contain: password')
+    })
+
+    it.each([
+      'q=100%&x=1+2&y=%zz',
+      'time=2026-12-24T20%3A29%3A25%2B00%3A00',
+      'id=a2086e30-2564-40d2-b260-074641cd3b89&name=a+b',
+      'pan=4111+1111+1111+1112',
+      JSON.stringify({ path: 'C:\\4111\\1111\\1111\\1111', note: 'a\nb' }),
+      '\\'.repeat(3),
+    ])('returns %s as it is', (body) => {
+      expect(scrubPayload(body, 'Request')).toBe(body)
+    })
+
+    // Times out when a pattern backtracks over the whole run.
+    it.each(['\\', '%', '%25', '+', '\\u'])('handles a long run of %s', (part) => {
+      const body = part.repeat(300_000)
+      expect(scrubPayload(body, 'Request')).toBe(body)
+    })
+
     it('preserves host-deny and size-limit markers when preserveMarkers is true', () => {
       expect(scrubPayload('auth.segment.io is in deny list', 'Request', { preserveMarkers: true })).toBe(
         'auth.segment.io is in deny list'
