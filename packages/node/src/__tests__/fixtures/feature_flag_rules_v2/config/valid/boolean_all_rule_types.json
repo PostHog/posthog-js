@@ -2,6 +2,10 @@
   "version": 2,
   "return_type": "boolean",
   "default_value": false,
+  "holdout": {
+    "seed": "holdout-",
+    "exclusion_percentage": 5
+  },
   "rules": [
     {
       "id": "11111111-1111-4111-8111-111111111111",
@@ -59,11 +63,7 @@
           "weight": 50,
           "value": true
         }
-      ],
-      "holdout": {
-        "seed": "holdout-",
-        "exclusion_percentage": 5
-      }
+      ]
     }
   ]
 }

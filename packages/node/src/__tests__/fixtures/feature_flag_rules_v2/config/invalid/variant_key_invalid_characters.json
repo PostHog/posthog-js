@@ -26,11 +26,7 @@
           "weight": 50,
           "value": true
         }
-      ],
-      "holdout": {
-        "seed": "holdout-",
-        "exclusion_percentage": 5
-      }
+      ]
     }
   ]
 }

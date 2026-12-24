@@ -382,9 +382,6 @@ describe('$experiment_exposure', () => {
           ['rollout_miss_percentage_rollout', 'rollout_miss', 'percentage_rollout'],
           ['rollout_miss_experiment', 'rollout_miss', 'experiment'],
           ['experiment_paused', 'experiment_paused', 'experiment'],
-          ['holdout', 'holdout', 'experiment'],
-          // A holdout assigns no variant, even when its record names one.
-          ['readers.holdout_variant_key', 'holdout', 'experiment'],
         ] as const
       ).map(([source, code, ruleType]): [string, Record<string, unknown>] => [
         source,
@@ -395,12 +392,14 @@ describe('$experiment_exposure', () => {
           $feature_flag_rule_type: ruleType,
         },
       ]),
-      ...['no_rule_match', 'missing_group_key', 'dependency_error', 'error'].map(
+      ...['holdout', 'no_rule_match', 'missing_group_key', 'dependency_error', 'error'].map(
         (code): [string, Record<string, unknown>] => [
           code,
           { $feature_flag_config_version: 2, $feature_flag_reason_code: code },
         ]
       ),
+      // A holdout assigns no variant, even when its record names one.
+      ['readers.holdout_variant_key', { $feature_flag_config_version: 2, $feature_flag_reason_code: 'holdout' }],
       // A malformed split keeps its config version and reason, and loses the whole rule tuple.
       ...[
         'readers.partial_split_missing_rule_type',
@@ -446,11 +445,14 @@ describe('$experiment_exposure', () => {
       ['no_rule_match', {}, true],
       ['missing_group_key', {}, true],
       ['flag_disabled', {}, true],
+      // A holdout belongs to the flag. An older server names the experiment rule that had it.
+      ['holdout', {}, true],
+      ['holdout', { variantKey: 'annual-first' }, true],
       ['dependency_error', { failed: true, value: null }, true],
       ['error', { failed: true, value: null }, true],
       // A failed record reports no rule, whatever its reason code.
       ['experiment_split', { failed: true, value: null, variantKey: 'annual-first' }, true],
-      ['holdout', { failed: true, value: null }, false],
+      ['experiment_paused', { failed: true, value: null }, false],
       // A reason code this SDK does not know.
       ['future_reason', {}, false],
     ]
@@ -495,7 +497,6 @@ describe('$experiment_exposure', () => {
         ['rollout_miss', 'percentage_rollout'],
         ['rollout_miss', 'experiment'],
         ['experiment_paused', 'experiment'],
-        ['holdout', 'experiment'],
       ].flatMap((row) => TWO_PATHS.map((path) => [...row, path]))
     )('a %s of a %s rule names its rule (%s)', async (code, ruleType, path) => {
       const events = await readEvents(path, [response([v4Record(code, false, { ruleType, ruleId: RULE })])])
@@ -518,16 +519,13 @@ describe('$experiment_exposure', () => {
       ['targeting_match', { ruleId: RULE }],
       ['rollout_miss', { ruleId: RULE }],
       ['experiment_paused', { ruleId: RULE }],
-      ['holdout', { ruleId: RULE }],
       ['targeting_match', { ruleType: 'targeted_release' }],
       ['rollout_miss', { ruleType: 'percentage_rollout' }],
       ['experiment_paused', { ruleType: 'experiment' }],
-      ['holdout', { ruleType: 'experiment' }],
       // Rule types the reason code does not allow.
       ['targeting_match', { ruleId: RULE, ruleType: 'experiment' }],
       ['rollout_miss', { ruleId: RULE, ruleType: 'targeted_release' }],
       ['experiment_paused', { ruleId: RULE, ruleType: 'percentage_rollout' }],
-      ['holdout', { ruleId: RULE, ruleType: 'targeted_release' }],
       // A rule type this SDK does not know.
       ['targeting_match', { ruleId: RULE, ruleType: 'future_rule_type' }],
     ]
@@ -1108,8 +1106,8 @@ describe('$experiment_exposure', () => {
       expect(named(events, EXPOSURE)).toHaveLength(1)
     })
 
-    it.each(PATHS)('a holdout and a split of one rule are both reported (%s)', async (path) => {
-      const holdout = v4Record('holdout', false, { ruleType: 'experiment', ruleId: RULE, hasExperiment: true })
+    it.each(PATHS)('a holdout and a later split are both reported (%s)', async (path) => {
+      const holdout = v4Record('holdout', false, { hasExperiment: true })
       const events = await readEvents(path, [response([holdout]), response([split({ value: false })])], { reads: 2 })
 
       expect(named(events, FLAG_CALLED).map((event) => event.properties.$feature_flag_reason_code)).toEqual([

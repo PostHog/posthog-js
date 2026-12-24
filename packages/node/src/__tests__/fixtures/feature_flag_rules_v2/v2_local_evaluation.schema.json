@@ -104,6 +104,7 @@
             "properties": {
               "reason": {
                 "enum": [
+                  "holdout",
                   "no_rule_match",
                   "flag_disabled"
                 ]

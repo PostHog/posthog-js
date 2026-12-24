@@ -11,9 +11,10 @@ import type { PostHogFeatureFlag } from '../../types'
  * The poller calls {@link evaluateConfigV2Definition} for every loaded definition whose config
  * version is not 1. Nothing in this module is exported from the package.
  *
- * A config version 2 flag holds an ordered list of rules. The first rule whose targeting matches
- * decides the result, unless its rollout misses and the rule says to continue. The flags service
- * is the reference for every result this module returns, and the evaluator matches
+ * A config version 2 flag holds an optional holdout and an ordered list of rules. A held-out person
+ * gets the flag default before any rule is read. For everyone else, the first rule whose targeting
+ * matches decides the result, unless its rollout misses and the rule says to continue. The flags
+ * service is the reference for every result this module returns, and the evaluator matches
  * posthog-python's local evaluator.
  *
  * {@link parseConfigV2} reads a `filters` document. The parser is closed: an unknown config
@@ -21,7 +22,7 @@ import type { PostHogFeatureFlag } from '../../types'
  * filter value of a shape its operator does not read, so a document is never partly evaluated.
  * {@link evaluateConfigV2} returns exactly one of:
  *
- * - `evaluated`: the value, its reason code and the rule that produced it.
+ * - `evaluated`: the value, its reason code and the rule that produced it, if one did.
  * - `inconclusive`: a rule's targeting needs something the evaluator does not have, such as a
  *   person property the caller did not pass. Evaluation stops there. It does not skip the rule to
  *   try a later one, because an earlier rule that matches is terminal.
@@ -59,13 +60,20 @@ const MAX_OBJECT_DEPTH = 20
 const MAX_JSON_DEPTH = 127
 const MAX_U64 = BigInt('18446744073709551615')
 
-const CONFIG_FIELDS = new Set(['version', 'return_type', 'default_value', 'rules', 'aggregation_group_type_index'])
+const CONFIG_FIELDS = new Set([
+  'version',
+  'return_type',
+  'default_value',
+  'holdout',
+  'rules',
+  'aggregation_group_type_index',
+])
 const RULE_FIELDS = ['id', 'rule_type', 'targeting', 'description', 'metadata']
 const ROLLOUT_FIELDS = ['rollout_percentage', 'on_rollout_miss', 'assignment_algorithm', 'seed', 'assign_by']
 const FIELDS_BY_RULE_TYPE: Readonly<Record<string, ReadonlySet<string>>> = {
   targeted_release: new Set([...RULE_FIELDS, 'value']),
   percentage_rollout: new Set([...RULE_FIELDS, ...ROLLOUT_FIELDS, 'value']),
-  experiment: new Set([...RULE_FIELDS, ...ROLLOUT_FIELDS, 'paused', 'variants', 'holdout']),
+  experiment: new Set([...RULE_FIELDS, ...ROLLOUT_FIELDS, 'paused', 'variants']),
 }
 const VARIANT_FIELDS = new Set(['key', 'weight', 'value'])
 const HOLDOUT_FIELDS = new Set(['seed', 'exclusion_percentage'])
@@ -242,15 +250,16 @@ type Rule =
       readonly paused: boolean
       readonly rollout: Rollout
       readonly variants: readonly Variant[]
-      readonly holdout: Holdout | undefined
     }
 
 /**
- * A parsed `filters` document. `defaultValue` is `null` for a null default. `comparesDates` says
- * whether a rule has a date filter, so that evaluating the document can need the current time.
+ * A parsed `filters` document. `defaultValue` is `null` for a null default, and `holdout` is
+ * `undefined` for a flag without one. `comparesDates` says whether a rule has a date filter, so
+ * that evaluating the document can need the current time.
  */
 export type ConfigV2 = {
   readonly defaultValue: FlagRecordValue
+  readonly holdout: Holdout | undefined
   readonly rules: readonly Rule[]
   readonly comparesDates: boolean
 }
@@ -352,12 +361,13 @@ function readConfig(filters: unknown): ConfigV2 {
   if ((defaultValue !== null || returnType === 'boolean') && !VALUE_CHECKS[returnType](defaultValue)) {
     throw malformed('default_value')
   }
+  const holdout = hasOwn(document, 'holdout') ? readHoldout(document.holdout) : undefined
   const rules = array(document, 'rules', MAX_RULES).map((rule) => readRule(rule, returnType))
   if (new Set(rules.map((rule) => rule.id)).size !== rules.length) {
     throw malformed('rule.id')
   }
   const comparesDates = rules.some((rule) => rule.targeting.some((predicate) => DATE_OPERATORS.has(predicate.operator)))
-  return { defaultValue: defaultValue as FlagRecordValue, rules, comparesDates }
+  return { defaultValue: defaultValue as FlagRecordValue, holdout, rules, comparesDates }
 }
 
 /** Rejects values that the reference's JSON reader does not produce. */
@@ -522,8 +532,7 @@ function readRule(value: unknown, returnType: string): Rule {
   }
   const rollout = readRollout(rule)
   const variants = readVariants(rule, returnType)
-  const holdout = hasOwn(rule, 'holdout') ? readHoldout(rule.holdout) : undefined
-  return { ruleType: 'experiment', id, targeting, paused, rollout, variants, holdout }
+  return { ruleType: 'experiment', id, targeting, paused, rollout, variants }
 }
 
 function typedValue(mapping: Record<string, unknown>, returnType: string): FlagRecordValue {
@@ -734,6 +743,12 @@ export async function evaluateConfigV2WithHash(
   }
   const draws = new Draws(context.identifier, draw)
   try {
+    // The holdout comes before every rule, so a held-out person has a result even when a rule needs
+    // a property the caller did not pass. No rule produced it, so the result names none.
+    const holdout = config.holdout
+    if (holdout !== undefined && (await draws.includes('holdout', holdout.seed, holdout.exclusionPercentage))) {
+      return { outcome: 'evaluated', value: config.defaultValue, reason: 'holdout' }
+    }
     for (let index = 0; index < config.rules.length; index++) {
       const rule = config.rules[index]
       if (!rule.targeting.every((predicate) => matches(predicate, context))) {
@@ -778,15 +793,9 @@ async function applyRule(
   if (rule.ruleType === 'targeted_release') {
     return result('targeting_match', rule.value)
   }
-  if (rule.ruleType === 'experiment') {
-    // A paused rule and a holdout are terminal whatever the rule says about a miss.
-    if (rule.paused) {
-      return result('experiment_paused', defaultValue)
-    }
-    const holdout = rule.holdout
-    if (holdout !== undefined && (await draws.includes('holdout', holdout.seed, holdout.exclusionPercentage))) {
-      return result('holdout', defaultValue)
-    }
+  if (rule.ruleType === 'experiment' && rule.paused) {
+    // A paused rule is terminal whatever the rule says about a miss.
+    return result('experiment_paused', defaultValue)
   }
   const rollout = rule.rollout
   if (await draws.includes('rollout', rollout.seed, rollout.percentage)) {
