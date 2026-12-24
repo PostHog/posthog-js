@@ -127,6 +127,15 @@ describe('ignored and credential input masking', () => {
     expect(recorded).not.toContain('marker-default');
   });
 
+  it('does not show the length of an ignored value', () => {
+    const events: eventWithTime[] = [];
+    document.body.innerHTML = `<input class="${ignoreClass}" value="1234"><input class="${ignoreClass}" value="123456789012">`;
+    stop = record({ emit: (event) => events.push(event), ignoreClass });
+    const values = JSON.stringify(events).match(/"value":"[^"]*"/g);
+    expect(values).toHaveLength(2);
+    expect(new Set(values).size).toBe(1);
+  });
+
   it('does not record a value attribute set on an ignored textarea', async () => {
     const events: eventWithTime[] = [];
     document.body.innerHTML = `<textarea class="${ignoreClass}"></textarea>`;
