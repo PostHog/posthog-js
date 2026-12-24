@@ -1122,7 +1122,6 @@ function serializeElementNode(
         // A cleared field would otherwise record its default value or child text.
         (ignored && ('value' in attributes || n.firstChild)))
     ) {
-      // maskInputFn gets the live value only, so a cleared field masks its default here.
       attributes.value = value
         ? maskInputValue({
             element: n as HTMLElement,
@@ -1133,7 +1132,7 @@ function serializeElementNode(
             maskInputFn,
             ignored,
           })
-        : '*'.repeat(((n as HTMLInputElement).defaultValue || '').length);
+        : '';
     } else if (checked) {
       attributes.checked = checked;
     }
