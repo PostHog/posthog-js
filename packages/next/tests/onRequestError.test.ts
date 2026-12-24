@@ -624,6 +624,16 @@ describe('Next.js onRequestError', () => {
             },
         },
         {
+            name: 'a newer opt-out cookie precedes a stale opt-in cookie',
+            run: async () => {
+                await onRequestError(
+                    new Error('opted out'),
+                    { headers: { cookie: '__ph_opt_in_out_phc_test123=0; __ph_opt_in_out_phc_test123=1' } },
+                    {}
+                )
+            },
+        },
+        {
             name: 'outside the nodejs runtime',
             run: async () => {
                 process.env.NEXT_RUNTIME = 'edge'
@@ -635,6 +645,30 @@ describe('Next.js onRequestError', () => {
 
         expect(mockGetOrCreateNodeClient).not.toHaveBeenCalled()
         expect(mockCaptureExceptionImmediate).not.toHaveBeenCalled()
+    })
+
+    it('uses the first PostHog identity cookie when duplicate identity cookies are present', async () => {
+        const first = postHogCookie('phc_test123', {
+            distinct_id: 'first_user',
+            $device_id: 'first_device',
+            $sesid: [Date.now() - MINUTE_MS, 'first_session', Date.now() - HOUR_MS],
+        })
+        const second = postHogCookie('phc_test123', {
+            distinct_id: 'second_user',
+            $device_id: 'second_device',
+            $sesid: [Date.now() - MINUTE_MS, 'second_session', Date.now() - HOUR_MS],
+        })
+        const error = new Error('duplicate cookies')
+
+        await onRequestError(error, { headers: { cookie: `${first}; ${second}` } }, {})
+
+        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(error, {
+            distinctId: 'first_user',
+            properties: expect.objectContaining({
+                $session_id: 'first_session',
+                $device_id: 'first_device',
+            }),
+        })
     })
 
     it('does not throw or capture when beforeCapture throws', async () => {

@@ -12,4 +12,10 @@ export {
     readPostHogCookie,
     serializePostHogCookie,
 } from '@posthog/core'
-export type { ConsentConfig, ConsentCookieConfig, CookieStore, PostHogCookieState } from '@posthog/core'
+export type {
+    ConsentConfig,
+    ConsentCookieConfig,
+    CookieStore,
+    CookieStoreFromHeaderOptions,
+    PostHogCookieState,
+} from '@posthog/core'

@@ -110,7 +110,7 @@ export function getPostHogCookieValues(
     if (typeof cookieHeader !== 'string') {
       return {}
     }
-    const cookies = readCookieStore(cookieHeader)
+    const cookies = cookieStoreFromHeader(cookieHeader, { duplicatePrecedence: 'first' })
     const raw = cookies.get(getPostHogCookieName(apiKey))?.value
     if (!raw || isOptedOutByCookie(cookies, apiKey, optOutCapturingByDefault)) {
       return {}
@@ -146,11 +146,6 @@ export function getPostHogCookieValues(
   }
 }
 
-function readCookieStore(cookieHeader: string): ReturnType<typeof cookieStoreFromHeader> {
-  // The adapter keeps the last duplicate, while the browser reads the first.
-  return cookieStoreFromHeader(cookieHeader.split(';').reverse().join(';'))
-}
-
 function isOptedOutByCookie(
   cookies: ReturnType<typeof cookieStoreFromHeader>,
   apiKey: string,
@@ -172,7 +167,11 @@ export function isPostHogCookieOptedOut(
   try {
     // A request without a Cookie header has no consent cookie either.
     const header = typeof cookieHeader === 'string' ? cookieHeader : ''
-    return isOptedOutByCookie(readCookieStore(header), apiKey, optOutCapturingByDefault)
+    return isOptedOutByCookie(
+      cookieStoreFromHeader(header, { duplicatePrecedence: 'first' }),
+      apiKey,
+      optOutCapturingByDefault
+    )
   } catch {
     return false
   }
