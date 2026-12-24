@@ -1,4 +1,4 @@
-import type { JsonType } from '@posthog/core'
+import { type JsonType, PostHogPersistedProperty } from '@posthog/core'
 
 import { _resetDeprecationWarningsForTests } from '@/client'
 import { CaptureExceptionOptions, EventMessage, PostHog, PostHogOptions } from '@/entrypoints/index.node'
@@ -135,6 +135,62 @@ describe('layered event values', () => {
     expect(seen).toHaveLength(1)
     return { event, hookSaw: seen[0] }
   }
+
+  describe('superProperties option', () => {
+    const optOutClient = (): PostHog =>
+      harness.makeClient({ defaultOptIn: false, superProperties: { environment: 'production', region: 'us' } })
+
+    it('is on the first wire event, copied from the caller, and the event wins over it', async () => {
+      const superProperties = { environment: 'production', region: 'us' }
+      const event = await sendOne(
+        (client) => {
+          superProperties.environment = 'changed after init'
+          client.capture({ distinctId: 'u', event: 'e', properties: { region: 'eu' } })
+        },
+        { superProperties }
+      )
+
+      expect(event.properties).toMatchObject({ environment: 'production', region: 'eu' })
+    })
+
+    it('is kept while opted out and sent after optIn()', async () => {
+      const client = optOutClient()
+      client.capture({ distinctId: 'u', event: 'while_opted_out' })
+      await client.flush()
+      expect(wireEvents()).toHaveLength(0)
+
+      await client.optIn()
+      client.capture({ distinctId: 'u', event: 'after_opt_in' })
+      await client.flush()
+
+      expect(wireEvents()).toHaveLength(1)
+      expect(wireEvents()[0]).toMatchObject({ event: 'after_opt_in', properties: { environment: 'production' } })
+    })
+
+    it.each<[string, unknown]>([
+      ['a string', 'prod'],
+      ['an array', ['a']],
+      ['a number', 1],
+    ])('logs an error and ignores %s', async (_label, superProperties) => {
+      const event = await sendOne((client) => client.capture({ distinctId: 'u', event: 'e' }), {
+        superProperties: superProperties as any,
+      })
+
+      expect(event.properties).not.toHaveProperty('0')
+      expect(console.error).toHaveBeenCalledWith('[PostHog] superProperties takes an object; ignoring the value')
+    })
+
+    it.each<[string, PostHogOptions]>([
+      ['is empty', { superProperties: {} }],
+      ['is null', { superProperties: null as any }],
+      ['is set on a disabled client', { disabled: true, superProperties: { environment: 'production' } }],
+    ])('stores nothing when it %s', (_label, options) => {
+      const client = harness.makeClient(options)
+
+      expect(client.getPersistedProperty(PostHogPersistedProperty.Props)).toBeUndefined()
+      expect(console.error).not.toHaveBeenCalled()
+    })
+  })
 
   describe('properties', () => {
     it.each<[string, Layers, JsonType]>([

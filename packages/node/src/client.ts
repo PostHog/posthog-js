@@ -662,10 +662,16 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     super(normalizedApiKey, normalizedOptions)
 
     this.options = normalizedOptions
-    if (normalizedOptions.superProperties) {
-      // Set here and not through register(), which applies later, so the first capture() already has them.
-      this.props = { ...normalizedOptions.superProperties }
-      this.setPersistedProperty(PostHogPersistedProperty.Props, this.props)
+    const superProperties: unknown = normalizedOptions.superProperties
+    if (!this.disabled && superProperties !== undefined && superProperties !== null) {
+      if (!isPlainObject(superProperties)) {
+        // console.error, not this._logger: the logger only prints in debug mode, and the properties are lost.
+        console.error('[PostHog] superProperties takes an object; ignoring the value')
+      } else if (Object.keys(superProperties).length > 0) {
+        // The same store as register(), written directly because a constructor can't await it.
+        this.props = { ...normalizedOptions.superProperties }
+        this.setPersistedProperty(PostHogPersistedProperty.Props, this.props)
+      }
     }
     if (keyProblem) {
       // console.error, not this._logger: the logger only prints in debug mode, and the client sends nothing.
@@ -4069,7 +4075,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   }
 
   /**
-   * Remove a property added with `register()`.
+   * Remove a property added with `register()` or the `superProperties` option.
    *
    * {@label Capture}
    *
