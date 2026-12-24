@@ -284,7 +284,8 @@ export type PostHogSessionReplayConfig = {
    *
    * On Android, automatic capture covers React Native's `NetworkingModule`. Expo SDK 56+ apps
    * using `expo/fetch` require manual setup (see the `@posthog/react-native-plugin` README).
-   * Recorded URLs include query strings and fragments.
+   * Recorded URLs include query strings. URL fragments are removed with `@posthog/react-native-plugin`
+   * `3.3.0` or later; older versions can record them.
    *
    * @default true
    */
@@ -294,7 +295,15 @@ export type PostHogSessionReplayConfig = {
    * Requires both this local option and the project's remote `networkPayloadCapture.recordHeaders`
    * setting to be `true`, as well as network timing capture and active session replay.
    * When enabled, JavaScript owns network request capture and native network recording is turned off at setup.
-   * Android and iOS only. Requires `@posthog/react-native-plugin`.
+   * Requests that don't go through the global `fetch` or `XMLHttpRequest`, such as native image loads, are then
+   * not recorded.
+   * On iOS this doesn't apply when app code sets up `PostHogSDK.shared` itself: native network recording
+   * keeps the app's setting, and headers and bodies aren't captured. To turn native recording off, set
+   * `sessionReplayConfig.captureNetworkTelemetry` to `false` in the app's `PostHogConfig`.
+   * On Android, a `PostHogOkHttpInterceptor` that your app adds itself keeps recording. Its records skip
+   * `maskCapturedNetworkRequest`, and requests that JavaScript also records appear twice. Replace it with
+   * `PosthogReactNativePlugin.networkInterceptor()`.
+   * Android and iOS only. Requires `@posthog/react-native-plugin` `3.3.0` or later.
    *
    * @default false
    */
@@ -303,8 +312,18 @@ export type PostHogSessionReplayConfig = {
    * Enable capturing network request and response bodies in session replay.
    * Requires both this local option and the project's remote `networkPayloadCapture.recordBody`
    * setting to be `true`, as well as network timing capture and active session replay.
+   * If a custom `fetch` returns its own kind of response object, the body is recorded as your app reads it, so
+   * data that the object decrypts is recorded decrypted. Use `maskCapturedNetworkRequest` to redact or drop it.
    * When enabled, JavaScript owns network request capture and native network recording is turned off at setup.
-   * Android and iOS only. Requires `@posthog/react-native-plugin`.
+   * Requests that don't go through the global `fetch` or `XMLHttpRequest`, such as native image loads, are then
+   * not recorded.
+   * On iOS this doesn't apply when app code sets up `PostHogSDK.shared` itself: native network recording
+   * keeps the app's setting, and headers and bodies aren't captured. To turn native recording off, set
+   * `sessionReplayConfig.captureNetworkTelemetry` to `false` in the app's `PostHogConfig`.
+   * On Android, a `PostHogOkHttpInterceptor` that your app adds itself keeps recording. Its records skip
+   * `maskCapturedNetworkRequest`, and requests that JavaScript also records appear twice. Replace it with
+   * `PosthogReactNativePlugin.networkInterceptor()`.
+   * Android and iOS only. Requires `@posthog/react-native-plugin` `3.3.0` or later.
    *
    * @default false
    */
@@ -314,7 +333,16 @@ export type PostHogSessionReplayConfig = {
    * the native bridge. Replaces the default body-content scrubber when supplied. Return `null`
    * or `undefined` to drop the record.
    * When supplied, JavaScript owns network request capture and native network recording is turned off at setup.
-   * Android and iOS only. Requires `@posthog/react-native-plugin`.
+   * Requests that don't go through the global `fetch` or `XMLHttpRequest`, such as native image loads, are then
+   * not recorded.
+   * On iOS this doesn't apply when app code sets up `PostHogSDK.shared` itself: native network recording
+   * keeps the app's setting, so this callback doesn't see those requests, and JavaScript headers and bodies
+   * aren't captured. To turn native recording off, set `sessionReplayConfig.captureNetworkTelemetry` to
+   * `false` in the app's `PostHogConfig`.
+   * On Android, a `PostHogOkHttpInterceptor` that your app adds itself keeps recording. Its records skip
+   * `maskCapturedNetworkRequest`, and requests that JavaScript also records appear twice. Replace it with
+   * `PosthogReactNativePlugin.networkInterceptor()`.
+   * Android and iOS only. Requires `@posthog/react-native-plugin` `3.3.0` or later.
    */
   maskCapturedNetworkRequest?: (
     request: PostHogCapturedNetworkRequest

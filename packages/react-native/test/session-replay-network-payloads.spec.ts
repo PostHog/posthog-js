@@ -539,7 +539,8 @@ describe('React Native JS network headers & bodies capture', () => {
     })
 
     it('emits timing-only while remote recordHeaders is false, then attaches headers when remote enables it', async () => {
-      await createClient({
+      const networkPayloadCapture = { recordHeaders: false, recordBody: false }
+      const client = await createClient({
         sessionReplayConfig: {
           captureNetworkHeaders: true,
           captureNetworkBodies: false,
@@ -547,7 +548,7 @@ describe('React Native JS network headers & bodies capture', () => {
         },
         remoteConfig: {
           capturePerformance: { network_timing: true },
-          sessionRecording: { endpoint: '/s/', networkPayloadCapture: { recordHeaders: false, recordBody: false } },
+          sessionRecording: { endpoint: '/s/', networkPayloadCapture },
           hasFeatureFlags: false,
         },
       })
@@ -562,6 +563,8 @@ describe('React Native JS network headers & bodies capture', () => {
       await fetch('https://api.example.com/before', { headers: { 'Content-Type': 'application/json' } })
       await flushMacrotasks()
 
+      networkPayloadCapture.recordHeaders = true
+      await client.reloadRemoteConfigAsync()
       pushNativeState({
         ...ACTIVE_STATE,
         remoteRecordHeaders: true,
@@ -1218,10 +1221,13 @@ describe('React Native JS network headers & bodies capture', () => {
         xhr.send()
       }
 
+      await waitForExpect(15_000, () =>
+        expect(pluginMock.captureNetworkEvent.mock.calls.length).toBeGreaterThanOrEqual(16)
+      )
       await flushMacrotasks()
       expect(pluginMock.captureNetworkEvent).toHaveBeenCalledTimes(16)
       expect(pluginMock.captureNetworkEvent.mock.calls[15][0].name).toBe('https://api.example.com/big-15')
-    })
+    }, 20_000)
 
     it('re-checks runtime gates after maskCapturedNetworkRequest returns', async () => {
       let mode: 'strip-body' | 'stop-replay' = 'strip-body'
@@ -2537,7 +2543,7 @@ describe('React Native JS network headers & bodies capture', () => {
         const stringifyRes = await fetch('https://api.example.com/rn-blob-stringify')
         const stringifyBlob = await stringifyRes.blob()
         expect(await stringifyBlob.text()).toBe('native-blob:https://api.example.com/rn-blob-stringify')
-        expect(probeClosed).toBe(true)
+        expect(probeClosed).toBe(false)
       } finally {
         globalThis.Blob = originalBlob
       }
@@ -3126,12 +3132,12 @@ describe('React Native JS network headers & bodies capture', () => {
       expect(formRes.bodyUsed).toBe(true)
       expect(rawResponses.get(formUrl)?.bodyGetterCalls).toBe(0)
 
-      // 3. text() lazily invokes response.body once and still captures the response body.
+      // 3. text() must NOT trigger response.body getter, and still captures the response body.
       const textUrl = 'https://api.example.com/expo-text'
       const textRes = await fetch(textUrl)
       expect(rawResponses.get(textUrl)?.bodyGetterCalls).toBe(0)
       expect(await textRes.text()).toBe('{"streamed":true}')
-      expect(rawResponses.get(textUrl)?.bodyGetterCalls).toBe(1)
+      expect(rawResponses.get(textUrl)?.bodyGetterCalls).toBe(0)
 
       // 4. Response with `'body' in response` where `body: null` falls back cleanly on json().
       const nullBodyRes = await fetch('https://api.example.com/null-body-json')

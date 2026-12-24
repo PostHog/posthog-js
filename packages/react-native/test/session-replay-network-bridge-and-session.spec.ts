@@ -390,6 +390,276 @@ describe('React Native JS network capture session activity and native bridge gua
     })
   })
 
+  describe('network options that an app-owned native setup does not apply', () => {
+    const countWarnings = async (
+      setupResult: unknown,
+      sessionReplayConfig: PostHogSessionReplayConfig,
+      afterCreate?: (client: PostHog) => Promise<unknown>
+    ): Promise<string[]> => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      pluginMock.setup.mockImplementation(async () => setupResult)
+      try {
+        const { client } = await createClient({ sessionReplayConfig })
+        await waitForExpect(2000, () => expect(pluginMock.setOptOut).toHaveBeenCalled())
+        await afterCreate?.(client)
+        return warnSpy.mock.calls.map(([message]) => String(message))
+      } finally {
+        pluginMock.setup.mockImplementation(async () => {})
+        warnSpy.mockRestore()
+      }
+    }
+
+    it.each<[string, PostHogSessionReplayConfig]>([
+      ['captureNetworkHeaders', { captureNetworkHeaders: true }],
+      ['captureNetworkBodies', { captureNetworkBodies: true }],
+      ['maskCapturedNetworkRequest', { maskCapturedNetworkRequest: (request) => request }],
+    ])('warns once and names the native setting for %s', async (_name, config) => {
+      const warnings = await countWarnings({ networkCaptureApplied: false }, config)
+      expect(warnings).toHaveLength(1)
+      expect(warnings[0]).toContain('maskCapturedNetworkRequest')
+      expect(warnings[0]).toContain('captureNetworkTelemetry = false')
+    })
+
+    it('does not warn again when setup runs a second time', async () => {
+      let failFirstSetup!: (error: Error) => void
+      pluginMock.setOptOut.mockImplementationOnce(() => new Promise((_resolve, reject) => (failFirstSetup = reject)))
+      const warnings = await countWarnings(
+        { networkCaptureApplied: false },
+        { captureNetworkHeaders: true },
+        (client) => {
+          failFirstSetup(new Error('first setup fails'))
+          return client.startSessionRecording()
+        }
+      )
+      expect(pluginMock.setup.mock.calls.length).toBeGreaterThan(1)
+      expect(warnings.filter((message) => message.includes('PostHogSDK.shared'))).toHaveLength(1)
+    })
+
+    it.each<[string, unknown, PostHogSessionReplayConfig]>([
+      ['no network option is set', { networkCaptureApplied: false }, { captureNetworkHeaders: false }],
+      ['native applied the options', { networkCaptureApplied: true }, { captureNetworkHeaders: true }],
+      ['native resolves null', null, { captureNetworkHeaders: true }],
+      ['native resolves undefined', undefined, { captureNetworkHeaders: true }],
+    ])('does not warn when %s', async (_name, setupResult, config) => {
+      expect(await countWarnings(setupResult, config)).toEqual([])
+    })
+  })
+
+  describe('native states that arrive out of order', () => {
+    const OLDER_STATE = { ...ACTIVE_STATE, replayActive: false, replayActivationGeneration: 0 }
+
+    const recordedNames = async (url: string): Promise<string[]> => {
+      defaultCaptureNetworkEvent.mockClear()
+      await (await fetch(url)).text()
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      return defaultCaptureNetworkEvent.mock.calls.map(([item]) => item.name)
+    }
+
+    it('keeps a state pushed while an older one was on its way', async () => {
+      const { client } = await createClient({ sessionReplayConfig: { captureNetworkHeaders: true } })
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      defaultGetSessionReplayNetworkState.mockClear()
+      defaultGetSessionReplayNetworkState.mockImplementationOnce(async () => {
+        pushNativeState(ACTIVE_STATE)
+        return OLDER_STATE
+      })
+
+      await client.reloadFeatureFlagsAsync()
+      await waitForExpect(2000, () => expect(defaultGetSessionReplayNetworkState).toHaveBeenCalledTimes(2))
+      expect(await recordedNames('https://api.example.com/latest')).toEqual(['https://api.example.com/latest'])
+    })
+
+    it('stops reading again while native keeps pushing states', async () => {
+      const { client } = await createClient({ sessionReplayConfig: { captureNetworkHeaders: true } })
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      defaultGetSessionReplayNetworkState.mockClear()
+      defaultGetSessionReplayNetworkState.mockImplementation(async () => {
+        pushNativeState(ACTIVE_STATE)
+        return OLDER_STATE
+      })
+
+      await client.reloadFeatureFlagsAsync()
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      expect(defaultGetSessionReplayNetworkState).toHaveBeenCalledTimes(3)
+      expect(await recordedNames('https://api.example.com/latest')).toEqual(['https://api.example.com/latest'])
+    })
+
+    it('applies a read state when nothing was pushed meanwhile', async () => {
+      const { client } = await createClient({ sessionReplayConfig: { captureNetworkHeaders: true } })
+      pushNativeState(ACTIVE_STATE)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      mockState.current = OLDER_STATE
+
+      await client.reloadFeatureFlagsAsync()
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      expect(await recordedNames('https://api.example.com/inactive')).toEqual([])
+    })
+  })
+
+  describe('network capture with a second client of the project', () => {
+    const OTHER_TOKEN = 'other-project-token'
+    const ITEM_URL = 'https://api.example.com/item'
+    const PAYLOADS_OFF_CONFIG = {
+      ...DEFAULT_REMOTE_CONFIG,
+      sessionRecording: { endpoint: '/s/', networkPayloadCapture: { recordHeaders: false, recordBody: false } },
+    }
+
+    const settle = async (): Promise<void> => {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+
+    const answerRequests = (path: string, answer: () => Response | Promise<Response>): void => {
+      const inner = globalThis.fetch
+      globalThis.fetch = (async (input: any, init: any) =>
+        String(input).includes(path) ? answer() : inner(input, init)) as typeof fetch
+    }
+    const jsonResponse = (body: object, status = 200): Response =>
+      new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+    const addClient = async ({
+      token = TOKEN,
+      captureNetworkHeaders = true,
+      enableSessionReplay = true,
+      storedConfig = DEFAULT_REMOTE_CONFIG,
+    }: {
+      token?: string
+      captureNetworkHeaders?: boolean
+      enableSessionReplay?: boolean
+      storedConfig?: object
+    } = {}): Promise<PostHog> => {
+      const client = new PostHog(token, {
+        host: HOST,
+        customStorage: seedStorage(storedConfig, token),
+        enableSessionReplay,
+        preloadFeatureFlags: false,
+        flushInterval: 0,
+        captureAppLifecycleEvents: false,
+        capturePushNotificationSubscriptions: false,
+        capturePushNotificationOpened: false,
+        errorTracking: { autocapture: false },
+        sessionReplayConfig: { captureNetworkHeaders },
+      })
+      clients.push(client)
+      await client.ready()
+      await settle()
+      return client
+    }
+
+    const shutDown = async (client: PostHog): Promise<void> => {
+      clients.splice(clients.indexOf(client), 1)
+      await client.shutdown()
+      await settle()
+    }
+
+    const recordItems = async (): Promise<Array<{ item: any; sessionId: string }>> => {
+      defaultCaptureNetworkEvent.mockClear()
+      await (await fetch(ITEM_URL, { headers: { 'x-mark': '1' } })).text()
+      await settle()
+      return defaultCaptureNetworkEvent.mock.calls.map(([item, , meta]) => ({ item, sessionId: meta.sessionId }))
+    }
+
+    const expectCapturedBy = async (client: PostHog): Promise<void> => {
+      expect(stateListeners.size).toBe(1)
+      const sessionId = client.getSessionId()
+      const records = await recordItems()
+      expect(records).toHaveLength(1)
+      expect(records[0].item).toMatchObject({ name: ITEM_URL, requestHeaders: { 'x-mark': '1' } })
+      expect(records[0].sessionId).toBe(sessionId)
+    }
+
+    const expectNoCapture = async (): Promise<void> => {
+      expect(stateListeners.size).toBe(0)
+      expect(await recordItems()).toEqual([])
+    }
+
+    beforeEach(() => {
+      mockState.current = ACTIVE_STATE
+    })
+
+    it('ends with the last client, and does not return to one that was shut down', async () => {
+      const { client: first } = await createClient({ sessionReplayConfig: { captureNetworkHeaders: true } })
+      const second = await addClient()
+      await shutDown(first)
+      await expectCapturedBy(second)
+      const startSession = (OptionalReactNativePlugin as any).startSession as ReturnType<typeof vi.fn>
+      startSession.mockClear()
+      await shutDown(second)
+      await expectNoCapture()
+      expect(startSession).not.toHaveBeenCalled()
+    })
+
+    it('does not return to a client of another project', async () => {
+      Platform.OS = 'ios'
+      installMockFetch()
+      const first = await addClient({ enableSessionReplay: false })
+      expect(stateListeners.size).toBe(1)
+      const other = await addClient({ token: OTHER_TOKEN })
+      await shutDown(other)
+      await expectNoCapture()
+      expect(first).toBeDefined()
+    })
+
+    it('keeps payloads off when the second client loaded the /config that turned them off', async () => {
+      await createClient({ sessionReplayConfig: { captureNetworkHeaders: true } })
+      await settle()
+      const second = await addClient()
+      answerRequests('/config', () => jsonResponse(PAYLOADS_OFF_CONFIG))
+      await second.reloadRemoteConfigAsync()
+      await shutDown(second)
+
+      const records = await recordItems()
+      expect(records).toHaveLength(1)
+      expect(records[0].item.requestHeaders).toBeUndefined()
+    })
+
+    it('keeps payloads off for the second client when the first one loaded the /config that turned them off', async () => {
+      const { client: first } = await createClient({ sessionReplayConfig: { captureNetworkHeaders: true } })
+      let config = (): Response => jsonResponse(PAYLOADS_OFF_CONFIG)
+      answerRequests('/config', () => config())
+      await first.reloadRemoteConfigAsync()
+      config = () => jsonResponse({}, 400)
+      await addClient()
+
+      const records = await recordItems()
+      expect(records).toHaveLength(1)
+      expect(records[0].item.requestHeaders).toBeUndefined()
+    })
+
+    it('lets native enable payloads that only a stored config had off', async () => {
+      Platform.OS = 'ios'
+      installMockFetch()
+      answerRequests('/config', () => jsonResponse({}, 400))
+      // A project that no other test here loaded a /config for.
+      await expectCapturedBy(await addClient({ token: 'stored-config-only', storedConfig: PAYLOADS_OFF_CONFIG }))
+    })
+
+    it('ignores a failed /config load when /flags rewrote the cache meanwhile', async () => {
+      const { client } = await createClient({ sessionReplayConfig: { captureNetworkHeaders: true } })
+      await settle()
+      let sessionRecording: unknown = false
+      answerRequests('/flags', () => jsonResponse({ featureFlags: {}, flags: {}, sessionRecording } as object))
+      await client.reloadFeatureFlagsAsync()
+
+      let failConfig!: () => void
+      const configRequested = new Promise<void>((requested) => {
+        answerRequests('/config', () => {
+          requested()
+          return new Promise((resolve) => (failConfig = () => resolve(jsonResponse({}, 400))))
+        })
+      })
+      const reload = client.reloadRemoteConfigAsync()
+      await configRequested
+      sessionRecording = { endpoint: '/s/' }
+      await client.reloadFeatureFlagsAsync()
+      failConfig()
+      await reload
+      await settle()
+
+      pushNativeState(ACTIVE_STATE)
+      await expectCapturedBy(client)
+    })
+  })
+
   describe('mirror sync timeout, stop/reset/optOut holds, and multi-client ownership (#16, #17, #18, #20)', () => {
     it('bounds _syncNativeReplayNetworkState with NATIVE_CALL_TIMEOUT_MS and awaits hydration on start/stop/setup (#16)', async () => {
       vi.useFakeTimers()
@@ -572,7 +842,7 @@ describe('React Native JS network capture session activity and native bridge gua
       await optOutPromise
     })
 
-    it('tears down previous same-project owner on remount and prevents different-project clients from hijacking capture (#20)', async () => {
+    it('keeps one capture on remount and prevents different-project clients from hijacking capture (#20)', async () => {
       const { client: firstClient, baseFetch } = await createClient({
         sessionReplayConfig: { captureNetworkHeaders: true },
       })
@@ -608,7 +878,7 @@ describe('React Native JS network capture session activity and native bridge gua
         ).toHaveLength(1)
       )
 
-      // 2. Same-project remount without shutting down firstClient tears down firstClient cleanly (no double-emit).
+      // 2. Same-project remount without shutting down firstClient keeps one capture (no double-emit).
       defaultCaptureNetworkEvent.mockClear()
       const remountedClient = new PostHog(TOKEN, {
         host: HOST,
@@ -635,7 +905,7 @@ describe('React Native JS network capture session activity and native bridge gua
       await new Promise((r) => setTimeout(r, 20))
       expect(defaultCaptureNetworkEvent).toHaveBeenCalledTimes(1)
 
-      // 3. Same-project remount with JS network capture OFF tears down remountedClient's capture and restores fetch.
+      // 3. Same-project remount with the network options off keeps capture for the live clients, without payloads.
       const noCaptureClient = new PostHog(TOKEN, {
         host: HOST,
         customStorage: seedStorage(),
@@ -652,9 +922,16 @@ describe('React Native JS network capture session activity and native bridge gua
       await noCaptureClient.ready()
       await waitForExpect(2000, () => expect(pluginMock.setup).toHaveBeenCalledTimes(3))
 
+      expect(stateListeners.size).toBe(1)
+      expect(pluginMock.setup.mock.calls[2][2].sessionReplay.sdkReplayConfig.captureNetworkTelemetry).toBe(false)
+      defaultCaptureNetworkEvent.mockClear()
+      await fetch('https://api.example.com/without-options', { headers: { 'x-mark': '1' } })
+      await waitForExpect(2000, () => expect(defaultCaptureNetworkEvent).toHaveBeenCalledTimes(1))
+      expect(defaultCaptureNetworkEvent.mock.calls[0][0].requestHeaders).toBeUndefined()
+
+      await Promise.all([firstClient, remountedClient, noCaptureClient].map((client) => client.shutdown()))
       expect(stateListeners.size).toBe(0)
       expect(globalThis.fetch).toBe(baseFetch)
-      expect(firstClient).toBeDefined()
     })
 
     it('does not wedge mirror at explicitlyStopped/Infinity when onRemoteSessionRecordingDisabled() or reset() runs during a failing stopSessionRecording() from unknown (#17, #18)', async () => {
@@ -759,12 +1036,11 @@ describe('React Native JS network capture session activity and native bridge gua
       })
     })
 
-    it('tears down an earlier JS network capture owner with enableSessionReplay: false when a later client initializes native with captureNetworkHeaders: false (#20)', async () => {
+    it('keeps the capture of an earlier client with enableSessionReplay: false when a later client initializes native with captureNetworkHeaders: false (#20)', async () => {
       Platform.OS = 'ios'
       const baseFetch = installMockFetch()
 
-      // Client A: enableSessionReplay: false, captureNetworkHeaders: true -> sets activeReplayNetworkCaptureOwner,
-      // while nativeSessionOwner stays undefined because native plugin is never set up.
+      // Client A: enableSessionReplay: false, captureNetworkHeaders: true -> installs capture, and never sets native up.
       const clientA = new PostHog(TOKEN, {
         host: HOST,
         customStorage: seedStorage(),
@@ -785,7 +1061,7 @@ describe('React Native JS network capture session activity and native bridge gua
       expect(globalThis.fetch).not.toBe(baseFetch)
 
       // Client B: same project, enableSessionReplay: true, captureNetworkHeaders: false -> initializes native
-      // and must tear down Client A's JS capture & state listener.
+      // and takes over Client A's capture, so native must not record as well.
       const clientB = new PostHog(TOKEN, {
         host: HOST,
         customStorage: seedStorage(),
@@ -802,8 +1078,8 @@ describe('React Native JS network capture session activity and native bridge gua
       await clientB.ready()
       await waitForExpect(2000, () => expect(pluginMock.setup).toHaveBeenCalledTimes(1))
 
-      expect(stateListeners.size).toBe(0)
-      expect(globalThis.fetch).toBe(baseFetch)
+      expect(stateListeners.size).toBe(1)
+      expect(pluginMock.setup.mock.calls[0][2].sessionReplay.sdkReplayConfig.captureNetworkTelemetry).toBe(false)
     })
 
     it('preserves a single live capture controller across concurrent same-project construction (StrictMode double-mount race) (#30)', async () => {

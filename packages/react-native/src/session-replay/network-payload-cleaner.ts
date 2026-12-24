@@ -4,7 +4,6 @@ import {
   MAX_PAYLOAD_SIZE_BYTES,
   MOBILE_HEADER_DENY_LIST,
   MOBILE_HEADER_DENY_SUBSTRINGS,
-  REDACTED_HEADER_VALUE,
   containsCreditCardNumberInText,
   containsSSNInText,
   hasDisallowedControlCharacters,
@@ -19,12 +18,9 @@ import {
 
 export {
   BODY_TOO_LARGE_MARKER,
-  DEFAULT_PAYLOAD_HOST_DENY_LIST as PAYLOAD_HOST_DENY_LIST,
   MAX_PAYLOAD_SIZE_BYTES as MAX_NETWORK_BODY_BYTES,
-  REDACTED_HEADER_VALUE as REDACTED_VALUE,
   containsCreditCardNumberInText as containsPaymentCardNumber,
   containsSSNInText as containsUsSsn,
-  hasDisallowedControlCharacters as hasExcludedControlChars,
   utf8Length,
 }
 
@@ -331,8 +327,61 @@ export const redactHeaders = (headers: Record<string, string> | undefined): Reco
   return redacted
 }
 
-export const isHostOnDenyList = (hostname: string): boolean =>
-  isHostOnCoreDenyList({ hostname }, DEFAULT_PAYLOAD_HOST_DENY_LIST).isHostDenied
+const IDNA_IGNORED_CHARS_REGEX =
+  /\u00AD|\u034F|[\u180B-\u180F]|[\u200B-\u200D]|\u2060|\u2064|[\uFE00-\uFE0F]|\uFEFF|\uD82F[\uDCA0-\uDCA3]|\uD834[\uDD73-\uDD7A]|\uDB40[\uDD00-\uDDEF]/g
+const IDNA_FULL_STOPS_REGEX = /[\u3002\uFF0E\uFF61]/g
+// Blocks holding characters that NFKC can turn into ASCII, used only where NFKC is unavailable.
+const COMPATIBILITY_CHARS_REGEX =
+  /[\u00AA\u00BA\u00B2\u00B3\u00B9\u017F\u02B0-\u02FF\u1D00-\u1DBF\u2070-\u209F\u2024-\u2026\u2100-\u24FF\u3200-\u33FF\uD800-\uDFFF\uFB00-\uFB4F\uFE10-\uFE6F\uFF00-\uFFEF]/
+
+const applyCompatibilityMapping = (value: string): string | undefined => {
+  try {
+    // Hermes without Intl can lack `normalize` or implement it partially.
+    if ('\uFF41'.normalize('NFKC') === 'a') {
+      return value.normalize('NFKC')
+    }
+  } catch {
+    // Fall through to the check below.
+  }
+  return COMPATIBILITY_CHARS_REGEX.test(value) ? undefined : value
+}
+
+/**
+ * The name a request to `hostname` actually resolves to (percent-decoding, IDNA mapping, trailing dots),
+ * or `undefined` when that cannot be determined.
+ */
+const canonicalizeHostname = (hostname: string): string | undefined => {
+  if (hostname.startsWith('[')) {
+    return hostname
+  }
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(hostname)
+  } catch {
+    return undefined
+  }
+  const mapped = applyCompatibilityMapping(
+    decoded.replace(IDNA_IGNORED_CHARS_REGEX, '').replace(IDNA_FULL_STOPS_REGEX, '.')
+  )
+  // A remaining `%` means a double-encoded host.
+  if (mapped === undefined || mapped.includes('%') || hasInvalidHostChar(mapped)) {
+    return undefined
+  }
+  let end = mapped.length
+  while (end > 0 && mapped.charCodeAt(end - 1) === 46) {
+    end--
+  }
+  return mapped.slice(0, end).toLowerCase()
+}
+
+/** Also true for a host that cannot be canonicalized, so that its bodies are never recorded. */
+export const isHostOnDenyList = (hostname: string): boolean => {
+  const canonical = canonicalizeHostname(hostname)
+  return (
+    canonical === undefined ||
+    isHostOnCoreDenyList({ hostname: canonical }, DEFAULT_PAYLOAD_HOST_DENY_LIST).isHostDenied
+  )
+}
 
 export const isExcludedBodyContentType = (contentType: string | undefined, isResponse: boolean): boolean =>
   isNeverRecordBodyContentType(contentType, {

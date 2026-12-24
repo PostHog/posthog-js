@@ -309,6 +309,133 @@ describe('React Native URL compatibility (RN 0.75-0.79 built-in URL stub)', () =
     })
   })
 
+  describe('host deny list spellings', () => {
+    const captureBodies = async (hosts: string[]): Promise<Array<Record<string, unknown>>> => {
+      const emitted: Array<Record<string, unknown>> = []
+      globalThis.fetch = vi.fn(
+        async () =>
+          new Response('{"res":1}', {
+            headers: { 'content-type': 'application/json' },
+          })
+      ) as unknown as typeof fetch
+      const capture = new PostHogReplayNetworkCapture({
+        getHost: () => 'https://us.i.posthog.com',
+        getSnapshotEndpoint: () => '/s/',
+        getSessionId: () => 'session-host-spellings',
+        isOptedOut: () => false,
+        isDisabled: () => false,
+        isShutDown: () => false,
+        getConfig: () => ({
+          captureNetworkTelemetry: true,
+          captureNetworkBodies: true,
+        }),
+        emitNetworkEvent: async (item) => {
+          emitted.push(item)
+        },
+        nativeCallTimeoutMs: 10_000,
+        logWarning: vi.fn(),
+      })
+      capture.install()
+      capture.applyNativeState(ACTIVE_STATE)
+      try {
+        for (const [index, host] of hosts.entries()) {
+          const res = await fetch(`https://${host}/t`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: '{"req":1}',
+          })
+          await res.text()
+          await vi.waitFor(() => expect(emitted).toHaveLength(index + 1))
+        }
+      } finally {
+        capture.uninstall()
+      }
+      return emitted
+    }
+
+    const expectDenied = async (hosts: string[]): Promise<void> => {
+      const emitted = await captureBodies(hosts)
+      emitted.forEach((item, index) => {
+        const marker = `${hosts[index].toLowerCase().replace(':8443', '')} is in deny list`
+        expect(item).toMatchObject({
+          requestBody: marker,
+          responseBody: marker,
+        })
+      })
+    }
+
+    const expectRecorded = async (hosts: string[]): Promise<void> => {
+      const emitted = await captureBodies(hosts)
+      for (const item of emitted) {
+        expect(item).toMatchObject({
+          requestBody: '{"req":1}',
+          responseBody: '{"res":1}',
+        })
+      }
+    }
+
+    it('records no body for any spelling of a denied host', async () => {
+      await expectDenied([
+        'api.segment.io',
+        'API.%53EGMENT.IO',
+        'api.segm%65nt.io',
+        'api.segment%2eio',
+        'api.segment.io.',
+        'api.segment.io...',
+        'api.segment.io%2e:8443',
+        'api\u3002segment\u3002io',
+        'api.segment\uff0eio',
+        'api.segment\uff61io',
+        'api.segment.io\u3002',
+        'api.\uff53egment.io',
+        'api.seg\u00adment.io',
+        'api.seg\u200bment.io',
+        'api.seg%C2%ADment.io',
+        'o1.ingest.sentry.io.',
+      ])
+    })
+
+    it('records no body for a host that cannot be decoded to a valid name', async () => {
+      await expectDenied(['api.%2573egment.io', 'api.example%ff.com', 'api.example%.com', 'api.segment.io%2f.test'])
+    })
+
+    it('keeps bodies for ordinary hosts, including international and IPv6 ones', async () => {
+      await expectRecorded([
+        'api.example.com',
+        'localhost.',
+        'münchen.example',
+        'm%C3%BCnchen.example',
+        '例え.jp',
+        'xn--mnchen-3ya.de',
+        'my_svc',
+        '[::1]:8080',
+      ])
+    })
+
+    it.each([
+      [
+        'throws',
+        () => {
+          throw new TypeError('normalize is not a function')
+        },
+      ],
+      [
+        'does nothing',
+        function (this: string) {
+          return String(this)
+        },
+      ],
+    ])('fails closed only for compatibility characters when String#normalize %s', async (_label, normalize) => {
+      const spy = vi.spyOn(String.prototype, 'normalize').mockImplementation(normalize)
+      try {
+        await expectDenied(['api.\uff53egment.io', 'api.segment\ufe52io', 'api.segment.io.'])
+        await expectRecorded(['münchen.example', '例え.jp'])
+      } finally {
+        spy.mockRestore()
+      }
+    })
+  })
+
   describe('PostHogReplayNetworkCapture end-to-end under RN 0.79 URL stub', () => {
     beforeEach(() => {
       vi.useRealTimers()
@@ -337,9 +464,10 @@ describe('React Native URL compatibility (RN 0.75-0.79 built-in URL stub)', () =
           captureNetworkHeaders: true,
           captureNetworkBodies: true,
         }),
-        emitNetworkEvent: (item, timestampMs) => {
+        emitNetworkEvent: async (item, timestampMs) => {
           emitted.push({ item, timestampMs })
         },
+        nativeCallTimeoutMs: 10_000,
         logWarning: vi.fn(),
       })
 

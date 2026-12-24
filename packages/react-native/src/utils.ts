@@ -3,6 +3,11 @@ import { Platform } from 'react-native'
 // Re-export remote config utilities from core
 export { getRemoteConfigBool, getRemoteConfigNumber, isValidSampleRate } from '@posthog/core'
 
+// Upper bound on a single JS->native bridge call. Only bounds the call itself — waiting for
+// native setup happens before it — so it can be tight enough that a stuck call doesn't strand
+// the queue for the process lifetime.
+export const NATIVE_CALL_TIMEOUT_MS = 10_000
+
 type ReactNativeGlobal = {
   HermesInternal?: {
     enablePromiseRejectionTracker?: (args: {

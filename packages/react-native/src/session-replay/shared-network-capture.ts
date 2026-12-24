@@ -1,0 +1,320 @@
+import { raceWithTimeout } from '@posthog/core'
+import { OptionalReactNativePlugin } from '../optional/OptionalPlugin'
+import type { PostHogSessionReplayConfig } from '../types'
+import { NATIVE_CALL_TIMEOUT_MS, isMacOS, isWeb } from '../utils'
+import { PostHogReplayNetworkCapture } from './network-capture'
+
+const MAX_NATIVE_STATE_READS = 3
+
+/** What the shared capture needs to know about a client. */
+export interface ReplayNetworkClient {
+  /** Equal for clients with the same project token and host. */
+  readonly project: string
+  readonly host: string
+  getReplayConfig: () => PostHogSessionReplayConfig | undefined
+  /** Whether replay is on for this client, by option or because the app started it. */
+  wantsReplay: () => boolean
+  isOptedOut: () => boolean
+  getSnapshotEndpoint: () => string
+  /** Passive read; must not touch session activity or rotate the session. */
+  getPersistedSessionId: () => string | undefined
+  getCachedRemoteConfig: () => unknown
+  logWarning: (message: string) => void
+}
+
+interface SharedCapture {
+  project: string
+  controller: PostHogReplayNetworkCapture
+  /**
+   * The client whose settings apply: the last one that started the native recording, or until one did, a live client
+   * with replay on. Without one nothing is recorded.
+   */
+  driver?: ReplayNetworkClient
+  /** The client whose mask callback applies: the driver, or else the newest live client that has one. */
+  maskClient?: ReplayNetworkClient
+  stateEvents: number
+  unsubscribe?: () => void
+}
+
+// Native is one instance per process that outlives a JS client, so capture belongs to the project and not to a client.
+let capture: SharedCapture | undefined
+// In creation order. A client leaves when it shuts down.
+const liveClients = new Set<ReplayNetworkClient>()
+// The /config that each project loaded in this process, from the last request that got one.
+const loadedRemoteConfigs = new Map<string, { config: unknown; request: number }>()
+let remoteConfigRequests = 0
+// The session JS last gave native: undefined before the first one, empty after endSession().
+let nativeSessionId: string | undefined
+// The project of the last setup(). Native keeps running for it when its clients shut down.
+let nativeProject: string | undefined
+// Whether the last setup() left native network recording on.
+let nativeRecordsNetwork = false
+// Live clients that add tracing headers, in creation order. Only the patch of the newest one is active.
+const tracingClients = new Map<ReplayNetworkClient, { patchFetch: () => () => void; restore: () => void }>()
+// Inactive tracing patches that another fetch wrapper may still cover.
+const tracingRestores = new Set<() => void>()
+
+export const hasJsNetworkCaptureOptions = (config: PostHogSessionReplayConfig | undefined): boolean =>
+  config?.captureNetworkHeaders === true ||
+  config?.captureNetworkBodies === true ||
+  typeof config?.maskCapturedNetworkRequest === 'function'
+
+export const hasNetworkCaptureBridge = (): boolean => {
+  const plugin = OptionalReactNativePlugin
+  if (
+    !plugin ||
+    typeof plugin.captureNetworkEvent !== 'function' ||
+    typeof plugin.getSessionReplayNetworkState !== 'function'
+  ) {
+    return false
+  }
+  if (typeof plugin.isReplayNetworkCaptureSupported === 'function') {
+    try {
+      return plugin.isReplayNetworkCaptureSupported() === true
+    } catch {
+      return false
+    }
+  }
+  return true
+}
+
+const isCaptureSupported = (): boolean => !isWeb() && !isMacOS() && hasNetworkCaptureBridge()
+
+const hasMaskCallback = (client: ReplayNetworkClient): boolean =>
+  typeof client.getReplayConfig()?.maskCapturedNetworkRequest === 'function'
+
+const newestLiveClient = (
+  project: string,
+  matches: (client: ReplayNetworkClient) => boolean = () => true
+): ReplayNetworkClient | undefined =>
+  [...liveClients].reverse().find((client) => client.project === project && matches(client))
+
+const findNextDriver = (project: string, nativeOwner?: ReplayNetworkClient): ReplayNetworkClient | undefined =>
+  newestLiveClient(project, (client) => client === nativeOwner && client.wantsReplay()) ??
+  newestLiveClient(project, (client) => client.wantsReplay() && !client.isOptedOut()) ??
+  newestLiveClient(project, (client) => client.wantsReplay())
+
+const findMaskClient = (driver: ReplayNetworkClient): ReplayNetworkClient | undefined =>
+  hasMaskCallback(driver) ? driver : newestLiveClient(driver.project, hasMaskCallback)
+
+const getEffectiveConfig = ({ driver, maskClient }: SharedCapture): PostHogSessionReplayConfig | undefined => {
+  const config = driver?.getReplayConfig()
+  return !maskClient || maskClient === driver
+    ? config
+    : { ...config, maskCapturedNetworkRequest: maskClient.getReplayConfig()?.maskCapturedNetworkRequest }
+}
+
+/** Call after every change to the live clients, too: it finds the mask callback again. */
+const setDriver = (shared: SharedCapture, driver: ReplayNetworkClient | undefined): void => {
+  const maskClient = driver && findMaskClient(driver)
+  if (driver === shared.driver && maskClient === shared.maskClient) {
+    return
+  }
+  shared.driver = driver
+  shared.maskClient = maskClient
+  shared.controller.onSettingsChange()
+}
+
+/** For a client that starts the native recording. A stop that another client sent before must not hold it back. */
+const takeOver = (shared: SharedCapture, client: ReplayNetworkClient): void => {
+  if (shared.driver !== client) {
+    shared.controller.onExplicitStart(client.isOptedOut())
+  }
+  setDriver(shared, client)
+}
+
+const removeCapture = (): void => {
+  const removed = capture
+  capture = undefined
+  removed?.unsubscribe?.()
+  removed?.controller.onShutdown()
+}
+
+const installCapture = (client: ReplayNetworkClient, startsRecording = false): void => {
+  const { project, host } = client
+  const driver = startsRecording || client.wantsReplay() ? client : findNextDriver(project)
+  const shared: SharedCapture = {
+    project,
+    driver,
+    maskClient: driver && findMaskClient(driver),
+    stateEvents: 0,
+    controller: new PostHogReplayNetworkCapture({
+      getHost: () => host,
+      getSnapshotEndpoint: () => shared.driver?.getSnapshotEndpoint() ?? '/s/',
+      getSessionId: () => nativeSessionId ?? shared.driver?.getPersistedSessionId() ?? '',
+      isOptedOut: () => shared.driver?.isOptedOut() ?? false,
+      isDisabled: () => shared.driver === undefined,
+      isShutDown: () => capture !== shared,
+      getConfig: () => getEffectiveConfig(shared),
+      emitNetworkEvent: async (item, timestampMs, meta) => {
+        await OptionalReactNativePlugin?.captureNetworkEvent?.(item, timestampMs, meta)
+      },
+      nativeCallTimeoutMs: NATIVE_CALL_TIMEOUT_MS,
+      logWarning: (message) => shared.driver?.logWarning(message),
+    }),
+  }
+  // Not the cache once a /config has loaded: a /flags response can rewrite that, and must not set these flags.
+  const loaded = loadedRemoteConfigs.get(project)
+  const cached = client.getCachedRemoteConfig()
+  if (loaded) {
+    shared.controller.applyRemoteConfig(loaded.config)
+  } else if (cached) {
+    shared.controller.applyCachedRemoteConfig(cached)
+  }
+  capture = shared
+  shared.unsubscribe = OptionalReactNativePlugin?.addSessionReplayNetworkStateListener?.((state) => {
+    shared.stateEvents += 1
+    shared.controller.applyNativeState(state)
+  })
+  shared.controller.install()
+}
+
+/** The capture of the client's project, until the client shuts down. */
+export const getReplayNetworkCapture = (client: ReplayNetworkClient): PostHogReplayNetworkCapture | undefined =>
+  capture?.project === client.project && liveClients.has(client) ? capture.controller : undefined
+
+/** Call once when the client starts, after its replay options are known. */
+export const joinReplayNetworkCapture = (
+  client: ReplayNetworkClient,
+  nativeOwner: ReplayNetworkClient | undefined
+): void => {
+  liveClients.add(client)
+  if (capture) {
+    if (capture.project === client.project) {
+      setDriver(capture, capture.driver ?? (client.wantsReplay() ? client : undefined))
+    }
+    return
+  }
+  // Next to native network recording every request would be recorded twice. The client's own setup() turns it off.
+  // While native runs for another project, records would go into the recording of that one.
+  if (
+    (!nativeOwner || nativeOwner === client) &&
+    (nativeProject === undefined || nativeProject === client.project) &&
+    !nativeRecordsNetwork &&
+    hasJsNetworkCaptureOptions(client.getReplayConfig()) &&
+    isCaptureSupported()
+  ) {
+    installCapture(client)
+  }
+}
+
+/** `patchFetch` makes the client the one that adds the headers, and returns the function that undoes that. */
+export const addTracingHeaders = (client: ReplayNetworkClient, patchFetch: () => () => void): void => {
+  tracingClients.set(client, { patchFetch, restore: patchFetch() })
+}
+
+/**
+ * Call first when the client shuts down. If its settings applied, another live client of the project takes over. If its
+ * tracing headers were the active ones, the newest live client of any project that has them adds its own. Both happen
+ * here because either fetch patch can cover the other, and only the outer one can go.
+ */
+export const leaveReplayNetworkCapture = (
+  client: ReplayNetworkClient,
+  nativeOwner: ReplayNetworkClient | undefined
+): void => {
+  const leavingTracer = tracingClients.get(client)
+  const wasActiveTracer = leavingTracer !== undefined && [...tracingClients.keys()].pop() === client
+  tracingClients.delete(client)
+  const nextTracer = wasActiveTracer ? [...tracingClients.values()].pop() : undefined
+  for (const tracer of [leavingTracer, nextTracer]) {
+    if (tracer) {
+      tracingRestores.add(tracer.restore)
+    }
+  }
+  tracingRestores.forEach((restore) => restore())
+  if (liveClients.delete(client) && capture?.project === client.project) {
+    if (!newestLiveClient(client.project)) {
+      removeCapture()
+    } else {
+      setDriver(capture, capture.driver === client ? findNextDriver(client.project, nativeOwner) : capture.driver)
+    }
+  }
+  tracingRestores.forEach((restore) => restore())
+  if (!capture) {
+    tracingRestores.clear()
+  }
+  if (nextTracer) {
+    nextTracer.restore = nextTracer.patchFetch()
+  }
+}
+
+/**
+ * Call right before native setup(), once the client owns native. Returns the `captureNetworkTelemetry` to send:
+ * native must not record next to JS capture, or requests that a live client's mask callback has to see.
+ */
+export const onNativeSetup = (
+  client: ReplayNetworkClient,
+  { enableSessionReplay, captureNetworkTelemetry }: { enableSessionReplay: boolean; captureNetworkTelemetry: boolean }
+): boolean => {
+  if (capture && capture.project !== client.project) {
+    removeCapture()
+  }
+  nativeProject = client.project
+  const hasMaskClient = newestLiveClient(client.project, hasMaskCallback) !== undefined
+  if (!capture) {
+    if ((hasMaskClient || hasJsNetworkCaptureOptions(client.getReplayConfig())) && isCaptureSupported()) {
+      installCapture(client, enableSessionReplay)
+    }
+  } else if (enableSessionReplay) {
+    takeOver(capture, client)
+  }
+  nativeRecordsNetwork = captureNetworkTelemetry && !capture && !hasMaskClient
+  return nativeRecordsNetwork
+}
+
+/** Call right before native startRecording(). */
+export const onNativeStartRecording = (client: ReplayNetworkClient): void => {
+  if (capture?.project === client.project && liveClients.has(client)) {
+    takeOver(capture, client)
+  }
+}
+
+/** Call with every session that JS gives native, in the same order, and without one for endSession(). */
+export const onNativeSession = (sessionId: string = ''): void => {
+  nativeSessionId = sessionId
+}
+
+/** Take a number before each `/config` request, so that a slow older response cannot replace a newer one. */
+export const nextRemoteConfigRequest = (): number => ++remoteConfigRequests
+
+/** Only for a `/config` that was loaded just now, not for a cached one. */
+export const applyLoadedRemoteConfig = (client: ReplayNetworkClient, config: unknown, request: number): void => {
+  if (!liveClients.has(client) || request < (loadedRemoteConfigs.get(client.project)?.request ?? 0)) {
+    return
+  }
+  loadedRemoteConfigs.set(client.project, { config, request })
+  getReplayNetworkCapture(client)?.applyRemoteConfig(config)
+}
+
+/**
+ * Reads the state from native. Works for a client that has shut down, because a command it sent before can settle later.
+ */
+export const syncReplayNetworkState = async (client: ReplayNetworkClient): Promise<boolean> => {
+  const shared = capture
+  const plugin = OptionalReactNativePlugin
+  if (shared?.project !== client.project || typeof plugin?.getSessionReplayNetworkState !== 'function') {
+    return false
+  }
+  try {
+    for (let read = 0; read < MAX_NATIVE_STATE_READS; read++) {
+      const eventsBefore = shared.stateEvents
+      const state = await raceWithTimeout(plugin.getSessionReplayNetworkState(), NATIVE_CALL_TIMEOUT_MS, () => {
+        client.logWarning(
+          `Native PostHog getSessionReplayNetworkState timed out after ${NATIVE_CALL_TIMEOUT_MS}ms; continuing.`
+        )
+      })
+      if (!state || capture !== shared) {
+        return false
+      }
+      // A state pushed while this one was on its way may be newer, and native does not push it again.
+      if (shared.stateEvents === eventsBefore) {
+        shared.controller.applyNativeState(state)
+        return true
+      }
+    }
+    return true
+  } catch {
+    // Ignore bridge errors while syncing replay network state.
+    return false
+  }
+}
