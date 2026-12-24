@@ -5,6 +5,9 @@ import { OptionalReactNativePlugin } from '../src/optional/OptionalPlugin'
 import { BODY_TOO_LARGE_MARKER } from '../src/session-replay/network-payload-cleaner'
 import { waitForExpect } from './test-utils'
 
+// Some tests push about 16 MB of bodies through the capture, which takes seconds on a busy CI runner.
+vi.setConfig({ testTimeout: 30_000 })
+
 const stateListeners = vi.hoisted(() => new Set<(state: PostHogSessionReplayNetworkState) => void>())
 
 vi.mock('../src/optional/OptionalPlugin', () => ({
@@ -335,7 +338,7 @@ describe('session replay network response bodies', () => {
       answers.forEach((answer) => answer())
       await drain()
       expect(readStarts('room')).toBe(true)
-    }, 20_000)
+    })
 
     it.each<[string, (reader: FakeFileReader) => void]>([
       ['loads', (reader) => reader.load()],

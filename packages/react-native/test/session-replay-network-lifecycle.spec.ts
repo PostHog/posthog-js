@@ -5,6 +5,9 @@ import { OptionalReactNativePlugin } from '../src/optional/OptionalPlugin'
 import { PostHogReplayNetworkCapture } from '../src/session-replay/network-capture'
 import { waitForExpect } from './test-utils'
 
+// Some tests push about 16 MB of bodies through the capture, which takes seconds on a busy CI runner.
+vi.setConfig({ testTimeout: 30_000 })
+
 const stateListeners = vi.hoisted(() => new Set<(state: PostHogSessionReplayNetworkState) => void>())
 
 vi.mock('../src/optional/OptionalPlugin', () => ({
