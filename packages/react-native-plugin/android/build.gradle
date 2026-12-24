@@ -90,8 +90,6 @@ dependencies {
   // 4.7.0 (posthog-android#1109) exposes @PostHogInternal PostHog.getReplayNetworkMirrorState,
   // PostHog.setReplayNetworkMirrorStateListener, PostHog.captureWrapperNetworkReplayRecord, and
   // PostHogOkHttpInterceptor(captureNetworkTelemetryProvider, captureNetworkTelemetryOffGenerationProvider).
-  // TODO(replay-network-headers-bodies): android-v4.6.0 released without posthog-android#1109;
-  // verify the published version containing posthog-android#1109 (expected 4.7.0) before merge.
   // api: PosthogReactNativePlugin.addBeforeSend takes posthog-android types, so the app compiles against them.
   api("com.posthog:posthog-android") {
     version {
