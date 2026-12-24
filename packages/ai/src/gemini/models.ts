@@ -28,7 +28,12 @@ import { sanitizeGemini } from '../sanitization'
 import type { TokenUsage, FormattedContent, FormattedContentItem, FormattedMessage } from '../types'
 import { isObject, isString } from '../typeGuards'
 import { formatToolResult } from '../toolResult'
-import { mapGeminiUsage } from './usage'
+import {
+  detectGeminiRetrievalTools,
+  geminiToolUseTokensBilled,
+  mapGeminiUsage,
+  emptyGeminiRetrievalTools,
+} from './usage'
 
 export interface ModelsHandlerContext {
   posthog: PostHog
@@ -137,7 +142,11 @@ async function generateContent(
       baseURL: 'https://generativelanguage.googleapis.com',
       modelParameters: getModelParams(params as GenerateContentParameters & MonitoringParams),
       httpStatus: 200,
-      usage: mapGeminiUsage(metadata, { webSearchCount: calculateGoogleWebSearchCount(response) }),
+      usage: mapGeminiUsage(
+        metadata,
+        { webSearchCount: calculateGoogleWebSearchCount(response) },
+        { billToolUseTokens: geminiToolUseTokensBilled(detectGeminiRetrievalTools(response)) }
+      ),
       stopReason: finishReason ?? undefined,
       tools: availableTools,
     })
@@ -171,10 +180,20 @@ async function openMonitoredStream(
   const accumulatedContent: FormattedContent = []
   let firstTokenTime: number | undefined
   let stopReason: string | undefined
-  let usage: TokenUsage = {
-    webSearchCount: 0,
-    rawUsage: undefined,
-  }
+  let webSearchCount = 0
+  // Grounding, URL context and code execution can arrive on a different chunk
+  // than the final usageMetadata, so remember them across the stream and map
+  // the usage only when the event is captured.
+  const retrievalTools = emptyGeminiRetrievalTools()
+  let lastUsageMetadata: GeminiResponse['usageMetadata']
+  const buildUsage = (): TokenUsage =>
+    lastUsageMetadata
+      ? mapGeminiUsage(
+          lastUsageMetadata,
+          { webSearchCount },
+          { billToolUseTokens: geminiToolUseTokensBilled(retrievalTools) }
+        )
+      : { webSearchCount, rawUsage: undefined }
 
   const captureFailure = async (error: unknown): Promise<void> => {
     const latency = (Date.now() - startTime) / 1000
@@ -187,7 +206,7 @@ async function openMonitoredStream(
       latency,
       baseURL: 'https://generativelanguage.googleapis.com',
       modelParameters: getModelParams(params as GenerateContentParameters & MonitoringParams),
-      usage,
+      usage: buildUsage(),
       error,
     })
   }
@@ -209,9 +228,10 @@ async function openMonitoredStream(
         if (firstTokenTime === undefined && chunkText) {
           firstTokenTime = Date.now()
         }
+        detectGeminiRetrievalTools(chunk, retrievalTools)
         const chunkWebSearchCount = calculateGoogleWebSearchCount(chunk)
-        if (chunkWebSearchCount > 0 && chunkWebSearchCount > (usage.webSearchCount ?? 0)) {
-          usage.webSearchCount = chunkWebSearchCount
+        if (chunkWebSearchCount > webSearchCount) {
+          webSearchCount = chunkWebSearchCount
         }
 
         // chunkText skips thought parts, so read thought summaries from the
@@ -274,7 +294,7 @@ async function openMonitoredStream(
 
         // Update usage metadata - handle both old and new field names
         if (chunk.usageMetadata) {
-          usage = mapGeminiUsage(chunk.usageMetadata, { webSearchCount: usage.webSearchCount })
+          lastUsageMetadata = chunk.usageMetadata
         }
         yield chunk
       }
@@ -306,11 +326,7 @@ async function openMonitoredStream(
           baseURL: 'https://generativelanguage.googleapis.com',
           modelParameters: getModelParams(params as GenerateContentParameters & MonitoringParams),
           httpStatus: 200,
-          usage: {
-            ...usage,
-            webSearchCount: usage.webSearchCount,
-            rawUsage: usage.rawUsage,
-          },
+          usage: buildUsage(),
           stopReason,
           tools: availableTools,
         })
