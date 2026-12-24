@@ -1122,17 +1122,19 @@ function serializeElementNode(
         // A cleared field would otherwise record its default value or child text.
         (ignored && ('value' in attributes || n.firstChild)))
     ) {
-      attributes.value = value
-        ? maskInputValue({
-            element: n as HTMLElement,
-            type: getInputType(n as HTMLElement),
-            tagName,
-            value,
-            maskInputOptions: inputMaskOptions,
-            maskInputFn,
-            ignored,
-          })
-        : '';
+      // maskInputFn gets the live value only, so a cleared field masks its default here.
+      attributes.value =
+        selectedOptions || value
+          ? maskInputValue({
+              element: n as HTMLElement,
+              type: getInputType(n as HTMLElement),
+              tagName,
+              value,
+              maskInputOptions: inputMaskOptions,
+              maskInputFn,
+              ignored,
+            })
+          : '*'.repeat(((n as HTMLInputElement).defaultValue || '').length);
     } else if (checked) {
       attributes.checked = checked;
     }
