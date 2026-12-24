@@ -15,6 +15,7 @@ import {
   isShadowRoot,
   IGNORED_NODE,
   classMatchesRegex,
+  isInsideClass,
 } from '@posthog/rrweb-snapshot';
 import { RRNode, RRIFrameElement, BaseRRNode } from '@posthog/rrdom';
 import dom from '@posthog/rrweb-utils';
@@ -380,7 +381,7 @@ export function isBlocked(
   try {
     if (typeof blockClass === 'string') {
       if (el.classList.contains(blockClass)) return true;
-      if (checkAncestors && el.closest('.' + blockClass) !== null) return true;
+      if (checkAncestors && isInsideClass(el, blockClass)) return true;
     } else {
       if (classMatchesRegex(el, blockClass, checkAncestors)) return true;
     }
