@@ -15,6 +15,7 @@ class BrowserSurveysConfigSource implements SurveysConfigSource {
         const config = this._instance?.config
         return {
             disableSurveys: !!config?.disable_surveys,
+            disableSessionRecording: config?.disable_session_recording,
             cookielessMode: !!config?.cookieless_mode,
             advancedEnableSurveys: !!config?.advanced_enable_surveys,
             requestTimeoutMs: config?.surveys_request_timeout_ms ?? 10000,

@@ -705,6 +705,7 @@ interface SurveyContextProps {
     previewPageIndex: number | undefined
     onPopupSurveyDismissed: () => void
     isPopup: boolean
+    isHosted: boolean
     onPreviewSubmit: (res: string | string[] | number | null) => void
     onPreviewBack: () => void
     surveySubmissionId: string
@@ -719,6 +720,7 @@ export const SurveyContext = createContext<SurveyContextProps>({
     previewPageIndex: 0,
     onPopupSurveyDismissed: () => {},
     isPopup: true,
+    isHosted: false,
     onPreviewSubmit: () => {},
     onPreviewBack: () => {},
     surveySubmissionId: '',

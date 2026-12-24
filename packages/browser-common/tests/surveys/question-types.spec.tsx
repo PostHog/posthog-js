@@ -641,6 +641,12 @@ describe('LinkQuestion', () => {
         onPreviewSubmit: vi.fn(),
     }
 
+    it('keeps the destination out of the page by default', () => {
+        render(<LinkQuestion {...baseProps} question={{ ...announcement, link: 'https://example.com/review' }} />)
+        expect(screen.getByRole('button', { name: 'Got it' })).not.toHaveAttribute('href')
+        expect(screen.queryByRole('link', { name: 'Got it' })).not.toBeInTheDocument()
+    })
+
     it('shows the button and submits when it is clicked', () => {
         const onSubmitMock = vi.fn()
         render(<LinkQuestion {...baseProps} onSubmit={onSubmitMock} question={announcement} />)
@@ -648,5 +654,18 @@ describe('LinkQuestion', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
 
         expect(onSubmitMock).toHaveBeenCalledWith('link clicked')
+    })
+
+    it('hides the submit control when the question hides its button', () => {
+        render(
+            <LinkQuestion
+                {...baseProps}
+                hideButton
+                question={{ ...announcement, buttonText: 'Leave a review', link: 'https://example.com/review' }}
+            />
+        )
+
+        expect(screen.queryByRole('button', { name: 'Leave a review' })).not.toBeInTheDocument()
+        expect(screen.queryByRole('link', { name: 'Leave a review' })).not.toBeInTheDocument()
     })
 })

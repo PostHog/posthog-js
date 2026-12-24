@@ -1377,6 +1377,40 @@ describe('SurveyManager', () => {
             surveyManager = createSurveyManager(host)
         })
 
+        it.each(['https://example.com/review', 'mailto:feedback@example.com'])(
+            'only renders a native link for %s with hosted opt-in and Replay explicitly disabled',
+            (link) => {
+                const container = document.createElement('div')
+                const survey: Survey = {
+                    ...mockSurvey,
+                    type: SurveyType.ExternalSurvey,
+                    questions: [
+                        { type: SurveyQuestionType.Link, question: 'Leave a review?', link, buttonText: 'Review' },
+                    ],
+                }
+                surveyManager.renderSurvey(survey, container, {}, 'hosted')
+                expect(within(container).getByRole('button', { name: 'Review' })).not.toHaveAttribute('href')
+                expect(container.innerHTML).not.toContain(link)
+
+                surveyManager = createSurveyManager({
+                    ...host,
+                    config: { ...host.config, disableSessionRecording: true },
+                })
+                surveyManager.renderSurvey(survey, container, { surface: 'hosted', isHosted: true })
+                expect(within(container).getByRole('button', { name: 'Review' })).not.toHaveAttribute('href')
+                expect(container.innerHTML).not.toContain(link)
+
+                surveyManager.renderSurvey(survey, container, {}, 'hosted')
+                const anchor = within(container).getByRole('link', { name: 'Review' })
+                expect(anchor).toHaveAttribute('href', link)
+                expect(anchor).toHaveAttribute('target', '_blank')
+                expect(anchor).toHaveAttribute('rel', 'noopener noreferrer')
+
+                surveyManager.renderSurvey(survey, container)
+                expect(container.innerHTML).not.toContain(link)
+            }
+        )
+
         it('can render survey', () => {
             const surveyDiv = document.createElement('div')
             surveyDiv.id = 'survey-div'
@@ -2960,6 +2994,43 @@ describe('preview renders', () => {
         expect(surveyDiv.getElementsByTagName('style').length).toBe(1)
         expect(surveyDiv.getElementsByClassName('survey-form').length).toBe(1)
         expect(surveyDiv.getElementsByClassName('survey-question').length).toBe(1)
+    })
+
+    test('renderSurveysPreview advances once without exposing the destination on the page', () => {
+        const onPreviewSubmit = vi.fn()
+        const surveyDiv = document.createElement('div')
+        renderSurveysPreview({
+            survey: {
+                id: 'testSurveyLink',
+                name: 'Test link survey',
+                type: SurveyType.Popover,
+                appearance: {},
+                start_date: '2021-01-01T00:00:00.000Z',
+                description: '',
+                linked_flag_key: null,
+                questions: [
+                    {
+                        question: 'Tell others about us',
+                        type: SurveyQuestionType.Link,
+                        buttonText: 'Leave a review',
+                        link: 'https://example.com/review',
+                    },
+                ],
+                conditions: { events: null, actions: null, cancelEvents: null },
+                end_date: null,
+                targeting_flag_key: null,
+            } as unknown as Survey,
+            parentElement: surveyDiv,
+            previewPageIndex: 0,
+            onPreviewSubmit,
+        })
+
+        expect(surveyDiv.querySelector('a.form-submit')).toBeNull()
+        const button = surveyDiv.querySelector<HTMLButtonElement>('button.form-submit')!
+        button.click()
+
+        expect(onPreviewSubmit).toHaveBeenCalledTimes(1)
+        expect(onPreviewSubmit).toHaveBeenCalledWith('link clicked')
     })
 
     test('renderSurveysPreview renders the intro screen for the intro sentinel page index (-1)', () => {
