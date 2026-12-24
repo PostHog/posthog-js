@@ -82,16 +82,26 @@ describe('Rate Limiter', () => {
                 remainingTokens: 98,
             })
 
-            moveTimeForward(143_000)
-            expect(rateLimiter.clientRateLimitContext(true)).toEqual({
-                isRateLimited: false,
-                remainingTokens: 98,
-            })
-
             moveTimeForward(100)
             expect(rateLimiter.clientRateLimitContext(true)).toEqual({
                 isRateLimited: false,
                 remainingTokens: 99,
+            })
+        })
+
+        it('keeps refilling from the corrected clock after a backward clock change', () => {
+            range(100).forEach(() => {
+                expect(rateLimiter.clientRateLimitContext().isRateLimited).toBe(false)
+            })
+            expect(rateLimiter.clientRateLimitContext().isRateLimited).toBe(true)
+
+            moveTimeForward(-3_600_000)
+            rateLimiter.clientRateLimitContext() // the first call after the rollback re-anchors the bucket
+
+            // one event every 5 seconds is far below 10 per second
+            range(20).forEach(() => {
+                moveTimeForward(5000)
+                expect(rateLimiter.clientRateLimitContext().isRateLimited).toBe(false)
             })
         })
 
