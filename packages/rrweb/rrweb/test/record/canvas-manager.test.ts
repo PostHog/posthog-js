@@ -64,6 +64,7 @@ describe('CanvasManager FPS observer', () => {
   let warn: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     rafCallbacks = new Map();
     nextRafId = 1;
     workerControl.throwOnConstruct = false;
@@ -89,10 +90,11 @@ describe('CanvasManager FPS observer', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
-  function createCanvasManager(win: any, mutationCb?: any) {
+  function createCanvasManager(win: any, mutationCb?: any, sampling = 4) {
     return new CanvasManager({
       recordCanvas: true,
       mutationCb: mutationCb || vi.fn(),
@@ -100,7 +102,7 @@ describe('CanvasManager FPS observer', () => {
       blockClass: 'rr-block',
       blockSelector: null,
       mirror: createMirror(),
-      sampling: 4,
+      sampling,
       dataURLOptions: {},
     });
   }
@@ -109,6 +111,12 @@ describe('CanvasManager FPS observer', () => {
     const callbacks = Array.from(rafCallbacks.entries());
     rafCallbacks.clear();
     callbacks.forEach(([, cb]) => cb(timestamp));
+  }
+
+  // between snapshots the loop waits on a timer before it requests a frame
+  async function flushNextSnapshot(timestamp: number) {
+    await vi.advanceTimersByTimeAsync(250);
+    flushRaf(timestamp);
   }
 
   it('should not start the rAF loop when OffscreenCanvas is unavailable', () => {
@@ -216,6 +224,63 @@ describe('CanvasManager FPS observer', () => {
     expect(rafCallbacks.size).toBe(0);
   });
 
+  describe('between snapshots', () => {
+    const win = {
+      document: { querySelectorAll: vi.fn(() => []) },
+      OffscreenCanvas: class {},
+    };
+
+    it('should not request animation frames until the next snapshot is nearly due', () => {
+      createCanvasManager(win); // 4 fps, one snapshot every 250ms
+      flushRaf(1000);
+
+      vi.advanceTimersByTime(230);
+      expect(rafCallbacks.size).toBe(0);
+
+      vi.advanceTimersByTime(20);
+      expect(rafCallbacks.size).toBe(1);
+    });
+
+    it('should wait for the next frame when it wakes before the snapshot is due', () => {
+      createCanvasManager(win);
+      flushRaf(1000);
+      win.document.querySelectorAll.mockClear();
+
+      vi.advanceTimersByTime(250);
+      flushRaf(1240);
+      expect(win.document.querySelectorAll).not.toHaveBeenCalled();
+      expect(rafCallbacks.size).toBe(1);
+
+      flushRaf(1250);
+      expect(win.document.querySelectorAll).toHaveBeenCalled();
+    });
+
+    it.each([
+      ['teardown', (manager: CanvasManager) => manager.reset()],
+      [
+        'a worker error',
+        () => workerControl.instances[0].onerror!({} as ErrorEvent),
+      ],
+    ])('should not wake up after %s', (_, stop) => {
+      const manager = createCanvasManager(win);
+      flushRaf(1000);
+
+      stop(manager);
+      vi.advanceTimersByTime(1000);
+
+      expect(rafCallbacks.size).toBe(0);
+    });
+
+    it('should not wake up at 0 fps', () => {
+      createCanvasManager(win, undefined, 0);
+      flushRaf(1000);
+
+      vi.advanceTimersByTime(60_000);
+
+      expect(rafCallbacks.size).toBe(0);
+    });
+  });
+
   it('should terminate the worker on normal teardown, exactly once', () => {
     const win = {
       document: { querySelectorAll: vi.fn(() => []) },
@@ -280,16 +345,16 @@ describe('CanvasManager FPS observer', () => {
     flushRaf(1000);
 
     // Let the rejected promise settle
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await vi.advanceTimersByTimeAsync(10);
 
     // Second call: createImageBitmap succeeds — canvas should NOT be stuck
     const fakeBitmap = { close: vi.fn() } as unknown as ImageBitmap;
     vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(fakeBitmap));
 
-    flushRaf(2000);
+    await flushNextSnapshot(2000);
 
     // Let the promise settle
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await vi.advanceTimersByTimeAsync(10);
 
     // The canvas should have been attempted again (not permanently stuck)
     expect(vi.mocked(createImageBitmap)).toHaveBeenCalled();
@@ -335,15 +400,15 @@ describe('CanvasManager FPS observer', () => {
     );
 
     flushRaf(1000);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await vi.advanceTimersByTimeAsync(10);
 
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining('snapshot failed'),
       expect.objectContaining({ message: 'GPU context lost' }),
     );
 
-    flushRaf(2000);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await flushNextSnapshot(2000);
+    await vi.advanceTimersByTimeAsync(10);
 
     expect(warn).toHaveBeenCalledTimes(1);
     expect(workerControl.instances[0].postMessage).not.toHaveBeenCalled();
@@ -397,7 +462,7 @@ describe('CanvasManager FPS observer', () => {
 
     // Tick the snapshot loop while the context is lost.
     flushRaf(1000);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await vi.advanceTimersByTimeAsync(10);
 
     // While the context is lost we must not call createImageBitmap, otherwise
     // we capture a transparent bitmap and poison lastFingerprintMap.
@@ -413,8 +478,8 @@ describe('CanvasManager FPS observer', () => {
     const fakeBitmap = { close: vi.fn() } as unknown as ImageBitmap;
     createImageBitmapMock.mockResolvedValue(fakeBitmap);
 
-    flushRaf(2000);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await flushNextSnapshot(2000);
+    await vi.advanceTimersByTimeAsync(10);
 
     expect(createImageBitmapMock).toHaveBeenCalledTimes(1);
   });
@@ -459,7 +524,7 @@ describe('CanvasManager FPS observer', () => {
     vi.stubGlobal('createImageBitmap', createImageBitmapMock);
 
     flushRaf(1000);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await vi.advanceTimersByTimeAsync(10);
 
     // an unmaskable frame is dropped before the bitmap is even created, so no
     // unmasked pixels can reach the encode worker
@@ -473,8 +538,8 @@ describe('CanvasManager FPS observer', () => {
     const fakeBitmap = { close: vi.fn() } as unknown as ImageBitmap;
     createImageBitmapMock.mockResolvedValue(fakeBitmap);
 
-    flushRaf(2000);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await flushNextSnapshot(2000);
+    await vi.advanceTimersByTimeAsync(10);
 
     // the dropped frame must not leave the canvas latched as in-progress
     expect(createImageBitmapMock).toHaveBeenCalledTimes(1);
@@ -556,15 +621,15 @@ describe('CanvasManager FPS observer', () => {
     vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(fakeBitmap));
 
     flushRaf(1000);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await vi.advanceTimersByTimeAsync(10);
 
     expect(vi.mocked(createImageBitmap)).not.toHaveBeenCalled();
     expect(workerControl.instances[0].postMessage).not.toHaveBeenCalled();
 
     // @ts-expect-error -- using internal method to set up mirror state
     mirror.add(fakeCanvas, { id: 42 });
-    flushRaf(2000);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await flushNextSnapshot(2000);
+    await vi.advanceTimersByTimeAsync(10);
 
     expect(workerControl.instances[0].postMessage).toHaveBeenCalledWith(
       expect.objectContaining({ id: 42, bitmap: fakeBitmap }),
@@ -616,7 +681,7 @@ describe('CanvasManager FPS observer', () => {
     vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(fakeBitmap));
 
     flushRaf(1000);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await vi.advanceTimersByTimeAsync(10);
 
     expect(vi.mocked(createImageBitmap)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(createImageBitmap)).toHaveBeenCalledWith(
@@ -676,11 +741,11 @@ describe('CanvasManager FPS observer', () => {
 
     // First tick — querySelectorAll throws. The loop must survive.
     flushRaf(1000);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await vi.advanceTimersByTimeAsync(10);
 
     // Second tick — querySelectorAll behaves and returns the canvas.
-    flushRaf(2000);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await flushNextSnapshot(2000);
+    await vi.advanceTimersByTimeAsync(10);
 
     expect(vi.mocked(createImageBitmap)).toHaveBeenCalled();
   });

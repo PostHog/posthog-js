@@ -34,6 +34,12 @@ type pendingCanvasMutationsMap = Map<
 // resolution. matches the floor the PostHog SDK applies before passing the option in.
 const MIN_CANVAS_RESOLUTION_SCALE = 0.1;
 
+// wake this long before a snapshot is due (one 60Hz frame), so waiting on a timer
+// does not push the snapshot past the frame it would otherwise land on
+const SNAPSHOT_WAKE_EARLY_MS = 1000 / 60;
+// longer delays overflow setTimeout and fire immediately, e.g. Infinity at 0 fps
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+
 // Each path below turns canvas capture off for the whole session, so it must say why:
 // otherwise the user sees an empty canvas in playback and no canvas events at all.
 const CSP_BLOB_HINT =
@@ -245,7 +251,7 @@ export class CanvasManager {
         error,
       );
       // stop the capture loop; nothing can be encoded without the worker.
-      cancelAnimationFrame(rafId);
+      cancelNextSnapshot();
       worker.terminate?.();
       this.resetFrameDedup = null;
     };
@@ -302,6 +308,29 @@ export class CanvasManager {
     const timeBetweenSnapshots = 1000 / fps;
     let lastSnapshotTime = 0;
     let rafId: number;
+    let snapshotTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const cancelNextSnapshot = () => {
+      clearTimeout(snapshotTimer);
+      cancelAnimationFrame(rafId);
+    };
+
+    // Requesting every animation frame between snapshots keeps an otherwise idle page
+    // rendering at the display refresh rate, so sleep until the next one is nearly due.
+    // The snapshot itself still runs in an animation frame, which also pauses hidden tabs.
+    const scheduleNextSnapshot = () => {
+      const delay = timeBetweenSnapshots - SNAPSHOT_WAKE_EARLY_MS;
+      if (delay <= 0) {
+        rafId = requestAnimationFrame(takeCanvasSnapshots);
+        return;
+      }
+      snapshotTimer = setTimeout(
+        () => {
+          rafId = requestAnimationFrame(takeCanvasSnapshots);
+        },
+        Math.min(delay, MAX_TIMEOUT_MS),
+      );
+    };
 
     const getCanvas = (): HTMLCanvasElement[] => {
       const matchedCanvas: HTMLCanvasElement[] = [];
@@ -318,7 +347,7 @@ export class CanvasManager {
             }
           });
         } catch {
-          // Don't let traversal errors cancel the rAF loop.
+          // Don't let traversal errors cancel the snapshot loop.
         }
       };
       searchCanvas(win.document);
@@ -447,14 +476,14 @@ export class CanvasManager {
             snapshotInProgressMap.set(id, false);
           }
         });
-      rafId = requestAnimationFrame(takeCanvasSnapshots);
+      scheduleNextSnapshot();
     };
 
     rafId = requestAnimationFrame(takeCanvasSnapshots);
 
     this.resetObservers = () => {
       canvasContextReset();
-      cancelAnimationFrame(rafId);
+      cancelNextSnapshot();
       // a dedicated worker is not terminated by becoming unreachable; without
       // this, every recorder restart leaks a worker thread plus its
       // capture-resolution OffscreenCanvas
