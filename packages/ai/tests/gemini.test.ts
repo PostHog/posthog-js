@@ -499,6 +499,121 @@ describe.each(ENTRIES)('PostHogGemini (%s entry)', (entry) => {
     })
   })
 
+  describe('file, code execution and server-side tool parts', () => {
+    const dataUrl = `data:image/png;base64,${'A'.repeat(2000)}`
+    const partCases = [
+      {
+        name: 'a video file',
+        part: { fileData: { fileUri: 'https://files.example/abc', mimeType: 'video/mp4' } },
+        block: { type: 'video', file_data: { file_uri: 'https://files.example/abc', mime_type: 'video/mp4' } },
+      },
+      {
+        name: 'a named PDF file',
+        part: { fileData: { fileUri: 'gs://bucket/report.pdf', mimeType: 'application/pdf', displayName: 'report' } },
+        block: {
+          type: 'file',
+          file_data: { file_uri: 'gs://bucket/report.pdf', mime_type: 'application/pdf', display_name: 'report' },
+        },
+      },
+      {
+        name: 'a file without a MIME type',
+        part: { fileData: { fileUri: 'https://www.youtube.com/watch?v=abc' } },
+        block: { type: 'file', file_data: { file_uri: 'https://www.youtube.com/watch?v=abc' } },
+      },
+      {
+        name: 'executable code',
+        part: { executableCode: { id: 'code_1', language: 'PYTHON', code: 'print(1 + 1)' } },
+        block: {
+          type: 'executable_code',
+          executable_code: { id: 'code_1', language: 'PYTHON', code: 'print(1 + 1)' },
+        },
+      },
+      {
+        name: 'a code execution result',
+        part: { codeExecutionResult: { id: 'code_1', outcome: 'OUTCOME_OK', output: '2\n' } },
+        block: {
+          type: 'code_execution_result',
+          code_execution_result: { id: 'code_1', outcome: 'OUTCOME_OK', output: '2\n' },
+        },
+      },
+      {
+        name: 'a server-side tool call',
+        part: { toolCall: { id: 'tool_1', toolType: 'GOOGLE_SEARCH_WEB', args: { maxResults: 3 } } },
+        block: {
+          type: 'tool_call',
+          tool_call: { id: 'tool_1', tool_type: 'GOOGLE_SEARCH_WEB', args: { maxResults: 3 } },
+        },
+      },
+      {
+        name: 'a server-side tool response',
+        part: { toolResponse: { id: 'tool_1', toolType: 'GOOGLE_SEARCH_WEB', response: { pageTitle: 'PostHog' } } },
+        block: {
+          type: 'tool_response',
+          tool_response: { id: 'tool_1', tool_type: 'GOOGLE_SEARCH_WEB', response: { pageTitle: 'PostHog' } },
+        },
+      },
+    ]
+
+    const captureParts = async (method: 'generateContent' | 'generateContentStream', parts: any[], options = {}) => {
+      const response = { candidates: [{ content: { role: 'model', parts }, finishReason: 'STOP' }], usageMetadata: {} }
+      raw.models.generateContent = vi.fn().mockResolvedValue(response)
+      raw.models.generateContentStream = mockGenerateContentStream([response])
+      const params = {
+        model: 'gemini-2.5-flash',
+        contents: [{ role: 'user', parts }],
+        posthogDistinctId: 'test-id',
+        ...options,
+      } as any
+      if (method === 'generateContent') {
+        await client.models.generateContent(params)
+      } else {
+        for await (const _chunk of streamChunks(params)) {
+          // consume
+        }
+      }
+      return (mockPostHogClient.capture as vi.Mock).mock.calls[0][0].properties
+    }
+
+    describe.each(['generateContent', 'generateContentStream'] as const)('%s', (method) => {
+      test.each(partCases)('captures $name in the input and the output', async ({ part, block }) => {
+        const original = structuredClone(part)
+        const properties = await captureParts(method, [part])
+
+        expect(properties['$ai_input']).toEqual([{ role: 'user', content: [block] }])
+        expect(properties['$ai_output_choices']).toEqual([{ role: 'assistant', content: [block] }])
+        expect(part).toEqual(original)
+      })
+
+      test('redacts base64 media in code output unless full capture is on', async () => {
+        const parts = [{ codeExecutionResult: { outcome: 'OUTCOME_OK', output: dataUrl } }]
+        const redacted = await captureParts(method, parts)
+        expect(JSON.stringify(redacted)).not.toContain(dataUrl)
+        expect(JSON.stringify(redacted['$ai_output_choices'])).toContain('[base64 image/png redacted]')
+
+        ;(mockPostHogClient.capture as vi.Mock).mockClear()
+        ;(mockPostHogClient as PostHog & { enableFullAiCapture?: boolean }).enableFullAiCapture = true
+        const full = await captureParts(method, parts)
+        expect(full['$ai_input'][0].content[0].code_execution_result.output).toBe(dataUrl)
+        expect(full['$ai_output_choices'][0].content[0].code_execution_result.output).toBe(dataUrl)
+      })
+
+      test('captures none of the parts in privacy mode', async () => {
+        const properties = await captureParts(
+          method,
+          partCases.map(({ part }) => part),
+          { posthogPrivacyMode: true }
+        )
+        expect(properties['$ai_input']).toBeNull()
+        expect(properties['$ai_output_choices']).toBeNull()
+      })
+    })
+
+    test('a stream that only runs code has a time to first token', async () => {
+      const properties = await captureParts('generateContentStream', [{ executableCode: { code: 'print(2)' } }])
+      expect(typeof properties['$ai_time_to_first_token']).toBe('number')
+    })
+  })
+
   describe('streamed SDK chunks', () => {
     // Chunks built from the SDK class, whose `text` getter calls console.warn
     // for non-text parts and for more than one candidate.

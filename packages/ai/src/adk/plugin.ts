@@ -17,6 +17,7 @@ import { captureAiGeneration } from '../captureAiGeneration'
 import { captureAiEvent, captureAiEventImmediate, eventOptionFields, userDistinctId } from '../captureAiEvent'
 import { formatAiError } from '../serializeError'
 import type { FormattedContent, FormattedMessage } from '../types'
+import { buildGeminiPartBlock } from '../gemini/partBlock'
 import { mapGeminiUsage } from '../gemini/usage'
 
 /**
@@ -619,7 +620,7 @@ export class PostHogADKPlugin extends BasePlugin {
       return
     }
     const hasOutput = llmResponse.content?.parts?.some(
-      (part) => !!part.text || !!part.functionCall || !!part.inlineData
+      (part) => !!part.text || !!part.functionCall || !!part.inlineData || !!buildGeminiPartBlock(part)
     )
     if (hasOutput) {
       pending.firstTokenTime = Date.now()
@@ -743,6 +744,11 @@ function formatContent(content: Content, client: PostHog): FormattedMessage {
       blocks.push({ type: 'text', text: toContentString(part.functionResponse.response ?? part.functionResponse) })
     } else if (part.inlineData) {
       blocks.push(formatInlineDataBlock(part.inlineData, client))
+    } else {
+      const block = buildGeminiPartBlock(part)
+      if (block) {
+        blocks.push(block)
+      }
     }
   }
 

@@ -246,6 +246,7 @@ describe('PostHogADKPlugin', () => {
       ['thought', { text: 'Thinking…', thought: true }],
       ['function call', { functionCall: { name: 'get_weather', args: { city: 'SF' } } }],
       ['inline data', { inlineData: { mimeType: 'image/png', data: 'iVBORw0KGgo=' } }],
+      ['executable code', { executableCode: { language: 'PYTHON', code: 'print(2)' } }],
     ])('starts at the first partial response with a %s part', async (_kind, part) => {
       const ctx = createContext()
       await plugin.beforeModelCallback({ callbackContext: ctx, llmRequest: createRequest() })
@@ -386,6 +387,31 @@ describe('PostHogADKPlugin', () => {
         content: [{ type: 'function', function: { name: 'get_weather', arguments: { city: 'SF' } } }],
       },
     ])
+  })
+
+  it('captures file and code execution parts in both input and output', async () => {
+    const ctx = createContext()
+    const fileData = { fileUri: 'https://files.example/abc', mimeType: 'image/png' }
+    const executableCode = { language: 'PYTHON', code: 'print(2)' }
+    const content = [
+      { type: 'image', file_data: { file_uri: 'https://files.example/abc', mime_type: 'image/png' } },
+      { type: 'executable_code', executable_code: executableCode },
+    ]
+    await plugin.beforeModelCallback({
+      callbackContext: ctx,
+      llmRequest: createRequest({
+        contents: [{ role: 'user', parts: [{ fileData }, { executableCode }] }],
+        config: {},
+      }),
+    })
+    await plugin.afterModelCallback({
+      callbackContext: ctx,
+      llmResponse: createResponse({ content: { role: 'model', parts: [{ fileData }, { executableCode }] } }),
+    })
+
+    const props = capturedEvent(client).properties
+    expect(props.$ai_input).toEqual([{ role: 'user', content }])
+    expect(props.$ai_output_choices).toEqual([{ role: 'assistant', content }])
   })
 
   it('correlates multiple sequential model calls within one invocation (FIFO)', async () => {
