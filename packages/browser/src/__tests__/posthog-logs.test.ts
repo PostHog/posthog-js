@@ -375,6 +375,64 @@ describe('posthog-logs', () => {
             )
         })
 
+        describe('url.full', () => {
+            const originalHref = window.location.href
+
+            beforeEach(() => {
+                vi.useFakeTimers()
+                window.history.replaceState({}, '', '/callback?gclid=ad-click&code=one-time-code&tab=billing#section')
+            })
+
+            afterEach(() => {
+                vi.useRealTimers()
+                window.history.replaceState({}, '', originalHref)
+            })
+
+            it.each([
+                {
+                    name: 'keeps the full URL by default',
+                    config: {},
+                    expected: '/callback?gclid=ad-click&code=one-time-code&tab=billing#section',
+                },
+                {
+                    name: 'ignores custom params when masking is off',
+                    config: { custom_personal_data_properties: ['code'] },
+                    expected: '/callback?gclid=ad-click&code=one-time-code&tab=billing#section',
+                },
+                {
+                    name: 'masks the default personal data params',
+                    config: { mask_personal_data_properties: true },
+                    expected: '/callback?gclid=<masked>&code=one-time-code&tab=billing#section',
+                },
+                {
+                    name: 'masks custom personal data params',
+                    config: { mask_personal_data_properties: true, custom_personal_data_properties: ['code'] },
+                    expected: '/callback?gclid=<masked>&code=<masked>&tab=billing#section',
+                },
+                {
+                    name: 'masks params and strips the hash together',
+                    config: {
+                        mask_personal_data_properties: true,
+                        custom_personal_data_properties: ['code'],
+                        disable_capture_url_hashes: true,
+                    },
+                    expected: '/callback?gclid=<masked>&code=<masked>&tab=billing',
+                },
+            ])('$name', ({ config, expected }) => {
+                Object.assign(mockPostHog.config, config)
+
+                logs.captureLog({ body: 'programmatic' })
+                logs.captureConsoleLog({ body: 'console' })
+                vi.advanceTimersByTime(3000)
+
+                const urls = (mockPostHog._send_request as VitestMock).mock.calls
+                    .flatMap(([request]) => request.data.resourceLogs[0].scopeLogs[0].logRecords)
+                    .map((record: any) => record.attributes.find((a: any) => a.key === 'url.full').value.stringValue)
+
+                expect(urls).toEqual([window.location.origin + expected, window.location.origin + expected])
+            })
+        })
+
         describe('sendBeacon flush', () => {
             it.each(['XHR', 'fetch'] as const)(
                 'forces the %s transport and drains the queue in one request',
