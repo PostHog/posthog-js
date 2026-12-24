@@ -130,7 +130,7 @@ describe('ignored and credential input masking', () => {
       '<textarea class="rr-mask">marker-default</textarea>',
       { maskAllInputs: true, maskInputFn: (text) => text },
     ],
-  ])('masks the default value of %s that was cleared', (_, html, options) => {
+  ])('records %s that was cleared as empty', (_, html, options) => {
     const events: eventWithTime[] = [];
     document.body.innerHTML = html;
     document.querySelector<HTMLInputElement>('input, textarea')!.value = '';
@@ -141,7 +141,7 @@ describe('ignored and credential input masking', () => {
       ...options,
     });
     const recorded = JSON.stringify(events);
-    expect(recorded).toContain(`"value":"${'*'.repeat('marker-default'.length)}"`);
+    expect(recorded).toContain('"value":""');
     expect(recorded).not.toContain('marker-default');
   });
 
