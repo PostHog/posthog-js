@@ -2381,6 +2381,69 @@ describe('React Native JS network headers & bodies capture', () => {
       expect(byOoo).toHaveLength(2)
     })
 
+    it('deduplicates async pre-wrapped whatwg-fetch timeout rejections (TypeError: Network request timed out) to a single record (#31)', async () => {
+      const rawWhatwgFetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : String(input)
+        return new Promise<Response>((resolve, reject) => {
+          const xhr = new XMLHttpRequest()
+          xhr.open(init?.method ?? 'GET', url)
+          xhr.addEventListener('timeout', () => reject(new TypeError('Network request timed out')))
+          xhr.addEventListener('error', () => reject(new TypeError('Network request failed')))
+          xhr.addEventListener('load', () => {
+            const text = xhr.responseText
+            resolve({
+              _bodyText: text,
+              ok: true,
+              status: xhr.status,
+              headers: new Headers(),
+              text: async () => text,
+            } as unknown as Response)
+          })
+          xhr.send((init?.body as any) ?? null)
+        })
+      }) as typeof fetch
+
+      const asyncPreWrappedFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : String(input)
+        if (url.includes('/config')) {
+          return new Response(
+            JSON.stringify({
+              capturePerformance: true,
+              sessionRecording: {
+                endpoint: '/s/',
+                networkPayloadCapture: { recordHeaders: true, recordBody: true },
+              },
+              hasFeatureFlags: false,
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          )
+        }
+        await Promise.resolve()
+        return rawWhatwgFetch(input, init)
+      }) as unknown as typeof fetch
+
+      await createClient({
+        sessionReplayConfig: { captureNetworkHeaders: true, captureNetworkBodies: true },
+        baseFetch: asyncPreWrappedFetch,
+      })
+      pushNativeState(ACTIVE_STATE)
+
+      FakeXMLHttpRequest.nextResponder = ({ xhr }) => {
+        xhr.status = 0
+        xhr._dispatch('timeout')
+        xhr._dispatch('loadend')
+      }
+
+      await expect(fetch('https://api.example.com/timeout-whatwg')).rejects.toThrow('Network request timed out')
+      await flushMacrotasks()
+
+      const records = pluginMock.captureNetworkEvent.mock.calls
+        .map(([item]) => item)
+        .filter((r) => r.name === 'https://api.example.com/timeout-whatwg')
+      expect(records).toHaveLength(1)
+      expect(records[0].responseStatus).toBeUndefined()
+    })
+
     it('handles RN BlobManager rejections/stringification on streaming blob() and captures streaming + non-streaming formData() (#15, #23)', async () => {
       const originalBlob = globalThis.Blob
       const encoder = new TextEncoder()

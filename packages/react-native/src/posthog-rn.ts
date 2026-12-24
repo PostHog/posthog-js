@@ -4919,7 +4919,7 @@ export class PostHog extends PostHogCoreBase {
     options?: PostHogOptions,
     cachedRemoteConfig?: Omit<PostHogRemoteConfig, 'surveys'>
   ): void {
-    if (isWeb() || isMacOS() || this.isDisabled || !OptionalReactNativePlugin) {
+    if (isWeb() || isMacOS() || this.isDisabled || this._isShutDown || !OptionalReactNativePlugin) {
       return
     }
     const replayConfig = options?.sessionReplayConfig ?? this._sessionReplayOptions?.sessionReplayConfig
@@ -5299,6 +5299,10 @@ export class PostHog extends PostHogCoreBase {
         ? await OptionalReactNativePlugin.isEnabled().catch(() => false)
         : false
 
+      if (this._isShutDown) {
+        return false
+      }
+
       // setup() overwrites the native session id even when the native SDK ignores
       // it as a repeat setup, so only the owner of the native session may call it.
       if (nativeSessionOwner && nativeSessionOwner !== this && !this._canTakeOverNativeSession(nativeSessionOwner)) {
@@ -5347,6 +5351,9 @@ export class PostHog extends PostHogCoreBase {
         activeReplayNetworkCaptureOwner._teardownReplayNetworkCapture()
       }
       nativeSessionOwner = this
+      if (!this._isShutDown && !this._replayNetworkCapture) {
+        this._setupReplayNetworkCapture(options, cachedRemoteConfig)
+      }
       await OptionalReactNativePlugin.setup(String(sessionId), sdkOptions, pluginConfig)
       // Native resolves its own persisted opt-out over the config value passed above, so an
       // earlier optIn() keeps winning and sdkOptions.optOut alone can't opt a user back out.

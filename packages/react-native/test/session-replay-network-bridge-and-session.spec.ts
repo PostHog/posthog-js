@@ -36,6 +36,7 @@ vi.mock('../src/optional/OptionalPlugin', () => ({
 
 type MutablePluginMock = {
   setup: ReturnType<typeof vi.fn>
+  isEnabled: ReturnType<typeof vi.fn>
   startRecording: ReturnType<typeof vi.fn>
   stopRecording: ReturnType<typeof vi.fn>
   reset: ReturnType<typeof vi.fn>
@@ -95,9 +96,9 @@ describe('React Native JS network capture session activity and native bridge gua
   const originalXhr = globalThis.XMLHttpRequest
   const clients: PostHog[] = []
 
-  const seedStorage = (remoteConfig: object = DEFAULT_REMOTE_CONFIG): PostHogCustomStorage => {
+  const seedStorage = (remoteConfig: object = DEFAULT_REMOTE_CONFIG, token: string = TOKEN): PostHogCustomStorage => {
     const cache: Record<string, string> = {
-      [`.posthog-rn-${TOKEN}.json`]: JSON.stringify({
+      [`.posthog-rn-${token}.json`]: JSON.stringify({
         version: 'v1',
         content: { remote_config: remoteConfig },
       }),
@@ -176,6 +177,7 @@ describe('React Native JS network capture session activity and native bridge gua
     defaultGetSessionReplayNetworkState.mockImplementation(async () => mockState.current)
     pluginMock.stopRecording.mockImplementation(async () => {})
     pluginMock.startRecording.mockImplementation(async () => {})
+    pluginMock.isEnabled.mockImplementation(async () => true)
     pluginMock.reset.mockImplementation(async () => {})
     pluginMock.setOptOut.mockImplementation(async () => {})
     vi.clearAllMocks()
@@ -802,6 +804,181 @@ describe('React Native JS network capture session activity and native bridge gua
 
       expect(stateListeners.size).toBe(0)
       expect(globalThis.fetch).toBe(baseFetch)
+    })
+
+    it('preserves a single live capture controller across concurrent same-project construction (StrictMode double-mount race) (#30)', async () => {
+      Platform.OS = 'ios'
+      const baseFetch = installMockFetch()
+
+      const makeOptions = () => ({
+        host: HOST,
+        customStorage: seedStorage(),
+        enableSessionReplay: true,
+        preloadFeatureFlags: false,
+        flushInterval: 0,
+        captureAppLifecycleEvents: false,
+        capturePushNotificationSubscriptions: false,
+        capturePushNotificationOpened: false,
+        errorTracking: { autocapture: false },
+        sessionReplayConfig: { captureNetworkHeaders: true },
+      })
+
+      // Construct two same-project clients synchronously without awaiting the first.
+      const clientA = new PostHog(TOKEN, makeOptions())
+      const clientB = new PostHog(TOKEN, makeOptions())
+      clients.push(clientA, clientB)
+
+      await Promise.all([clientA.ready(), clientB.ready()])
+      await waitForExpect(2000, () => expect(pluginMock.setup).toHaveBeenCalledTimes(2))
+
+      expect(stateListeners.size).toBe(1)
+      expect(globalThis.fetch).not.toBe(baseFetch)
+
+      pushNativeState(ACTIVE_STATE)
+      defaultCaptureNetworkEvent.mockClear()
+
+      await fetch('https://api.example.com/concurrent-same-project', {
+        headers: { 'Content-Type': 'application/json' },
+      })
+      await new Promise((r) => setTimeout(r, 20))
+
+      const matching = defaultCaptureNetworkEvent.mock.calls.filter(
+        ([item]) => item.name === 'https://api.example.com/concurrent-same-project'
+      )
+      expect(matching).toHaveLength(1)
+      expect(matching[0][0]).toMatchObject({
+        name: 'https://api.example.com/concurrent-same-project',
+        requestHeaders: { 'content-type': 'application/json' },
+      })
+    })
+
+    it('installs JS network capture when a different-project client takes over native after the first owner shuts down (#30)', async () => {
+      const { client: clientA, baseFetch } = await createClient({
+        sessionReplayConfig: { captureNetworkHeaders: true },
+      })
+      pushNativeState(ACTIVE_STATE)
+      expect(stateListeners.size).toBe(1)
+
+      // Client B (different project) is constructed while client A owns native, so B skips capture in constructor.
+      const otherToken = 'other-project-token'
+      const clientB = new PostHog(otherToken, {
+        host: HOST,
+        customStorage: seedStorage(DEFAULT_REMOTE_CONFIG, otherToken),
+        enableSessionReplay: true,
+        preloadFeatureFlags: false,
+        flushInterval: 0,
+        captureAppLifecycleEvents: false,
+        capturePushNotificationSubscriptions: false,
+        capturePushNotificationOpened: false,
+        errorTracking: { autocapture: false },
+        sessionReplayConfig: { captureNetworkHeaders: true },
+      })
+      clients.push(clientB)
+      await clientB.ready()
+      // Let client B's initial async startSessionReplay / remote config evaluation settle while client A owns native.
+      await new Promise((r) => setTimeout(r, 20))
+
+      expect(pluginMock.setup).toHaveBeenCalledTimes(1)
+      expect(stateListeners.size).toBe(1)
+
+      // Client A shuts down and releases native ownership.
+      await clientA.shutdown()
+      clients.splice(clients.indexOf(clientA), 1)
+      expect(stateListeners.size).toBe(0)
+      expect(globalThis.fetch).toBe(baseFetch)
+
+      // Client B now initializes native via startSessionRecording() and must install JS network capture.
+      mockState.current = ACTIVE_STATE
+      await clientB.startSessionRecording()
+
+      expect(pluginMock.setup).toHaveBeenCalledTimes(2)
+      expect(stateListeners.size).toBe(1)
+      expect(globalThis.fetch).not.toBe(baseFetch)
+
+      defaultCaptureNetworkEvent.mockClear()
+      await fetch('https://api.example.com/client-b-takeover', {
+        headers: { 'Content-Type': 'application/json' },
+      })
+      await new Promise((r) => setTimeout(r, 20))
+
+      const matching = defaultCaptureNetworkEvent.mock.calls.filter(
+        ([item]) => item.name === 'https://api.example.com/client-b-takeover'
+      )
+      expect(matching).toHaveLength(1)
+      expect(matching[0][0]).toMatchObject({
+        name: 'https://api.example.com/client-b-takeover',
+        requestHeaders: { 'content-type': 'application/json' },
+      })
+    })
+
+    it('does not let a shut-down client tear down a replacement client or call setup() when deferred isEnabled() resolves (#30)', async () => {
+      Platform.OS = 'ios'
+      const baseFetch = installMockFetch()
+
+      let resolveClientAIsEnabled!: (enabled: boolean) => void
+      pluginMock.isEnabled.mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            resolveClientAIsEnabled = resolve
+          })
+      )
+
+      const makeOptions = () => ({
+        host: HOST,
+        customStorage: seedStorage(),
+        enableSessionReplay: true,
+        preloadFeatureFlags: false,
+        flushInterval: 0,
+        captureAppLifecycleEvents: false,
+        capturePushNotificationSubscriptions: false,
+        capturePushNotificationOpened: false,
+        errorTracking: { autocapture: false },
+        sessionReplayConfig: { captureNetworkHeaders: true },
+      })
+
+      // 1. Client A starts initializing and suspends on deferred isEnabled().
+      const clientA = new PostHog(TOKEN, makeOptions())
+      clients.push(clientA)
+      await clientA.ready()
+      await waitForExpect(2000, () => expect(pluginMock.isEnabled).toHaveBeenCalledTimes(1))
+      expect(pluginMock.setup).not.toHaveBeenCalled()
+
+      // 2. Client A shuts down (e.g. StrictMode unmount) while isEnabled() is still in flight.
+      await clientA.shutdown()
+      clients.splice(clients.indexOf(clientA), 1)
+
+      // 3. Same-project Client B mounts and initializes cleanly.
+      const clientB = new PostHog(TOKEN, makeOptions())
+      clients.push(clientB)
+      await clientB.ready()
+      await waitForExpect(2000, () => expect(pluginMock.setup).toHaveBeenCalledTimes(1))
+      expect(stateListeners.size).toBe(1)
+      expect(globalThis.fetch).not.toBe(baseFetch)
+
+      // 4. Client A's deferred isEnabled() finally resolves — must bail without tearing down B or calling setup().
+      resolveClientAIsEnabled(false)
+      await new Promise((r) => setTimeout(r, 20))
+
+      expect(pluginMock.setup).toHaveBeenCalledTimes(1)
+      expect(stateListeners.size).toBe(1)
+      expect(globalThis.fetch).not.toBe(baseFetch)
+
+      pushNativeState(ACTIVE_STATE)
+      defaultCaptureNetworkEvent.mockClear()
+
+      await fetch('https://api.example.com/after-shutdown-is-enabled-resolves', {
+        headers: { 'Content-Type': 'application/json' },
+      })
+      await new Promise((r) => setTimeout(r, 20))
+
+      const matching = defaultCaptureNetworkEvent.mock.calls.filter(
+        ([item]) => item.name === 'https://api.example.com/after-shutdown-is-enabled-resolves'
+      )
+      expect(matching).toHaveLength(1)
+      expect(matching[0][0]).toMatchObject({
+        name: 'https://api.example.com/after-shutdown-is-enabled-resolves',
+        requestHeaders: { 'content-type': 'application/json' },
+      })
     })
   })
 })

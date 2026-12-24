@@ -114,7 +114,11 @@ const isWhatwgFetchRejection = (error: unknown): boolean => {
     return false
   }
   const err = error as { name?: unknown; message?: unknown }
-  return (err.name === 'TypeError' && err.message === 'Network request failed') || err.name === 'AbortError'
+  return (
+    (err.name === 'TypeError' &&
+      (err.message === 'Network request failed' || err.message === 'Network request timed out')) ||
+    err.name === 'AbortError'
+  )
 }
 
 interface StartSnapshot {
