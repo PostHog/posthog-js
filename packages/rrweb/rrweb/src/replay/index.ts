@@ -1,6 +1,8 @@
 import {
   rebuild,
   buildNodeWithSN,
+  adaptStyleTextNodes,
+  recordStyleTextMutation,
   type BuildCache,
   createCache,
   Mirror,
@@ -530,6 +532,7 @@ export class Replayer {
     const playBackHandler = () => {
       this.firstFullSnapshot = null;
       this.mirror.reset();
+      this.cache.styleTexts?.clear();
       this.attachedIframeDocuments.clear();
       this.keptIframeDocuments.clear();
       this.lastIframeAttaches.clear();
@@ -827,6 +830,7 @@ export class Replayer {
 
     // Reset caches and mirrors
     this.mirror.reset();
+    this.cache.styleTexts?.clear();
     this.attachedIframeDocuments.clear();
     this.keptIframeDocuments.clear();
     this.lastIframeAttaches.clear();
@@ -902,7 +906,12 @@ export class Replayer {
    * The replayer will use this cache to speed up the playback.
    */
   public resetCache(): void {
+    // What is known of the text nodes of `<style>` elements belongs to the
+    // document on screen, not to the cache: some of those nodes were emptied
+    // and the record is all that is left of their text.
+    const { styleTexts } = this.cache;
     this.cache = createCache();
+    this.cache.styleTexts = styleTexts;
   }
 
   private setupDom() {
@@ -1266,6 +1275,8 @@ export class Replayer {
     }
 
     this.mirror.reset();
+    // node ids start again with each full snapshot
+    this.cache.styleTexts?.clear();
     this.attachedIframeDocuments.clear();
     this.keptIframeDocuments.clear();
     this.lastIframeAttaches.clear();
@@ -2084,6 +2095,20 @@ export class Replayer {
       const select = parent.nodeName === 'OPTGROUP' ? parent.parentNode : parent;
       if (select?.nodeName === 'SELECT') selectsToRestore.add(select as Node);
     };
+    // A `<style>` whose text nodes this mutation adds, removes or changes has
+    // its text adapted again at the end, see adaptStyleTextNodes.
+    const stylesWithChangedText = new Set<Node | RRNode>();
+    const noteStyleText = (
+      target: Node | RRNode,
+      parent: Node | RRNode | null,
+    ) => {
+      // an SVG `<style>` keeps its lower case name in the DOM
+      const isStyleText =
+        target.nodeName === '#text' &&
+        parent?.nodeName.toUpperCase() === 'STYLE';
+      if (isStyleText) stylesWithChangedText.add(parent!);
+      return isStyleText;
+    };
 
     // filter into a local copy — never mutate the event data itself, as the
     // caller's events array must stay intact for later seeks (a rebuild from
@@ -2112,6 +2137,7 @@ export class Replayer {
       if (mutation.isShadow && hasShadowRoot(parent as Node)) {
         parent = (parent as Element | RRElement).shadowRoot;
       }
+      this.forgetStyleTexts(target, mirror);
       // target may be removed with its parents before
       mirror.removeNodeFromMap(target as Node & RRNode);
       if (!parent) return;
@@ -2127,6 +2153,7 @@ export class Replayer {
       }
       parent.removeChild(target as Node & RRNode);
       queueSelectRestore(parent);
+      noteStyleText(target, parent);
       /**
        * https://github.com/rrweb-io/rrweb/pull/887
        * Remove any virtual style rules for stylesheets if a child text node is removed.
@@ -2366,6 +2393,7 @@ export class Replayer {
        */
       afterAppend(target, mutation.node.id);
       queueSelectRestore(parent);
+      noteStyleText(target, parent);
 
       /**
        * https://github.com/rrweb-io/rrweb/pull/887
@@ -2485,6 +2513,9 @@ export class Replayer {
         return this.warnNodeNotFound(d, mutation.id);
       }
       target.textContent = mutation.value;
+      if (noteStyleText(target, target.parentNode)) {
+        recordStyleTextMutation(mutation.id, mutation.value || '', this.cache);
+      }
 
       /**
        * https://github.com/rrweb-io/rrweb/pull/865
@@ -2495,6 +2526,13 @@ export class Replayer {
         if (parent?.rules?.length > 0) parent.rules = [];
       }
     });
+    stylesWithChangedText.forEach((style) =>
+      adaptStyleTextNodes<ChildNode>(
+        style as Node,
+        mirror as Mirror, // the DOM and its mirror, or those of rrdom
+        this.cache,
+      ),
+    );
     d.attributes.forEach((mutation) => {
       const target = mirror.getNode(mutation.id);
       if (!target) {
@@ -3099,6 +3137,34 @@ export class Replayer {
     this.emitter.emit(ReplayerEvents.SkipEnd, {
       speed: this.speedService.state.context.normalSpeed,
     });
+  }
+
+  /**
+   * Drops what is known of the `<style>` text nodes in a subtree that leaves
+   * the mirror. A node added back is built again, with a new record.
+   */
+  private forgetStyleTexts(
+    node: Node | RRNode,
+    mirror: Mirror | RRDOMMirror,
+  ): void {
+    const records = this.cache.styleTexts;
+    if (!records?.size) return;
+    const getId = (n: Node | RRNode) => mirror.getId(n as Node & RRNode);
+    const walk = (n: Node | RRNode) => {
+      if (n.nodeName.toUpperCase() === 'STYLE') {
+        for (let child = n.firstChild; child; child = child.nextSibling) {
+          records.delete(getId(child));
+        }
+        return;
+      }
+      for (let child = n.firstChild; child; child = child.nextSibling) {
+        walk(child);
+      }
+      const shadowRoot = (n as Element | RRElement).shadowRoot;
+      if (shadowRoot) walk(shadowRoot);
+    };
+    if (node.nodeName === '#text') records.delete(getId(node));
+    else walk(node);
   }
 
   private warnNodeNotFound(d: incrementalData, id: number) {

@@ -6,6 +6,7 @@ import * as path from 'path';
 import { beforeEach, describe, expect as _expect, it, vi } from 'vitest';
 import rebuild, {
   adaptCssForReplay,
+  adaptStyleTextNodes,
   buildNodeWithSN,
   createCache,
 } from '../src/rebuild';
@@ -1053,7 +1054,136 @@ ul li.specified c.\\:hover img {
         cache,
       });
       expect(node.nodeType).toBe(1); // it's an element
-      expect(stripAllWhitespace(node.textContent)).toMatchSnapshot();
+      // WebKit cut this text every 65,536 characters, each time inside a rule
+      expect(node.textContent).toBe(
+        adaptCssForReplay(expectedText, createCache()),
+      );
+    });
+
+    describe('a style whose text is cut into several text nodes', () => {
+      const style = (...pieces: string[]) => ({
+        type: NodeType.Element as const,
+        tagName: 'style',
+        attributes: {},
+        childNodes: pieces.map((textContent, index) => ({
+          type: NodeType.Text as const,
+          textContent,
+          isStyle: true as const,
+          id: 201 + index,
+        })),
+        id: 200,
+      });
+      const build = (pieces: string[], hackCss = true) =>
+        buildNodeWithSN(style(...pieces), {
+          doc: document,
+          mirror,
+          hackCss,
+          cache,
+        }) as HTMLStyleElement;
+      const texts = (node: Node) =>
+        Array.from(node.childNodes).map((child) => child.textContent);
+
+      const inMedia = [
+        '@media (min-width: 1600px){.a:hover{max-width:25%}.b{max-wid',
+        'th:50%}}.c{color:red}',
+      ];
+
+      it('keeps the rules after a cut inside their media block', () => {
+        const node = build(inMedia);
+        document.head.appendChild(node);
+        const rules = Array.from(node.sheet!.cssRules);
+        node.remove();
+
+        expect(rules.map((rule) => rule.constructor.name)).toEqual([
+          'CSSMediaRule',
+          'CSSStyleRule',
+        ]);
+        expect(
+          Array.from((rules[0] as CSSMediaRule).cssRules).map(
+            (rule) => (rule as CSSStyleRule).selectorText,
+          ),
+        ).toEqual(['.a:hover,\n.a.\\:hover', '.b']);
+      });
+
+      it('gives the first text node the whole stylesheet and keeps the others', () => {
+        const node = build(inMedia);
+
+        expect(texts(node)).toEqual([
+          adaptCssForReplay(inMedia.join(''), createCache()),
+          '',
+        ]);
+        expect(mirror.getNode(201)).toBe(node.childNodes[0]);
+        expect(mirror.getNode(202)).toBe(node.childNodes[1]);
+      });
+
+      it('joins only the text nodes that a rule runs across', () => {
+        const node = build(['.z:hover{color:blue}', ...inMedia, '.y{top:0}']);
+
+        expect(texts(node)).toEqual([
+          '.z:hover,\n.z.\\:hover{color:blue}',
+          adaptCssForReplay(inMedia.join(''), createCache()),
+          '',
+          '.y{top:0}',
+        ]);
+      });
+
+      it('leaves the recorded text alone when css is not adapted', () => {
+        expect(texts(build(inMedia, false))).toEqual(inMedia);
+      });
+
+      it('parses each run of text nodes once', () => {
+        build(['.z:hover{color:blue}', ...inMedia]);
+
+        // the first node alone and the run of the other two, not each piece
+        expect(Array.from(cache.stylesWithHoverClass.keys())).toEqual([
+          '.z:hover{color:blue}',
+          inMedia.join(''),
+        ]);
+      });
+
+      it('forgets what it knew of a node id that comes back as a text it does not adapt', () => {
+        build(inMedia);
+        // a later snapshot gives the same ids to the text of an SVG `<style>`
+        const svgStyle = buildNodeWithSN(
+          {
+            type: NodeType.Element,
+            tagName: 'style',
+            isSVG: true,
+            attributes: {},
+            childNodes: [
+              { type: NodeType.Text, textContent: '.i{fill:red}', id: 201 },
+              { type: NodeType.Text, textContent: '.j{fill:blue}', id: 202 },
+            ],
+            id: 200,
+          },
+          { doc: document, mirror, hackCss: true, cache },
+        )!;
+
+        expect(texts(svgStyle)).toEqual(['.i{fill:red}', '.j{fill:blue}']);
+      });
+
+      it('keeps no record for a text node outside the mirror', () => {
+        const piece = (id: number, textContent: string) =>
+          buildNodeWithSN(
+            { type: NodeType.Text, id, isStyle: true, textContent },
+            { doc: document, mirror, hackCss: true, cache },
+          )!;
+        const styleA = document.createElement('style');
+        styleA.append(
+          piece(10, '@media (min-width: 1px){.a:hover{color:red}'),
+          document.createTextNode('}'),
+        );
+        adaptStyleTextNodes(styleA, mirror, cache);
+
+        const styleB = document.createElement('style');
+        const unmirrored = document.createTextNode('.keep{color:blue}');
+        styleB.append(unmirrored, piece(20, '.other{top:0}'));
+        adaptStyleTextNodes(styleB, mirror, cache);
+
+        // neither is emptied, nor takes the other's text
+        expect(styleA.lastChild!.textContent).toBe('}');
+        expect(unmirrored.textContent).toBe('.keep{color:blue}');
+      });
     });
   });
 

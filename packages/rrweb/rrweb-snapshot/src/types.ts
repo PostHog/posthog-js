@@ -164,4 +164,38 @@ export type KeepIframeSrcFn = (src: string) => boolean;
 
 export type BuildCache = {
   stylesWithHoverClass: Map<string, string>;
+  /**
+   * What is known of the text nodes of `<style>` elements, by node id. The id
+   * is what a node keeps when the replayer copies it between the DOM and rrdom.
+   */
+  styleTexts?: Map<number, StyleTextRecord>;
+};
+
+/**
+ * How far into a stylesheet a text has been read. Scanning goes on from one
+ * text into the next, so the last characters of a text can be the start of a
+ * comment mark or an escape that the next text finishes.
+ */
+export type CssScanState = {
+  /** open `{` blocks */
+  depth: number;
+  /** outside every block: a rule has started that no `{…}` or `;` has ended */
+  inPrelude: boolean;
+  /** the comment or string that is open, by its opening mark */
+  inside: '' | '/*' | '"' | "'";
+  /** a last character that may be half of `/*`, of the comment's end, or an escape */
+  pending: '' | '/' | '*' | '\\';
+};
+
+export type StyleTextRecord = {
+  /** the text the recording gives the node */
+  raw: string;
+  /** false once a text mutation wrote the text: those are replayed as recorded */
+  adapted: boolean;
+  /** the node holds text it was given as one of a run of nodes, not its own */
+  joined: boolean;
+  /** how many times the text was parsed joined to that of other nodes */
+  joins: number;
+  /** where a scan of `raw` ended, for the state it started from */
+  scan?: { from: CssScanState; to: CssScanState };
 };
