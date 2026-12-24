@@ -23,24 +23,32 @@ const PosthogReactNativePlugin: Spec = NativePosthogReactNativePlugin
 
 export type PostHogReactNativePluginMap = { [key: string]: any }
 
+/** @internal Used by `posthog-react-native`'s JS network capture. Not part of the public API. */
 export type PostHogSessionReplayNetworkMirrorState = 'unknown' | 'known-inactive' | 'active'
 
+/** @internal Used by `posthog-react-native`'s JS network capture. Not part of the public API. */
 export interface PostHogSessionReplayNetworkState {
   replayActive: boolean
   explicitlyStopped: boolean
+  optedOut?: boolean
   replayActivationGeneration: number
   stopGeneration: number
   lifecycleGeneration: number
+  headersDisableGeneration?: number
+  bodyDisableGeneration?: number
   remoteNetworkTimingEnabled: boolean
   remoteRecordHeaders: boolean
   remoteRecordBody: boolean
 }
 
+/** @internal Used by `posthog-react-native`'s JS network capture. Not part of the public API. */
 export interface PostHogCapturedNetworkEventMeta {
   startMirrorState: PostHogSessionReplayNetworkMirrorState
   startReplayActivationGeneration?: number | null
   startStopGeneration?: number | null
   startLifecycleGeneration?: number | null
+  startHeadersDisableGeneration?: number | null
+  startBodyDisableGeneration?: number | null
   sessionId?: string | null
 }
 

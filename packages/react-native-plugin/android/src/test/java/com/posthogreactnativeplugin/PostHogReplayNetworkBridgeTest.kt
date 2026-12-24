@@ -80,7 +80,7 @@ class PostHogReplayNetworkBridgeTest {
 
   @Test
   fun `replayNetworkMirrorStateToMap maps native mirror state to JS wire keys`() {
-    val state =
+    val activeState =
       PostHogReplayNetworkMirrorState(
         replayActive = true,
         explicitlyStopped = false,
@@ -90,9 +90,8 @@ class PostHogReplayNetworkBridgeTest {
         captureNetworkTimingRemotely = true,
         captureNetworkHeadersRemotely = false,
         captureNetworkBodyRemotely = true,
+        optedOut = false,
       )
-
-    val wire = replayNetworkMirrorStateToMap(state)
 
     assertEquals(
       mapOf<String, Any>(
@@ -104,8 +103,37 @@ class PostHogReplayNetworkBridgeTest {
         "remoteNetworkTimingEnabled" to true,
         "remoteRecordHeaders" to false,
         "remoteRecordBody" to true,
+        "optedOut" to false,
       ),
-      wire,
+      replayNetworkMirrorStateToMap(activeState),
+    )
+
+    val optedOutState =
+      PostHogReplayNetworkMirrorState(
+        replayActive = false,
+        explicitlyStopped = false,
+        replayActivationGeneration = 4L,
+        stopGeneration = 2L,
+        networkLifecycleGeneration = 8L,
+        captureNetworkTimingRemotely = true,
+        captureNetworkHeadersRemotely = false,
+        captureNetworkBodyRemotely = true,
+        optedOut = true,
+      )
+
+    assertEquals(
+      mapOf<String, Any>(
+        "replayActive" to false,
+        "explicitlyStopped" to false,
+        "replayActivationGeneration" to 4L,
+        "stopGeneration" to 2L,
+        "lifecycleGeneration" to 8L,
+        "remoteNetworkTimingEnabled" to true,
+        "remoteRecordHeaders" to false,
+        "remoteRecordBody" to true,
+        "optedOut" to true,
+      ),
+      replayNetworkMirrorStateToMap(optedOutState),
     )
   }
 
@@ -357,14 +385,17 @@ class PostHogReplayNetworkBridgeTest {
     val wire = replayNetworkMirrorStateToMap(initialState)
     assertEquals(false, wire["replayActive"])
     assertEquals(false, wire["explicitlyStopped"])
+    assertEquals(false, wire["optedOut"])
 
     val observed = mutableListOf<PostHogReplayNetworkMirrorState>()
     PostHog.setReplayNetworkMirrorStateListener { observed += it }
     assertTrue(observed.isNotEmpty())
+    assertEquals(false, replayNetworkMirrorStateToMap(observed.last())["optedOut"])
     val countAfterInstall = observed.size
 
     PostHog.optOut()
     assertTrue(observed.size > countAfterInstall)
+    assertEquals(true, replayNetworkMirrorStateToMap(observed.last())["optedOut"])
     val countAfterOptOut = observed.size
 
     PosthogReactNativePluginModule.clearReplayNetworkStateListener()
@@ -448,6 +479,7 @@ class PostHogReplayNetworkBridgeTest {
     val pushedState = context.emittedEvents.last().second as ReadableMap
     assertEquals(false, pushedState.getBoolean("replayActive"))
     assertEquals(false, pushedState.getBoolean("explicitlyStopped"))
+    assertEquals(false, pushedState.getBoolean("optedOut"))
 
     // getSessionReplayNetworkState now returns the mapped state for the verified owner.
     val verifiedStatePromise = FakePromise()
@@ -457,6 +489,7 @@ class PostHogReplayNetworkBridgeTest {
     assertNotNull(resolvedState)
     assertEquals(false, resolvedState!!.getBoolean("replayActive"))
     assertEquals(false, resolvedState.getBoolean("explicitlyStopped"))
+    assertEquals(false, resolvedState.getBoolean("optedOut"))
 
     // Another unverified module must not steal ownership, emit, read state, or capture.
     otherModule.addListener("PostHogSessionReplayNetworkStateChanged")

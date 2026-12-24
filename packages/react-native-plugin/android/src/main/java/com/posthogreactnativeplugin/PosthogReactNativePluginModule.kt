@@ -1341,6 +1341,7 @@ internal fun replayNetworkMirrorStateToMap(state: PostHogReplayNetworkMirrorStat
     "remoteNetworkTimingEnabled" to state.captureNetworkTimingRemotely,
     "remoteRecordHeaders" to state.captureNetworkHeadersRemotely,
     "remoteRecordBody" to state.captureNetworkBodyRemotely,
+    "optedOut" to state.optedOut,
   )
 
 internal fun parseWrapperNetworkStartState(wireValue: String?): PostHogWrapperNetworkStartState =

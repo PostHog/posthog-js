@@ -380,18 +380,6 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
 
     private static weak var _replayStateInstance: PosthogReactNativePlugin?
     private static var _replayStateUnsubscribe: (@Sendable () -> Void)?
-    private static var replayStateInstance: PosthogReactNativePlugin? {
-        get {
-            configLock.lock()
-            defer { configLock.unlock() }
-            return _replayStateInstance
-        }
-        set {
-            configLock.lock()
-            defer { configLock.unlock() }
-            _replayStateInstance = newValue
-        }
-    }
 
     // Main-thread confined, like the rest of the identity-request bookkeeping below.
     private var hasPushListeners = false
@@ -423,8 +411,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         DispatchQueue.main.async {
             self.hasPushListeners = true
             #if os(iOS)
-                if PosthogReactNativePlugin.bridgesIdentity, isSharedInstanceSetUp {
-                    PosthogReactNativePlugin.replayStateInstance = self
+                if self.ownsReplayNetworkState(), isSharedInstanceSetUp {
                     let state = PostHogSDK.shared.sessionReplayNetworkCaptureState()
                     self.sendEvent(
                         withName: PosthogReactNativePlugin.replayNetworkStateEvent,
@@ -439,10 +426,28 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         DispatchQueue.main.async { self.hasPushListeners = false }
     }
 
+    public override func invalidate() {
+        #if os(iOS)
+            PosthogReactNativePlugin.clearReplayNetworkStateSubscription(ifOwnedBy: self)
+        #endif
+        super.invalidate()
+    }
+
     #if os(iOS)
+        private static func activeReplayStateInstance() -> PosthogReactNativePlugin? {
+            configLock.lock()
+            defer { configLock.unlock() }
+            return _bridgesIdentity ? _replayStateInstance : nil
+        }
+
+        private func ownsReplayNetworkState() -> Bool {
+            PosthogReactNativePlugin.activeReplayStateInstance() === self
+        }
+
         private static func replayNetworkStateDict(_ state: PostHogSessionReplayNetworkCaptureState) -> [String: Any] {
             [
                 "replayActive": state.replayActive,
+                "optedOut": state.optedOut,
                 "explicitlyStopped": state.explicitlyStopped,
                 "replayActivationGeneration": state.replayActivationGeneration,
                 "stopGeneration": state.stopGeneration,
@@ -450,11 +455,17 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
                 "remoteNetworkTimingEnabled": state.remoteNetworkTimingEnabled,
                 "remoteRecordHeaders": state.remoteRecordHeaders,
                 "remoteRecordBody": state.remoteRecordBody,
+                "headersDisableGeneration": state.headersDisableGeneration,
+                "bodyDisableGeneration": state.bodyDisableGeneration,
             ]
         }
 
-        private static func clearReplayNetworkStateSubscription() {
+        private static func clearReplayNetworkStateSubscription(ifOwnedBy owner: PosthogReactNativePlugin? = nil) {
             configLock.lock()
+            if let owner, _replayStateInstance !== owner {
+                configLock.unlock()
+                return
+            }
             let previous = _replayStateUnsubscribe
             _replayStateUnsubscribe = nil
             _replayStateInstance = nil
@@ -472,8 +483,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
 
             let unsubscribe = PostHogSDK.shared.onSessionReplayNetworkCaptureStateChanged { state in
                 DispatchQueue.main.async {
-                    guard PosthogReactNativePlugin.bridgesIdentity,
-                          let instance = PosthogReactNativePlugin.replayStateInstance,
+                    guard let instance = PosthogReactNativePlugin.activeReplayStateInstance(),
                           instance.hasPushListeners
                     else { return }
                     instance.sendEvent(
@@ -483,12 +493,19 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
                 }
             }
             PosthogReactNativePlugin.configLock.lock()
+            guard PosthogReactNativePlugin._bridgesIdentity,
+                  PosthogReactNativePlugin._replayStateInstance === self
+            else {
+                PosthogReactNativePlugin.configLock.unlock()
+                unsubscribe()
+                return
+            }
             PosthogReactNativePlugin._replayStateUnsubscribe = unsubscribe
             PosthogReactNativePlugin.configLock.unlock()
 
             let initialState = PostHogSDK.shared.sessionReplayNetworkCaptureState()
             DispatchQueue.main.async { [weak self] in
-                guard let self, PosthogReactNativePlugin.bridgesIdentity, self.hasPushListeners else { return }
+                guard let self, self.ownsReplayNetworkState(), self.hasPushListeners else { return }
                 self.sendEvent(
                     withName: PosthogReactNativePlugin.replayNetworkStateEvent,
                     body: PosthogReactNativePlugin.replayNetworkStateDict(initialState)
@@ -1115,7 +1132,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock
     ) {
         #if os(iOS)
-            guard PosthogReactNativePlugin.bridgesIdentity, isSharedInstanceSetUp else {
+            guard ownsReplayNetworkState(), isSharedInstanceSetUp else {
                 resolve(NSNull())
                 return
             }
@@ -1135,7 +1152,17 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         reject _: RCTPromiseRejectBlock
     ) {
         #if os(iOS)
-            guard PosthogReactNativePlugin.bridgesIdentity, isSharedInstanceSetUp else {
+            guard ownsReplayNetworkState(), isSharedInstanceSetUp else {
+                resolve(false)
+                return
+            }
+            guard timestampMs.isFinite else {
+                resolve(false)
+                return
+            }
+            let timestamp = Date(timeIntervalSince1970: timestampMs / 1000.0)
+            let millis = timestamp.timeIntervalSince1970 * 1000
+            guard millis.isFinite, millis >= Double(Int64.min), millis < Double(Int64.max) else {
                 resolve(false)
                 return
             }
@@ -1160,15 +1187,21 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             let startReplayActivationGeneration = (stateMeta?["startReplayActivationGeneration"] as? NSNumber)?.intValue
             let startStopGeneration = (stateMeta?["startStopGeneration"] as? NSNumber)?.intValue
             let startLifecycleGeneration = (stateMeta?["startLifecycleGeneration"] as? NSNumber)?.intValue
+            let startHeadersDisableGeneration = (stateMeta?["startHeadersDisableGeneration"] as? NSNumber)
+                .flatMap { $0.int64Value >= 0 ? $0.uint64Value : nil }
+            let startBodyDisableGeneration = (stateMeta?["startBodyDisableGeneration"] as? NSNumber)
+                .flatMap { $0.int64Value >= 0 ? $0.uint64Value : nil }
             let sessionId = stateMeta?["sessionId"] as? String
             let captured = PostHogSDK.shared.captureWrapperReplayNetworkRecord(
                 cleanedItem,
-                timestamp: Date(timeIntervalSince1970: timestampMs / 1000.0),
+                timestamp: timestamp,
                 sessionId: sessionId,
                 startMirrorState: startMirrorState,
                 startReplayActivationGeneration: startReplayActivationGeneration,
                 startStopGeneration: startStopGeneration,
-                startLifecycleGeneration: startLifecycleGeneration
+                startLifecycleGeneration: startLifecycleGeneration,
+                startHeadersDisableGeneration: startHeadersDisableGeneration,
+                startBodyDisableGeneration: startBodyDisableGeneration
             )
             resolve(captured)
         #else

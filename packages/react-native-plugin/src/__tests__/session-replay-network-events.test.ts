@@ -40,9 +40,12 @@ describe('session replay network event bridge methods', () => {
     const state = {
       replayActive: true,
       explicitlyStopped: false,
+      optedOut: false,
       replayActivationGeneration: 1,
       stopGeneration: 0,
       lifecycleGeneration: 1,
+      headersDisableGeneration: 2,
+      bodyDisableGeneration: 3,
       remoteNetworkTimingEnabled: true,
       remoteRecordHeaders: true,
       remoteRecordBody: true,
@@ -58,6 +61,8 @@ describe('session replay network event bridge methods', () => {
       startReplayActivationGeneration: 1,
       startStopGeneration: 0,
       startLifecycleGeneration: 1,
+      startHeadersDisableGeneration: 2,
+      startBodyDisableGeneration: 3,
     })
     expect(captured).toBe(true)
     expect(nativeModule.captureNetworkEvent).toHaveBeenCalledWith(
@@ -68,6 +73,8 @@ describe('session replay network event bridge methods', () => {
         startReplayActivationGeneration: 1,
         startStopGeneration: 0,
         startLifecycleGeneration: 1,
+        startHeadersDisableGeneration: 2,
+        startBodyDisableGeneration: 3,
       }
     )
 
@@ -114,8 +121,15 @@ describe('session replay network event bridge methods', () => {
 
     const listeners = mock.listeners.get('PostHogSessionReplayNetworkStateChanged') ?? []
     expect(listeners).toHaveLength(1)
-    listeners[0]?.({ replayActive: true, stopGeneration: 0 })
-    expect(received).toHaveLength(1)
+    const pushedState = {
+      replayActive: true,
+      optedOut: true,
+      stopGeneration: 0,
+      headersDisableGeneration: 1,
+      bodyDisableGeneration: 2,
+    }
+    listeners[0]?.(pushedState)
+    expect(received).toEqual([pushedState])
 
     unsubscribe()
     expect(mock.listeners.get('PostHogSessionReplayNetworkStateChanged')).toHaveLength(0)
