@@ -543,7 +543,7 @@ describe('shared console logs', () => {
     })
 
     describe('performance tests', () => {
-        it('should not take more than 50ms to log a 2MB object with big body', () => {
+        it('logs a 2MB object with a big body at about the cost of stringifying it', () => {
             // Create a 2MB object with a large body (single large string)
             const largeString = 'x'.repeat(2 * 1024 * 1024) // 2MB string
             const largeBodyObject = { data: largeString }
@@ -553,14 +553,18 @@ describe('shared console logs', () => {
             host.console.log(largeBodyObject)
 
             const iterations = 50
-            const wrappedTime = measureTrimmedMean(iterations, () => host.console.log(largeBodyObject))
+            const { wrappedTime, stringifyTime } = measureAgainstStringify(
+                iterations,
+                largeBodyObject,
+                host.console.log
+            )
 
-            expect(wrappedTime).toBeLessThanOrEqual(50)
+            expect(wrappedTime).toBeLessThanOrEqual(stringifyTime * MAX_TIMES_STRINGIFY)
             expect(mockEmit).toHaveBeenCalledTimes(iterations + 1)
             expect(mockEmit.mock.calls[0][0].body.startsWith('{"data":"')).toBe(true)
         })
 
-        it('should not take more than 100ms to log a 2MB object with lots of keys', () => {
+        it('logs a 2MB object with lots of keys at about the cost of stringifying it', () => {
             // Create a 2MB object with lots of keys (each key-value pair ~40 bytes)
             const lotsOfKeysObject: Record<string, string> = {}
             const keyValueSize = 40 // approximate size of each key-value pair
@@ -575,9 +579,13 @@ describe('shared console logs', () => {
             host.console.log(lotsOfKeysObject)
 
             const iterations = 40
-            const wrappedTime = measureTrimmedMean(iterations, () => host.console.log(lotsOfKeysObject))
+            const { wrappedTime, stringifyTime } = measureAgainstStringify(
+                iterations,
+                lotsOfKeysObject,
+                host.console.log
+            )
 
-            expect(wrappedTime).toBeLessThanOrEqual(100)
+            expect(wrappedTime).toBeLessThanOrEqual(stringifyTime * MAX_TIMES_STRINGIFY)
             expect(mockEmit).toHaveBeenCalledTimes(iterations + 1)
             expect(mockEmit.mock.calls[0][0].body.startsWith('{"key00000000":"value00000000"')).toBe(true)
         })
@@ -625,16 +633,38 @@ describe('shared console logs', () => {
     })
 })
 
-// Time each call separately and return the mean (ms) of the fastest 90% of calls, so a few
-// GC pauses or CPU-contention spikes on a shared CI runner don't fail the test.
-function measureTrimmedMean(iterations: number, fn: () => void): number {
-    const samples: number[] = []
-    for (let i = 0; i < iterations; i++) {
-        const start = performance.now()
-        fn()
-        samples.push(performance.now() - start)
-    }
-    samples.sort((a, b) => a - b)
-    const kept = samples.slice(0, Math.ceil(samples.length * 0.9))
+// Logging a large object costs about one JSON.stringify of it; 3x leaves room for noise.
+const MAX_TIMES_STRINGIFY = 3
+
+function timeMs(fn: () => void): number {
+    const start = performance.now()
+    fn()
+    return performance.now() - start
+}
+
+// Mean (ms) of the fastest 90% of samples, so a few GC pauses or CPU-contention spikes on a
+// shared CI runner don't fail the test.
+function trimmedMean(samples: number[]): number {
+    const kept = [...samples].sort((a, b) => a - b).slice(0, Math.ceil(samples.length * 0.9))
     return kept.reduce((sum, ms) => sum + ms, 0) / kept.length
+}
+
+function measureTrimmedMean(iterations: number, fn: () => void): number {
+    return trimmedMean(Array.from({ length: iterations }, () => timeMs(fn)))
+}
+
+// A fixed budget fails whenever a CI runner is slow. Alternating each log with a plain
+// JSON.stringify of the same object puts both under the same load, so their ratio holds.
+function measureAgainstStringify(
+    iterations: number,
+    value: unknown,
+    log: (value: unknown) => void
+): { wrappedTime: number; stringifyTime: number } {
+    const wrapped: number[] = []
+    const stringified: number[] = []
+    for (let i = 0; i < iterations; i++) {
+        stringified.push(timeMs(() => JSON.stringify(value)))
+        wrapped.push(timeMs(() => log(value)))
+    }
+    return { wrappedTime: trimmedMean(wrapped), stringifyTime: trimmedMean(stringified) }
 }
