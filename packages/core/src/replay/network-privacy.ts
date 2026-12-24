@@ -733,10 +733,34 @@ export function stripUrlCredentialsAndFragment(url: string): string {
   return stripUrlCredentials(withoutFragment)
 }
 
+const ENCODED_TEXT_REGEX = /[+%\\]/
+// `25` repeats when text was encoded more than once. Only ASCII and the non-breaking space matter to the checks.
+const FORM_ESCAPE_REGEX = /\+|%C2%A0|%(?:25){0,3}([0-7][0-9A-F])/gi
+// Several backslashes are JSON inside a JSON string.
+const JSON_ESCAPE_REGEX = /\\+(?:u([0-9A-F]{4})|[bfnrt])?/gi
+
+/**
+ * Replaces form and JSON escapes, so that the content checks see the text that they stand for. Never throws on
+ * malformed input. Only for the checks: the result is not a valid form or JSON body.
+ */
+function decodeForContentChecks(payload: string): string {
+  return payload
+    .replace(FORM_ESCAPE_REGEX, (_escape, hex?: string) => {
+      const char = hex ? String.fromCharCode(parseInt(hex, 16)) : ' '
+      return char === '+' ? ' ' : char
+    })
+    .replace(JSON_ESCAPE_REGEX, (_escape, hex?: string) => {
+      const char = hex ? String.fromCharCode(parseInt(hex, 16)) : '\n'
+      return char === '\u00a0' ? ' ' : char
+    })
+}
+
 /**
  * Applies the default body-content scrubber to a captured request or response body:
  * 1. Checks payment-card numbers (Luhn + BIN prefix) and US SSNs.
  * 2. Checks the case-insensitive credential keywords in `PAYLOAD_CONTENT_DENY_LIST` order.
+ *
+ * Both checks also run on the text behind form and JSON escapes.
  *
  * When `options.preserveMarkers` is true, `<hostname> is in deny list` and `BODY_TOO_LARGE_MARKER`
  * placeholders are returned untouched.
@@ -761,7 +785,9 @@ export function scrubPayload(
     return payload
   }
 
-  if (containsCreditCardNumberInText(payload) || containsSSNInText(payload)) {
+  const texts = ENCODED_TEXT_REGEX.test(payload) ? [payload, decodeForContentChecks(payload)] : [payload]
+
+  if (texts.some((text) => containsCreditCardNumberInText(text) || containsSSNInText(text))) {
     return `${SESSION_RECORDING_PREFIX} ${label} body ${REDACTED_HEADER_VALUE}`
   }
 
@@ -769,8 +795,8 @@ export function scrubPayload(
     return payload
   }
 
-  const lower = payload.toLowerCase()
-  const match = PAYLOAD_CONTENT_DENY_LIST.find((text) => lower.includes(text))
+  const lowerTexts = texts.map((text) => text.toLowerCase())
+  const match = PAYLOAD_CONTENT_DENY_LIST.find((keyword) => lowerTexts.some((text) => text.includes(keyword)))
   if (match) {
     return `${SESSION_RECORDING_PREFIX} ${label} body ${REDACTED_HEADER_VALUE} as might contain: ${match}`
   }
