@@ -71,11 +71,12 @@ describe('local regex compatibility', () => {
     }
   )
 
-  // The service matches nested repetition in linear time, and it cannot compile 210 copies of \w,
-  // so it matches that pattern under neither operator.
+  // The service matches nested repetition and repeated alternation in linear time, and it cannot
+  // compile 210 copies of \w, so it matches that pattern under neither operator.
   it.each(
     ['regex', 'not_regex'].flatMap((operator) => [
       { operator, pattern: '^(a+)+$', value: 'aaaaaaaaaaaaaaaaaaaaaaaaaaa\n', served: operator === 'not_regex' },
+      { operator, pattern: '(?:a|a)*b', value: 'a'.repeat(24), served: operator === 'not_regex' },
       { operator, pattern: '\\w{210}', value: 'a'.repeat(210), served: false },
     ])
   )(
