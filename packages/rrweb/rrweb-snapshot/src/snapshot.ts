@@ -1116,15 +1116,11 @@ function serializeElementNode(
     const ignored = tagName !== 'select' && !!ignoreInputFn?.(n);
     const masked =
       ignored || shouldMaskInputValue(n, inputMaskOptions, tagName, inputType);
-    // The browser copies a typed password to the `value` attribute when the input becomes one of these types.
-    const wasPassword =
-      inputType === 'password' && attributes.type !== 'password';
+    // inputType stays 'password' when a password input becomes another type. The browser then copies the typed password to the `value` attribute.
     const recordsValue =
-      (wasPassword ||
-        (attributes.type !== 'radio' &&
-          attributes.type !== 'checkbox' &&
-          (ignored ||
-            (attributes.type !== 'submit' && attributes.type !== 'button')))) &&
+      inputType !== 'radio' &&
+      inputType !== 'checkbox' &&
+      (ignored || (inputType !== 'submit' && inputType !== 'button')) &&
       (selectedOptions ||
         value ||
         // A cleared field would otherwise record its default value or child text.
@@ -1142,7 +1138,7 @@ function serializeElementNode(
           })
         : '';
     }
-    if (checked && (wasPassword || !recordsValue)) {
+    if (checked && (inputType === 'password' || !recordsValue)) {
       attributes.checked = checked;
     }
   }

@@ -30,13 +30,17 @@ describe('a password input that is reused as another type', () => {
     await browser.close();
   });
 
-  async function recordReuse(type: string, maskAllInputs: boolean) {
+  async function recordReuse(
+    type: string,
+    maskAllInputs: boolean,
+    ignored = false,
+  ) {
     await page.setContent(
       '<input id="reused" name="group" type="password"><input id="other" name="group" type="radio" value="public">',
     );
     await page.evaluate(code);
     return page.evaluate(
-      async (type, maskAllInputs) => {
+      async (type, maskAllInputs, ignored) => {
         const win = window as unknown as TestWindow;
         const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
         win.events = [];
@@ -44,8 +48,11 @@ describe('a password input that is reused as another type', () => {
           emit: (event) => win.events.push(event),
           maskAllInputs,
           maskInputOptions: { password: true },
+          ignoreClass: 'ignored',
+          maskInputFn: ignored ? (text) => text : undefined,
         });
         const input = document.querySelector<HTMLInputElement>('#reused')!;
+        input.classList.toggle('ignored', ignored);
         input.value = 'typed-password';
         await settle();
         input.type = type;
@@ -63,8 +70,15 @@ describe('a password input that is reused as another type', () => {
       },
       type,
       maskAllInputs,
+      ignored,
     );
   }
+
+  it('stays masked as an ignored radio when maskInputFn keeps the value', async () => {
+    const { events } = await recordReuse('radio', true, true);
+    expect(events).not.toContain('typed-password');
+    expect(events).toContain('public');
+  });
 
   it.each(
     ['checkbox', 'radio', 'submit', 'button'].flatMap((type) => [

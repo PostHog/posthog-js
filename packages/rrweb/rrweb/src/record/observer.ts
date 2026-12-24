@@ -639,6 +639,7 @@ function initInputObserver({
               type: getInputType(el as HTMLElement),
               value: (el as HTMLInputElement).value,
               maskInputFn,
+              ignored: ignoreInputFn(el as HTMLElement),
             });
             cbWithDedup(
               el,
