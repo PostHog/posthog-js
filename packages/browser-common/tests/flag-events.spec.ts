@@ -1039,6 +1039,242 @@ describe('$experiment_exposure', () => {
         })
     })
 
+    describe('a read of a bootstrapped value', () => {
+        // Read once before the response, and reported by it. Where a test expects nothing for `FLAG`, this flag shows
+        // that the response did report the reads it could.
+        const CONTROL = 'checkout-copy'
+        const BOTH = [FLAG_CALLED, EXPOSURE]
+
+        const bootstrapped = (
+            value: string | boolean,
+            payload?: unknown,
+            config: Partial<FeatureFlagsConfig> = {}
+        ): Partial<FeatureFlagsConfig> => ({
+            ...config,
+            bootstrap: {
+                featureFlags: { [FLAG]: value, [CONTROL]: 'annual' },
+                featureFlagPayloads: isUndefined(payload) ? {} : { [FLAG]: payload as any },
+            },
+        })
+
+        /** The names of the events sent since the last call, for one flag. */
+        const sent = (harness: Harness, key: string = FLAG): string[] => {
+            const names = eventNames(harness.events.filter((event) => event.properties.$feature_flag === key))
+            const remaining = harness.events.filter((event) => event.properties.$feature_flag !== key)
+            harness.events.splice(0, harness.events.length, ...remaining)
+            return names
+        }
+
+        it('is reported once by the response whose record supplies the value', async () => {
+            const harness = await setup({ config: { bootstrap: { featureFlags: { [FLAG]: 'annual' } } } })
+            harness.flags.getFeatureFlag(FLAG)
+            expect(eventNames(harness.events)).toEqual([FLAG_CALLED])
+            expect(attribution(harness.events[0]!.properties)).toEqual({})
+
+            await harness.load(response([split()]))
+
+            expect(eventNames(harness.events)).toEqual([FLAG_CALLED, ...BOTH])
+            // The events that a read of the record sends.
+            expect(own(harness.events[1]!.properties)).toEqual({
+                $feature_flag: FLAG,
+                $feature_flag_response: 'annual',
+                $feature_flag_payload: null,
+                $feature_flag_request_id: REQUEST_ID,
+                $feature_flag_evaluated_at: EVALUATED_AT,
+                $feature_flag_bootstrapped_response: 'annual',
+                $feature_flag_bootstrapped_payload: null,
+                $used_bootstrap_value: false,
+                $feature_flag_has_experiment: true,
+                $feature_flag_version: 3,
+                $feature_flag_id: 77,
+                ...EXPECTED_ATTRIBUTION,
+            })
+            expect(own(harness.events[2]!.properties)).toEqual(EXPECTED_EXPOSURE)
+            expect(storedReports(harness.client)).toEqual({ [FLAG]: ['annual', SPLIT_CALLED_KEY, SPLIT_EXPOSURE_KEY] })
+
+            harness.flags.getFeatureFlag(FLAG)
+            await harness.load(response([split()]))
+            expect(harness.events).toHaveLength(3)
+        })
+
+        it.each<[string, string | boolean, unknown, unknown]>([
+            ['false', false, undefined, false],
+            [
+                'an object, encoded and with its members in another order',
+                true,
+                '{"rows": [{"id": 1, "title": "Plans"}], "layout": "compact"}',
+                { layout: 'compact', rows: [{ title: 'Plans', id: 1 }] },
+            ],
+        ])('is reported when the value is %s', async (_name, value, payload, recordValue) => {
+            const harness = await setup({ config: bootstrapped(value, payload) })
+            harness.flags.getFeatureFlag(FLAG)
+            sent(harness)
+
+            await harness.load(response([split({ value: recordValue })]))
+
+            expect(sent(harness)).toEqual(BOTH)
+        })
+
+        it('is reported when its call was already reported on an earlier page', async () => {
+            const client = createTestClient()
+            client.kv.set({ $flag_call_reported: { [FLAG]: ['annual'] } })
+            const harness = await setup({ client, config: bootstrapped('annual') })
+            harness.flags.getFeatureFlag(FLAG)
+            expect(harness.events).toEqual([])
+
+            await harness.load(response([split()]))
+
+            expect(sent(harness)).toEqual(BOTH)
+        })
+
+        it('is reported once when a flags callback reads the flag again', async () => {
+            const harness = await setup({ config: bootstrapped('annual') })
+            harness.flags.getFeatureFlag(FLAG)
+            harness.flags.addFeatureFlagsHandler(() => harness.flags.getFeatureFlag(FLAG))
+            sent(harness)
+
+            await harness.load(response([split()]))
+
+            expect(sent(harness)).toEqual(BOTH)
+        })
+
+        it.each<[string, string | boolean, unknown, Record<string, any> | undefined]>([
+            ['another value', 'monthly', undefined, split()],
+            ['an object for a list', true, { columns: [1] }, split({ value: { columns: { 0: 1 } } })],
+            ['no record', 'annual', undefined, undefined],
+        ])('is not reported when the response has %s', async (_name, value, payload, record) => {
+            const harness = await setup({ config: bootstrapped(value, payload) })
+            harness.flags.getFeatureFlag(FLAG)
+            harness.flags.getFeatureFlag(CONTROL)
+            expect(sent(harness)).toEqual([FLAG_CALLED])
+            sent(harness, CONTROL)
+
+            await harness.load(response([...(record ? [record] : []), split({ key: CONTROL })]))
+            // Nor by a later response, because the value was replaced in between.
+            const later = value === 'annual' ? split() : split({ value })
+            await harness.load(response([later, split({ key: CONTROL })]))
+
+            expect(sent(harness)).toEqual([])
+            expect(sent(harness, CONTROL)).toEqual(BOTH)
+        })
+
+        it('is not reported again for a config version 1 flag, also after the reported calls are cleared', async () => {
+            const harness = await setup({ config: bootstrapped('annual') })
+            harness.flags.getFeatureFlag(FLAG)
+            expect(sent(harness)).toEqual([FLAG_CALLED])
+            // A read while capture is off clears them.
+            harness.client.canCapture = false
+            harness.flags.getFeatureFlag(CONTROL)
+
+            await harness.load(response([split({ configVersion: 1 }), split({ key: CONTROL })]))
+            harness.client.canCapture = true
+            harness.flags.sendFlagCallsPendingCapture()
+
+            expect(sent(harness)).toEqual([])
+            expect(sent(harness, CONTROL)).toEqual(BOTH)
+        })
+
+        it.each<[string, (harness: Harness) => void]>([
+            ['the read was not tracked', ({ flags }) => flags.getFeatureFlag(FLAG, { send_event: false })],
+            [
+                'the value was overridden when it was read',
+                ({ flags }) => {
+                    flags.overrideFeatureFlags({ flags: { [FLAG]: 'annual' }, suppressWarning: true })
+                    flags.getFeatureFlag(FLAG)
+                    flags.overrideFeatureFlags(false)
+                },
+            ],
+        ])('is not reported when %s', async (_name, read) => {
+            const harness = await setup({ config: bootstrapped('annual') })
+            read(harness)
+            harness.flags.getFeatureFlag(CONTROL)
+            sent(harness)
+            sent(harness, CONTROL)
+
+            await harness.load(response([split(), split({ key: CONTROL })]))
+
+            expect(sent(harness)).toEqual([])
+            expect(sent(harness, CONTROL)).toEqual(BOTH)
+        })
+
+        it('a flag that was not bootstrapped is not reported when the response has a failed record', async () => {
+            const harness = await setup({ config: { bootstrap: { featureFlags: { [CONTROL]: 'annual' } } } })
+            expect(harness.flags.getFeatureFlag(FLAG)).toBeUndefined()
+
+            await harness.load(response([split({ failed: true })]))
+
+            expect(sent(harness)).toEqual([FLAG_CALLED])
+        })
+
+        it('waits for the next response when a request has errors and no record of the flag', async () => {
+            const harness = await setup({ config: bootstrapped('annual') })
+            harness.flags.getFeatureFlag(FLAG)
+            sent(harness)
+
+            await harness.load(response([], { errorsWhileComputingFlags: true }))
+            expect(sent(harness)).toEqual([])
+
+            await harness.load(response([split()]))
+            expect(sent(harness)).toEqual(BOTH)
+        })
+
+        it('waits for the next response when a request fails and the record of an earlier page is served', async () => {
+            const earlier = await setup()
+            await earlier.load(response([split()]))
+            const harness = await setup({ client: earlier.client, config: bootstrapped('annual') })
+            harness.flags.getFeatureFlag(FLAG)
+            sent(harness)
+
+            vi.spyOn(harness.client, 'sendRequest').mockResolvedValue({ statusCode: 500 })
+            harness.flags.reloadFeatureFlags()
+            await vi.advanceTimersByTimeAsync(10)
+            expect(sent(harness)).toEqual([])
+
+            await harness.load(response([split()]))
+            expect(sent(harness)).toEqual(BOTH)
+        })
+
+        it.each<[string, (client: TestClient) => void]>([
+            ['another distinct ID', (client) => (client.distinctId = 'another-visitor')],
+            ['other groups', (client) => (client.groups = { company: 'acme' })],
+        ])('is not reported by a response that was requested for %s', async (_name, change) => {
+            const harness = await setup({ config: bootstrapped('annual') })
+            let answer: (response: { statusCode: number; json: unknown }) => void = () => {}
+            vi.spyOn(harness.client, 'sendRequest').mockReturnValue(
+                // oxlint-disable-next-line compat/compat
+                new Promise((resolve) => (answer = resolve))
+            )
+            harness.flags.reloadFeatureFlags()
+            await vi.advanceTimersByTimeAsync(10)
+            change(harness.client)
+            harness.flags.getFeatureFlag(FLAG)
+            sent(harness)
+
+            answer({ statusCode: 200, json: response([split()]) })
+            await vi.advanceTimersByTimeAsync(10)
+            expect(sent(harness)).toEqual([])
+
+            await harness.load(response([split()]))
+            expect(sent(harness)).toEqual(BOTH)
+        })
+
+        it('is not reported in a later session, with per-session dedupe', async () => {
+            const harness = await setup({
+                config: bootstrapped('annual', undefined, { deduplicateCallsPerSession: true }),
+            })
+            harness.flags.getFeatureFlag(FLAG)
+            harness.client.session = { ...harness.client.session!, sessionId: 'next-session' }
+            harness.flags.getFeatureFlag(CONTROL)
+            sent(harness)
+            sent(harness, CONTROL)
+
+            await harness.load(response([split(), split({ key: CONTROL })]))
+
+            expect(sent(harness)).toEqual([])
+            expect(sent(harness, CONTROL)).toEqual(BOTH)
+        })
+    })
+
     describe('dedupe', () => {
         it('repeated reads through every getter send each event once', async () => {
             const harness = await setup()
@@ -1424,14 +1660,18 @@ describe('$experiment_exposure', () => {
             expect(storedReports(client)[FLAG]).toEqual([SPLIT_CALLED_KEY, SPLIT_EXPOSURE_KEY])
         })
 
-        it('a read that was held is dropped when the flag reports another assignment by then', async () => {
+        it.each([
+            // The value is the same, and the assignment is not.
+            ['variant', { value: true, variantKey: 'control' }, { value: true, variantKey: 'test' }],
+            // The assignment is the same, and both values read as `true`.
+            ['number', { value: 10 }, { value: 25 }],
+        ])('a read that was held is dropped when the flag reports another %s by then', async (_name, first, second) => {
             const client = createTestClient({ canCapture: false })
             const harness = await setup({ client })
-            await harness.load(response([split({ value: true, variantKey: 'control' })]))
+            await harness.load(response([split(first)]))
             harness.flags.getFeatureFlag(FLAG)
 
-            // The value is the same, and the assignment is not.
-            await harness.load(response([split({ value: true, variantKey: 'test' })]))
+            await harness.load(response([split(second)]))
             client.canCapture = true
             harness.flags.sendFlagCallsPendingCapture()
 
@@ -1508,6 +1748,37 @@ describe('$experiment_exposure', () => {
             // The user saw this value, and the record that supplies it now reports the read.
             expect(eventNames(harness.events)).toEqual([FLAG_CALLED, EXPOSURE])
             expect(attribution(harness.events[0]!.properties)).toEqual(EXPECTED_ATTRIBUTION)
+        })
+
+        it('a read that was held with a bootstrapped value is dropped when the number changes after a record confirmed it', async () => {
+            const client = createTestClient({ canCapture: false })
+            const harness = await setup({
+                client,
+                config: { bootstrap: { featureFlags: { [FLAG]: true }, featureFlagPayloads: { [FLAG]: 10 } } },
+            })
+            expect(harness.flags.getFeatureFlagResult(FLAG)?.payload).toBe(10)
+
+            await harness.load(response([split({ value: 10 })]))
+            await harness.load(response([split({ value: 25 })]))
+            client.canCapture = true
+            harness.flags.sendFlagCallsPendingCapture()
+
+            expect(harness.events).toEqual([])
+        })
+
+        it('a config version 1 read that was held is sent when only its payload changed by then, as before', async () => {
+            const client = createTestClient({ canCapture: false })
+            const harness = await setup({
+                client,
+                config: { bootstrap: { featureFlags: { [FLAG]: true }, featureFlagPayloads: { [FLAG]: 10 } } },
+            })
+            harness.flags.getFeatureFlag(FLAG)
+
+            await harness.load(response([v4Record('condition_match', true, { configVersion: 1 })]))
+            client.canCapture = true
+            harness.flags.sendFlagCallsPendingCapture()
+
+            expect(eventNames(harness.events)).toEqual([FLAG_CALLED])
         })
 
         it('a read of the flag while its call is captured does not send a second exposure', async () => {

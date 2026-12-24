@@ -399,18 +399,26 @@ type FlagCallContext = {
 /** A flag read that is not reported yet. */
 type PendingFlagCall = {
     value: string
+    payload: JsonType
     /** The dedupe key of the read's config version 2 `$feature_flag_called`, when it has one. */
     calledKey: string | undefined
     context: FlagCallContext
 }
 
-const haveSameGroups = (a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>): boolean => {
+/** Whether two JSON values are equal. The members of an object can come in any order. */
+const isSameJson = (a: any, b: any): boolean => {
+    if (a !== Object(a) || b !== Object(b) || isArray(a) !== isArray(b)) {
+        return a === b
+    }
     const keys = Object.keys(a)
-    return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key])
+    return keys.length === Object.keys(b).length && keys.every((key) => isSameJson(a[key], b[key]))
 }
 
+const isSamePayload = (a: JsonType, b: JsonType): boolean =>
+    isSameJson(parsePayload(a) ?? null, parsePayload(b) ?? null)
+
 const isSameFlagCallContext = (a: FlagCallContext, b: FlagCallContext): boolean =>
-    a.distinctId === b.distinctId && a.sessionId === b.sessionId && haveSameGroups(a.groups, b.groups)
+    a.distinctId === b.distinctId && a.sessionId === b.sessionId && isSameJson(a.groups, b.groups)
 
 export class PostHogFeatureFlags implements Extension {
     readonly name: string = 'featureFlags'
@@ -441,6 +449,8 @@ export class PostHogFeatureFlags implements Extension {
     // Flags read while capture was off or the client rate limit was on
     private _flagCallsPendingCapture = new Map<string, PendingFlagCall>()
     private _sendingFlagCallsPendingCapture: boolean = false
+    // Flags read with a bootstrapped value, until a response brings their record
+    private _flagCallsPendingRecord = new Map<string, PendingFlagCall>()
     private _flagsLoadedFromRemote: boolean = false
     private _staleCacheRefreshTriggered: boolean = false
     private _consecutiveStatusZeroFailures: number = 0
@@ -1232,6 +1242,8 @@ export class PostHogFeatureFlags implements Extension {
                     // The value is the same, and the config version 2 assignment behind it is not, or there is
                     // none. A read held without one is still sent when a record supplies the value by then.
                     (pending.calledKey && pending.calledKey !== calledKey) ||
+                    // Every number and object value reads as `true`. The payload tells them apart.
+                    (calledKey && !isSamePayload(pending.payload, this.getFlagPayloads()[key])) ||
                     !isSameFlagCallContext(pending.context, this._flagCallContext())
                 ) {
                     this._flagCallsPendingCapture.delete(key)
@@ -1247,6 +1259,26 @@ export class PostHogFeatureFlags implements Extension {
         } finally {
             this._sendingFlagCallsPendingCapture = false
         }
+    }
+
+    /**
+     * Sends the config version 2 flag events of the reads that returned a bootstrapped value, when the response has a
+     * record that supplies the same value. The application may not read the flag again.
+     */
+    private _sendFlagCallsPendingRecord(): void {
+        this._flagCallsPendingRecord.forEach((read, key) => {
+            const value = this.getFlagVariants()[key]
+            // A response that is merged into the loaded flags can leave the bootstrapped value in place.
+            if (!this._prop(PERSISTENCE_FEATURE_FLAG_DETAILS)?.[key] && String(value) === read.value) {
+                return
+            }
+            this._flagCallsPendingRecord.delete(key)
+            // A read that is already held for the next capture is this one or a later one.
+            if (this._configVersion2FlagEvents(key, value) && !this._flagCallsPendingCapture.has(key)) {
+                this._flagCallsPendingCapture.set(key, read)
+                this.sendFlagCallsPendingCapture()
+            }
+        })
     }
 
     _callFlagsEndpoint(options?: { disableFlags?: boolean }): void {
@@ -1349,6 +1381,14 @@ export class PostHogFeatureFlags implements Extension {
                 )
             } else if (!data.disable_flags) {
                 this._receivedFeatureFlags(json, errorsLoading, { partialResponse: isPartialFlagsResponse })
+                // A response for an earlier identity has no record for the reads of this one.
+                if (
+                    !errorsLoading &&
+                    data.distinct_id === client.distinctId &&
+                    isSameJson(data.groups, client.groups)
+                ) {
+                    this._sendFlagCallsPendingRecord()
+                }
             }
             this._settleReloads(
                 completions,
@@ -1580,7 +1620,8 @@ export class PostHogFeatureFlags implements Extension {
             return undefined
         }
 
-        const failed = this._prop(PERSISTENCE_FEATURE_FLAG_DETAILS)?.[key]?.failed
+        const record = this._prop(PERSISTENCE_FEATURE_FLAG_DETAILS)?.[key]
+        const failed = record?.failed
         const storedFlags = failed ? undefined : this._prop(ENABLED_FEATURE_FLAGS)
         const storedPayloads = failed ? undefined : this._prop(PERSISTENCE_FEATURE_FLAG_PAYLOADS)
         const overriddenFlags = this._prop(PERSISTENCE_OVERRIDE_FEATURE_FLAGS)
@@ -1609,6 +1650,8 @@ export class PostHogFeatureFlags implements Extension {
         }
 
         if (options.send_event || !('send_event' in options)) {
+            // A bootstrapped value has no record.
+            const bootstrapReader = flagExists && !hasOverride && !record && this._flagCallContext()
             const captureOff = !this._client?.canCapture
             // While the client rate limit applies, the client drops the event. Hold the read without capturing or
             // marking it, so repeated reads stay cheap until sendFlagCallsPendingCapture() sends it.
@@ -1619,7 +1662,7 @@ export class PostHogFeatureFlags implements Extension {
             // or the dedupe key of a config version 2 call.
             const reportKey = flagEvents ? flagEvents.calledKey : flagReportValue
             const exposureKey = flagEvents?.exposureKey
-            const hold = (): void => this._holdFlagCall(key, flagReportValue, flagEvents?.calledKey)
+            const hold = (): void => this._holdFlagCall(key, flagReportValue, payload, flagEvents?.calledKey)
             if (canCapture) {
                 this._flagCallsPendingCapture.delete(key)
             } else {
@@ -1684,6 +1727,16 @@ export class PostHogFeatureFlags implements Extension {
                 this._set({
                     [FLAG_CALL_REPORTED]: flagCallReported,
                     [FLAG_CALL_REPORTED_SESSION_ID]: sessionIdToPersist,
+                })
+            }
+            if (bootstrapReader) {
+                // Capturing the call can start a new session, which the read then belongs to. It can also run
+                // `before_send`, which can identify somebody else.
+                this._flagCallsPendingRecord.set(key, {
+                    value: flagReportValue,
+                    payload,
+                    calledKey: undefined,
+                    context: { ...bootstrapReader, sessionId: this._flagCallContext().sessionId },
                 })
             }
         } else if (sessionIdToPersist) {
@@ -1909,8 +1962,8 @@ export class PostHogFeatureFlags implements Extension {
         }
     }
 
-    private _holdFlagCall(key: string, value: string, calledKey?: string): void {
-        this._flagCallsPendingCapture.set(key, { value, calledKey, context: this._flagCallContext() })
+    private _holdFlagCall(key: string, value: string, payload: JsonType, calledKey?: string): void {
+        this._flagCallsPendingCapture.set(key, { value, payload, calledKey, context: this._flagCallContext() })
     }
 
     private _flagCallContext(): FlagCallContext {
@@ -2519,6 +2572,7 @@ export class PostHogFeatureFlags implements Extension {
         this._consecutiveStatusZeroFailures = 0
         this._staleCacheRefreshTriggered = false
         this._flagCallsPendingCapture = new Map()
+        this._flagCallsPendingRecord = new Map()
         this._flagEventCaptureThrows = new Map()
     }
 }
