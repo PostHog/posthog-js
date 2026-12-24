@@ -9,6 +9,7 @@ import type { CaptureResult } from '../types'
 import { assignableWindow } from '../utils/globals'
 import { createMockConfig, createMockPersistence, createMockPostHog } from './helpers/posthog-instance'
 import { createSurveysClient } from './helpers/surveys-client'
+import { createSurveyEventReceiver } from './helpers/survey-event-receiver'
 
 const originalActionSurvey = {
     id: 'refresh-action-survey',
@@ -105,6 +106,7 @@ describe('active matching survey definition refreshes', () => {
         posthog.cancelPendingSurvey = vi.fn()
         assignableWindow.__PosthogExtensions__ = {
             generateSurveys: () => new SurveyManager(getSurveyRenderContext(posthog)!),
+            createSurveyEventReceiver,
         }
 
         surveys.setup(createSurveysClient(posthog))

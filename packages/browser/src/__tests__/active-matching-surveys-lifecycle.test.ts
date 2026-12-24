@@ -19,6 +19,7 @@ import { assignableWindow } from '../utils/globals'
 import { setSurveySeenOnLocalStorage } from '@posthog/browser-common/utils/survey-utils'
 import { createMockConfig, createMockPersistence, createMockPostHog } from './helpers/posthog-instance'
 import { createSurveysClient } from './helpers/surveys-client'
+import { createSurveyEventReceiver } from './helpers/survey-event-receiver'
 
 const untargetedSurvey: Survey = {
     id: 'untargeted-subscription-survey',
@@ -115,6 +116,7 @@ describe('active matching survey subscription lifecycle consumption', () => {
         posthog.cancelPendingSurvey = vi.fn()
         assignableWindow.__PosthogExtensions__ = {
             generateSurveys: () => new SurveyManager(getSurveyRenderContext(posthog)!),
+            createSurveyEventReceiver,
         }
 
         surveys.setup(createSurveysClient(posthog))

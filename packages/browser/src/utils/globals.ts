@@ -1,5 +1,7 @@
 import { window as commonWindow } from '@posthog/browser-common/utils/globals'
 import type { Client } from '@posthog/browser-common'
+import type { SurveyTriggerHost } from '@posthog/browser-common/survey-event-receiver'
+import type { SurveysEventReceiver } from '@posthog/browser-common/surveys-config'
 import type { WebVitalsCallbackFlavor, WebVitalsCallbacks } from '@posthog/browser-common/web-vitals'
 import type { DeferredStylesheetStats, MutationCost, SnapshotCost } from '@posthog/rrweb-record'
 import type { ErrorTracking } from '@posthog/core'
@@ -265,6 +267,16 @@ export interface LazyLoadedMetricsInterface {
     reset: () => void
 }
 
+/**
+ * surveys.js is a separate bundle with its own copy of Config, so the core passes in its logger to
+ * keep `debug: true` working for trigger logs.
+ */
+export interface SurveyEventReceiverOptions {
+    /** Called when the set of activated surveys may have changed. */
+    onActivationChanged?: () => void
+    logger?: PosthogJsLogger
+}
+
 export interface LazyLoadedDeadClicksAutocaptureInterface {
     start: (observerTarget: Node) => void
     stop: () => void
@@ -331,6 +343,20 @@ interface PostHogExtensions {
     }
     rrwebPlugins?: { getRecordConsolePlugin: any; getRecordNetworkPlugin?: any }
     generateSurveys?: (posthog: PostHog, isSurveysEnabled: boolean) => any | undefined
+    /**
+     * The event and action triggers of surveys, in surveys.js next to `generateSurveys`. Cores load
+     * whichever surveys.js the CDN serves, so only exchange unmangled names across this boundary and only
+     * add optional members.
+     * - Cores that bundle their own receiver ignore this and keep passing it to the renderer as
+     *   `posthog.surveys._surveyEventReceiver`.
+     * - Optional here because an older surveys.js doesn't have it. Surveys with event or action triggers
+     *   then stay inactive; all other surveys work.
+     */
+    createSurveyEventReceiver?: (
+        client: Client,
+        surveys: SurveyTriggerHost,
+        options?: SurveyEventReceiverOptions
+    ) => SurveysEventReceiver
     generateProductTours?: (posthog: PostHog, isEnabled: boolean) => any | undefined
     logs?: {
         initializeLogs?: (host: PostHog | Client) => (() => void) | undefined

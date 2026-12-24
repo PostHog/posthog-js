@@ -1,14 +1,22 @@
 import { addEventListener } from '@posthog/browser-common/utils/general-utils'
-import { SurveyEventName } from '@posthog/browser-common'
+import { SurveyEventName, type Client } from '@posthog/browser-common'
 import type { PostHog } from './posthog-core'
-import { PostHogSurveys } from '@posthog/browser-common/surveys'
-import type { SurveysConfig, SurveysConfigSource, SurveysExtensionHost } from '@posthog/browser-common/surveys-config'
+import { PostHogSurveysBase } from '@posthog/browser-common/surveys'
+import type {
+    SurveysConfig,
+    SurveysConfigSource,
+    SurveysEventReceiver,
+    SurveysExtensionHost,
+} from '@posthog/browser-common/surveys-config'
+import { SURVEY_LOGGER as logger } from '@posthog/browser-common/utils/survey-utils'
 import type { SurveyRenderContext } from '@posthog/browser-common/survey-render-context'
 import { assignableWindow, window } from './utils/globals'
 import { BrowserClientAdapter } from './extensions/browser-client'
 import { getExtensionLoader } from './utils/extension-loader'
 
 class BrowserSurveysConfigSource implements SurveysConfigSource {
+    private _loadSettled = false
+
     constructor(private readonly _instance?: PostHog) {}
 
     get(): SurveysConfig {
@@ -32,14 +40,22 @@ class BrowserSurveysConfigSource implements SurveysConfigSource {
         const extensions = assignableWindow?.__PosthogExtensions__
         if (!extensions || !this._instance) return
         const instance = this._instance
-        const { generateSurveys } = extensions
+        const { generateSurveys, createSurveyEventReceiver } = extensions
         const loadExternalDependency = getExtensionLoader(instance)
+        // Another core on the page may have registered a surveys.js from before it had the event
+        // receiver. Load this core's own first, and use the older one only when that doesn't help.
+        const isReady = createSurveyEventReceiver || this._loadSettled || !loadExternalDependency
         return {
-            generateSurveys: generateSurveys
-                ? (isSurveysEnabled) => generateSurveys(instance, isSurveysEnabled)
-                : undefined,
+            generateSurveys:
+                generateSurveys && isReady
+                    ? (isSurveysEnabled) => generateSurveys(instance, isSurveysEnabled)
+                    : undefined,
             loadExternalDependency: loadExternalDependency
-                ? (callback) => loadExternalDependency(instance, 'surveys', callback)
+                ? (callback) =>
+                      loadExternalDependency(instance, 'surveys', (error) => {
+                          this._loadSettled = true
+                          callback(generateSurveys ? undefined : error)
+                      })
                 : undefined,
         }
     }
@@ -79,9 +95,18 @@ class BrowserSurveysConfigSource implements SurveysConfigSource {
 }
 
 /** Browser-v1 configuration and lazy-loading adapter for the shared surveys extension. */
-export class BrowserSurveys extends PostHogSurveys {
+export class BrowserSurveys extends PostHogSurveysBase {
     constructor(instance: PostHog) {
         super(new BrowserSurveysConfigSource(instance))
+    }
+
+    protected _createEventReceiver(client: Client, onActivationChanged?: () => void): SurveysEventReceiver | null {
+        const create = assignableWindow?.__PosthogExtensions__?.createSurveyEventReceiver
+        if (!create) {
+            logger.warn('surveys.js is too old for this SDK, so event and action triggers do not work.')
+            return null
+        }
+        return create(client, this, { onActivationChanged, logger })
     }
 }
 

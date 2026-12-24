@@ -571,6 +571,7 @@
         "_loadRequests",
         "_loadSavedSuppressionRules",
         "_loadScript",
+        "_loadSettled",
         "_loadTickets",
         "_loadTicketsAndReconcileView",
         "_loaded",
