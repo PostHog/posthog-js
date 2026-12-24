@@ -289,6 +289,7 @@ export class PostHogMCP extends PostHog {
     event.duration = data.durationMs
     event.isError = data.isError
     event.errorType = data.errorType
+    event.errorExpected = data.errorExpected
     applyIntent(event, data.intent, data.intentSource)
     setEventModel(event, data.llmModel, data.llmModelSource)
     if (data.isError) {
