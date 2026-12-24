@@ -117,6 +117,59 @@ describe('a masked input that is reused as another type', () => {
     expect(events).not.toContain('typed-password');
   });
 
+  it.each<[string, [string, string][], string[] | undefined]>([
+    ['loses its hint', [['autocomplete', 'off']], undefined],
+    ['loses its hint under attributeFilter', [['autocomplete', 'off']], ['id']],
+    [
+      'becomes a checkbox and then loses its hint',
+      [
+        ['type', 'checkbox'],
+        ['autocomplete', 'off'],
+      ],
+      undefined,
+    ],
+    [
+      'loses its hint and then becomes a checkbox',
+      [
+        ['autocomplete', 'off'],
+        ['type', 'checkbox'],
+      ],
+      undefined,
+    ],
+  ])(
+    'keeps a one-time code masked when the field %s',
+    async (_, changes, attributeFilter) => {
+      await page.setContent('<input type="text" autocomplete="one-time-code">');
+      await page.evaluate(code);
+      const events = await page.evaluate(
+        async (changes, attributeFilter) => {
+          const win = window as unknown as TestWindow;
+          const settle = () =>
+            new Promise((resolve) => setTimeout(resolve, 20));
+          win.events = [];
+          win.rrweb.record({
+            emit: (event) => win.events.push(event),
+            maskAllInputs: false,
+            maskInputOptions: { password: true },
+            attributeFilter,
+          });
+          const input = document.querySelector('input')!;
+          input.value = 'typed-code';
+          await settle();
+          for (const [name, value] of changes) input.setAttribute(name, value);
+          await settle();
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+          win.rrweb.record.takeFullSnapshot();
+          return JSON.stringify(win.events);
+        },
+        changes,
+        attributeFilter,
+      );
+      expect(events).toContain('*'.repeat('typed-code'.length));
+      expect(events).not.toContain('typed-code');
+    },
+  );
+
   it('keeps the label of a button that gets its type after it is added', async () => {
     await page.setContent('<main></main>');
     await page.evaluate(code);

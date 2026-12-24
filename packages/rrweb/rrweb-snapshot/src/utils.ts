@@ -915,10 +915,13 @@ export function restoreSelectState(node: Node | null, mirror: Mirror): void {
 const CREDENTIAL_AUTOCOMPLETE =
   /(?:^|\s)(?:current-password|new-password|one-time-code)(?:\s|$)/i;
 
-function hasCredentialAutocomplete(element: Element): boolean {
+function hasCredentialAutocomplete(
+  element: Element,
+  autocomplete?: string,
+): boolean {
   try {
     return CREDENTIAL_AUTOCOMPLETE.test(
-      element.getAttribute('autocomplete') || '',
+      autocomplete ?? (element.getAttribute('autocomplete') || ''),
     );
   } catch {
     // 'Illegal invocation', as in getInputType
@@ -929,17 +932,20 @@ function hasCredentialAutocomplete(element: Element): boolean {
 /**
  * Whether the mask options cover an input.
  * The `password` option also covers an input whose `autocomplete` names a password or a one-time code.
+ * Pass `autocomplete` to check a value other than the current one.
  */
 export function shouldMaskInputValue(
   element: Element,
   maskInputOptions: MaskInputOptions,
   tagName: string,
   type: string | null,
+  autocomplete?: string,
 ): boolean {
   return !!(
     maskInputOptions[toLowerCase(tagName) as keyof MaskInputOptions] ||
     (type && maskInputOptions[toLowerCase(type) as keyof MaskInputOptions]) ||
-    (maskInputOptions.password && hasCredentialAutocomplete(element))
+    (maskInputOptions.password &&
+      hasCredentialAutocomplete(element, autocomplete))
   );
 }
 

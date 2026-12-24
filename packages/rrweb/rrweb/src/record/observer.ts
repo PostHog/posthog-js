@@ -115,10 +115,11 @@ export function initMutationObserver(
     // An empty array would mean "observe no attributes at all", which is never
     // what a caller wants and could come from bad config, so treat it as unset.
     if (options.attributeFilter && options.attributeFilter.length > 0) {
-      // Masking needs the old type of an input that changes type.
+      // Input masking needs the old value of these two.
       mutationObserverInit.attributeFilter = [
         ...options.attributeFilter,
         'type',
+        'autocomplete',
       ];
     }
     observer.observe(rootEl, mutationObserverInit);
