@@ -244,6 +244,37 @@ it.each(['generateContent', 'generateContentStream'] as const)(
 )
 
 it.each(['generateContent', 'generateContentStream'] as const)(
+  'built Gemini %s captures one message per candidate',
+  async (operation) => {
+    const candidate = (index: number, text: string, finishReason?: string) => ({
+      index,
+      content: { role: 'model', parts: [{ text }] },
+      finishReason,
+    })
+    const { event } = await runSynthetic(
+      operation,
+      { model, contents: 'Say hi.', config: { candidateCount: 2 } },
+      operation === 'generateContentStream'
+        ? [
+            { candidates: [candidate(0, 'Hello')] },
+            { candidates: [candidate(1, 'Bonjour ')] },
+            { candidates: [candidate(0, ' world', 'STOP')] },
+            { candidates: [candidate(1, 'monde', 'MAX_TOKENS')], usageMetadata: usage },
+          ]
+        : {
+            candidates: [candidate(0, 'Hello world', 'STOP'), candidate(1, 'Bonjour monde', 'MAX_TOKENS')],
+            usageMetadata: usage,
+          }
+    )
+    expect(event.properties.$ai_output_choices).toEqual([
+      { role: 'assistant', content: [{ type: 'text', text: 'Hello world' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'Bonjour monde' }] },
+    ])
+    expect(event.properties.$ai_stop_reason).toBe('STOP')
+  }
+)
+
+it.each(['generateContent', 'generateContentStream'] as const)(
   'built Gemini %s captures tool-call history without changing the provider request',
   async (operation) => {
     const contents = [

@@ -569,6 +569,147 @@ describe.each(ENTRIES)('PostHogGemini (%s entry)', (entry) => {
     })
   })
 
+  describe('streamed candidates', () => {
+    const text = (value: string) => ({ text: value })
+    const thought = (value: string) => ({ text: value, thought: true })
+    const call = (name: string) => ({ functionCall: { name, args: { city: 'Paris' } } })
+    const candidate = (index: number | undefined, parts: any[], finishReason?: string) => ({
+      ...(index !== undefined && { index }),
+      content: { role: 'model', parts },
+      ...(finishReason && { finishReason }),
+    })
+
+    test.each([
+      {
+        name: 'interleaved in separate chunks',
+        chunks: [
+          [candidate(0, [text('Hello')])],
+          [candidate(1, [text('Bonjour ')])],
+          [candidate(0, [text(' world')], 'STOP')],
+          [candidate(1, [text('monde')], 'MAX_TOKENS')],
+        ],
+        response: [candidate(0, [text('Hello world')], 'STOP'), candidate(1, [text('Bonjour monde')], 'MAX_TOKENS')],
+      },
+      {
+        name: 'sharing a chunk, with a tool call on the second',
+        chunks: [
+          [candidate(0, [text('Hello')]), candidate(1, [text('Bonjour')])],
+          [candidate(0, [text(' world')], 'STOP'), candidate(1, [call('get_weather')], 'MAX_TOKENS')],
+        ],
+        response: [
+          candidate(0, [text('Hello world')], 'STOP'),
+          candidate(1, [text('Bonjour'), call('get_weather')], 'MAX_TOKENS'),
+        ],
+      },
+      {
+        name: 'sharing a chunk without an index',
+        chunks: [
+          [candidate(undefined, [text('Hello')]), candidate(undefined, [text('Bonjour')])],
+          [candidate(undefined, [text(' world')], 'STOP'), candidate(undefined, [text(' monde')], 'MAX_TOKENS')],
+        ],
+        response: [
+          candidate(undefined, [text('Hello world')], 'STOP'),
+          candidate(undefined, [text('Bonjour monde')], 'MAX_TOKENS'),
+        ],
+      },
+      {
+        name: 'where only the first omits its index',
+        chunks: [
+          [candidate(1, [text('Bonjour')])],
+          [candidate(undefined, [text('Hello')], 'STOP')],
+          [candidate(1, [text(' monde')], 'MAX_TOKENS')],
+        ],
+        response: [candidate(undefined, [text('Hello')], 'STOP'), candidate(1, [text('Bonjour monde')], 'MAX_TOKENS')],
+      },
+      {
+        name: 'where the second has only a tool call and arrives first',
+        chunks: [[candidate(1, [call('get_weather')], 'MAX_TOKENS')], [candidate(0, [text('Hello')], 'STOP')]],
+        response: [candidate(0, [text('Hello')], 'STOP'), candidate(1, [call('get_weather')], 'MAX_TOKENS')],
+      },
+      {
+        name: 'that each think before they answer',
+        chunks: [
+          [candidate(0, [thought('Greet')]), candidate(1, [thought('Saluer')])],
+          [candidate(1, [thought(' en français'), text('Bonjour')], 'MAX_TOKENS')],
+          [candidate(0, [thought(' in English'), text('Hello')], 'STOP')],
+        ],
+        response: [
+          candidate(0, [thought('Greet in English'), text('Hello')], 'STOP'),
+          candidate(1, [thought('Saluer en français'), text('Bonjour')], 'MAX_TOKENS'),
+        ],
+      },
+      {
+        name: 'where the first has no content',
+        chunks: [[{ index: 0, finishReason: 'SAFETY' }], [candidate(1, [text('Bonjour')], 'STOP')]],
+        response: [{ index: 0, finishReason: 'SAFETY' }, candidate(1, [text('Bonjour')], 'STOP')],
+      },
+    ])('captures candidates $name as generateContent does', async ({ chunks, response }) => {
+      const params = {
+        model: 'gemini-2.5-flash',
+        contents: 'Say hi',
+        config: { candidateCount: 2 },
+        posthogDistinctId: 'test-id',
+      }
+      raw.models.generateContentStream = mockGenerateContentStream(chunks.map((candidates) => ({ candidates })))
+      raw.models.generateContent = vi.fn().mockResolvedValue({ candidates: response })
+
+      for await (const _chunk of streamChunks(params)) {
+        // drain
+      }
+      await client.models.generateContent(params)
+
+      const [streamed, nonStreamed] = (mockPostHogClient.capture as vi.Mock).mock.calls.map(
+        ([event]) => event.properties
+      )
+      expect(nonStreamed['$ai_output_choices']).toHaveLength(response.filter((item) => 'content' in item).length)
+      expect(streamed['$ai_output_choices']).toEqual(nonStreamed['$ai_output_choices'])
+      expect(streamed['$ai_stop_reason']).toBe(response[0].finishReason)
+    })
+
+    test('starts the time to first token at the first text of any candidate', async () => {
+      let now = 1_000
+      const dateNow = vi.spyOn(Date, 'now').mockImplementation(() => now)
+      try {
+        raw.models.generateContentStream = vi.fn().mockImplementation(() =>
+          (async function* () {
+            now = 1_200
+            yield { candidates: [candidate(1, [text('Bonjour')])] }
+            now = 5_000
+            yield { candidates: [candidate(0, [text('Hello')], 'STOP')] }
+          })()
+        )
+        for await (const _chunk of streamChunks({
+          model: 'gemini-2.5-flash',
+          contents: 'Say hi',
+          posthogDistinctId: 'test-id',
+        })) {
+          // drain
+        }
+      } finally {
+        dateNow.mockRestore()
+      }
+
+      const { properties } = (mockPostHogClient.capture as vi.Mock).mock.calls[0][0]
+      expect(properties['$ai_time_to_first_token']).toBe(0.2)
+    })
+
+    test('reads `text` from chunks without candidates', async () => {
+      raw.models.generateContentStream = mockGenerateContentStream([{ text: 'Hello' }, { text: ' world' }])
+      for await (const _chunk of streamChunks({
+        model: 'gemini-2.5-flash',
+        contents: 'Say hi',
+        posthogDistinctId: 'test-id',
+      })) {
+        // drain
+      }
+
+      const { properties } = (mockPostHogClient.capture as vi.Mock).mock.calls[0][0]
+      expect(properties['$ai_output_choices']).toEqual([
+        { role: 'assistant', content: [{ type: 'text', text: 'Hello world' }] },
+      ])
+    })
+  })
+
   test('preserves output inline data when the client enables multimodal capture', async () => {
     const base64Data = 'A'.repeat(2000)
     raw.models.generateContent = vi.fn().mockResolvedValue({
