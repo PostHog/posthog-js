@@ -2597,6 +2597,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
             flagWasLocallyEvaluated = true
             const value = localResult.value
             flagId = flag.id
+            flagVersion = flag.version ?? undefined
             flagReason = 'Evaluated locally'
             flagHasExperiment = flag.has_experiment
             result = {
@@ -3275,7 +3276,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     const localEvaluationResult = await this.featureFlagsPoller?.getAllFlagsAndPayloads(evaluationContext, flagKeys)
 
     let featureFlags = {}
-    let featureFlagPayloads = {}
+    let featureFlagPayloads: Record<string, JsonType> = {}
     let fallbackToFlags = true
     if (localEvaluationResult) {
       featureFlags = localEvaluationResult.response
@@ -3293,9 +3294,14 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
         flagKeys,
         knownAbsentPropertyKeys.request
       )
+      const remoteFlags = remoteEvaluationResult.flags || {}
+      // The local payload belongs to the local value, so a remote value replaces both.
+      for (const key of Object.keys(remoteFlags)) {
+        delete featureFlagPayloads[key]
+      }
       featureFlags = {
         ...featureFlags,
-        ...(remoteEvaluationResult.flags || {}),
+        ...remoteFlags,
       }
       featureFlagPayloads = {
         ...featureFlagPayloads,
@@ -3481,7 +3487,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     const locallyEvaluatedKeys = new Set<string>()
     if (localResult) {
       for (const [key, value] of Object.entries(localResult.response)) {
-        const flagDef = this.featureFlagsPoller?.featureFlagsByKey[key]
+        const flagDef = localResult.definitions[key]
         // A config version 2 flag has the record a /flags?v=4 response gives, which supplies its
         // id, version, experiment link and flag events.
         const parsed = localResult.records[key]?.record
@@ -3491,9 +3497,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
           variant: typeof value === 'string' ? value : undefined,
           payload: localResult.payloads[key],
           id: parsed !== undefined ? parsed.metadata.id : flagDef?.id,
-          // The version 1 local-evaluation definition is read without a version field; only the
-          // remote `/flags` response and a config version 2 record carry `metadata.version`.
-          version: parsed?.metadata.version,
+          version: parsed !== undefined ? parsed.metadata.version : (flagDef?.version ?? undefined),
           reason: 'Evaluated locally',
           locallyEvaluated: true,
           hasExperiment: parsed !== undefined ? parsed.metadata.hasExperiment : flagDef?.has_experiment,

@@ -8,7 +8,7 @@ import {
   relativeDateParseForFeatureFlagMatching,
   parseSemver,
 } from '@/extensions/feature-flags/feature-flags'
-import { anyFlagsCall, anyLocalEvalCall, apiImplementation, waitForPromises } from './utils'
+import { anyFlagsCall, anyLocalEvalCall, apiImplementation, apiImplementationV4, waitForPromises } from './utils'
 
 vi.spyOn(console, 'debug').mockImplementation()
 
@@ -1453,6 +1453,46 @@ describe('local evaluation', () => {
     })
     expect(mockedFetch).toHaveBeenCalledWith(...anyFlagsCall)
     mockedFetch.mockClear()
+  })
+
+  it('get all payloads with fallback leaves out the local payload of a remote value', async () => {
+    const definition = (key: string, properties: unknown[] = []): Record<string, unknown> => ({
+      id: 1,
+      name: '',
+      key,
+      active: true,
+      filters: { groups: [{ properties, rollout_percentage: 100 }], payloads: { true: '{"from":"local"}' } },
+    })
+    const localFlags = {
+      flags: [
+        definition('turned-off'),
+        definition('other-variant'),
+        definition('not-returned'),
+        definition('needs-country', [{ key: 'country', value: 'US' }]),
+      ],
+    }
+    // The flags changed since the definitions were loaded, and none of the new values has a payload.
+    const remote = apiImplementationV4({
+      flags: {
+        'turned-off': { key: 'turned-off', enabled: false, metadata: { id: 1, version: 2, payload: null } },
+        'other-variant': { key: 'other-variant', enabled: true, variant: 'b', metadata: { id: 1, version: 2 } },
+        'needs-country': { key: 'needs-country', enabled: true, metadata: { id: 1, version: 1, payload: null } },
+      },
+      errorsWhileComputingFlags: false,
+    } as any)
+    const local = apiImplementation({ localFlags })
+    mockedFetch.mockImplementation((url) => (String(url).includes('/flags/?') ? remote(url) : local(url)))
+
+    posthog = new PostHog('TEST_API_KEY', {
+      host: 'http://example.com',
+      personalApiKey: 'TEST_PERSONAL_API_KEY',
+      ...posthogImmediateResolveOptions,
+    })
+
+    expect(await posthog.getAllFlagsAndPayloads('distinct-id')).toEqual({
+      featureFlags: { 'turned-off': false, 'other-variant': 'b', 'needs-country': true, 'not-returned': true },
+      featureFlagPayloads: { 'not-returned': { from: 'local' } },
+    })
   })
 
   it('get all flags with fallback but only_locally_evaluated set', async () => {
