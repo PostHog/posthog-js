@@ -632,7 +632,10 @@ function initInputObserver({
       doc
         .querySelectorAll(`input[type="radio"][name="${name}"]`)
         .forEach((el) => {
-          if (el !== target) {
+          if (
+            el !== target &&
+            !isBlocked(el, blockClass, blockSelector, true)
+          ) {
             const text = (el as HTMLInputElement).value;
             cbWithDedup(
               el,
