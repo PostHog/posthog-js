@@ -662,6 +662,15 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     super(normalizedApiKey, normalizedOptions)
 
     this.options = normalizedOptions
+    const superOptions: unknown = normalizedOptions.superOptions
+    if (!this.disabled && superOptions !== undefined && superOptions !== null) {
+      if (!isPlainObject(superOptions)) {
+        console.error('[PostHog] superOptions takes an object; ignoring the value')
+      } else {
+        // The same store as registerOptions().
+        this._globalOptions = { ...normalizedOptions.superOptions }
+      }
+    }
     const superProperties: unknown = normalizedOptions.superProperties
     if (!this.disabled && superProperties !== undefined && superProperties !== null) {
       if (!isPlainObject(superProperties)) {
@@ -4118,7 +4127,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   }
 
   /**
-   * Remove an option added with `registerOptions()`.
+   * Remove an option added with `registerOptions()` or the `superOptions` option.
    *
    * {@label Capture}
    *

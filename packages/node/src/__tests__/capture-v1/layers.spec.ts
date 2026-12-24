@@ -192,6 +192,76 @@ describe('layered event values', () => {
     })
   })
 
+  describe('superOptions option', () => {
+    const send = (options: PostHogOptions, run?: (client: PostHog) => unknown): Promise<any> =>
+      sendOne(async (client) => {
+        await run?.(client)
+        client.capture({ distinctId: 'u', event: 'e' })
+      }, options)
+
+    it('is on the first wire event, copied from the caller', async () => {
+      const superOptions = { process_person_profile: false }
+      const event = await sendOne(
+        (client) => {
+          superOptions.process_person_profile = true
+          client.capture({ distinctId: 'u', event: 'e' })
+        },
+        { superOptions }
+      )
+
+      expect(event.options).toEqual({ process_person_profile: false })
+    })
+
+    it('loses to the event and context options', async () => {
+      const event = await sendOne(
+        (client) =>
+          client.withContext({ options: { cookieless_mode: false } }, () =>
+            client.capture({ distinctId: 'u', event: 'e', options: { process_person_profile: true } })
+          ),
+        { superOptions: { cookieless_mode: true, process_person_profile: false } }
+      )
+
+      expect(event.options).toMatchObject({ cookieless_mode: false, process_person_profile: true })
+    })
+
+    it('shares the registerOptions() store', async () => {
+      const event = await send({ superOptions: { cookieless_mode: true, product_tour_id: 'a' } }, async (client) => {
+        await client.registerOptions({ product_tour_id: 'b' })
+        await client.unregisterOptions('cookieless_mode')
+      })
+
+      expect(event.options).toEqual({ product_tour_id: 'b' })
+    })
+
+    it.each<[string, unknown]>([
+      ['a string', 'prod'],
+      ['an array', ['a']],
+      ['a number', 1],
+    ])('logs an error and ignores %s', async (_label, superOptions) => {
+      const event = await send({ superOptions: superOptions as any })
+
+      expect(event.options ?? {}).not.toHaveProperty('0')
+      expect(console.error).toHaveBeenCalledWith('[PostHog] superOptions takes an object; ignoring the value')
+    })
+
+    it.each<[string, PostHogOptions]>([
+      ['disabled: true', { disabled: true }],
+      ['a blank project token', {}],
+    ])('stores nothing on a client with %s', async (label, options) => {
+      const client = new PostHog(label === 'a blank project token' ? '  ' : 'phc_test', {
+        ...options,
+        superProperties: { environment: 'production' },
+        superOptions: { cookieless_mode: true },
+      })
+
+      const message = await client.prepareEventMessage({ distinctId: 'u', event: 'e' })
+
+      expect(client.getPersistedProperty(PostHogPersistedProperty.Props)).toBeUndefined()
+      expect(message.options ?? {}).not.toHaveProperty('cookieless_mode')
+      await client.shutdown()
+    })
+  })
+
   describe('properties', () => {
     it.each<[string, Layers, JsonType]>([
       [

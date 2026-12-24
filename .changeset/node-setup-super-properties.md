@@ -2,4 +2,4 @@
 'posthog-node': minor
 ---
 
-Add a `superProperties` option that sets default properties for every event when the client is created
+Add `superProperties` and `superOptions` client options that set default properties and options for every event
