@@ -147,6 +147,8 @@ function deepCircularCopy<T extends Record<string, any> = Record<string, any>>(
             })
             result = copy as T
         }
+        // Only ancestors are cycles; a second reference to the same object is copied again.
+        COPY_IN_PROGRESS_SET.delete(value)
         return result
     }
     return internalDeepCircularCopy(value)
