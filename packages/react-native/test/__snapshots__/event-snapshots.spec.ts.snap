@@ -246,6 +246,7 @@ exports[`PostHog React Native event and request snapshots > snapshots the comple
 {
   "body": {
     "$anon_distinct_id": "<anonymous-id>",
+    "$device_id": "<device-id>",
     "distinct_id": "flags-snapshot-id",
     "evaluation_contexts": [
       "production",

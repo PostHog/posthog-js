@@ -29,6 +29,7 @@ import {
   PostHogFeatureFlagDetails,
   type PostHogFetchBodyBytes,
   type SendBatchOutcome,
+  uuidv7,
   withoutNullMembers,
 } from '@posthog/core'
 import {
@@ -980,16 +981,6 @@ export class PostHog extends PostHogCoreBase {
 
       this.setupBootstrap(options)
 
-      // Seed device_id from the anonymous id at init time so existing installs
-      // get a stable device-level identifier; once set, it survives identify()
-      // and reset() independently of anonymous_id.
-      if (!this.getPersistedProperty(PostHogPersistedProperty.DeviceId)) {
-        const anonId = this.getAnonymousId()
-        if (anonId) {
-          this.setPersistedProperty(PostHogPersistedProperty.DeviceId, anonId)
-        }
-      }
-
       // Set default person properties for flags if enabled
       if (this._setDefaultPersonProperties) {
         this._setDefaultPersonPropertiesForFlags(false)
@@ -1785,6 +1776,11 @@ export class PostHog extends PostHogCoreBase {
       $screen_height: height,
       $screen_width: width,
     }
+  }
+
+  // Stores an ID when there is none yet, so every request has one and an app that loads no flags stores none.
+  protected getFlagsRequestDeviceId(): string | undefined {
+    return this.getDeviceId()
   }
 
   // The event `$timezone` when the app properties have one, none when `customAppProperties` sets it to null or '',
@@ -3171,11 +3167,11 @@ export class PostHog extends PostHogCoreBase {
   getDeviceId(): string {
     const deviceId = this.getPersistedProperty<string>(PostHogPersistedProperty.DeviceId)
     if (!deviceId) {
-      // Lazy init for upgrades: existing installs won't have a device_id yet
-      const anonId = this.getAnonymousId()
-      if (anonId) {
-        this.setPersistedProperty(PostHogPersistedProperty.DeviceId, anonId)
-        return anonId
+      // Starts as the anonymous ID, but after identify() that one can be an earlier user's ID.
+      const newId = this._isIdentified() ? uuidv7() : this.getAnonymousId()
+      if (newId) {
+        this.setPersistedProperty(PostHogPersistedProperty.DeviceId, newId)
+        return newId
       }
       return ''
     }

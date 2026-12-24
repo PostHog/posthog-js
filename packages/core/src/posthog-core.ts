@@ -1181,6 +1181,12 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
     return undefined
   }
 
+  /** The device ID, for flags that bucket by device, sent as `$device_id` on `/flags` requests. */
+  protected getFlagsRequestDeviceId(): string | undefined {
+    // Older React Native releases can run with this core and don't override this method.
+    return this.getPersistedProperty<string>(PostHogPersistedProperty.DeviceId) ?? undefined
+  }
+
   // An SDK can discard an obsolete result without recording it as a request failure.
   protected getFlagsForContext(
     ...args: Parameters<PostHogCoreStateless['getFlags']>
@@ -1205,12 +1211,9 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
           this.getPersistedProperty<Record<string, Record<string, string>>>(PostHogPersistedProperty.GroupProperties) ||
           {}
 
-        const deviceId = this.getPersistedProperty<string>(PostHogPersistedProperty.DeviceId)
-
         const extraProperties = {
           $anon_distinct_id: sendAnonDistinctId ? this.getAnonymousId() : undefined,
-          // Only set by the React Native SDK; omitted from JSON when DeviceId is not persisted
-          $device_id: deviceId ?? undefined,
+          $device_id: this.getFlagsRequestDeviceId(),
           ...maybeAdd('timezone', this.getFlagsRequestTimezone()),
           ...(this.disableRemoteFeatureFlags ? { disable_flags: true } : {}),
         }
