@@ -83,6 +83,7 @@ describe('a masked input that is reused as another type', () => {
   it.each([
     ['a text field', 'type="text"', true],
     ['a field without a type', '', true],
+    ['a field with an unknown type', 'type="phone"', true],
     ['a one-time code', 'autocomplete="one-time-code"', false],
     ['an ignored text field', 'class="ignored"', false],
     ['an ignored password', 'class="ignored" type="password"', false],

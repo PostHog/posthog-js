@@ -826,7 +826,10 @@ export default class MutationBuffer {
     if (toLowerCase(target.tagName) !== 'input') return;
 
     const oldValue = m.oldValue || '';
-    const oldType = toLowerCase(oldValue || 'text');
+    // The browser treats an unknown type, such as `phone`, as text.
+    const oldInput = this.doc.createElement('input');
+    if (isType) oldInput.type = oldValue;
+    const oldType = toLowerCase(oldInput.type);
     if (
       (isType && oldType === 'password') ||
       // An input that is new to the recorder has no typed value yet, only its own label or value.
