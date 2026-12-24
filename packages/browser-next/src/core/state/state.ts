@@ -1,6 +1,7 @@
 import type { KeyValueStore, SessionContext } from '@posthog/browser-common'
 
 import { createId, createTimeId } from '../../primitives/id'
+import { addGlobalListener } from '../../platform/events'
 import { createKeyValueStore, TabValues } from './key-value-store'
 import type { CookiePersistence, NewSessionReason, StorageLike } from '../types'
 
@@ -41,9 +42,6 @@ interface PreparedSession {
     readonly lastActivityWriteTimestamp: number
     readonly windowStorage: StorageLike | undefined
     readonly windowStorageResolved: boolean
-    readonly previousWindowId: string
-    readonly previousWindowStorageInitialized: boolean
-    readonly previousPendingReason: 'reset' | undefined
 }
 
 const emptyRecord = <T>(): Record<string, T> => Object.create(null) as Record<string, T>
@@ -86,30 +84,10 @@ const readRevision = (value: unknown, fallback?: unknown): string | undefined =>
     return isTimestamp(number) && Number.isSafeInteger(number) ? String(number) : undefined
 }
 
-const compareRevisions = (left: string | undefined, right: string | undefined): number => {
-    if (left === right) {
-        return 0
-    }
-    if (left === undefined) {
-        return -1
-    }
-    if (right === undefined) {
-        return 1
-    }
-    return left.length === right.length ? (left > right ? 1 : -1) : left.length > right.length ? 1 : -1
-}
+const compareRevisions = (left: string | undefined, right: string | undefined): number =>
+    left === right ? 0 : left === undefined ? -1 : right === undefined ? 1 : BigInt(left) > BigInt(right) ? 1 : -1
 
-export const incrementRevision = (revision: string): string => {
-    const digits = revision.split('')
-    for (let index = digits.length - 1; index >= 0; index--) {
-        if (digits[index] !== '9') {
-            digits[index] = String(Number(digits[index]) + 1)
-            return digits.join('')
-        }
-        digits[index] = '0'
-    }
-    return `1${digits.join('')}`
-}
+export const incrementRevision = (revision: string): string => String(BigInt(revision) + BigInt(1))
 
 const readSession = (value: unknown): PersistedSession | undefined => {
     if (!isRecord(value)) {
@@ -319,7 +297,7 @@ export class BrowserState {
     private _windowId = ''
     private _windowStorage: StorageLike | undefined
     private _windowStorageInitialized = false
-    private _windowListenerInstalled = false
+    private _windowUnlisten: Array<() => void> = []
     private _lastActivityWriteTimestamp = 0
     private _pendingSessionReason: 'reset' | undefined
     private _bootstrapSession: BootstrapSession | undefined
@@ -584,9 +562,6 @@ export class BrowserState {
             lastActivityWriteTimestamp,
             windowStorage: window.storage,
             windowStorageResolved: window.storageResolved,
-            previousWindowId: this._windowId,
-            previousWindowStorageInitialized: this._windowStorageInitialized,
-            previousPendingReason: this._pendingSessionReason,
         }
     }
 
@@ -615,18 +590,6 @@ export class BrowserState {
             this._lastActivityWriteTimestamp = prepared.lastActivityWriteTimestamp
         }
 
-        const [, committed] = this._readPersistedState()
-        if (committed && persistedAuthorityWins(committed, preparedState)) {
-            copyAuthority(this._state, committed)
-            this._pendingSessionReason = prepared.previousPendingReason
-            this._lastActivityWriteTimestamp = committed.session?.lastActivityTimestamp ?? 0
-            if (prepared.previousWindowStorageInitialized) {
-                this._setWindowId(prepared.previousWindowId)
-            } else {
-                this._clearWindow(true)
-            }
-            return false
-        }
         this._bootstrapSession = undefined
         return true
     }
@@ -820,21 +783,11 @@ export class BrowserState {
         if (!this._windowStorage) {
             return
         }
-        try {
-            // oxlint-disable-next-line posthog-js/no-add-event-listener
-            globalThis.addEventListener('beforeunload', this._beforeUnload)
-            this._windowListenerInstalled = true
-        } catch {
-            // Try the unload fallback used by Firefox reloads.
+        for (const event of ['beforeunload', 'unload']) {
+            const unlisten = addGlobalListener(event, this._beforeUnload)
+            if (unlisten) this._windowUnlisten.push(unlisten)
         }
-        try {
-            // oxlint-disable-next-line posthog-js/no-add-event-listener
-            globalThis.addEventListener('unload', this._beforeUnload)
-            this._windowListenerInstalled = true
-        } catch {
-            // beforeunload remains available when unload registration fails.
-        }
-        if (this._windowListenerInstalled) {
+        if (this._windowUnlisten.length > 0) {
             this._windowSet(this._primaryWindowKey, '1')
         } else {
             this._windowRemove(this._windowKey)
@@ -846,7 +799,7 @@ export class BrowserState {
     private _isReload(): boolean {
         try {
             return (
-                (globalThis.performance?.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)
+                (globalThis.performance?.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined)
                     ?.type === 'reload'
             )
         } catch {
@@ -871,17 +824,7 @@ export class BrowserState {
     }
 
     private _removeWindowListener(): void {
-        if (!this._windowListenerInstalled) {
-            return
-        }
-        for (const event of ['beforeunload', 'unload']) {
-            try {
-                globalThis.removeEventListener(event, this._beforeUnload)
-            } catch {
-                // Listener cleanup is best effort.
-            }
-        }
-        this._windowListenerInstalled = false
+        for (const unlisten of this._windowUnlisten.splice(0)) unlisten()
     }
 
     private _flushSession(): void {
@@ -935,12 +878,8 @@ export class BrowserState {
         }
         const previousConsent = this._consent
         this._consent = consent
-        try {
-            // Every caller sets the choice first, so a cleared choice reports a non-explicit transition.
-            this._onConsentChange(consent, previousConsent, this._consentChoice !== undefined)
-        } catch {
-            // The consent transition remains authoritative when host reactions fail.
-        }
+        // Every caller sets the choice first, so a cleared choice reports a non-explicit transition.
+        this._onConsentChange(consent, previousConsent, this._consentChoice !== undefined)
     }
 
     private _save(preserveSession = true): void {
