@@ -1142,6 +1142,8 @@ function serializeElementNode(
             ignored,
           })
         : '*'.repeat(((n as HTMLInputElement).defaultValue || '').length);
+    }
+    if (checked && (wasPassword || !recordsValue)) {
       attributes.checked = checked;
     }
   }
