@@ -311,4 +311,44 @@ test.describe('Session recording - masking', () => {
         expect(snapshotBytes).toContain('hello posthog!')
         expect(snapshotBytes).not.toContain('just some text')
     })
+
+    test('never emits the value of ignored inputs when inputs are unmasked', async ({ page, context }) => {
+        const addFields = (prefix: string) => {
+            for (const { name, className = '' } of [
+                { name: 'IGNORED', className: 'ph-ignore-input' },
+                { name: 'PUBLIC' },
+            ]) {
+                const field = document.createElement('input')
+                field.id = `${prefix}_${name}`
+                field.className = className
+                field.setAttribute('value', `${name}_${prefix}_VALUE`)
+                document.body.append(field)
+            }
+        }
+        await start(
+            {
+                ...startOptions({ maskAllInputs: false }),
+                runBeforePostHogInit: (pg) => pg.evaluate(addFields, 'SNAPSHOT'),
+            },
+            page,
+            context
+        )
+        await waitForSessionRecordingToStart(page)
+        await page.evaluate(addFields, 'ADDED')
+        for (const name of ['IGNORED', 'PUBLIC']) {
+            await page.locator(`#SNAPSHOT_${name}`).fill(`${name}_TYPED_VALUE`)
+        }
+
+        const recordedValues = async () => {
+            const bytes = JSON.stringify(
+                (await page.capturedEvents())
+                    .filter((event) => event.event === '$snapshot')
+                    .flatMap((event) => event.properties['$snapshot_data'])
+            )
+            return [...new Set(bytes.match(/[A-Z]+_(?:SNAPSHOT|ADDED|TYPED)_VALUE/g) ?? [])].sort()
+        }
+        // The last field typed is public, so its value arriving means the private ones had their chance to.
+        await expect.poll(recordedValues).toContain('PUBLIC_TYPED_VALUE')
+        expect(await recordedValues()).toEqual(['PUBLIC_ADDED_VALUE', 'PUBLIC_SNAPSHOT_VALUE', 'PUBLIC_TYPED_VALUE'])
+    })
 })

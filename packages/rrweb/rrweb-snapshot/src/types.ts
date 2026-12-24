@@ -147,6 +147,7 @@ export type SlimDOMOptions = Partial<{
 
 export type MaskTextFn = (text: string, element: HTMLElement | null) => string;
 export type MaskInputFn = (text: string, element: HTMLElement) => string;
+export type IgnoreInputFn = (element: Element) => boolean;
 /**
  * Controls selection metadata, not the text returned by maskInputFn.
  * Returning original text from maskInputFn still records it for masked selects.

@@ -919,6 +919,7 @@ export function maskInputValue({
   type,
   value,
   maskInputFn,
+  ignored = false,
 }: {
   element: HTMLElement;
   maskInputOptions: MaskInputOptions;
@@ -926,8 +927,12 @@ export function maskInputValue({
   type: string | null;
   value: string | null;
   maskInputFn?: MaskInputFn;
+  ignored?: boolean;
 }): string {
   let text = value || '';
+  // maskInputFn can return the value unchanged, so it does not apply to an ignored input.
+  // The width is fixed because a site can use maskInputFn to hide the length.
+  if (ignored) return text && '********';
   const actualType = type && toLowerCase(type);
 
   if (
