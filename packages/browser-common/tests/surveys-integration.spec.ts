@@ -16,6 +16,7 @@ import {
     getDisplayOrderQuestions,
     getSurveyContainerClass,
     getInProgressSurveyState,
+    sendSurveyAbandonedEvent,
     setInProgressSurveyState,
 } from '../src/surveys/surveys-extension-utils'
 import { PostHogSurveys } from '../src/surveys'
@@ -302,6 +303,26 @@ describe('surveys', () => {
         expect(localStorage.getItem('lastSeenSurveyDate')).toBeNull()
         expect(localStorage.getItem('seenSurvey_XYZ')).toBeNull()
         expect(localStorage.getItem('seenSurvey_ABC')).toBeNull()
+    })
+
+    it('posthog.reset() lets the next person abandon a survey the previous person abandoned', () => {
+        const survey = firstSurveys[0]
+        const startAnswering = (): void =>
+            setInProgressSurveyState(survey, {
+                surveySubmissionId: 'submission-1',
+                lastQuestionIndex: 0,
+                responses: { $survey_response: 'typed, then left the page' },
+            })
+
+        startAnswering()
+        sendSurveyAbandonedEvent(survey, host)
+        surveys.reset()
+        startAnswering()
+        sendSurveyAbandonedEvent(survey, host)
+
+        const abandoned = vi.mocked(host.capture).mock.calls.filter(([event]) => event === 'survey abandoned')
+        expect(abandoned).toHaveLength(2)
+        surveys.reset()
     })
 
     it('getSurveys registers the survey event receiver if a survey has events', async () => {
