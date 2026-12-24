@@ -1,18 +1,15 @@
 import type { FeatureFlagResult } from 'posthog-js'
-import { useContext, useEffect, useState } from 'react'
-import { PostHogContext } from '../context'
+import { useContext } from 'react'
+import { PostHog, PostHogContext } from '../context'
 import { isUndefined } from '../utils/type-utils'
+import { useFlagValue } from './useFlagValue'
+
+const readResult = (client: PostHog, flag: string): FeatureFlagResult | undefined => client.getFeatureFlagResult(flag)
 
 export function useFeatureFlagResult(flag: string): FeatureFlagResult | undefined {
     const { client, bootstrap } = useContext(PostHogContext)
 
-    const [result, setResult] = useState<FeatureFlagResult | undefined>(() => client.getFeatureFlagResult(flag))
-
-    useEffect(() => {
-        return client.onFeatureFlags(() => {
-            setResult(client.getFeatureFlagResult(flag))
-        })
-    }, [client, flag])
+    const result = useFlagValue(flag, readResult)
 
     if (!client?.featureFlags?.hasLoadedFlags && bootstrap?.featureFlags) {
         const bootstrappedValue = bootstrap.featureFlags[flag]

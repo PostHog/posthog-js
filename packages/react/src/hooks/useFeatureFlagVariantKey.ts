@@ -1,18 +1,13 @@
-import { useContext, useEffect, useState } from 'react'
-import { PostHogContext } from '../context'
+import { useContext } from 'react'
+import { PostHog, PostHogContext } from '../context'
+import { useFlagValue } from './useFlagValue'
+
+const readVariantKey = (client: PostHog, flag: string): string | boolean | undefined => client.getFeatureFlag(flag)
 
 export function useFeatureFlagVariantKey(flag: string): string | boolean | undefined {
     const { client, bootstrap } = useContext(PostHogContext)
 
-    const [featureFlagVariantKey, setFeatureFlagVariantKey] = useState<string | boolean | undefined>(() =>
-        client.getFeatureFlag(flag)
-    )
-
-    useEffect(() => {
-        return client.onFeatureFlags(() => {
-            setFeatureFlagVariantKey(client.getFeatureFlag(flag))
-        })
-    }, [client, flag])
+    const featureFlagVariantKey = useFlagValue(flag, readVariantKey)
 
     if (!client?.featureFlags?.hasLoadedFlags && bootstrap?.featureFlags) {
         return bootstrap.featureFlags[flag]
