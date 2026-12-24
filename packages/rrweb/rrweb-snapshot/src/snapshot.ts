@@ -27,7 +27,6 @@ import {
   isShadowRoot,
   maskInputValue,
   maskAttributeValue,
-  shouldMaskInputValue,
   isNativeShadowDom,
   stringifyStylesheet,
   hasEmptyShorthandLonghand,
@@ -38,13 +37,11 @@ import {
   recompressBase64Image,
   absolutifyURLs,
   SCRIPT_PLACEHOLDER,
-  IGNORED_STATE_ATTRIBUTES,
 } from './utils';
 import {
   getInputMaskOptions,
   getHtmlTagName,
   getOptionOwner,
-  isIgnoredSelectedContent,
   isMaskedSelectedContent,
   type SelectMaskingCache,
 } from './select-masking';
@@ -72,10 +69,7 @@ function getValidTagName(element: Element): Lowercase<string> {
     return 'form';
   }
 
-  // The local name leaves out the prefix that an XHTML document can use.
-  const processedTagName = toLowerCase(
-    getHtmlTagName(element) || element.tagName,
-  );
+  const processedTagName = toLowerCase(element.tagName);
 
   if (tagNameRegex.test(processedTagName)) {
     // if the tag name is odd and we cannot extract
@@ -293,42 +287,14 @@ export function transformAttribute(
   return value;
 }
 
-// The URL parser drops leading control characters and spaces, and every tab and newline.
-const DATA_URL_TYPE =
-  // eslint-disable-next-line no-control-regex
-  /^[\u0000-\u0020]*d[\t\n\r]*a[\t\n\r]*t[\t\n\r]*a[\t\n\r]*:([^;,]*)/i;
-
-function getDataURLType(value: unknown): string | undefined {
-  return DATA_URL_TYPE.exec(String(value))?.[1]
-    .replace(/[\t\n\r]/g, '')
-    .trim();
-}
-
-// Other image types, such as SVG, can hold form fields.
-const RASTER_IMAGE = /^image\/(?:png|jpe?g|gif|webp|avif|bmp)$/i;
-
 export function ignoreAttribute(
   tagName: Lowercase<string>,
   name: string,
-  value: unknown,
+  _value: unknown,
 ): boolean {
-  const attributeName = toLowerCase(name);
-  const dataURLType =
-    tagName === 'iframe' || tagName === 'object' || tagName === 'embed'
-      ? getDataURLType(value)
-      : undefined;
   return (
-    ((tagName === 'video' || tagName === 'audio') &&
-      attributeName === 'autoplay') ||
-    // Raw markup skips every masking rule. The frame's own document is recorded separately.
-    (tagName === 'iframe' && attributeName === 'srcdoc') ||
-    (tagName === 'iframe' &&
-      attributeName === 'src' &&
-      dataURLType !== undefined) ||
-    (((tagName === 'object' && attributeName === 'data') ||
-      (tagName === 'embed' && attributeName === 'src')) &&
-      dataURLType !== undefined &&
-      !RASTER_IMAGE.test(dataURLType))
+    (tagName === 'video' || tagName === 'audio') &&
+    toLowerCase(name) === 'autoplay'
   );
 }
 
@@ -430,16 +396,11 @@ export function createIgnoreInputFn(
   ignoreClass: string | RegExp,
   ignoreSelector: string | null,
 ): IgnoreInputFn {
-  // Untyped callers can pass a list, or several names in one string.
-  const ignoreClasses = ([] as (string | RegExp)[]).concat(ignoreClass);
   return (element) =>
-    ignoreClasses.some((item) =>
-      (item as RegExp)?.test
-        ? classMatchesRegex(element, item as RegExp, false)
-        : String(item)
-            .split(/[\t\n\f\r ]+/)
-            .some((name) => element.classList.contains(name)),
-    ) ||
+    // Untyped callers can pass a one-item list, which `contains` stringifies.
+    ((ignoreClass as RegExp)?.test
+      ? classMatchesRegex(element, ignoreClass as RegExp, false)
+      : element.classList.contains(ignoreClass as string)) ||
     (!!ignoreSelector && element.matches(ignoreSelector));
 }
 
@@ -456,10 +417,7 @@ export function needMaskingText(
     if (
       !dom.childNodes(el).length &&
       !dom.shadowRoot(el) &&
-      el.tagName !== 'IFRAME' &&
-      getHtmlTagName(el) !== 'iframe' &&
-      // typed text changes the value and adds no child node
-      getHtmlTagName(el) !== 'textarea'
+      el.tagName !== 'IFRAME'
     ) {
       // optimisation: we can avoid any of the below checks on leaf elements
       // as masking is applied to child text nodes only
@@ -844,7 +802,6 @@ function serializeNode(
           maskInputOptions,
           maskInputFn,
           selectMaskingFn,
-          needsMask,
           ignoreInputFn,
           maskAllElementAttributes,
           maskAttributeFn,
@@ -992,7 +949,6 @@ function serializeElementNode(
     maskInputFn: MaskInputFn | undefined;
     selectMaskingFn?: SelectMaskingFn;
     ignoreInputFn?: IgnoreInputFn;
-    needsMask?: boolean;
     maskAllElementAttributes: boolean;
     maskAttributeFn: MaskAttributeFn | undefined;
     dataURLOptions?: DataURLOptions;
@@ -1017,7 +973,6 @@ function serializeElementNode(
     maskInputFn,
     selectMaskingFn,
     ignoreInputFn,
-    needsMask,
     maskAllElementAttributes = false,
     maskAttributeFn,
     dataURLOptions = {},
@@ -1029,19 +984,22 @@ function serializeElementNode(
     rootId,
   } = options;
   const needBlock = _isBlockedElement(n, blockClass, blockSelector);
-  const tagName = getValidTagName(n);
+  const localName = selectMaskingFn && getHtmlTagName(n);
+  const tagName =
+    localName === 'select' ||
+    localName === 'option' ||
+    localName === 'selectedcontent'
+      ? localName
+      : getValidTagName(n);
   let inputMaskOptions = maskInputOptions;
-  let ignored =
-    ((tagName === 'input' || tagName === 'textarea') && !!ignoreInputFn?.(n)) ||
-    // An XHTML textarea can have a text mask, which must also cover its value.
-    (tagName === 'textarea' && n.tagName !== 'TEXTAREA' && !!needsMask);
-  if (!needBlock && (tagName === 'select' || tagName === 'option')) {
+  if (
+    selectMaskingFn &&
+    !needBlock &&
+    (tagName === 'select' || tagName === 'option')
+  ) {
     const owner =
       tagName === 'option' ? getOptionOwner(n, selectMaskingCache) : n;
-    ignored = !!owner && !!ignoreInputFn?.(owner);
-    if (ignored) {
-      inputMaskOptions = { ...maskInputOptions, select: true };
-    } else if (owner && selectMaskingFn) {
+    if (owner) {
       inputMaskOptions = getInputMaskOptions(
         owner,
         maskInputOptions,
@@ -1142,9 +1100,7 @@ function serializeElementNode(
         ? (n as HTMLSelectElement).selectedOptions
         : undefined;
     const value = selectedOptions
-      ? // The options are recorded, so even the length of a masked value can reveal the choice.
-        !ignored &&
-        Array.from(selectedOptions).find((option) => {
+      ? Array.from(selectedOptions).find((option) => {
           let ancestor: Element | null = option;
           while (ancestor && ancestor !== n) {
             if (_isBlockedElement(ancestor, blockClass, blockSelector))
@@ -1155,31 +1111,23 @@ function serializeElementNode(
         })?.value || ''
       : (n as HTMLInputElement | HTMLTextAreaElement).value;
     const checked = (n as HTMLInputElement).checked;
-    const inputType = getInputType(n as HTMLElement);
-    const masked =
-      ignored || shouldMaskInputValue(n, inputMaskOptions, tagName, inputType);
-    // A cleared field records its default value, child text or `value` attribute, so mask that instead.
-    const recordedValue =
-      value ||
-      (masked && !selectedOptions
-        ? (n as HTMLInputElement | HTMLTextAreaElement).defaultValue ||
-          n.getAttribute('value')
-        : '');
+    const ignored = tagName !== 'select' && !!ignoreInputFn?.(n);
     if (
-      (masked ||
-        (attributes.type !== 'radio' &&
-          attributes.type !== 'checkbox' &&
-          attributes.type !== 'submit' &&
-          attributes.type !== 'button')) &&
-      (selectedOptions || recordedValue)
+      attributes.type !== 'radio' &&
+      attributes.type !== 'checkbox' &&
+      (ignored ||
+        (attributes.type !== 'submit' && attributes.type !== 'button')) &&
+      (selectedOptions ||
+        value ||
+        // A cleared field would otherwise record its default value or child text.
+        (ignored && ('value' in attributes || n.firstChild)))
     ) {
-      attributes.value =
-        recordedValue || (selectedOptions && masked && !ignored && !maskInputFn)
+      attributes.value = value
         ? maskInputValue({
             element: n as HTMLElement,
-            type: inputType,
+            type: getInputType(n as HTMLElement),
             tagName,
-            value: recordedValue,
+            value,
             maskInputOptions: inputMaskOptions,
             maskInputFn,
             ignored,
@@ -1192,9 +1140,7 @@ function serializeElementNode(
   // Legacy callbacks do not encode selection-masking intent.
   if (
     tagName === 'select' &&
-    (ignored ||
-      selectMaskingFn ||
-      (inputMaskOptions['select'] && !maskInputFn))
+    (selectMaskingFn || (inputMaskOptions['select'] && !maskInputFn))
   ) {
     // Null tags explicit unmasking so later inputs can update the policy.
     attributes.rr_maskedSelect = inputMaskOptions['select'] ? true : null;
@@ -1208,24 +1154,6 @@ function serializeElementNode(
       // if it's already been changed
       delete attributes.selected;
     }
-  }
-
-  const hidden =
-    ignored ||
-    (tagName === 'option'
-      ? !!inputMaskOptions.select
-      : (tagName === 'input' ||
-          tagName === 'textarea' ||
-          tagName === 'select') &&
-        shouldMaskInputValue(
-          n,
-          inputMaskOptions,
-          tagName,
-          getInputType(n as HTMLElement),
-        ));
-  if (hidden) {
-    for (const name of IGNORED_STATE_ATTRIBUTES)
-      if (ignored || name.startsWith('aria-')) delete attributes[name];
   }
 
   if (tagName === 'dialog' && (n as HTMLDialogElement).open) {
@@ -1772,17 +1700,7 @@ export function serializeNodeWithId(
   }
   let recordChild = !skipChild;
   if (serializedNode.type === NodeType.Element) {
-    recordChild =
-      recordChild &&
-      !serializedNode.needBlock &&
-      !(
-        serializedNode.tagName === 'selectedcontent' &&
-        isIgnoredSelectedContent(
-          n as Element,
-          ignoreInputFn,
-          !!maskInputOptions.select && !selectMaskingFn,
-        )
-      );
+    recordChild = recordChild && !serializedNode.needBlock;
     // this property was not needed in replay side
     delete serializedNode.needBlock;
     const shadowRootEl = dom.shadowRoot(n);

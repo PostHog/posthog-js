@@ -1,11 +1,10 @@
 import {
+  type MaskInputOptions,
   maskInputValue,
   getInputMaskOptions,
   updateSelectMaskingState,
   Mirror,
   getInputType,
-  rememberPasswordInputs,
-  shouldMaskInputValue,
   stringifyStylesheet,
   rememberStyleRuleSource,
   rememberStylesheetSource,
@@ -98,19 +97,10 @@ export function initMutationObserver(
   mutationBuffer.init(options);
   let observer: MutationObserver | undefined;
   try {
-    const Observer = mutationObserverCtor() as new (
+    observer = new (mutationObserverCtor() as new (
       callback: MutationCallback,
-    ) => MutationObserver;
-    const typeObserver = new Observer(callbackWrapper(rememberPasswordInputs));
-    mutationBuffer.readTypeChangesFrom(typeObserver, rootEl);
-    observer = new Observer(
-      callbackWrapper((mutations: MutationRecord[]) => {
-        // These mutations can add a shadow root whose own observers run later.
-        mutationBuffers.forEach((buffer) =>
-          buffer.rememberPendingPasswordInputs(),
-        );
-        mutationBuffer.processMutations(mutations);
-      }),
+    ) => MutationObserver)(
+      callbackWrapper(mutationBuffer.processMutations.bind(mutationBuffer)),
     );
     const mutationObserverInit: MutationObserverInit = {
       attributes: true,
@@ -562,7 +552,6 @@ function initInputObserver({
     if (ignoreInputFn(target)) {
       return;
     }
-    mutationBuffers.forEach((buffer) => buffer.rememberPendingPasswordInputs());
     const type: Lowercase<string> = getInputType(target) || '';
     const inputMaskOptions = getInputMaskOptions(
       target,
@@ -575,12 +564,9 @@ function initInputObserver({
     ) {
       return;
     }
-    const shouldMaskInput = shouldMaskInputValue(
-      target,
-      inputMaskOptions,
-      tagName,
-      type,
-    );
+    const shouldMaskInput =
+      inputMaskOptions[tagName.toLowerCase() as keyof MaskInputOptions] ||
+      inputMaskOptions[type as keyof MaskInputOptions];
     let selectedOptions =
       tagName === 'SELECT'
         ? getSelectedOptions(target as HTMLSelectElement)
@@ -642,11 +628,7 @@ function initInputObserver({
       doc
         .querySelectorAll(`input[type="radio"][name="${name}"]`)
         .forEach((el) => {
-          if (
-            el !== target &&
-            !ignoreInputFn(el) &&
-            !isBlocked(el, blockClass, blockSelector, true)
-          ) {
+          if (el !== target) {
             const text = (el as HTMLInputElement).value;
             cbWithDedup(
               el,

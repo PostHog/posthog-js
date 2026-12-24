@@ -191,7 +191,7 @@ for (const masking of ['default', 'redactor'] as const) {
             : 'private';
         expect(result.inputs).toHaveLength(1);
         expect(result.inputs[0].text).toBe(
-          masking === 'default' ? '*****' : '#'.repeat(value.length),
+          (masking === 'default' ? '*' : '#').repeat(value.length),
         );
         expect(result.inputs[0]).not.toHaveProperty('selectedOptionIds');
         expect(result.inputs[0].userTriggered).toBe(false);
@@ -209,9 +209,9 @@ for (const masking of ['default', 'redactor'] as const) {
       expect(result.selectedMutations).toEqual([]);
       expect(result.inputs).toHaveLength(1);
       expect(result.inputs[0].text).toBe(
-        masking === 'default'
-          ? '*****'
-          : '#'.repeat(shape === 'multiple' ? 6 : 7),
+        (masking === 'default' ? '*' : '#').repeat(
+          shape === 'multiple' ? 6 : 7,
+        ),
       );
     });
   }

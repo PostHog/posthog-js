@@ -176,16 +176,6 @@ export class ShadowDomManager {
             const shadowRootEl = dom.shadowRoot(this);
             if (shadowRootEl && inDom(this))
               manager.addShadowRoot(shadowRootEl, doc);
-            else if (shadowRootEl)
-              // A password can be revealed before the host is appended.
-              callSafely(() =>
-                // This includes the document's own buffer, which outlives those of shadow roots.
-                mutationBuffers
-                  .filter((buffer) => buffer.bufferDoc() === doc)
-                  .forEach((buffer) =>
-                    buffer.observeTypeChangesIn(shadowRootEl),
-                  ),
-              );
             return sRoot;
           };
         },

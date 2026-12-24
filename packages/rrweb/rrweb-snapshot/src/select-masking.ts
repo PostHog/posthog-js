@@ -1,5 +1,5 @@
 import dom from '@posthog/rrweb-utils';
-import type { IgnoreInputFn, MaskInputOptions, SelectMaskingFn } from './types';
+import type { MaskInputOptions, SelectMaskingFn } from './types';
 import { isElement, isShadowRoot } from './utils';
 
 export function getHtmlTagName(element: Element): string | undefined {
@@ -51,16 +51,6 @@ export function getInputMaskOptions(
   const result = { ...options, select: masked };
   cache?.input.set(element, result);
   return result;
-}
-
-// A customizable select copies the chosen option into its `selectedcontent`.
-export function isIgnoredSelectedContent(
-  element: Element | null,
-  ignoreInputFn?: IgnoreInputFn,
-  hidesAllSelects = false,
-): boolean {
-  const select = element?.closest('selectedcontent')?.closest('select');
-  return !!select && (hidesAllSelects || !!ignoreInputFn?.(select));
 }
 
 export function isMaskedSelectedContent(

@@ -110,10 +110,13 @@ it.each([
     if (policy === 'legacy')
       expect(selectedAttributes.length).toBeGreaterThan(0);
     else expect(selectedAttributes).toEqual([]);
-    expect(result.selects[0]).toMatchObject({
-      tagName: 'select',
-      attributes: { value: policy === 'masked' ? 'redacted' : 'b' },
-    });
+    if (policy === 'legacy' && prefix) {
+      expect(result.selects[0]).toHaveProperty('tagName', 'h:select');
+      expect(result.selects[0]).not.toHaveProperty('attributes.value');
+    } else
+      expect(result.selects[0]).toMatchObject({
+        attributes: { value: policy === 'masked' ? 'redacted' : 'b' },
+      });
     if (policy === 'legacy') expect(result.inputs).toEqual([]);
     else {
       expect(result.inputs).toHaveLength(1);

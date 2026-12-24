@@ -187,11 +187,7 @@ describe('select review regressions', () => {
             expect(result.inputs.length).toBeGreaterThan(0);
           for (const input of result.inputs) {
             expect(input.text).toBe(
-              masker === 'passthrough'
-                ? value
-                : masker === 'default'
-                  ? '*****'
-                  : '*'.repeat(value.length),
+              masker === 'passthrough' ? value : '*'.repeat(value.length),
             );
             expect(input).not.toHaveProperty('selectedOptionIds');
           }
@@ -669,7 +665,7 @@ describe('select review regressions', () => {
             ? 'allowed'
             : masker === 'redactor'
               ? '#######'
-              : '*****',
+              : '*******',
         );
         expect(result.inputs[0]).not.toHaveProperty('selectedOptionIds');
       }
@@ -1109,7 +1105,7 @@ describe('select review regressions', () => {
         expect(result.liveIndices).toEqual(multiple ? [1, 2] : [1]);
         expect(result.replayIndices).toEqual([]);
         expect(result.inputs).toHaveLength(1);
-        expect(result.inputs[0].text).toBe('*****');
+        expect(result.inputs[0].text).toBe('*');
         expect(result.inputs[0]).not.toHaveProperty('selectedOptionIds');
       },
     );

@@ -215,10 +215,11 @@ it('existing subtree blocking omits choices and retains an empty placeholder', a
   expect(result.payload).not.toContain('Choice 0');
 });
 
-it('ignoreSelector keeps selected-attribute changes out of the recording', async () => {
+it('ignoreSelector is not a selected-attribute privacy workaround', async () => {
   const result = await capture('direct', 'attribute', 'ignore');
-  expect(result.selectedMutations).toEqual([]);
+  expect(result.selectedMutations).toHaveLength(2);
   expect(result.inputs).toEqual([]);
+  expect(result.replayIndices).toEqual([0, 1]);
 });
 
 it.each([false, true])(

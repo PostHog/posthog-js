@@ -287,7 +287,9 @@ it('holds selected changes with frozen mutations until the next snapshot', async
   });
   expect(result.frozenInputs).toBe(0);
   expect(result.inputs).toHaveLength(1);
-  expect(result.inputs[0].text).toBe('*****');
+  expect(result.inputs[0].text).toBe(
+    '*'.repeat('blocked-selection-secret'.length),
+  );
   expect(result.inputs[0].id).toBeGreaterThan(0);
 });
 
@@ -319,5 +321,7 @@ it('keeps the next recorder registered when the previous stop runs again', async
   });
   expect(result.first).toEqual([]);
   expect(result.inputs).toHaveLength(1);
-  expect(result.inputs[0].text).toBe('*****');
+  expect(result.inputs[0].text).toBe(
+    '*'.repeat('blocked-selection-secret'.length),
+  );
 });

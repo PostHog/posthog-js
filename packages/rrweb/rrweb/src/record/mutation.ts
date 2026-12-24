@@ -7,12 +7,6 @@ import {
   needMaskingText,
   maskInputValue,
   getInputMaskOptions,
-  IGNORED_STATE_ATTRIBUTES,
-  getHtmlTagName,
-  getOptionOwner,
-  isIgnoredSelectedContent,
-  shouldMaskInputValue,
-  rememberPasswordInputs,
   isMaskedSelectedContent,
   maskAttributeValue,
   Mirror,
@@ -70,10 +64,6 @@ export function registerSelectMutationObserver(
   };
 }
 
-// In XHTML documents, `tagName` is lowercase and can have a prefix.
-const isTextarea = (node: Node | null): node is HTMLTextAreaElement =>
-  !!node && getHtmlTagName(node as Element) === 'textarea';
-
 const moveKey = (id: number, parentId: number) => `${id}@${parentId}`;
 
 const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace';
@@ -105,7 +95,6 @@ export default class MutationBuffer {
   private frozen = false;
   private locked = false;
   private takePendingRecords: (() => mutationRecord[]) | undefined;
-  private typeObserver: MutationObserver | undefined;
 
   private texts = new Map<Node, string | null>();
   private attributes = new Map<Node, attributeCursor>();
@@ -225,7 +214,6 @@ export default class MutationBuffer {
   }
 
   public lock(): void {
-    this.rememberPendingPasswordInputs();
     this.locked = true;
     this.canvasManager.lock();
   }
@@ -238,25 +226,6 @@ export default class MutationBuffer {
 
   public readPendingRecordsFrom(observer: MutationObserver): void {
     this.takePendingRecords = () => observer.takeRecords();
-  }
-
-  public readTypeChangesFrom(observer: MutationObserver, root: Node): void {
-    this.typeObserver = observer;
-    this.observeTypeChangesIn(root);
-  }
-
-  public observeTypeChangesIn(root: Node): void {
-    this.typeObserver?.observe(root, {
-      attributeFilter: ['type'],
-      attributeOldValue: true,
-      subtree: true,
-    });
-  }
-
-  // A page can reveal a password in the same task, before any observer callback runs.
-  public rememberPendingPasswordInputs(): void {
-    if (this.typeObserver)
-      rememberPasswordInputs(this.typeObserver.takeRecords());
   }
 
   public reset(): void {
@@ -283,8 +252,6 @@ export default class MutationBuffer {
   }
 
   public destroy(): void {
-    this.rememberPendingPasswordInputs();
-    this.typeObserver?.disconnect();
     this.selectedAttributeChanges.clear();
     for (const node of this.mapRemoves) {
       // Consume before traversal, as shift() did, including when it throws.
@@ -348,12 +315,6 @@ export default class MutationBuffer {
         this.blockClass,
         this.blockSelector,
       ) ||
-      (!!node &&
-        isIgnoredSelectedContent(
-          closestElementOfNode(dom.parentNode(node)),
-          this.ignoreInputFn,
-          this.hidesAllSelects(),
-        )) ||
       (!!this.selectMaskingFn &&
         !!node &&
         isMaskedSelectedContent(
@@ -363,24 +324,6 @@ export default class MutationBuffer {
           cache,
         ))
     );
-  }
-
-  // An XHTML textarea can have a text mask, which must also cover its value.
-  private hasTextMaskedValue(element: Element): boolean {
-    return (
-      getHtmlTagName(element) === 'textarea' &&
-      element.tagName !== 'TEXTAREA' &&
-      needMaskingText(
-        element,
-        this.maskTextClass,
-        this.maskTextSelector,
-        true, // checkAncestors
-      )
-    );
-  }
-
-  private hidesAllSelects(): boolean {
-    return !!this.maskInputOptions.select && !this.selectMaskingFn;
   }
 
   private processBufferedMutations = () => {
@@ -416,20 +359,12 @@ export default class MutationBuffer {
     // for this emission (the pending set is cleared at the end of emit()).
     const pushAdd = (n: Node): boolean => {
       const parent = dom.parentNode(n);
-      if (!parent || !inDom(n) || isTextarea(parent)) {
+      if (!parent || !inDom(n) || (parent as Element).tagName === 'TEXTAREA') {
         return true;
       }
       // A blocked node itself still needs a placeholder, but its descendants
       // must not be serialized from stale added/moved entries.
       if (this.isBlockedAtEmission(parent, selectMaskingCache)) return true;
-      if (
-        isIgnoredSelectedContent(
-          closestElementOfNode(parent),
-          this.ignoreInputFn,
-          this.hidesAllSelects(),
-        )
-      )
-        return true;
       if (
         this.selectMaskingFn &&
         isMaskedSelectedContent(
@@ -632,13 +567,9 @@ export default class MutationBuffer {
         .map((text) => {
           const n = text.node;
           const parent = dom.parentNode(n);
-          if (isTextarea(parent)) {
+          if (parent && (parent as Element).tagName === 'TEXTAREA') {
             // the node is being ignored as it isn't in the mirror, so shift mutation to attributes on parent textarea
-            this.genTextAreaValueMutation(parent);
-          }
-          // An empty textarea records its text node, so drop unmasked text here, also after the node is removed
-          if (isTextarea(parent) || !inDom(n)) {
-            return { id: -1, value: null };
+            this.genTextAreaValueMutation(parent as HTMLTextAreaElement);
           }
           return {
             id: this.mirror.getId(n),
@@ -768,7 +699,6 @@ export default class MutationBuffer {
     if (!parent) return;
     // the add needs the node's next sibling recorded, and the page can insert
     // it in the same task, before the observer delivers its record
-    this.rememberPendingPasswordInputs();
     this.takePendingRecords?.().forEach(this.processMutation);
     const childListRecord = (removedNodes: Node[], addedNodes: Node[]) =>
       ({
@@ -872,12 +802,11 @@ export default class MutationBuffer {
     item.attributes.value = maskInputValue({
       element: textarea,
       maskInputOptions: this.maskInputOptions,
-      tagName: 'textarea',
+      tagName: textarea.tagName,
       type: getInputType(textarea),
       value,
       maskInputFn: this.maskInputFn,
-      ignored:
-        this.ignoreInputFn(textarea) || this.hasTextMaskedValue(textarea),
+      ignored: this.ignoreInputFn(textarea),
     });
   };
 
@@ -915,9 +844,12 @@ export default class MutationBuffer {
       }
       case 'attributes': {
         const target = m.target as Element;
-        const tagNameLower = toLowerCase(
-          getHtmlTagName(target) || target.tagName,
-        );
+        const tagNameLower =
+          this.selectMaskingFn &&
+          target.namespaceURI === 'http://www.w3.org/1999/xhtml' &&
+          (target.localName === 'select' || target.localName === 'option')
+            ? target.localName
+            : toLowerCase(target.tagName);
         const sourceAttributeName = m.attributeName as string;
         const attributeNamespace = m.attributeNamespace ?? null;
         let attributeName = getSerializedAttributeName(
@@ -928,42 +860,6 @@ export default class MutationBuffer {
         let value = attributeNamespace
           ? target.getAttributeNS(attributeNamespace, sourceAttributeName)
           : (m.target as Element).getAttribute(sourceAttributeName);
-
-        const control =
-          tagNameLower === 'option' ? getOptionOwner(target) : target;
-        const ignored =
-          (tagNameLower === 'input' ||
-            tagNameLower === 'textarea' ||
-            tagNameLower === 'select' ||
-            tagNameLower === 'option') &&
-          !!control &&
-          (this.ignoreInputFn(control) || this.hasTextMaskedValue(control));
-        const hidesAria =
-          attributeName.startsWith('aria-') &&
-          IGNORED_STATE_ATTRIBUTES.includes(attributeName) &&
-          !!control &&
-          (tagNameLower === 'input' ||
-            tagNameLower === 'textarea' ||
-            tagNameLower === 'select' ||
-            tagNameLower === 'option') &&
-          shouldMaskInputValue(
-            control,
-            getInputMaskOptions(
-              control,
-              this.maskInputOptions,
-              this.selectMaskingFn,
-            ),
-            tagNameLower === 'option' ? 'select' : tagNameLower,
-            getInputType(control as HTMLElement),
-          );
-        if (hidesAria) return;
-        // Even the length of a masked value can reveal the choice in a select.
-        if (
-          ignored &&
-          (IGNORED_STATE_ATTRIBUTES.includes(attributeName) ||
-            (tagNameLower === 'select' && attributeName === 'value'))
-        )
-          return;
 
         if (
           tagNameLower === 'option' &&
@@ -998,11 +894,16 @@ export default class MutationBuffer {
               this.maskInputOptions,
               this.selectMaskingFn,
             ),
-            tagName: tagNameLower,
+            tagName:
+              this.selectMaskingFn && tagNameLower === 'select'
+                ? 'select'
+                : target.tagName,
             type,
             value,
             maskInputFn: this.maskInputFn,
-            ignored: ignored && tagNameLower !== 'option',
+            ignored:
+              (tagNameLower === 'input' || tagNameLower === 'textarea') &&
+              this.ignoreInputFn(htmlTarget),
           });
         }
         if (
@@ -1025,12 +926,12 @@ export default class MutationBuffer {
 
         // Keep this property on inputs that used to be password inputs
         // This is used to ensure we do not unmask value when using e.g. a "Show password" type button
-        if (attributeName === 'type' && tagNameLower === 'input') {
-          // Remember a field that became a password input, in case it is revealed later.
-          getInputType(target as HTMLElement);
-          if ((m.oldValue || '').toLowerCase() === 'password') {
-            target.setAttribute('data-rr-is-password', 'true');
-          }
+        if (
+          attributeName === 'type' &&
+          tagNameLower === 'input' &&
+          (m.oldValue || '').toLowerCase() === 'password'
+        ) {
+          target.setAttribute('data-rr-is-password', 'true');
         }
 
         if (!ignoreAttribute(tagNameLower, attributeName, value)) {
@@ -1130,10 +1031,10 @@ export default class MutationBuffer {
         if (isBlocked(m.target, this.blockClass, this.blockSelector, true))
           return;
 
-        if (isTextarea(m.target)) {
+        if ((m.target as Element).tagName === 'TEXTAREA') {
           // children would be ignored in genAdds as they aren't in the mirror
-          this.genTextAreaValueMutation(m.target);
-          return; // text of any removedNodes is dropped at emission
+          this.genTextAreaValueMutation(m.target as HTMLTextAreaElement);
+          return; // any removedNodes won't have been in mirror either
         }
 
         m.addedNodes.forEach((n) => this.genAdds(n, m.target));

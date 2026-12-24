@@ -3780,7 +3780,9 @@ exports[`record iframes > captures stylesheet mutations in iframes 1`] = `
                   {
                     \\"type\\": 2,
                     \\"tagName\\": \\"iframe\\",
-                    \\"attributes\\": {},
+                    \\"attributes\\": {
+                      \\"srcdoc\\": \\"<button>Mysterious Button</button>\\"
+                    },
                     \\"childNodes\\": [
                       {
                         \\"type\\": 3,

@@ -912,57 +912,6 @@ export function restoreSelectState(node: Node | null, mirror: Mirror): void {
   }
 }
 
-// Attributes that show the value or the choice of a hidden field.
-export const IGNORED_STATE_ATTRIBUTES: string[] = [
-  'checked',
-  'selected',
-  'aria-checked',
-  'aria-selected',
-  'aria-valuenow',
-  'aria-valuetext',
-  'aria-activedescendant',
-];
-
-const CREDENTIAL_AUTOCOMPLETE =
-  /(?:^|\s)(?:current-password|new-password|one-time-code)(?:\s|$)/i;
-
-// Reads from the element itself, because `type` stays `password` after a password input changes type.
-function shouldMaskElement(
-  element: Element,
-  maskInputOptions: MaskInputOptions,
-): boolean {
-  try {
-    const liveType = toLowerCase((element as HTMLInputElement).type || '');
-    return !!(
-      maskInputOptions[liveType as keyof MaskInputOptions] ||
-      (maskInputOptions.password &&
-        CREDENTIAL_AUTOCOMPLETE.test(
-          element.getAttribute('autocomplete') || '',
-        ))
-    );
-  } catch {
-    // 'Illegal invocation', as in getInputType
-    return false;
-  }
-}
-
-/**
- * Whether the mask options cover an input.
- * The `password` option also covers an input whose `autocomplete` names a password or a one-time code.
- */
-export function shouldMaskInputValue(
-  element: Element,
-  maskInputOptions: MaskInputOptions,
-  tagName: string,
-  type: string | null,
-): boolean {
-  return !!(
-    maskInputOptions[toLowerCase(tagName) as keyof MaskInputOptions] ||
-    (type && maskInputOptions[toLowerCase(type) as keyof MaskInputOptions]) ||
-    shouldMaskElement(element, maskInputOptions)
-  );
-}
-
 export function maskInputValue({
   element,
   maskInputOptions,
@@ -980,23 +929,20 @@ export function maskInputValue({
   maskInputFn?: MaskInputFn;
   ignored?: boolean;
 }): string {
-  const text = value || '';
+  let text = value || '';
   // maskInputFn can return the value unchanged, so it does not apply to an ignored input.
-  // A site can use it to hide the length of a value, so use a fixed length then.
-  // The options of a select are recorded, so the length, even zero, can reveal the choice.
-  const hidden =
-    toLowerCase(tagName) === 'select' || (maskInputFn && text)
-      ? '*****'
-      : '*'.repeat(text.length);
-  if (ignored) return hidden;
+  if (ignored) return '*'.repeat(text.length);
+  const actualType = type && toLowerCase(type);
 
-  if (shouldMaskInputValue(element, maskInputOptions, tagName, type)) {
-    // maskInputFn can keep the live value, but must not reveal a default value that differs from it.
-    const isDefault =
-      !!text &&
-      toLowerCase(tagName) !== 'select' &&
-      text !== (element as HTMLInputElement).value;
-    return maskInputFn && !isDefault ? maskInputFn(text, element) : hidden;
+  if (
+    maskInputOptions[tagName.toLowerCase() as keyof MaskInputOptions] ||
+    (actualType && maskInputOptions[actualType as keyof MaskInputOptions])
+  ) {
+    if (maskInputFn) {
+      text = maskInputFn(text, element);
+    } else {
+      text = '*'.repeat(text.length);
+    }
   }
   return text;
 }
@@ -1125,18 +1071,6 @@ export function isNodeMetaEqual(a: serializedNode, b: serializedNode): boolean {
   return false;
 }
 
-// Remembers password inputs, because the `data-rr-is-password` marker is only set
-// after the change of type is delivered, and input events can arrive before that.
-const passwordInputs = new WeakSet<Element>();
-
-export function rememberPasswordInputs(typeChanges: MutationRecord[]): void {
-  for (const { target, oldValue } of typeChanges) {
-    if (oldValue && toLowerCase(oldValue) === 'password')
-      passwordInputs.add(target as Element);
-    else getInputType(target as HTMLElement);
-  }
-}
-
 /**
  * Get the type of an input element.
  * This takes care of the case where a password input is changed to a text input.
@@ -1148,10 +1082,7 @@ export function getInputType(element: HTMLElement): Lowercase<string> | null {
     // when omitting the type of input element(e.g. <input />), the type is treated as text
     const type = (element as HTMLInputElement).type;
 
-    if (type === 'password') passwordInputs.add(element);
-
-    return passwordInputs.has(element) ||
-      element.hasAttribute('data-rr-is-password')
+    return element.hasAttribute('data-rr-is-password')
       ? 'password'
       : type
       ?

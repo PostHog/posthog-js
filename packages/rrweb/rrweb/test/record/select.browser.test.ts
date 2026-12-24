@@ -91,7 +91,7 @@ describe('select recording and replay', () => {
       {
         source: IncrementalSource.Input,
         id: result.id,
-        text: masked ? '*****' : 'private',
+        text: masked ? '*******' : 'private',
         isChecked: false,
         ...(masked ? {} : { selectedOptionIds: [result.optionId] }),
       },

@@ -193,7 +193,7 @@ it.each(['direct', 'optgroup', 'duplicates'])(
     );
     expect(result.selectedMutations).toEqual([]);
     expect(result.inputs).toHaveLength(1);
-    expect(result.inputs[0].text).toBe('*****');
+    expect(result.inputs[0].text).toBe(shape === 'duplicates' ? '****' : '*');
     expect(result.inputs[0]).not.toHaveProperty('selectedOptionIds');
     expect(result.replayIndices).toEqual([]);
   },
