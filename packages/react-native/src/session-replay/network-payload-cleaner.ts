@@ -14,7 +14,7 @@ import {
   redactDeniedHeaders,
   scrubPayload,
   stripUrlCredentialsAndFragment,
-  utf8ByteLength,
+  utf8Length,
 } from '@posthog/core'
 
 export {
@@ -25,14 +25,14 @@ export {
   containsCreditCardNumberInText as containsPaymentCardNumber,
   containsSSNInText as containsUsSsn,
   hasDisallowedControlCharacters as hasExcludedControlChars,
-  utf8ByteLength,
+  utf8Length,
 }
 
 const INTEGER_REGEX = /^\s*(\d+)\s*$/
 const HTTP_SCHEME_PREFIX_REGEX = /^(https?):\/\//i
 const PORT_DIGITS_REGEX = /^\d+$/
 const IPV6_LITERAL_REGEX = /^[0-9a-fA-F:.]+$/
-const DEFAULT_OWN_INGESTION_PATHS = ['/s/', '/batch', '/e/', '/i/', '/api/conversations/v1/widget/']
+const BASE_OWN_INGESTION_PATHS = ['/batch', '/e/', '/i/'] as const
 
 const MOBILE_HEADER_OPTIONS = {
   denyList: MOBILE_HEADER_DENY_LIST,
@@ -313,10 +313,7 @@ export const isOwnIngestionRequest = (
     }
   }
 
-  const ignoredPaths =
-    snapshotEndpoint && !DEFAULT_OWN_INGESTION_PATHS.includes(snapshotEndpoint)
-      ? [snapshotEndpoint, ...DEFAULT_OWN_INGESTION_PATHS]
-      : DEFAULT_OWN_INGESTION_PATHS
+  const ignoredPaths = [snapshotEndpoint.trim() || '/s/', ...BASE_OWN_INGESTION_PATHS]
 
   return ignoredPaths.some((ignoredPath) => matchesIngestionPath(relativePath, ignoredPath))
 }
@@ -370,7 +367,7 @@ export const isUndecodedContentEncoding = (headers: Record<string, string> | und
   return trimmed.length > 0 && trimmed !== 'identity'
 }
 
-const extractCharset = (contentType: string | undefined): string => {
+export const extractCharset = (contentType: string | undefined): string => {
   if (!contentType) {
     return 'utf-8'
   }

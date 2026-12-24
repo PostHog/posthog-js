@@ -65,9 +65,10 @@ class ReactNative079UrlStub {
 const ACTIVE_STATE: PostHogSessionReplayNetworkState = {
   replayActive: true,
   explicitlyStopped: false,
+  optedOut: false,
   replayActivationGeneration: 1,
   stopGeneration: 0,
-  lifecycleGeneration: 1,
+  lifecycleGeneration: 0,
   remoteNetworkTimingEnabled: true,
   remoteRecordHeaders: true,
   remoteRecordBody: true,
@@ -287,10 +288,15 @@ describe('React Native URL compatibility (RN 0.75-0.79 built-in URL stub)', () =
       expect(check('https://us.i.posthog.com/e/?compression=gzip')).toBe(true)
       expect(check('https://us.i.posthog.com/e')).toBe(true)
       expect(check('https://us.i.posthog.com/i/v1/analytics/events')).toBe(true)
-      expect(check('https://us.i.posthog.com/api/conversations/v1/widget/abc')).toBe(true)
+      expect(check('https://us.i.posthog.com/api/conversations/v1/widget/abc')).toBe(false)
       expect(check('http://localhost:80/s/', 'http://localhost')).toBe(true)
       expect(check('https://proxy.example.com/ph/batch', 'https://proxy.example.com/ph')).toBe(true)
       expect(check('https://proxy.example.com/ph/custom/', 'https://proxy.example.com/ph/', '/custom/')).toBe(true)
+      expect(check('https://proxy.example.com/ph/s/', 'https://proxy.example.com/ph/', '/custom/')).toBe(false)
+      expect(check('https://us.i.posthog.com/custom/', 'https://us.i.posthog.com', '/custom/')).toBe(true)
+      expect(check('https://us.i.posthog.com/s/', 'https://us.i.posthog.com', '/custom/')).toBe(false)
+      expect(check('https://us.i.posthog.com/s/', 'https://us.i.posthog.com', '')).toBe(true)
+      expect(check('https://us.i.posthog.com/s/', 'https://us.i.posthog.com', '   ')).toBe(true)
       expect(check('http://[::1]:8000/ph/s/', 'http://[::1]:8000/ph')).toBe(true)
 
       expect(check('https://proxy.example.com/batch', 'https://proxy.example.com/ph')).toBe(false)
