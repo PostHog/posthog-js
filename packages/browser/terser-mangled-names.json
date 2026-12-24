@@ -483,6 +483,7 @@
         "_isLoading",
         "_isLogsEnabled",
         "_isOptedOut",
+        "_isPageLoadRequest",
         "_isPageUnloading",
         "_isPatched",
         "_isPaused",

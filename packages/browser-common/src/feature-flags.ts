@@ -433,6 +433,8 @@ export class PostHogFeatureFlags implements Extension {
     private _activeReloads = new Set<ReloadCompletion>()
     private _hasLoadedFlags: boolean = false
     private _requestInFlight: boolean = false
+    // Only the page load asked for the queued or running request.
+    private _isPageLoadRequest: boolean = false
     private _requestGeneration: number = 0
     private _reloadingDisabled: boolean = false
     private _additionalReloadRequested: boolean = false
@@ -692,7 +694,7 @@ export class PostHogFeatureFlags implements Extension {
     }
 
     private _fallBackToPersistedFlags(): boolean {
-        if (isUndefined(this._client?.kv.get(ENABLED_FEATURE_FLAGS))) {
+        if (this._isPageLoadRequest || isUndefined(this._client?.kv.get(ENABLED_FEATURE_FLAGS))) {
             return false
         }
         return this._clearBootstrapState()
@@ -1119,6 +1121,8 @@ export class PostHogFeatureFlags implements Extension {
             // Record the queued reload before the debounce fires so the in-flight response
             // cannot clear identity state needed by the next request.
             this._additionalReloadRequested = true
+        } else {
+            this._isPageLoadRequest = false
         }
 
         if (this._reloadDebouncer) {
@@ -1179,12 +1183,18 @@ export class PostHogFeatureFlags implements Extension {
     }
 
     ensureFlagsLoaded(): void {
-        if (this._hasLoadedFlags || this._requestInFlight || this._reloadDebouncer) {
-            // If we are or have already loaded the flags then we don't want to do anything
+        if (
+            // Not `_hasLoadedFlags`: bootstrapped and injected flags set it without a request.
+            this._flagsLoadedFromRemote ||
+            this._requestInFlight ||
+            this._reloadDebouncer ||
+            this._config.remoteRequestsDisabled
+        ) {
             return
         }
 
         this.reloadFeatureFlags()
+        this._isPageLoadRequest = true
     }
 
     setAnonymousDistinctId(anon_distinct_id: string | undefined): void {
@@ -1301,6 +1311,7 @@ export class PostHogFeatureFlags implements Extension {
         const requestAdditionalReload = (): void => {
             if (this._additionalReloadRequested) {
                 this._additionalReloadRequested = false
+                this._isPageLoadRequest = false
                 this._callFlagsEndpoint()
             }
         }
