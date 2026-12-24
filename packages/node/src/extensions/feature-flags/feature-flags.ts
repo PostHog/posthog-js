@@ -1578,6 +1578,9 @@ class FeatureFlagsPoller {
           this.cohorts = {}
           this.propertyMatchingVersion = undefined
           this.timeZone = undefined
+          // The ETag describes the cleared flags: a 304 after the quota resets would keep them empty.
+          this.flagsEtag = undefined
+          this.flagsEtagDefinitions = undefined
           this.onMinimalFlagCalledEvents?.(false)
           return
 
