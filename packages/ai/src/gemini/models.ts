@@ -1,4 +1,5 @@
 import type {
+  Candidate,
   GenerateContentResponse as GeminiResponse,
   GenerateContentParameters,
   EmbedContentParameters,
@@ -53,19 +54,18 @@ function appendStreamedText(content: FormattedContent, type: 'text' | 'reasoning
   content.push({ type, text })
 }
 
-/**
- * The chunk's text, read from the first candidate's parts as the SDK's `text` getter does,
- * because that getter calls console.warn for every chunk with a non-text part (a function
- * call, inline data) or more than one candidate. Chunks without candidates use `text`.
- */
-function streamedChunkText(chunk: GeminiResponse): string | undefined {
-  if (!chunk.candidates) {
-    return chunk.text
-  }
-  const texts = (chunk.candidates[0]?.content?.parts ?? [])
+// The SDK's `text` getter calls console.warn on chunks with non-text parts or several candidates, so read the parts.
+function streamedCandidateText(candidate: Candidate): string {
+  return (candidate.content?.parts ?? [])
     .filter((part) => typeof part.text === 'string' && part.thought !== true)
     .map((part) => part.text)
-  return texts.length > 0 ? texts.join('') : undefined
+    .join('')
+}
+
+function getCandidateContent(contents: Map<number, FormattedContent>, index: number): FormattedContent {
+  const content = contents.get(index) ?? []
+  contents.set(index, content)
+  return content
 }
 
 const TOOL_RESULT_MAX_BYTES = 5000
@@ -168,7 +168,7 @@ async function openMonitoredStream(
 ): Promise<AsyncGenerator<GeminiResponse, void, unknown>> {
   const { providerParams: geminiParams, posthogParams } = extractPosthogParams(params)
   const startTime = Date.now()
-  const accumulatedContent: FormattedContent = []
+  const contentByCandidate = new Map<number, FormattedContent>()
   let firstTokenTime: number | undefined
   let stopReason: string | undefined
   let usage: TokenUsage = {
@@ -204,42 +204,42 @@ async function openMonitoredStream(
     let errored = false
     try {
       for await (const chunk of stream) {
-        const chunkText = streamedChunkText(chunk)
-        // Track first token time when we get text content
-        if (firstTokenTime === undefined && chunkText) {
-          firstTokenTime = Date.now()
-        }
         const chunkWebSearchCount = calculateGoogleWebSearchCount(chunk)
         if (chunkWebSearchCount > 0 && chunkWebSearchCount > (usage.webSearchCount ?? 0)) {
           usage.webSearchCount = chunkWebSearchCount
         }
 
-        // chunkText skips thought parts, so read thought summaries from the
-        // first candidate's parts (the candidate chunkText reads). Gemini
-        // streams thoughts before the answer, so record them first. The first
-        // thought starts the time to first token, as reasoning does elsewhere.
-        for (const part of chunk.candidates?.[0]?.content?.parts ?? []) {
-          if (part.thought === true && part.text) {
-            if (firstTokenTime === undefined) {
-              firstTokenTime = Date.now()
-            }
-            appendStreamedText(accumulatedContent, 'reasoning', part.text)
-          }
+        if (!chunk.candidates && chunk.text) {
+          firstTokenTime ??= Date.now()
+          appendStreamedText(getCandidateContent(contentByCandidate, 0), 'text', chunk.text)
         }
 
-        // Handle text content
-        if (chunkText) {
-          appendStreamedText(accumulatedContent, 'text', chunkText)
-        }
-
-        // Track finish reason from candidates
-        if (chunk.candidates?.[0]?.finishReason) {
-          stopReason = chunk.candidates[0].finishReason
-        }
-
-        // Handle function calls from candidates
         if (chunk.candidates && Array.isArray(chunk.candidates)) {
-          for (const candidate of chunk.candidates) {
+          for (const [position, candidate] of chunk.candidates.entries()) {
+            const index = candidate.index ?? position
+            const accumulatedContent = getCandidateContent(contentByCandidate, index)
+
+            // thoughts
+            for (const part of candidate.content?.parts ?? []) {
+              if (part.thought === true && part.text) {
+                firstTokenTime ??= Date.now()
+                appendStreamedText(accumulatedContent, 'reasoning', part.text)
+              }
+            }
+
+            // text
+            const candidateText = streamedCandidateText(candidate)
+            if (candidateText) {
+              firstTokenTime ??= Date.now()
+              appendStreamedText(accumulatedContent, 'text', candidateText)
+            }
+
+            // stop-reason
+            if (index === 0 && candidate.finishReason) {
+              stopReason = candidate.finishReason
+            }
+
+            // Handle function calls from candidates
             if (candidate.content && candidate.content.parts) {
               for (const part of candidate.content.parts) {
                 // Type-safe check for functionCall
@@ -293,7 +293,10 @@ async function openMonitoredStream(
         const availableTools = extractAvailableToolCalls('gemini', geminiParams)
 
         // Format output similar to formatResponseGemini
-        const output = accumulatedContent.length > 0 ? [{ role: 'assistant', content: accumulatedContent }] : []
+        const output = [...contentByCandidate]
+          .sort(([a], [b]) => a - b)
+          .filter(([, content]) => content.length > 0)
+          .map(([, content]) => ({ role: 'assistant', content }))
 
         await captureAiGeneration(posthog, {
           ...posthogParams,
