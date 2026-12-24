@@ -104,6 +104,9 @@ jobs:
       - name: Check Electron release configuration
         run: pnpm test:electron-release
 
+      - name: Check release state script
+        run: pnpm test:release-state
+
       - name: Check task graph
         run: pnpm test:build-graph
 
