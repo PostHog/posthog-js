@@ -29,7 +29,7 @@ describe('ignored input masking in a browser', () => {
 
   // Runs `change` while recording, then returns the recorded events as text.
   async function recordedWhile(
-    change: () => void,
+    change: () => void | Promise<void>,
     options: Pick<
       recordOptions<eventWithTime>,
       'maskInputOptions' | 'ignoreClass'
@@ -271,6 +271,51 @@ describe('ignored input masking in a browser', () => {
         { maskInputOptions: { password: true } },
       );
       expect(recorded).toContain('"value":"***************"');
+      expect(recorded).not.toContain('marker');
+    },
+  );
+
+  it('masks a password revealed when a component is added after a full snapshot', async () => {
+    await page.setContent('<div></div>');
+    await page.evaluate(() => {
+      document.querySelector('div')!.attachShadow({ mode: 'open' });
+    });
+    const recorded = await recordedWhile(
+      async () => {
+        const host = document.createElement('section');
+        const input = document.createElement('input');
+        input.type = 'password';
+        // Setting the property would make the recorder read the type early.
+        input.setAttribute('value', 'marker-password');
+        host.attachShadow({ mode: 'open' }).append(input);
+        (window as unknown as TestWindow).rrweb.record.takeFullSnapshot();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        document.body.append(host);
+        input.type = 'text';
+      },
+      { maskInputOptions: { password: true } },
+    );
+    expect(recorded).toContain('"value":"***************"');
+    expect(recorded).not.toContain('marker');
+  });
+
+  it.each(['checkbox', 'radio', 'submit', 'button'])(
+    'masks a password input that is reused as a %s',
+    async (type) => {
+      await page.setContent('<input type="password">');
+      await page.evaluate((type) => Object.assign(window, { type }), type);
+      const recorded = await recordedWhile(
+        async () => {
+          const input = document.querySelector('input')!;
+          input.value = 'marker-password';
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          input.type = (window as unknown as { type: string }).type;
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          (window as unknown as TestWindow).rrweb.record.takeFullSnapshot();
+        },
+        { maskInputOptions: { password: true } },
+      );
+      expect(recorded).toContain(`"type":"${type}"`);
       expect(recorded).not.toContain('marker');
     },
   );

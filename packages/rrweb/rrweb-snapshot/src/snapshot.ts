@@ -1166,7 +1166,7 @@ function serializeElementNode(
           n.getAttribute('value')
         : '');
     if (
-      (ignored ||
+      (masked ||
         (attributes.type !== 'radio' &&
           attributes.type !== 'checkbox' &&
           attributes.type !== 'submit' &&

@@ -179,9 +179,12 @@ export class ShadowDomManager {
             else if (shadowRootEl)
               // A password can be revealed before the host is appended.
               callSafely(() =>
+                // This includes the document's own buffer, which outlives those of shadow roots.
                 mutationBuffers
-                  .find((buffer) => buffer.bufferDoc() === doc)
-                  ?.observeTypeChangesIn(shadowRootEl),
+                  .filter((buffer) => buffer.bufferDoc() === doc)
+                  .forEach((buffer) =>
+                    buffer.observeTypeChangesIn(shadowRootEl),
+                  ),
               );
             return sRoot;
           };
