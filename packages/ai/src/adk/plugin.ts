@@ -613,8 +613,6 @@ export class PostHogADKPlugin extends BasePlugin {
     return pending
   }
 
-  // A streamed response starts the time to first token at its first text,
-  // thought, function call or inline data part, as the Gemini wrapper does.
   private _markFirstToken(pending: PendingModelCall | undefined, llmResponse: LlmResponse): void {
     if (!pending || pending.firstTokenTime !== undefined) {
       return
