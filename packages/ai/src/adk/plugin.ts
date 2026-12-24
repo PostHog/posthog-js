@@ -17,6 +17,7 @@ import { captureAiGeneration } from '../captureAiGeneration'
 import { captureAiEvent, captureAiEventImmediate, eventOptionFields, userDistinctId } from '../captureAiEvent'
 import { formatAiError } from '../serializeError'
 import type { FormattedContent, FormattedMessage } from '../types'
+import { buildGeminiPartBlock } from '../gemini/partBlock'
 import { mapGeminiUsage } from '../gemini/usage'
 
 /**
@@ -612,14 +613,12 @@ export class PostHogADKPlugin extends BasePlugin {
     return pending
   }
 
-  // A streamed response starts the time to first token at its first text,
-  // thought, function call or inline data part, as the Gemini wrapper does.
   private _markFirstToken(pending: PendingModelCall | undefined, llmResponse: LlmResponse): void {
     if (!pending || pending.firstTokenTime !== undefined) {
       return
     }
     const hasOutput = llmResponse.content?.parts?.some(
-      (part) => !!part.text || !!part.functionCall || !!part.inlineData
+      (part) => !!part.text || !!part.functionCall || !!part.inlineData || !!buildGeminiPartBlock(part)
     )
     if (hasOutput) {
       pending.firstTokenTime = Date.now()
@@ -743,6 +742,11 @@ function formatContent(content: Content, client: PostHog): FormattedMessage {
       blocks.push({ type: 'text', text: toContentString(part.functionResponse.response ?? part.functionResponse) })
     } else if (part.inlineData) {
       blocks.push(formatInlineDataBlock(part.inlineData, client))
+    } else {
+      const block = buildGeminiPartBlock(part)
+      if (block) {
+        blocks.push(block)
+      }
     }
   }
 

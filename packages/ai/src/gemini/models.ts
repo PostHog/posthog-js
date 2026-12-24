@@ -28,6 +28,7 @@ import { sanitizeGemini } from '../sanitization'
 import type { TokenUsage, FormattedContent, FormattedContentItem, FormattedMessage } from '../types'
 import { isObject, isString } from '../typeGuards'
 import { formatToolResult } from '../toolResult'
+import { buildGeminiPartBlock, formatGeminiPartBlock } from './partBlock'
 import { mapGeminiUsage } from './usage'
 
 export interface ModelsHandlerContext {
@@ -266,6 +267,14 @@ async function openMonitoredStream(
                     firstTokenTime = Date.now()
                   }
                   accumulatedContent.push(formatInlineDataBlock(part.inlineData, posthog))
+                } else {
+                  const block = formatGeminiPartBlock(part, posthog)
+                  if (block) {
+                    if (firstTokenTime === undefined) {
+                      firstTokenTime = Date.now()
+                    }
+                    accumulatedContent.push(block)
+                  }
                 }
               }
             }
@@ -408,6 +417,11 @@ function formatPartsAsContentBlocks(parts: unknown[]): Array<FormattedContentIte
           ...(functionResponse.id != null && { tool_use_id: functionResponse.id }),
           content,
         })
+      }
+    } else if (isObject(part)) {
+      const block = buildGeminiPartBlock(part)
+      if (block) {
+        blocks.push(block)
       }
     }
   }
