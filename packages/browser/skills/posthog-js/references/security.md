@@ -89,12 +89,13 @@ posthog.init('<ph_project_token>', {
 
 With the loader, add it to `data-config` instead.
 
-The hashes are built into the SDK, so you don't copy any new ones. Pin the SDK itself first, with the loader hashes above or an exact npm version. If a script doesn't match, the browser blocks it and that feature stays off.
+You don't copy any new hashes. The SDK contains the hash of `extension-integrity.js`, a small file from the same release that holds the hash of every feature script. The SDK loads and verifies that file first, then uses it to verify each feature script. Pin the SDK itself first, with the loader hashes above or an exact npm version. If a feature script doesn't match, the browser blocks it and that feature stays off. If `extension-integrity.js` doesn't match or can't load, no feature script loads.
 
 With this option on:
 
 - The [toolbar](https://posthog.com/docs/toolbar.md) and [JS snippets](https://posthog.com/docs/js-snippets.md) don't load, because their code can't be pinned to a hash.
 - Your asset host or [reverse proxy](https://posthog.com/docs/advanced/proxy.md) must serve `/static/<SDK_VERSION>/*` unchanged, with CORS headers. PostHog's asset hosts already do.
+- If you host the scripts yourself, or allow only specific files through a proxy, a CSP or `prepare_external_dependency_script`, include `/static/<SDK_VERSION>/extension-integrity.js`. Releases that need it list it in `integrity.json`.
 
 It doesn't cover third-party widgets such as Intercom. Set it on every PostHog SDK instance on the page.
 
@@ -141,4 +142,4 @@ Before deployment and after each upgrade:
 - Use a clean browser profile to check the Network panel during initialization, event capture, feature flag evaluation, and optional features.
 - Check for duplicate SDK installations, unexpected executable downloads, CSP violations, and integrity failures.
 - For the no-external setup, verify that JSON configuration, flags, and events work without vendor script downloads. Test without CSP first, then with CSP, so blocked requests don't hide unwanted loading attempts.
-- For SRI, test that an incorrect hash blocks execution and that the correct hash loads the SDK. With `require_subresource_integrity`, also check that feature scripts load with an `integrity` attribute. Check any proxy or CDN transformations that could change the bytes.
+- For SRI, test that an incorrect hash blocks execution and that the correct hash loads the SDK. With `require_subresource_integrity`, also check that `extension-integrity.js` and the feature scripts load with an `integrity` attribute. Check any proxy or CDN transformations that could change the bytes.

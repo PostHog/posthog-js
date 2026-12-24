@@ -699,7 +699,7 @@ jobs:
 
       - run: git diff --exit-code # fail if e.g. the mangled properties list has changed, see rollup.config.js
 
-      # Core bundles embed the SHA-384 of every extension, so the build must be byte-for-byte reproducible.
+      # Core bundles pin the SHA-384 of every extension through extension-integrity.js, so the build must be byte-for-byte reproducible.
       - name: Check posthog-js build is deterministic
         working-directory: packages/browser
         run: |

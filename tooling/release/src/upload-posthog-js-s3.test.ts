@@ -169,6 +169,26 @@ test('collectReleaseAssets publishes the static loader in every release namespac
     }
 })
 
+test('collectReleaseAssets publishes the extension hashes next to the extensions of the exact version', async () => {
+    const distDir = await fs.mkdtemp(path.join(os.tmpdir(), 'posthog-js-extension-integrity-'))
+    try {
+        for (const file of ['array.js', 'extension-integrity.js', 'surveys.js', 'extension-integrity.d.ts']) {
+            await fs.writeFile(path.join(distDir, file), '')
+        }
+        const { immutable } = buildAssetUploadPlans('1.468.0', await collectReleaseAssets(distDir))
+        assert.deepEqual(
+            immutable.map(({ key, contentType, cacheControl }) => ({ key, contentType, cacheControl })),
+            ['array.js', 'extension-integrity.js', 'surveys.js'].map((file) => ({
+                key: `static/1.468.0/${file}`,
+                contentType: 'application/javascript',
+                cacheControl: 'public, max-age=31536000, immutable',
+            }))
+        )
+    } finally {
+        await fs.rm(distDir, { recursive: true, force: true })
+    }
+})
+
 test('collectReleaseAssets includes browser source maps from the dist root', async () => {
     const distDir = await fs.mkdtemp(path.join(os.tmpdir(), 'posthog-js-dist-'))
 
