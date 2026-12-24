@@ -6,15 +6,20 @@ import { createId } from '../../../primitives/id'
 import { defineErrorName } from '../../../primitives/named-error'
 import { KEEPALIVE_BUDGET_BYTES, type RequestRuntime } from '../../../platform/request'
 import { utf8Bytes } from '../../../primitives/utf8'
-import { parseRetryAfter, retryDelay, safeNow } from './retry-delay'
+import { parseRetryAfter, retryDelay } from './retry-delay'
 
 const RETRYABLE_STATUSES = [408, 500, 502, 503, 504]
+const MAX_ATTEMPTS = 4
+const INITIAL_RETRY_DELAY_MS = 3_000
+const MAX_BACKOFF_MS = 30_000
+const REQUEST_TIMEOUT_MS = 10_000
+const MAX_ELAPSED_MS = 60_000
+const COMPRESSION_TIMEOUT_MS = 1_000
 
 export const CAPTURE_V1_MAX_BATCH_EVENTS = MAX_ANALYTICS_BATCH_EVENTS
 export const CAPTURE_V1_BATCH_TARGET_BYTES = 5 * 1024 * 1024
 export const CAPTURE_V1_COMPRESSION_THRESHOLD_BYTES = 1024
 export const CAPTURE_V1_TEARDOWN_BUDGET_BYTES = KEEPALIVE_BUDGET_BYTES
-const DEFAULT_COMPRESSION_TIMEOUT_MS = 1_000
 
 export type CaptureV1Message = AnalyticsMessage
 
@@ -60,38 +65,16 @@ export interface CaptureV1Result extends ApiResponse {
 
 interface PreparedCaptureV1Event {
     readonly source: CaptureV1Message
-    readonly event: CaptureV1Event
     readonly uuid: string
     readonly json: string
     readonly bytes: number
 }
 
-interface CaptureV1SenderOptions {
-    maxAttempts?: number
-    initialRetryDelayMs?: number
-    maxBackoffMs?: number
-    requestTimeoutMs?: number
-    maxElapsedMs?: number
-    now?: () => number
-    elapsedNow?: () => number
-    random?: () => number
-    sleep?: (delayMs: number) => Promise<void>
+interface CaptureV1BatchesOptions {
     signal?: AbortSignal
-    generateRequestId?: () => string
     compressionEnabled?: boolean
-    compressionThresholdBytes?: number
-    compressionTimeoutMs?: number
-    compress?: (payload: string) => Promise<Blob | undefined>
     /** Re-checked before and after backoff so consent revocation or disposal stops retries. */
     canRetry?: () => boolean
-    /** Prepared input shared by the byte partitioner so transformed events serialize only once. */
-    prepared?: PreparedCaptureV1Event[]
-    createdAt?: string
-}
-
-interface CaptureV1BatchesOptions extends CaptureV1SenderOptions {
-    maxBatchEvents?: number
-    targetBatchBytes?: number
 }
 
 interface CaptureV1BatchesResult extends CaptureV1Result {
@@ -102,8 +85,6 @@ interface CaptureV1BatchesResult extends CaptureV1Result {
 interface CaptureV1TeardownOptions {
     maxBytes?: number
     budget?: { remaining: number }
-    now?: () => number
-    generateRequestId?: () => string
     canContinue?: () => boolean
     onError?: (error: unknown) => void
 }
@@ -143,23 +124,22 @@ const failedResult = (events: { uuid: string }[], error: unknown, statusCode = 0
     error,
     terminalError: error,
 })
+const elapsedNow = (): number => globalThis.performance?.now() ?? Date.now()
+const isoNow = (): string => new Date().toISOString()
+const cancellationError = (): Error => new Error('Capture V1 retry was cancelled')
+const elapsedError = (): Error => new Error('Capture V1 exhausted its elapsed retry budget')
 
 const prepareEvents = (messages: CaptureV1Message[]): PreparedCaptureV1Event[] =>
     messages.map((source) => {
         const event = buildCaptureV1Event(source)
         const json = JSON.stringify(event)
-        return { source, event, uuid: event.uuid, json, bytes: utf8Bytes(json) }
+        return { source, uuid: event.uuid, json, bytes: utf8Bytes(json) }
     })
 
 const serializeEnvelope = (createdAt: string, events: PreparedCaptureV1Event[]): string =>
     `{"created_at":${JSON.stringify(createdAt)},"batch":[${events.map(({ json }) => json).join(',')}]}`
 
-const partitionEvents = (
-    events: PreparedCaptureV1Event[],
-    createdAt: string,
-    maxBatchEvents: number,
-    targetBatchBytes: number
-): PreparedCaptureV1Event[][] => {
+const partitionEvents = (events: PreparedCaptureV1Event[], createdAt: string): PreparedCaptureV1Event[][] => {
     const batches: PreparedCaptureV1Event[][] = []
     const emptyBytes = utf8Bytes(serializeEnvelope(createdAt, []))
     let batch: PreparedCaptureV1Event[] = []
@@ -167,7 +147,10 @@ const partitionEvents = (
 
     for (const event of events) {
         const addedBytes = event.bytes + (batch.length ? 1 : 0)
-        if (batch.length && (batch.length >= maxBatchEvents || bytes + addedBytes > targetBatchBytes)) {
+        if (
+            batch.length &&
+            (batch.length >= CAPTURE_V1_MAX_BATCH_EVENTS || bytes + addedBytes > CAPTURE_V1_BATCH_TARGET_BYTES)
+        ) {
             batches.push(batch)
             batch = []
             bytes = emptyBytes
@@ -184,14 +167,10 @@ const partitionEvents = (
 const compressWithDeadline = async (
     payload: string,
     timeoutMs: number,
-    signal: AbortSignal | undefined,
-    compress: (payload: string) => Promise<Blob | undefined>
+    signal: AbortSignal | undefined
 ): Promise<Blob | undefined> => {
     let timer: ReturnType<typeof globalThis.setTimeout> | undefined
     let onAbort: (() => void) | undefined
-    const operation = Promise.resolve()
-        .then(() => compress(payload))
-        .catch(() => undefined)
     const interrupted = new Promise<undefined>((resolve) => {
         timer = globalThis.setTimeout(() => resolve(undefined), timeoutMs)
         if (signal) {
@@ -202,7 +181,7 @@ const compressWithDeadline = async (
         }
     })
     try {
-        return await Promise.race([operation, interrupted])
+        return await Promise.race([nativeGzip(payload).catch(() => undefined), interrupted])
     } finally {
         globalThis.clearTimeout(timer)
         if (onAbort) signal?.removeEventListener('abort', onAbort)
@@ -220,21 +199,13 @@ export const cancelResponseBody = async (response: Response | undefined): Promis
 
 const coerceBoolean = (value: unknown): boolean | undefined => {
     // oxlint-disable-next-line posthog-js/no-direct-boolean-check
-    if (typeof value === 'boolean') {
-        return value
-    }
+    if (typeof value === 'boolean') return value
     // oxlint-disable-next-line posthog-js/no-direct-number-check
-    if (typeof value === 'number' && Number.isFinite(value)) {
-        return value !== 0
-    }
+    if (typeof value === 'number' && Number.isFinite(value)) return value !== 0
     if (typeof value === 'string') {
         const normalized = value.trim().toLowerCase()
-        if (normalized === 'true' || normalized === '1') {
-            return true
-        }
-        if (normalized === 'false' || normalized === '0') {
-            return false
-        }
+        if (normalized === 'true' || normalized === '1') return true
+        if (normalized === 'false' || normalized === '0') return false
     }
     return undefined
 }
@@ -280,51 +251,22 @@ export const buildCaptureV1Event = (message: CaptureV1Message): CaptureV1Event =
     }
 }
 
-const isoNow = (now: () => number): string => new Date(safeNow(now)).toISOString()
-
-const numberOption = (value: number | undefined, fallback: number, minimum: number): number =>
-    Math.max(minimum, Number.isFinite(value) ? value! : fallback)
-
-const cancellationError = (): Error => new Error('Capture V1 retry was cancelled')
-const canContinue = (check: (() => boolean) | undefined): boolean => check?.() ?? true
-
-const waitForRetry = async (
-    delayMs: number,
-    sleep: ((delayMs: number) => Promise<void>) | undefined,
-    signal: AbortSignal | undefined
-): Promise<void> => {
-    if (signal?.aborted) {
-        throw cancellationError()
-    }
-    if (!signal && sleep) {
-        return sleep(delayMs)
-    }
-
-    let timer: ReturnType<typeof globalThis.setTimeout> | undefined
-    let onAbort: (() => void) | undefined
-    const wait = sleep
-        ? sleep(delayMs)
-        : new Promise<void>((resolve) => {
-              timer = globalThis.setTimeout(resolve, delayMs)
-          })
-    if (!signal) {
-        return wait
-    }
-
-    const cancelled = new Promise<never>((_resolve, reject) => {
-        onAbort = () => {
+const waitForRetry = (delayMs: number, signal: AbortSignal | undefined): Promise<void> => {
+    if (signal?.aborted) return Promise.reject(cancellationError())
+    return new Promise<void>((resolve, reject) => {
+        const onAbort = () => {
             globalThis.clearTimeout(timer)
             reject(cancellationError())
         }
-        // oxlint-disable-next-line posthog-js/no-add-event-listener
-        signal.addEventListener('abort', onAbort, { once: true })
-        if (signal.aborted) onAbort()
+        const timer = globalThis.setTimeout(() => {
+            signal?.removeEventListener('abort', onAbort)
+            resolve()
+        }, delayMs)
+        if (signal) {
+            // oxlint-disable-next-line posthog-js/no-add-event-listener
+            signal.addEventListener('abort', onAbort, { once: true })
+        }
     })
-    try {
-        await Promise.race([wait, cancelled])
-    } finally {
-        if (onAbort) signal.removeEventListener('abort', onAbort)
-    }
 }
 
 const attemptOnce = async (
@@ -334,17 +276,12 @@ const attemptOnce = async (
     createdAt: string,
     requestId: string,
     attempt: number,
-    now: () => number,
-    timeoutMs: number,
     remainingTime: () => number,
     compressionEnabled: boolean,
-    compressionThresholdBytes: number,
-    compressionTimeoutMs: number,
-    compress: (payload: string) => Promise<Blob | undefined>,
     signal: AbortSignal | undefined,
-    continuationCheck: (() => boolean) | undefined
+    canRetry: (() => boolean) | undefined
 ): Promise<AttemptResult> => {
-    if (signal?.aborted || !canContinue(continuationCheck)) {
+    if (signal?.aborted || canRetry?.() === false) {
         return [failedResult(events, cancellationError()), events, undefined]
     }
     const body = serializeEnvelope(createdAt, events)
@@ -354,17 +291,16 @@ const attemptOnce = async (
         'PostHog-Sdk-Info': `posthog-js/${libraryVersion}`,
         'PostHog-Attempt': String(attempt),
         'PostHog-Request-Id': requestId,
-        'PostHog-Request-Timestamp': isoNow(now),
+        'PostHog-Request-Timestamp': isoNow(),
     }
     let requestBody: BodyInit = body
-    if (compressionEnabled && utf8Bytes(body) >= compressionThresholdBytes) {
+    if (compressionEnabled && utf8Bytes(body) >= CAPTURE_V1_COMPRESSION_THRESHOLD_BYTES) {
         const compressed = await compressWithDeadline(
             body,
-            Math.max(1, Math.min(compressionTimeoutMs, remainingTime())),
-            signal,
-            compress
+            Math.max(1, Math.min(COMPRESSION_TIMEOUT_MS, remainingTime())),
+            signal
         )
-        if (signal?.aborted || !canContinue(continuationCheck)) {
+        if (signal?.aborted || canRetry?.() === false) {
             return [failedResult(events, cancellationError()), events, undefined]
         }
         if (compressed && compressed.size < utf8Bytes(body)) {
@@ -373,8 +309,12 @@ const attemptOnce = async (
         }
     }
 
+    const remainingAfterSetup = remainingTime()
+    if (remainingAfterSetup <= 0) {
+        return [failedResult(events, elapsedError()), events, undefined]
+    }
+    const attemptTimeoutMs = Math.max(1, Math.min(REQUEST_TIMEOUT_MS, remainingAfterSetup))
     const controller = typeof globalThis.AbortController === 'function' ? new AbortController() : undefined
-
     const requestInit: RequestInit = {
         method: 'POST',
         credentials: 'omit',
@@ -382,44 +322,31 @@ const attemptOnce = async (
         body: requestBody,
         ...(controller ? { signal: controller.signal } : {}),
     }
-    const remainingAfterSetup = remainingTime()
-    if (remainingAfterSetup <= 0) {
-        return [failedResult(events, new Error('Capture V1 exhausted its elapsed retry budget')), events, undefined]
-    }
-    const attemptTimeoutMs = Math.max(1, Math.min(timeoutMs, remainingAfterSetup))
 
     let response: Response | undefined
     let timer: ReturnType<typeof globalThis.setTimeout> | undefined
     let onAbort: (() => void) | undefined
-    let interrupted = false
-    let timedOut = false
+    let aborted = false
     let timeoutPhase = 'waiting for response headers'
-    const deadline = new Promise<never>((_resolve, reject) => {
-        timer = globalThis.setTimeout(() => {
-            timedOut = true
-            const error = new Error(`Capture V1 request timed out ${timeoutPhase} after ${attemptTimeoutMs}ms`)
-            defineErrorName(error, 'AbortError')
+    const interrupted = new Promise<never>((_resolve, reject) => {
+        const fail = (error: Error): void => {
+            aborted = true
             // Reject first so this error wins if an abort-aware Fetch rejects synchronously.
             reject(error)
             controller?.abort(error)
-            cancelResponseBody(response)
+            void cancelResponseBody(response)
+        }
+        timer = globalThis.setTimeout(() => {
+            const error = new Error(`Capture V1 request timed out ${timeoutPhase} after ${attemptTimeoutMs}ms`)
+            defineErrorName(error, 'AbortError')
+            fail(error)
         }, attemptTimeoutMs)
-    })
-
-    const cancelled = new Promise<never>((_resolve, reject) => {
-        if (!signal) {
-            return
+        if (signal) {
+            onAbort = () => fail(cancellationError())
+            // oxlint-disable-next-line posthog-js/no-add-event-listener
+            signal.addEventListener('abort', onAbort, { once: true })
+            if (signal.aborted) onAbort()
         }
-        onAbort = () => {
-            interrupted = true
-            const error = cancellationError()
-            reject(error)
-            controller?.abort(error)
-            cancelResponseBody(response)
-        }
-        // oxlint-disable-next-line posthog-js/no-add-event-listener
-        signal.addEventListener('abort', onAbort, { once: true })
-        if (signal.aborted) onAbort()
     })
 
     let text: string
@@ -427,15 +354,13 @@ const attemptOnce = async (
         const fetchPromise = runtime[2]!(`${runtime[0].api}/i/v1/analytics/events`, requestInit)
         void fetchPromise.then(
             (lateResponse) => {
-                if ((timedOut || interrupted) && !response) {
-                    cancelResponseBody(lateResponse)
-                }
+                if (aborted && !response) void cancelResponseBody(lateResponse)
             },
             () => {}
         )
-        response = await Promise.race([fetchPromise, deadline, cancelled])
+        response = await Promise.race([fetchPromise, interrupted])
         timeoutPhase = 'while reading the response body'
-        text = await Promise.race([response.text(), deadline, cancelled])
+        text = await Promise.race([response.text(), interrupted])
     } catch (error) {
         const status = response?.status ?? 0
         const retryEvents =
@@ -447,8 +372,6 @@ const attemptOnce = async (
     }
 
     const status = response.status
-    const retryableStatus = RETRYABLE_STATUSES.includes(status)
-
     let json: unknown
     if (text) {
         try {
@@ -459,7 +382,7 @@ const attemptOnce = async (
     }
     if (status < 200 || status >= 300) {
         const suffix = text ? `: ${text.slice(0, 512)}` : ''
-        const retryEvents = retryableStatus ? events : []
+        const retryEvents = RETRYABLE_STATUSES.includes(status) ? events : []
         return [
             failedResult(retryEvents, new Error(`Capture V1 request failed with HTTP ${status}${suffix}`), status),
             retryEvents,
@@ -502,46 +425,20 @@ const attemptOnce = async (
     return [{ statusCode: status, retry: eventIds(retryEvents), drops, outcomes }, retryEvents, response]
 }
 
-export const sendCaptureV1Batch = async (
+const sendBatch = async (
     runtime: RequestRuntime,
-    messages: CaptureV1Message[],
+    events: PreparedCaptureV1Event[],
     libraryVersion: string,
-    options: CaptureV1SenderOptions = {}
+    createdAt: string,
+    remainingTime: () => number,
+    options: CaptureV1BatchesOptions
 ): Promise<CaptureV1Result> => {
-    if (messages.length === 0) {
-        return { statusCode: 204, retry: [], drops: [], outcomes: {} }
-    }
     if (!runtime[2]) {
-        return failedResult(messages, new Error('Fetch is not available'))
+        return failedResult(events, new Error('Fetch is not available'))
     }
 
-    const now = options.now ?? Date.now
-    const random = options.random ?? Math.random
-    // Defaults: 4 attempts, 3s initial delay, 30s backoff, 10s request timeout, 60s total.
-    const maxAttempts = Math.floor(numberOption(options.maxAttempts, 4, 1))
-    const initialDelayMs = numberOption(options.initialRetryDelayMs, 3_000, 0)
-    const maxBackoffMs = numberOption(options.maxBackoffMs, 30_000, 0)
-    const requestTimeoutMs = Math.floor(numberOption(options.requestTimeoutMs, 10_000, 1))
-    const maxElapsedMs = Math.floor(numberOption(options.maxElapsedMs, 60_000, 1))
-    const compressionThresholdBytes = Math.floor(
-        numberOption(options.compressionThresholdBytes, CAPTURE_V1_COMPRESSION_THRESHOLD_BYTES, 0)
-    )
-    const compressionTimeoutMs = Math.floor(
-        numberOption(options.compressionTimeoutMs, DEFAULT_COMPRESSION_TIMEOUT_MS, 1)
-    )
-    const elapsedNow = options.elapsedNow ?? (() => globalThis.performance?.now() ?? Date.now())
-    const startedAt = safeNow(elapsedNow)
-    const remainingTime = (): number => maxElapsedMs - Math.max(0, safeNow(elapsedNow) - startedAt)
-    const requestId = (options.generateRequestId ?? createId)()
-    const createdAt = options.createdAt ?? isoNow(now)
-
-    let pending: PreparedCaptureV1Event[]
-    try {
-        pending = options.prepared ?? prepareEvents(messages)
-    } catch (error) {
-        return failedResult(messages, error)
-    }
-
+    const requestId = createId()
+    let pending = events
     const drops: CaptureV1Drop[] = []
     const outcomes: Record<string, CaptureV1Outcome> = {}
     let latest: CaptureV1Result = { statusCode: 0, retry: eventIds(pending), drops: [], outcomes: {} }
@@ -555,10 +452,10 @@ export const sendCaptureV1Batch = async (
         }
         return latest
     }
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        const remainingBeforeAttempt = remainingTime()
-        if (remainingBeforeAttempt <= 0) {
-            return finish(new Error('Capture V1 exhausted its elapsed retry budget'))
+
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+        if (remainingTime() <= 0) {
+            return finish(elapsedError())
         }
 
         let retryEvents: PreparedCaptureV1Event[]
@@ -571,13 +468,8 @@ export const sendCaptureV1Batch = async (
                 createdAt,
                 requestId,
                 attempt,
-                now,
-                requestTimeoutMs,
                 remainingTime,
                 options.compressionEnabled ?? false,
-                compressionThresholdBytes,
-                compressionTimeoutMs,
-                options.compress ?? nativeGzip,
                 options.signal,
                 options.canRetry
             )
@@ -596,21 +488,20 @@ export const sendCaptureV1Batch = async (
             return latest
         }
         pending = retryEvents
-        if (attempt === maxAttempts) {
+        if (attempt === MAX_ATTEMPTS) {
             return finish(latest.error ?? new Error('Capture V1 exhausted its retry budget'))
         }
-
-        if (!canContinue(options.canRetry)) {
-            return finish(new Error('Capture V1 retry was cancelled'), true)
+        if (options.canRetry?.() === false) {
+            return finish(cancellationError(), true)
         }
 
-        const delay = retryDelay(attempt, initialDelayMs, maxBackoffMs, random, parseRetryAfter(response, now))
+        const delay = retryDelay(attempt, INITIAL_RETRY_DELAY_MS, MAX_BACKOFF_MS, parseRetryAfter(response))
         if (delay >= remainingTime()) {
-            return finish(new Error('Capture V1 exhausted its elapsed retry budget'))
+            return finish(elapsedError())
         }
         try {
-            await waitForRetry(delay, options.sleep, options.signal)
-            if (!canContinue(options.canRetry)) {
+            await waitForRetry(delay, options.signal)
+            if (options.canRetry?.() === false) {
                 throw cancellationError()
             }
         } catch (error) {
@@ -636,7 +527,7 @@ export const sendCaptureV1TeardownBatches = (
     options: CaptureV1TeardownOptions = {}
 ): CaptureV1TeardownResult => {
     const result: CaptureV1TeardownResult = { attempted: [], overflow: [], bytes: 0 }
-    if (messages.length === 0 || !canContinue(options.canContinue)) {
+    if (messages.length === 0 || options.canContinue?.() === false) {
         return result
     }
     const fetch = runtime[2]
@@ -645,7 +536,6 @@ export const sendCaptureV1TeardownBatches = (
         return result
     }
 
-    const now = options.now ?? Date.now
     let remaining = Math.max(
         0,
         Math.floor(Number.isFinite(options.maxBytes) ? options.maxBytes! : CAPTURE_V1_TEARDOWN_BUDGET_BYTES)
@@ -658,9 +548,9 @@ export const sendCaptureV1TeardownBatches = (
         return result
     }
 
-    for (let index = 0; index < prepared.length && canContinue(options.canContinue);) {
+    for (let index = 0; index < prepared.length && options.canContinue?.() !== false;) {
         remaining = Math.min(remaining, options.budget?.remaining ?? remaining)
-        const createdAt = isoNow(now)
+        const createdAt = isoNow()
         const batch: PreparedCaptureV1Event[] = []
         let body = serializeEnvelope(createdAt, batch)
         let bodyBytes = utf8Bytes(body)
@@ -686,14 +576,13 @@ export const sendCaptureV1TeardownBatches = (
         result.bytes += bodyBytes
         result.attempted.push(...batch.map(({ source }) => source))
         index += batch.length
-        const requestId = (options.generateRequestId ?? createId)()
         const headers: Record<string, string> = {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${runtime[1]}`,
             'PostHog-Sdk-Info': `posthog-js/${libraryVersion}`,
             'PostHog-Attempt': '1',
-            'PostHog-Request-Id': requestId,
-            'PostHog-Request-Timestamp': isoNow(now),
+            'PostHog-Request-Id': createId(),
+            'PostHog-Request-Timestamp': isoNow(),
         }
         const budget = options.budget
         if (budget) budget.remaining -= bodyBytes
@@ -730,12 +619,8 @@ export const sendCaptureV1Batches = async (
         return { statusCode: 204, retry: [], retryMessages: [], drops: [], outcomes: {} }
     }
 
-    const now = options.now ?? Date.now
-    const elapsedNow = options.elapsedNow ?? (() => globalThis.performance?.now() ?? Date.now())
-    const maxElapsedMs = Math.floor(numberOption(options.maxElapsedMs, 60_000, 1))
-    const startedAt = safeNow(elapsedNow)
-    const remainingTime = (): number => maxElapsedMs - Math.max(0, safeNow(elapsedNow) - startedAt)
-    const partitionCreatedAt = isoNow(now)
+    const startedAt = elapsedNow()
+    const remainingTime = (): number => MAX_ELAPSED_MS - Math.max(0, elapsedNow() - startedAt)
     let events: PreparedCaptureV1Event[]
     try {
         events = prepareEvents(messages)
@@ -743,9 +628,7 @@ export const sendCaptureV1Batches = async (
         return { ...failedResult(messages, error), retryMessages: messages }
     }
 
-    const maxBatchEvents = Math.floor(numberOption(options.maxBatchEvents, CAPTURE_V1_MAX_BATCH_EVENTS, 1))
-    const targetBatchBytes = Math.floor(numberOption(options.targetBatchBytes, CAPTURE_V1_BATCH_TARGET_BYTES, 1))
-    const batches = partitionEvents(events, partitionCreatedAt, maxBatchEvents, targetBatchBytes)
+    const batches = partitionEvents(events, isoNow())
     const aggregate: CaptureV1BatchesResult = {
         statusCode: 204,
         retry: [],
@@ -755,33 +638,19 @@ export const sendCaptureV1Batches = async (
     }
 
     for (let index = 0; index < batches.length; index++) {
-        const remaining = remainingTime()
-        const cancelled = !canContinue(options.canRetry) || options.signal?.aborted
-        if (cancelled || remaining <= 0) {
+        const cancelled = options.canRetry?.() === false || options.signal?.aborted
+        if (cancelled || remainingTime() <= 0) {
             const unsent = batches.slice(index).flat()
             aggregate.retry.push(...eventIds(unsent))
             aggregate.retryMessages.push(...unsent.map(({ source }) => source))
-            const terminalError = new Error(
-                cancelled ? 'Capture V1 retry was cancelled' : 'Capture V1 exhausted its elapsed retry budget'
-            )
+            const terminalError = cancelled ? cancellationError() : elapsedError()
             aggregate.error ??= terminalError
             aggregate.terminalError ??= terminalError
             return aggregate
         }
 
         const batch = batches[index]!
-        const createdAt = isoNow(now)
-        const result = await sendCaptureV1Batch(
-            runtime,
-            batch.map(({ source }) => source),
-            libraryVersion,
-            {
-                ...options,
-                createdAt,
-                prepared: batch,
-                maxElapsedMs: remaining,
-            }
-        )
+        const result = await sendBatch(runtime, batch, libraryVersion, isoNow(), remainingTime, options)
         aggregate.statusCode = result.statusCode
         aggregate.retry.push(...result.retry)
         const retryIds = new Set(result.retry)
