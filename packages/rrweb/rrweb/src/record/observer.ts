@@ -1,10 +1,10 @@
 import {
-  type MaskInputOptions,
   maskInputValue,
   getInputMaskOptions,
   updateSelectMaskingState,
   Mirror,
   getInputType,
+  shouldMaskInputValue,
   stringifyStylesheet,
   rememberStyleRuleSource,
   rememberStylesheetSource,
@@ -564,9 +564,12 @@ function initInputObserver({
     ) {
       return;
     }
-    const shouldMaskInput =
-      inputMaskOptions[tagName.toLowerCase() as keyof MaskInputOptions] ||
-      inputMaskOptions[type as keyof MaskInputOptions];
+    const shouldMaskInput = shouldMaskInputValue(
+      target,
+      inputMaskOptions,
+      tagName,
+      type,
+    );
     let selectedOptions =
       tagName === 'SELECT'
         ? getSelectedOptions(target as HTMLSelectElement)

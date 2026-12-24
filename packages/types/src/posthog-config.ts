@@ -725,7 +725,8 @@ export interface SessionRecordingOptions {
      * Derived from `rrweb.record` options. Selects which input types to mask by input attribute,
      * for use when `maskAllInputs` is `false`. Password inputs are always masked by default: the
      * SDK adds `password: true` to a partial override, so set `password: false` explicitly if you
-     * must record password fields.
+     * must record password fields. The `password` option also covers inputs whose `autocomplete` is
+     * `current-password`, `new-password` or `one-time-code`.
      * @see https://github.com/rrweb-io/rrweb/blob/master/guide.md
      * @see https://posthog.com/docs/session-replay/privacy
      */
