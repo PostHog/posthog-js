@@ -684,4 +684,305 @@ describe('Lane', () => {
         await lane.flush()
         expect(batches).toEqual([['retry'], ['retry']])
     })
+
+    it('retries a failed batch with preserved state without merging newly enqueued events', async () => {
+        vi.useFakeTimers({ now: 0 })
+        try {
+            const attempts: Array<{ events: string[]; attempt: number; state: string | undefined }> = []
+            const lane = new Lane<string, string>(new EventBuffer<string>(10, () => {}))
+            lane.attach({
+                flushAt: 1,
+                flushInterval: 0,
+                maxAttempts: 4,
+                async deliver(events, ctx) {
+                    attempts.push({ events: [...events], attempt: ctx.attempt, state: ctx.state })
+                    if (ctx.attempt < 3 && events.includes('first')) {
+                        return { retry: ['first'], delayMs: 1_000, state: ctx.state ?? 'req-1' }
+                    }
+                    return undefined
+                },
+            })
+
+            lane['_buffer'].enqueue('first')
+            await vi.advanceTimersByTimeAsync(0)
+            expect(attempts).toEqual([{ events: ['first'], attempt: 1, state: undefined }])
+
+            // New event arrives while 'first' is in backoff: must not merge into the retried batch.
+            lane['_buffer'].enqueue('second')
+            await vi.advanceTimersByTimeAsync(999)
+            expect(attempts).toHaveLength(1)
+
+            await vi.advanceTimersByTimeAsync(1)
+            expect(attempts).toEqual([
+                { events: ['first'], attempt: 1, state: undefined },
+                { events: ['first'], attempt: 2, state: 'req-1' },
+            ])
+
+            await vi.advanceTimersByTimeAsync(1_000)
+            expect(attempts).toEqual([
+                { events: ['first'], attempt: 1, state: undefined },
+                { events: ['first'], attempt: 2, state: 'req-1' },
+                { events: ['first'], attempt: 3, state: 'req-1' },
+                { events: ['second'], attempt: 1, state: undefined },
+            ])
+            await lane.dispose()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('retains a batch after maxAttempts exhaustion and starts a fresh batch on the next flush', async () => {
+        vi.useFakeTimers({ now: 0 })
+        try {
+            const attempts: Array<{ events: string[]; attempt: number; state: string | undefined }> = []
+            let fail = true
+            const lane = new Lane<string, string>(new EventBuffer<string>(10, () => {}))
+            lane.attach({
+                flushAt: 10,
+                flushInterval: 0,
+                maxAttempts: 3,
+                async deliver(events, ctx) {
+                    attempts.push({ events: [...events], attempt: ctx.attempt, state: ctx.state })
+                    if (fail) {
+                        return { retry: events, delayMs: 500, state: ctx.state ?? `req-${attempts.length}` }
+                    }
+                    return undefined
+                },
+            })
+
+            lane['_buffer'].enqueue('first')
+            const firstFlush = lane.flush()
+            await vi.advanceTimersByTimeAsync(0)
+            lane['_buffer'].enqueue('second')
+            await vi.advanceTimersByTimeAsync(1_000)
+            await firstFlush
+
+            expect(attempts).toEqual([
+                { events: ['first'], attempt: 1, state: undefined },
+                { events: ['first'], attempt: 2, state: 'req-1' },
+                { events: ['first'], attempt: 3, state: 'req-1' },
+            ])
+            expect(vi.getTimerCount()).toBe(0)
+
+            fail = false
+            await lane.flush()
+            expect(attempts[3]).toEqual({ events: ['first', 'second'], attempt: 1, state: undefined })
+            await lane.dispose()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('preserves deferred events outside the retried batch and delivers them once the retry succeeds', async () => {
+        vi.useFakeTimers({ now: 0 })
+        try {
+            const attempts: Array<{ events: string[]; attempt: number; state: string | undefined }> = []
+            const lane = new Lane<string, string>(new EventBuffer<string>(10, () => {}))
+            lane.attach({
+                flushAt: 10,
+                flushInterval: 0,
+                maxAttempts: 4,
+                async deliver(events, ctx) {
+                    attempts.push({ events: [...events], attempt: ctx.attempt, state: ctx.state })
+                    if (ctx.attempt === 1 && events.length > 1) {
+                        return {
+                            retry: [events[0]!],
+                            deferred: events.length - 1,
+                            delayMs: 1_000,
+                            state: 'req-a',
+                        }
+                    }
+                    return undefined
+                },
+            })
+
+            lane['_buffer'].enqueue('a')
+            lane['_buffer'].enqueue('b')
+            const flush = lane.flush()
+            await vi.advanceTimersByTimeAsync(1_000)
+            await flush
+
+            expect(attempts).toEqual([
+                { events: ['a', 'b'], attempt: 1, state: undefined },
+                { events: ['a'], attempt: 2, state: 'req-a' },
+                { events: ['b'], attempt: 1, state: undefined },
+            ])
+            await lane.dispose()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('wakes a held retry batch immediately on retryNow and includes it in teardown FIFO', async () => {
+        vi.useFakeTimers({ now: 0 })
+        try {
+            const attempts: Array<{ events: string[]; attempt: number; state: string | undefined }> = []
+            const tornDown: string[][] = []
+            const lane = new Lane<string, string>(new EventBuffer<string>(10, () => {}))
+            lane.attach({
+                flushAt: 1,
+                flushInterval: 0,
+                maxAttempts: 4,
+                async deliver(events, ctx) {
+                    attempts.push({ events: [...events], attempt: ctx.attempt, state: ctx.state })
+                    if (attempts.length === 1) {
+                        return { retry: events, delayMs: 10_000, state: 'req-1' }
+                    }
+                    return undefined
+                },
+                teardown(events) {
+                    tornDown.push([...events])
+                },
+            })
+
+            lane['_buffer'].enqueue('first')
+            await vi.advanceTimersByTimeAsync(0)
+            lane['_buffer'].enqueue('second')
+            lane.teardown(1024)
+            expect(tornDown).toEqual([['first', 'second']])
+
+            lane.retryNow()
+            await vi.advanceTimersByTimeAsync(0)
+            expect(attempts).toEqual([
+                { events: ['first'], attempt: 1, state: undefined },
+                { events: ['first'], attempt: 2, state: 'req-1' },
+                { events: ['second'], attempt: 1, state: undefined },
+            ])
+            await lane.dispose()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('drains deferred events after a retried batch succeeds without an explicit flush', async () => {
+        vi.useFakeTimers({ now: 0 })
+        try {
+            const attempts: Array<{ events: string[]; attempt: number }> = []
+            const lane = new Lane<string, string>(new EventBuffer<string>(10, () => {}))
+            lane.attach({
+                flushAt: 2,
+                flushInterval: 0,
+                maxAttempts: 4,
+                async deliver(events, ctx) {
+                    attempts.push({ events: [...events], attempt: ctx.attempt })
+                    if (ctx.attempt === 1 && events.length === 2) {
+                        return { retry: [events[0]!], deferred: 1, delayMs: 1_000, state: 'req-a' }
+                    }
+                    return undefined
+                },
+            })
+
+            lane['_buffer'].enqueue('a')
+            lane['_buffer'].enqueue('b')
+            await vi.advanceTimersByTimeAsync(0)
+            expect(attempts).toEqual([{ events: ['a', 'b'], attempt: 1 }])
+
+            await vi.advanceTimersByTimeAsync(1_000)
+            expect(attempts).toEqual([
+                { events: ['a', 'b'], attempt: 1 },
+                { events: ['a'], attempt: 2 },
+                { events: ['b'], attempt: 1 },
+            ])
+            await lane.dispose()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('clears a stale retry timer and reschedules when the held retry batch is discarded', async () => {
+        vi.useFakeTimers({ now: 0 })
+        try {
+            const attempts: string[][] = []
+            const lane = new Lane<string, string>(new EventBuffer<string>(10, () => {}))
+            lane.attach({
+                flushAt: 1,
+                flushInterval: 1_000,
+                maxAttempts: 4,
+                async deliver(events) {
+                    attempts.push([...events])
+                    return events[0] === 'first' ? { retry: events, delayMs: 30_000, state: 'req-1' } : undefined
+                },
+            })
+
+            lane['_buffer'].enqueue('first')
+            await vi.advanceTimersByTimeAsync(0)
+            lane['_buffer'].enqueue('second')
+            expect(attempts).toEqual([['first']])
+
+            lane['_buffer'].discardQueued('first')
+            await vi.advanceTimersByTimeAsync(0)
+            expect(attempts).toEqual([['first'], ['second']])
+            expect(vi.getTimerCount()).toBe(0)
+            await lane.dispose()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('honors delayMs as a floor on post-exhaustion cooldown when flushInterval is positive', async () => {
+        vi.useFakeTimers({ now: 0 })
+        try {
+            const attempts: number[] = []
+            const lane = new Lane<string, string>(new EventBuffer<string>(10, () => {}))
+            lane.attach({
+                flushAt: 20,
+                flushInterval: 3_000,
+                maxAttempts: 2,
+                async deliver(events, ctx) {
+                    attempts.push(Date.now())
+                    return { retry: events, delayMs: 30_000, state: ctx.state ?? 'req-1' }
+                },
+            })
+
+            lane['_buffer'].enqueue('a')
+            void lane.flush()
+            await vi.advanceTimersByTimeAsync(0)
+            await vi.advanceTimersByTimeAsync(30_000)
+            expect(attempts).toEqual([0, 30_000])
+
+            await vi.advanceTimersByTimeAsync(29_999)
+            expect(attempts).toEqual([0, 30_000])
+            await vi.advanceTimersByTimeAsync(1)
+            expect(attempts).toEqual([0, 30_000, 60_000])
+            await lane.dispose()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('starts a fresh batch when capacity eviction removes part of a held retry batch', async () => {
+        vi.useFakeTimers({ now: 0 })
+        try {
+            const attempts: Array<{ events: string[]; attempt: number; state: string | undefined }> = []
+            const lane = new Lane<string, string>(new EventBuffer<string>(3, () => {}))
+            lane.attach({
+                flushAt: 10,
+                flushInterval: 0,
+                maxAttempts: 4,
+                async deliver(events, ctx) {
+                    attempts.push({ events: [...events], attempt: ctx.attempt, state: ctx.state })
+                    if (attempts.length === 1) {
+                        return { retry: events, delayMs: 1_000, state: 'req-1' }
+                    }
+                    return undefined
+                },
+            })
+
+            lane['_buffer'].enqueue('e1')
+            lane['_buffer'].enqueue('e2')
+            void lane.flush()
+            await vi.advanceTimersByTimeAsync(0)
+            expect(attempts).toEqual([{ events: ['e1', 'e2'], attempt: 1, state: undefined }])
+
+            // Overflow capacity=3: evicts 'e1' while 'e2' remains queued.
+            lane['_buffer'].enqueue('e3')
+            lane['_buffer'].enqueue('e4')
+            await lane.flush()
+
+            expect(attempts[1]).toEqual({ events: ['e2', 'e3', 'e4'], attempt: 1, state: undefined })
+            await lane.dispose()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
 })

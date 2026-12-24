@@ -34,7 +34,7 @@ export interface AnalyticsDeliveryContext extends CaptureHost {
     teardown(maxBytes: number): void
 }
 
-export interface AnalyticsDelivery extends LaneDelivery<AnalyticsMessage> {
+export interface AnalyticsDelivery<S = unknown> extends LaneDelivery<AnalyticsMessage, S> {
     deliverImmediate(messages: readonly AnalyticsMessage[], canContinue?: () => boolean): Promise<CaptureSummary>
 }
 
