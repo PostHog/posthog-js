@@ -100,11 +100,17 @@ export interface PostHogReactNativePluginConfig {
   rageClick?: PostHogReactNativePluginRageClickConfig
 }
 
+/** @internal Used by `posthog-react-native`. Not part of the public API. */
+export interface PostHogReactNativePluginSetupResult {
+  /** `false` on iOS when app code set PostHog up, so the JS network capture options have no effect. */
+  networkCaptureApplied?: boolean
+}
+
 export function setup(
   sessionId: string,
   sdkOptions: PostHogReactNativePluginMap,
   pluginConfig: PostHogReactNativePluginConfig = {}
-): Promise<void> {
+): Promise<PostHogReactNativePluginSetupResult | void> {
   return PosthogReactNativePlugin.setup(sessionId, sdkOptions, pluginConfig ?? {})
 }
 
@@ -443,7 +449,7 @@ export interface PostHogReactNativePluginModule {
     sessionId: string,
     sdkOptions: PostHogReactNativePluginMap,
     pluginConfig?: PostHogReactNativePluginConfig
-  ) => Promise<void>
+  ) => Promise<PostHogReactNativePluginSetupResult | void>
 
   startSession: (sessionId: string) => Promise<void>
 

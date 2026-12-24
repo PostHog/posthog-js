@@ -155,6 +155,7 @@ class PosthogReactNativePluginModule(
         return
       }
       val host = getString(sdkOptions, "host", PostHogConfig.DEFAULT_HOST)
+      PosthogReactNativePlugin.jsProject = projectToken to host
       val debugValue = getBoolean(sdkOptions, "debug", false)
       val distinctId = getString(sdkOptions, "distinctId", "")
       val anonymousId = getString(sdkOptions, "anonymousId", "")
@@ -417,14 +418,18 @@ class PosthogReactNativePluginModule(
     }
   }
 
+  private fun ownsReplayNetworkState(): Boolean =
+    replayNetworkStateModule === this && isSharedInstanceSetUp() && PosthogReactNativePlugin.runsJsProject()
+
   @ReactMethod
   override fun getSessionReplayNetworkState(promise: Promise) {
     try {
-      if (!PosthogReactNativePlugin.bridgesIdentity || !isSharedInstanceSetUp() || replayNetworkStateModule !== this) {
+      // Read before the check, so an instance app code swaps in between can't answer.
+      val state = PostHog.getReplayNetworkMirrorState()
+      if (!ownsReplayNetworkState()) {
         promise.resolve(null)
         return
       }
-      val state = PostHog.getReplayNetworkMirrorState()
       promise.resolve(makeWritableMap(replayNetworkMirrorStateToMap(state)))
     } catch (e: Throwable) {
       logError("getSessionReplayNetworkState", e)
@@ -440,7 +445,7 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
-      if (!PosthogReactNativePlugin.bridgesIdentity || !isSharedInstanceSetUp() || replayNetworkStateModule !== this) {
+      if (!ownsReplayNetworkState()) {
         promise.resolve(false)
         return
       }
@@ -918,6 +923,17 @@ class PosthogReactNativePluginModule(
 
     private val replayNetworkStateLock = Any()
 
+    // The generations stay native's: JS compares them, and the SDK counts them across instances.
+    private val INACTIVE_REPLAY_NETWORK_STATE =
+      mapOf<String, Any>(
+        "replayActive" to false,
+        "explicitlyStopped" to false,
+        "optedOut" to true,
+        "remoteNetworkTimingEnabled" to false,
+        "remoteRecordHeaders" to false,
+        "remoteRecordBody" to false,
+      )
+
     @Volatile
     internal var replayNetworkStateModule: PosthogReactNativePluginModule? = null
 
@@ -970,7 +986,9 @@ class PosthogReactNativePluginModule(
         return
       }
       try {
-        val params = makeWritableMap(replayNetworkMirrorStateToMap(state))
+        val ownState = replayNetworkMirrorStateToMap(state)
+        // Another project's instance stops JS capture instead of sharing its own state.
+        val params = makeWritableMap(if (PosthogReactNativePlugin.runsJsProject()) ownState else ownState + INACTIVE_REPLAY_NETWORK_STATE)
         context
           .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
           .emit(REPLAY_NETWORK_STATE_EVENT, params)

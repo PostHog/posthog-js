@@ -21,6 +21,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.HashMap
 import java.util.UUID
 
 class PostHogReplayNetworkBridgeTest {
@@ -45,6 +46,7 @@ class PostHogReplayNetworkBridgeTest {
   @After
   fun tearDown() {
     PosthogReactNativePlugin.bridgesIdentity = true
+    PosthogReactNativePlugin.jsProject = null
     PosthogReactNativePluginModule.makeWritableMap = Arguments::makeNativeMap
     PosthogReactNativePluginModule.clearReplayNetworkStateListener()
     PostHog.close()
@@ -468,6 +470,7 @@ class PostHogReplayNetworkBridgeTest {
     assertEquals(false, preSetupCapturePromise.value)
 
     // Once setup() verifies project ownership and installs the listener, state is pushed.
+    PosthogReactNativePlugin.jsProject = "phc_project_a" to "http://localhost:1"
     PosthogReactNativePluginModule.installReplayNetworkStateListener(module)
     assertSame(module, PosthogReactNativePluginModule.replayNetworkStateModule)
     assertEquals(1, context.emittedEvents.size)
@@ -572,5 +575,110 @@ class PostHogReplayNetworkBridgeTest {
     )
     assertTrue(afterMismatchCapture.resolved)
     assertEquals(false, afterMismatchCapture.value)
+  }
+
+  // Records whether the bridge read the record, which it does only for an instance it may capture into.
+  private class ReadTrackingMap(
+    private val source: JavaOnlyMap,
+  ) : ReadableMap by source {
+    var read = false
+
+    override fun toHashMap(): HashMap<String, Any?> {
+      read = true
+      return source.toHashMap()
+    }
+  }
+
+  private fun setUpNative(projectToken: String) {
+    PostHog.setup(
+      PostHogConfig(projectToken, "http://localhost:1").apply {
+        preloadFeatureFlags = false
+        cachePreferences = PostHogMemoryPreferences()
+      },
+    )
+  }
+
+  private fun setUpFromJs(
+    module: PosthogReactNativePluginModule,
+    sessionId: UUID,
+    projectToken: String,
+  ) = module.setupNativeSdkOnUiThread(
+    sessionId = sessionId.toString(),
+    sdkOptions = JavaOnlyMap.of("projectToken", projectToken, "host", "http://localhost:1"),
+    sessionReplayEnabled = false,
+    sdkReplayConfig = null,
+    decideReplayConfig = null,
+    nativeErrorTrackingAutocapture = false,
+    androidNdkCrashes = false,
+    fatalExceptionMarker = false,
+    exceptionStepsConfig = null,
+    pushConfig = null,
+    promise = FakePromise(),
+  )
+
+  private fun readsRecord(
+    module: PosthogReactNativePluginModule,
+    sessionId: UUID,
+  ): Boolean {
+    val request = ReadTrackingMap(sampleRequestMap())
+    module.captureNetworkEvent(request, 1760000000000.0, JavaOnlyMap.of("sessionId", sessionId.toString()), FakePromise())
+    return request.read
+  }
+
+  private fun nativeState(module: PosthogReactNativePluginModule): Any? =
+    FakePromise().also { module.getSessionReplayNetworkState(it) }.value
+
+  @Test
+  fun `an instance of another project set up after close() shares no state and takes no records`() {
+    PosthogReactNativePluginModule.makeWritableMap = ::toJavaOnlyMap
+    val context = RecordingReactContext()
+    val module = PosthogReactNativePluginModule(context)
+    val sessionId = UUID.randomUUID()
+    setUpNative("phc_project_a")
+    setUpFromJs(module, sessionId, "phc_project_a")
+    assertNotNull(nativeState(module))
+    assertTrue(readsRecord(module, sessionId))
+
+    context.emittedEvents.clear()
+    PostHog.close()
+
+    val closed = context.emittedEvents.last().second as ReadableMap
+    assertFalse(closed.getBoolean("replayActive"))
+    assertTrue(closed.getBoolean("optedOut"))
+
+    context.emittedEvents.clear()
+    setUpNative("phc_project_b")
+    PostHogSessionManager.setSessionId(sessionId)
+    module.addListener("PostHogSessionReplayNetworkStateChanged")
+    PostHog.optOut()
+    PostHog.optIn()
+
+    assertTrue(context.emittedEvents.isNotEmpty())
+    for ((_, data) in context.emittedEvents) {
+      val state = data as ReadableMap
+      assertFalse(state.getBoolean("replayActive"))
+      assertTrue(state.getBoolean("optedOut"))
+    }
+    assertNull(nativeState(module))
+    assertFalse(readsRecord(module, sessionId))
+  }
+
+  @Test
+  fun `an instance of the same project set up after close() keeps sharing state and taking records`() {
+    PosthogReactNativePluginModule.makeWritableMap = ::toJavaOnlyMap
+    val context = RecordingReactContext()
+    val module = PosthogReactNativePluginModule(context)
+    val sessionId = UUID.randomUUID()
+    setUpNative("phc_project_a")
+    setUpFromJs(module, sessionId, "phc_project_a")
+    PostHog.close()
+
+    context.emittedEvents.clear()
+    setUpNative("phc_project_a")
+    PostHogSessionManager.setSessionId(sessionId)
+
+    assertFalse((context.emittedEvents.last().second as ReadableMap).getBoolean("optedOut"))
+    assertNotNull(nativeState(module))
+    assertTrue(readsRecord(module, sessionId))
   }
 }

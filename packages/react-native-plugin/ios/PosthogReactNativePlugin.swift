@@ -411,13 +411,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         DispatchQueue.main.async {
             self.hasPushListeners = true
             #if os(iOS)
-                if self.ownsReplayNetworkState(), isSharedInstanceSetUp {
-                    let state = PostHogSDK.shared.sessionReplayNetworkCaptureState()
-                    self.sendEvent(
-                        withName: PosthogReactNativePlugin.replayNetworkStateEvent,
-                        body: PosthogReactNativePlugin.replayNetworkStateDict(state)
-                    )
-                }
+                self.sendCurrentReplayNetworkState()
             #endif
         }
     }
@@ -434,10 +428,15 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     }
 
     #if os(iOS)
+        /// Only the plugin's own instance proves which project runs, so an app-owned one, also one set
+        /// up after `close()`, never takes JS network records. Checked per use, as app code can replace
+        /// the instance at any time.
         private static func activeReplayStateInstance() -> PosthogReactNativePlugin? {
+            // Outside the lock: runningConfig() takes it.
+            guard runningConfig() != nil else { return nil }
             configLock.lock()
             defer { configLock.unlock() }
-            return _bridgesIdentity ? _replayStateInstance : nil
+            return _replayStateInstance
         }
 
         private func ownsReplayNetworkState() -> Bool {
@@ -458,6 +457,36 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
                 "headersDisableGeneration": state.headersDisableGeneration,
                 "bodyDisableGeneration": state.bodyDisableGeneration,
             ]
+        }
+
+        /// Sends `state` to the subscribed module. When the plugin's own instance no longer runs, such
+        /// as after `close()`, JS gets an inactive state instead, so it stops capturing and never sees
+        /// the state of an instance app code set up. The generations stay native's: JS compares them,
+        /// and posthog-ios counts them across setups. Main thread only.
+        private static func sendReplayNetworkState(_ state: PostHogSessionReplayNetworkCaptureState) {
+            configLock.lock()
+            let subscribed = _bridgesIdentity ? _replayStateInstance : nil
+            configLock.unlock()
+            guard let subscribed, subscribed.hasPushListeners else { return }
+            var body = replayNetworkStateDict(state)
+            if runningConfig() == nil {
+                body["replayActive"] = false
+                body["explicitlyStopped"] = false
+                body["optedOut"] = true
+                body["remoteNetworkTimingEnabled"] = false
+                body["remoteRecordHeaders"] = false
+                body["remoteRecordBody"] = false
+            }
+            subscribed.sendEvent(withName: replayNetworkStateEvent, body: body)
+        }
+
+        /// Reads the state on the main thread, where changes are sent too, so it can't land after a newer one.
+        private func sendCurrentReplayNetworkState() {
+            PosthogReactNativePlugin.configLock.lock()
+            let isSubscribed = PosthogReactNativePlugin._replayStateInstance === self
+            PosthogReactNativePlugin.configLock.unlock()
+            guard isSubscribed else { return }
+            PosthogReactNativePlugin.sendReplayNetworkState(PostHogSDK.shared.sessionReplayNetworkCaptureState())
         }
 
         private static func clearReplayNetworkStateSubscription(ifOwnedBy owner: PosthogReactNativePlugin? = nil) {
@@ -482,15 +511,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             previous?()
 
             let unsubscribe = PostHogSDK.shared.onSessionReplayNetworkCaptureStateChanged { state in
-                DispatchQueue.main.async {
-                    guard let instance = PosthogReactNativePlugin.activeReplayStateInstance(),
-                          instance.hasPushListeners
-                    else { return }
-                    instance.sendEvent(
-                        withName: PosthogReactNativePlugin.replayNetworkStateEvent,
-                        body: PosthogReactNativePlugin.replayNetworkStateDict(state)
-                    )
-                }
+                DispatchQueue.main.async { PosthogReactNativePlugin.sendReplayNetworkState(state) }
             }
             PosthogReactNativePlugin.configLock.lock()
             guard PosthogReactNativePlugin._bridgesIdentity,
@@ -503,14 +524,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             PosthogReactNativePlugin._replayStateUnsubscribe = unsubscribe
             PosthogReactNativePlugin.configLock.unlock()
 
-            let initialState = PostHogSDK.shared.sessionReplayNetworkCaptureState()
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.ownsReplayNetworkState(), self.hasPushListeners else { return }
-                self.sendEvent(
-                    withName: PosthogReactNativePlugin.replayNetworkStateEvent,
-                    body: PosthogReactNativePlugin.replayNetworkStateDict(initialState)
-                )
-            }
+            DispatchQueue.main.async { [weak self] in self?.sendCurrentReplayNetworkState() }
         }
     #endif
 
@@ -589,6 +603,10 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
                 PosthogReactNativePlugin.pushInstance = nil
                 #if os(iOS)
                     PosthogReactNativePlugin.clearReplayNetworkStateSubscription()
+                    // Like the opt-out above, turning capture off reaches the running instance even on mismatch.
+                    if sdkReplayConfig["captureNetworkTelemetry"] as? Bool == false {
+                        Self.turnOffNetworkTelemetry()
+                    }
                 #endif
                 resolve(nil)
                 return
@@ -620,7 +638,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         PostHogSDK.shared.setAppLanguage(sdkOptions["appLanguage"] as? String)
 
         if adopting {
-            adoptRunningInstance(
+            let adopted = adoptRunningInstance(
                 sessionId: sessionId,
                 distinctId: distinctId,
                 anonymousId: anonymousId,
@@ -633,8 +651,12 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             )
             #if os(iOS)
                 installReplayNetworkStateSubscription()
+                // Tells JS its network options have no effect here, so it can warn the app.
+                resolve(adopted ? nil : ["networkCaptureApplied": false])
+            #else
+                _ = adopted
+                resolve(nil)
             #endif
-            resolve(nil)
             return
         }
 
@@ -870,7 +892,24 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         #endif
     }
 
-    /// Mirrors JS state into a shared instance that was set up before this `setup()`.
+    #if os(iOS)
+        /// Stops native network recording on the plugin's running instance, leaving its other settings alone.
+        private static func turnOffNetworkTelemetry() {
+            guard let config = activeOwnConfig(), config.sessionReplayConfig.captureNetworkTelemetry else { return }
+            // The recorder reads the setting while it runs, so change it on a stopped one.
+            let wasActive = PostHogSDK.shared.isSessionReplayActive()
+            if wasActive {
+                PostHogSDK.shared.stopSessionRecording()
+            }
+            config.sessionReplayConfig.captureNetworkTelemetry = false
+            if wasActive {
+                PostHogSDK.shared.startSessionRecording(resumeCurrent: true)
+            }
+        }
+    #endif
+
+    /// Mirrors JS state into a shared instance that was set up before this `setup()`. Returns
+    /// `false` when app code owns the instance, so the JS replay settings weren't applied.
     ///
     /// Identity, consent, the app language and the session id can change at runtime, so they
     /// follow JS. Settings posthog-ios reads only at setup, such as crash autocapture, push flags and
@@ -886,19 +925,19 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         sdkReplayConfig: [String: Any],
         nativeErrorTrackingAutocapture: Bool,
         pushConfig: [String: Any]
-    ) {
+    ) -> Bool {
         let pushIdentityProviderEnabled = pushConfig["pushIdentityProviderEnabled"] as? Bool == true
         PosthogReactNativePlugin.pushInstance = pushIdentityProviderEnabled ? self : nil
         guard let config = PosthogReactNativePlugin.runningConfig() else {
             // Unlike Android, identity doesn't follow JS here: posthog-ios keeps an app-owned
             // instance's config, and so its storage, private.
-            hedgeLog("PostHog was set up by app code, not @posthog/react-native-plugin, so native events keep their own identity and replay settings. Use the plugin's Info.plist keys instead.")
+            hedgeLog("PostHog was set up by app code, not @posthog/react-native-plugin, so native events keep their own identity and replay settings. Use the plugin's Info.plist keys instead. JS network headers and bodies aren't captured, and maskCapturedNetworkRequest doesn't see what native network recording captures. Set sessionReplayConfig.captureNetworkTelemetry = false in the app's PostHogConfig to turn it off.")
             if let optOut {
                 PosthogReactNativePlugin.applyOptOut(optOut)
             }
             // optIn() starts a native session on an app-owned instance; JS owns the session id.
             PostHogSessionManager.shared.setSessionId(sessionId)
-            return
+            return false
         }
         if nativeErrorTrackingAutocapture != config.errorTrackingConfig.autoCapture {
             hedgeLog("PostHog was set up natively before React Native, so the native crash autocapture setting from JS isn't applied.")
@@ -986,6 +1025,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
                 PostHogSDK.shared.reloadFeatureFlags()
             #endif
         }
+        return true
     }
 
     /// Whether the running shared instance is the project JS asks for. Only the plugin's own instance
@@ -1132,11 +1172,12 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock
     ) {
         #if os(iOS)
-            guard ownsReplayNetworkState(), isSharedInstanceSetUp else {
+            // Read before the check, so an instance app code swaps in between can't answer.
+            let state = PostHogSDK.shared.sessionReplayNetworkCaptureState()
+            guard ownsReplayNetworkState() else {
                 resolve(NSNull())
                 return
             }
-            let state = PostHogSDK.shared.sessionReplayNetworkCaptureState()
             resolve(PosthogReactNativePlugin.replayNetworkStateDict(state))
         #else
             resolve(NSNull())
@@ -1152,7 +1193,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         reject _: RCTPromiseRejectBlock
     ) {
         #if os(iOS)
-            guard ownsReplayNetworkState(), isSharedInstanceSetUp else {
+            guard ownsReplayNetworkState() else {
                 resolve(false)
                 return
             }
