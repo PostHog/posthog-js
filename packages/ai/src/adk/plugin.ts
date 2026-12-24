@@ -1,6 +1,6 @@
 import { BasePlugin } from '@google/adk'
 import type { BaseAgent, BaseTool, Context, InvocationContext, LlmRequest, LlmResponse } from '@google/adk'
-import type { Content } from '@google/genai'
+import type { Content, Part } from '@google/genai'
 import type { JsonType } from '@posthog/core'
 import type { EventMessage, PostHog } from 'posthog-node'
 import { v4 as uuidv4 } from 'uuid'
@@ -13,11 +13,22 @@ import {
   withPrivacyMode,
 } from '../utils'
 import { sanitizeGemini } from '../sanitization'
-import { captureAiGeneration } from '../captureAiGeneration'
+import { captureAiGenerationAt } from '../captureAiGeneration'
 import { captureAiEvent, captureAiEventImmediate, eventOptionFields, userDistinctId } from '../captureAiEvent'
 import { formatAiError } from '../serializeError'
 import type { FormattedContent, FormattedMessage } from '../types'
 import { mapGeminiUsage } from '../gemini/usage'
+import {
+  appendPartialText,
+  appendStreamedParts,
+  createStreamedModelResponse,
+  expectsClosingResponse,
+  holdModelFinish,
+  mergeStreamedParts,
+  recordModelMetadata,
+  resolveModelFinish,
+  type StreamedModelResponse,
+} from './streamedModelResponse'
 
 /**
  * Resolver for the PostHog distinct ID. Either a static string, or a function
@@ -61,13 +72,16 @@ export interface PostHogADKPluginOptions {
 
 interface PendingModelCall {
   startTime: number
+  context: Context
   firstTokenTime?: number
   spanId: string
   input: FormattedMessage[]
   model?: string
   modelParameters: Record<string, unknown>
   tools?: unknown[] | null
-  streamedOutput: FormattedMessage[]
+  streamed: StreamedModelResponse
+  finishTime?: number
+  flushTimer?: ReturnType<typeof setTimeout>
 }
 
 interface PendingTrace {
@@ -96,13 +110,16 @@ interface PendingAgentCall {
 /** Calls older than this are treated as abandoned rather than evicting live calls by count. */
 const MAX_PENDING_AGE_MS = 60 * 60 * 1000
 
+/** ADK before 2.5.0 runs no callback once an app stops reading, so a finished call is not held for longer. */
+const MAX_FINISH_HOLD_MS = 5 * 60 * 1000
+
 /**
  * A Google ADK (`@google/adk`) `BasePlugin` that captures PostHog AI traces,
  * agent and tool spans, and a full `$ai_generation` event for every model call.
  *
  * Run, agent, and tool callbacks build the trace hierarchy. Model callbacks
  * record input, output, model, token usage, latency, and finish reason through
- * the shared {@link captureAiGeneration} primitive so PostHog derives cost from
+ * the shared `captureAiGeneration` primitive so PostHog derives cost from
  * the model and tokens (never hardcoded here).
  *
  * ADK already emits OpenTelemetry `gen_ai.*` spans; this plugin is the
@@ -138,6 +155,7 @@ export class PostHogADKPlugin extends BasePlugin {
 
   /** FIFO of in-flight model calls for each invocation branch and agent. */
   private readonly _pending: Map<string, PendingModelCall[]> = new Map()
+  private readonly _finishedCalls: WeakSet<Context['eventActions']> = new WeakSet()
   private readonly _traces: Map<string, PendingTrace> = new Map()
   private readonly _pendingAgents: Map<string, PendingAgentCall[]> = new Map()
   private readonly _pendingTools: Map<string, PendingToolCall[]> = new Map()
@@ -161,7 +179,7 @@ export class PostHogADKPlugin extends BasePlugin {
     invocationContext: InvocationContext
   }): Promise<Content | undefined> {
     try {
-      this._evictStalePending()
+      await this._evictStalePending()
       this._traces.set(invocationContext.invocationId, {
         startTime: Date.now(),
         spanId: invocationContext.invocationId,
@@ -179,8 +197,9 @@ export class PostHogADKPlugin extends BasePlugin {
   override async afterRunCallback({ invocationContext }: { invocationContext: InvocationContext }): Promise<void> {
     try {
       const trace = this._traces.get(invocationContext.invocationId)
+      const cleared = this._clearPendingInvocation(invocationContext.invocationId)
       this._traces.delete(invocationContext.invocationId)
-      this._clearPendingInvocation(invocationContext.invocationId)
+      await cleared
       if (!trace) {
         return
       }
@@ -206,7 +225,7 @@ export class PostHogADKPlugin extends BasePlugin {
     callbackContext: Context
   }): Promise<Content | undefined> {
     try {
-      this._evictStalePending()
+      await this._evictStalePending()
       this._rememberContext(callbackContext)
       const key = this._pendingKey(callbackContext)
       const pending: PendingAgentCall = {
@@ -234,7 +253,9 @@ export class PostHogADKPlugin extends BasePlugin {
     callbackContext: Context
   }): Promise<Content | undefined> {
     try {
-      const pending = this._takePendingAgent(this._pendingKey(callbackContext))
+      const key = this._pendingKey(callbackContext)
+      await this._flushFinishedCalls(key)
+      const pending = this._takePendingAgent(key)
       if (pending) {
         await this._captureLifecycleEvent('$ai_span', this._resolveDistinctId(callbackContext), {
           $ai_trace_id: callbackContext.invocationId,
@@ -263,18 +284,12 @@ export class PostHogADKPlugin extends BasePlugin {
     llmRequest: LlmRequest
   }): Promise<LlmResponse | undefined> {
     try {
-      this._evictStalePending()
-      this._rememberContext(callbackContext)
-      const pending: PendingModelCall = {
-        startTime: Date.now(),
-        spanId: uuidv4(),
-        input: this._formatInput(llmRequest),
-        model: llmRequest.model,
-        modelParameters: extractModelParameters(llmRequest.config),
-        tools: extractTools(llmRequest),
-        streamedOutput: [],
-      }
       const key = this._pendingKey(callbackContext)
+      await this._flushFinishedCalls(key)
+      this._finishedCalls.delete(callbackContext.eventActions)
+      await this._evictStalePending()
+      this._rememberContext(callbackContext)
+      const pending = this._createPendingCall(callbackContext, llmRequest)
       const queue = this._pending.get(key)
       if (queue) {
         queue.push(pending)
@@ -295,40 +310,40 @@ export class PostHogADKPlugin extends BasePlugin {
     llmResponse: LlmResponse
   }): Promise<LlmResponse | undefined> {
     try {
-      const key = this._pendingKey(callbackContext)
-      const pending = this._peekPending(key)
-      // Streaming delivers partial responses before the terminal one; the
-      // terminal response carries the full content and usage, so only emit then.
+      // ADK can send one more response for a stream that already reported its finish.
+      if (this._finishedCalls.has(callbackContext.eventActions)) {
+        return undefined
+      }
+
+      const pending = this._peekPending(callbackContext)
+      const streamed = pending?.streamed ?? createStreamedModelResponse(false)
+      recordModelMetadata(streamed, llmResponse)
+
       if (llmResponse.partial) {
         this._markFirstToken(pending, llmResponse)
+        appendPartialText(streamed, llmResponse)
+        if (pending && llmResponse.finishReason) {
+          this._holdFinishedCall(pending, llmResponse)
+        }
         return undefined
       }
 
       if (this._isNonTerminalStreamResponse(llmResponse)) {
         this._markFirstToken(pending, llmResponse)
-        if (pending) {
-          pending.streamedOutput.push(...this._formatOutput(llmResponse))
-        }
+        appendStreamedParts(streamed, llmResponse)
         return undefined
       }
 
-      const completedPending = this._takePending(key)
-      const error = llmResponse.errorCode
-        ? new Error(llmResponse.errorMessage ?? String(llmResponse.errorCode))
-        : undefined
-      const output = error ? [] : this._formatOutput(llmResponse)
+      if (pending && expectsClosingResponse(streamed, llmResponse)) {
+        this._holdFinishedCall(pending, llmResponse)
+        return undefined
+      }
 
-      await this._capture(callbackContext, {
-        pending: completedPending,
-        output:
-          !error && output.length === 0 && completedPending?.streamedOutput.length
-            ? completedPending.streamedOutput
-            : output,
-        model: llmResponse.modelVersion ?? completedPending?.model,
-        usage: llmResponse.usageMetadata,
-        stopReason: llmResponse.finishReason ? String(llmResponse.finishReason) : undefined,
-        error,
-      })
+      this._removePending(pending)
+      if (pending && streamed.finish?.partial) {
+        pending.finishTime = undefined
+      }
+      await this._captureModelResponse(callbackContext, pending, streamed, llmResponse)
     } catch (error) {
       this._handleError(error)
     }
@@ -345,17 +360,16 @@ export class PostHogADKPlugin extends BasePlugin {
     error: Error
   }): Promise<LlmResponse | undefined> {
     try {
-      const pending = this._takePending(this._pendingKey(callbackContext))
+      const interrupted = this._peekPending(callbackContext)
+      if (interrupted?.streamed.finish?.partial) {
+        this._releaseFinish(interrupted)
+      }
+      await this._flushFinishedCalls(this._pendingKey(callbackContext))
+      this._finishedCalls.delete(callbackContext.eventActions)
+      const pending = this._peekPending(callbackContext)
+      this._removePending(pending)
       await this._capture(callbackContext, {
-        pending: pending ?? {
-          startTime: Date.now(),
-          spanId: uuidv4(),
-          input: this._formatInput(llmRequest),
-          model: llmRequest.model,
-          modelParameters: extractModelParameters(llmRequest.config),
-          tools: extractTools(llmRequest),
-          streamedOutput: [],
-        },
+        pending: pending ?? this._createPendingCall(callbackContext, llmRequest),
         output: [],
         model: llmRequest.model,
         usage: undefined,
@@ -377,7 +391,7 @@ export class PostHogADKPlugin extends BasePlugin {
     toolContext: Context
   }): Promise<Record<string, unknown> | undefined> {
     try {
-      this._evictStalePending()
+      await this._evictStalePending()
       this._rememberContext(toolContext)
       const key = this._toolKey(toolContext, tool.name)
       const pending: PendingToolCall = {
@@ -440,6 +454,82 @@ export class PostHogADKPlugin extends BasePlugin {
     return undefined
   }
 
+  private _createPendingCall(context: Context, llmRequest: LlmRequest): PendingModelCall {
+    const streamingMode = context.invocationContext?.runConfig?.streamingMode
+    return {
+      startTime: Date.now(),
+      context,
+      spanId: uuidv4(),
+      input: this._formatInput(llmRequest),
+      model: llmRequest.model,
+      modelParameters: extractModelParameters(llmRequest.config),
+      tools: extractTools(llmRequest),
+      streamed: createStreamedModelResponse(
+        streamingMode == null ? undefined : String(streamingMode) === 'sse',
+        llmRequest.model
+      ),
+    }
+  }
+
+  private _holdFinishedCall(pending: PendingModelCall, llmResponse: LlmResponse): void {
+    holdModelFinish(pending.streamed, llmResponse)
+    pending.finishTime = Date.now()
+    clearTimeout(pending.flushTimer)
+    pending.flushTimer = setTimeout(() => void this._captureFinishedCall(pending), MAX_FINISH_HOLD_MS)
+    if (typeof pending.flushTimer === 'object') {
+      pending.flushTimer.unref?.()
+    }
+  }
+
+  private _releaseFinish(pending: PendingModelCall): void {
+    clearTimeout(pending.flushTimer)
+    pending.streamed.finish = undefined
+    pending.finishTime = undefined
+  }
+
+  private async _flushFinishedCalls(key: string): Promise<void> {
+    const finished = (this._pending.get(key) ?? []).filter((pending) => pending.streamed.finish)
+    for (const pending of finished) {
+      await this._captureFinishedCall(pending)
+    }
+  }
+
+  private async _captureFinishedCall(pending: PendingModelCall): Promise<void> {
+    if (!this._removePending(pending)) {
+      return
+    }
+    try {
+      await this._captureModelResponse(pending.context, pending, pending.streamed, pending.streamed.finish ?? {})
+    } catch (error) {
+      this._handleError(error)
+    }
+  }
+
+  private async _captureModelResponse(
+    context: Context,
+    pending: PendingModelCall | undefined,
+    streamed: StreamedModelResponse,
+    llmResponse: LlmResponse
+  ): Promise<void> {
+    const { finishReason, errorCode, errorMessage } = resolveModelFinish(streamed, llmResponse)
+    if ((finishReason || errorCode) && hasEventActions(context)) {
+      this._finishedCalls.add(context.eventActions)
+    }
+
+    const output = this._formatOutput(mergeStreamedParts(streamed, llmResponse))
+    const isFailure = !!errorCode && (errorCode !== finishReason || output.length === 0)
+    const error = isFailure ? new Error(errorMessage ?? String(errorCode)) : undefined
+
+    await this._capture(context, {
+      pending,
+      output: error ? [] : output,
+      model: streamed.modelVersion ?? pending?.model,
+      usage: streamed.usage,
+      stopReason: finishReason ? String(finishReason) : undefined,
+      error,
+    })
+  }
+
   private async _capture(
     callbackContext: Context,
     args: {
@@ -452,11 +542,13 @@ export class PostHogADKPlugin extends BasePlugin {
     }
   ): Promise<void> {
     const { pending, output, model, usage, stopReason, error } = args
-    const latency = pending ? (Date.now() - pending.startTime) / 1000 : undefined
+    const latency = pending ? ((pending.finishTime ?? Date.now()) - pending.startTime) / 1000 : undefined
     const timeToFirstToken =
       pending?.firstTokenTime !== undefined ? (pending.firstTokenTime - pending.startTime) / 1000 : undefined
 
-    await captureAiGeneration(this._client, {
+    const finishedAt = pending?.finishTime !== undefined ? new Date(pending.finishTime) : undefined
+
+    await captureAiGenerationAt(this._client, finishedAt, {
       distinctId: this._resolveDistinctId(callbackContext),
       traceId: callbackContext.invocationId,
       model,
@@ -572,20 +664,29 @@ export class PostHogADKPlugin extends BasePlugin {
     return [this._pendingKey(context), context.functionCallId ?? '', toolName].join('\0')
   }
 
-  private _peekPending(key: string): PendingModelCall | undefined {
-    return this._pending.get(key)?.[0]
+  private _peekPending(context: Context): PendingModelCall | undefined {
+    const queue = this._pending.get(this._pendingKey(context))
+    return hasEventActions(context)
+      ? queue?.find((pending) => pending.context.eventActions === context.eventActions)
+      : queue?.[0]
   }
 
-  private _takePending(key: string): PendingModelCall | undefined {
-    const queue = this._pending.get(key)
-    if (!queue || queue.length === 0) {
-      return undefined
+  private _removePending(pending: PendingModelCall | undefined): boolean {
+    if (!pending) {
+      return false
     }
-    const pending = queue.shift()
+    clearTimeout(pending.flushTimer)
+    const key = this._pendingKey(pending.context)
+    const queue = this._pending.get(key)
+    const index = queue?.indexOf(pending) ?? -1
+    if (!queue || index === -1) {
+      return false
+    }
+    queue.splice(index, 1)
     if (queue.length === 0) {
       this._pending.delete(key)
     }
-    return pending
+    return true
   }
 
   private _takePendingAgent(key: string): PendingAgentCall | undefined {
@@ -639,9 +740,9 @@ export class PostHogADKPlugin extends BasePlugin {
     )
   }
 
-  private _evictStalePending(): void {
+  private async _evictStalePending(): Promise<void> {
     const cutoff = Date.now() - MAX_PENDING_AGE_MS
-    this._evictStaleQueueEntries(this._pending, cutoff)
+    const discarded = this._discardPendingCalls((pending) => pending.startTime < cutoff)
     this._evictStaleQueueEntries(this._pendingAgents, cutoff)
     this._evictStaleQueueEntries(this._pendingTools, cutoff)
     for (const [invocationId, trace] of this._traces) {
@@ -649,6 +750,17 @@ export class PostHogADKPlugin extends BasePlugin {
         this._traces.delete(invocationId)
       }
     }
+    await discarded
+  }
+
+  // Runs synchronously up to the captures, so callers can drop the parent spans before awaiting it.
+  private async _discardPendingCalls(isDiscarded: (pending: PendingModelCall) => boolean): Promise<void> {
+    const discarded = [...this._pending.values()].flat().filter(isDiscarded)
+    await Promise.all(
+      discarded.map((pending) =>
+        pending.streamed.finish ? this._captureFinishedCall(pending) : this._removePending(pending)
+      )
+    )
   }
 
   private _evictStaleQueueEntries<T extends { startTime: number }>(queues: Map<string, T[]>, cutoff: number): void {
@@ -662,13 +774,9 @@ export class PostHogADKPlugin extends BasePlugin {
     }
   }
 
-  private _clearPendingInvocation(invocationId: string): void {
+  private async _clearPendingInvocation(invocationId: string): Promise<void> {
     const prefix = `${invocationId}\0`
-    for (const key of this._pending.keys()) {
-      if (key.startsWith(prefix)) {
-        this._pending.delete(key)
-      }
-    }
+    const discarded = this._discardPendingCalls(({ context }) => context.invocationId === invocationId)
     for (const key of this._pendingAgents.keys()) {
       if (key.startsWith(prefix)) {
         this._pendingAgents.delete(key)
@@ -679,6 +787,7 @@ export class PostHogADKPlugin extends BasePlugin {
         this._pendingTools.delete(key)
       }
     }
+    await discarded
   }
 
   private _formatInput(llmRequest: LlmRequest): FormattedMessage[] {
@@ -692,13 +801,10 @@ export class PostHogADKPlugin extends BasePlugin {
     return messages
   }
 
-  private _formatOutput(llmResponse: LlmResponse): FormattedMessage[] {
+  private _formatOutput(parts: Part[]): FormattedMessage[] {
     // Reuse the Gemini response formatter (text/functionCall/inlineData +
     // base64 redaction) by adapting the ADK response into a candidates shape.
-    return formatResponseGemini(
-      { candidates: llmResponse.content ? [{ content: llmResponse.content }] : [] },
-      this._client
-    )
+    return formatResponseGemini({ candidates: [{ content: { parts } }] }, this._client)
   }
 
   private _handleError(error: unknown): void {
@@ -708,6 +814,10 @@ export class PostHogADKPlugin extends BasePlugin {
       // The plugin must never throw into the ADK model flow.
     }
   }
+}
+
+function hasEventActions({ eventActions }: Context): boolean {
+  return typeof eventActions === 'object' && eventActions !== null
 }
 
 /** Map a genai content role to PostHog's convention (`model` -> `assistant`). */
