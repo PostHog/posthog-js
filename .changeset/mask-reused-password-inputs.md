@@ -3,4 +3,4 @@
 '@posthog/browser': patch
 ---
 
-Session replay keeps a password masked when its input is reused as a checkbox, radio button or button
+Session replay keeps a masked value masked when its input is reused as a checkbox, radio button or button

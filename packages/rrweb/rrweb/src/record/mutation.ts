@@ -6,6 +6,7 @@ import {
   isShadowRoot,
   needMaskingText,
   maskInputValue,
+  shouldMaskInputValue,
   getInputMaskOptions,
   isMaskedSelectedContent,
   maskAttributeValue,
@@ -924,14 +925,26 @@ export default class MutationBuffer {
           return;
         }
 
-        // Keep this property on inputs that used to be password inputs
-        // This is used to ensure we do not unmask value when using e.g. a "Show password" type button
-        if (
-          attributeName === 'type' &&
-          tagNameLower === 'input' &&
-          (m.oldValue || '').toLowerCase() === 'password'
-        ) {
-          target.setAttribute('data-rr-is-password', 'true');
+        // Keep this property on inputs whose value was masked under their old type.
+        // This keeps the value masked after e.g. a "Show password" button, or when the input becomes a checkbox.
+        if (attributeName === 'type' && tagNameLower === 'input') {
+          const oldType = toLowerCase(m.oldValue || 'text');
+          if (
+            oldType === 'password' ||
+            // An input that is new to the recorder has no typed value yet, only its own label or value.
+            (this.mirror.hasNode(target) &&
+              (this.ignoreInputFn(target as HTMLElement) ||
+                // The property masks through the password option, so it would unmask the input without it.
+                (this.maskInputOptions.password &&
+                  shouldMaskInputValue(
+                    target,
+                    this.maskInputOptions,
+                    tagNameLower,
+                    oldType,
+                  ))))
+          ) {
+            target.setAttribute('data-rr-is-password', 'true');
+          }
         }
 
         if (!ignoreAttribute(tagNameLower, attributeName, value)) {

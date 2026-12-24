@@ -115,7 +115,11 @@ export function initMutationObserver(
     // An empty array would mean "observe no attributes at all", which is never
     // what a caller wants and could come from bad config, so treat it as unset.
     if (options.attributeFilter && options.attributeFilter.length > 0) {
-      mutationObserverInit.attributeFilter = options.attributeFilter;
+      // Masking needs the old type of an input that changes type.
+      mutationObserverInit.attributeFilter = [
+        ...options.attributeFilter,
+        'type',
+      ];
     }
     observer.observe(rootEl, mutationObserverInit);
     mutationBuffer.readPendingRecordsFrom(observer);
@@ -604,9 +608,12 @@ function initInputObserver({
     let isChecked = false;
     let selectedOptionIds: number[] | undefined;
 
-    if (type === 'radio' || type === 'checkbox') {
+    // `type` is 'password' for a masked input that became a radio button or checkbox.
+    const currentType = (target as HTMLInputElement).type;
+    if (currentType === 'radio' || currentType === 'checkbox') {
       isChecked = (target as HTMLInputElement).checked;
-    } else if (shouldMaskInput) {
+    }
+    if (shouldMaskInput && type !== 'radio' && type !== 'checkbox') {
       text = maskInputValue({
         element: target,
         maskInputOptions: inputMaskOptions,
@@ -627,7 +634,7 @@ function initInputObserver({
     // if a radio was checked
     // the other radios with the same name attribute will be unchecked.
     const name: string | undefined = (target as HTMLInputElement).name;
-    if (type === 'radio' && name && isChecked) {
+    if (currentType === 'radio' && name && isChecked) {
       doc
         .querySelectorAll(`input[type="radio"][name="${name}"]`)
         .forEach((el) => {

@@ -14,7 +14,7 @@ const code = readFileSync(
 );
 
 // jsdom does not copy a typed value to the `value` attribute when the type changes.
-describe('a password input that is reused as another type', () => {
+describe('a masked input that is reused as another type', () => {
   let browser: Browser;
   let page: Page;
   beforeAll(async () => {
@@ -33,14 +33,17 @@ describe('a password input that is reused as another type', () => {
   async function recordReuse(
     type: string,
     maskAllInputs: boolean,
-    ignored = false,
+    {
+      attributes = 'type="password"',
+      attributeFilter,
+    }: { attributes?: string; attributeFilter?: string[] } = {},
   ) {
     await page.setContent(
-      '<input id="reused" name="group" type="password"><input id="other" name="group" type="radio" value="public">',
+      `<input id="reused" name="group" ${attributes}><input id="other" name="group" type="radio" value="public">`,
     );
     await page.evaluate(code);
     return page.evaluate(
-      async (type, maskAllInputs, ignored) => {
+      async (type, maskAllInputs, attributeFilter) => {
         const win = window as unknown as TestWindow;
         const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
         win.events = [];
@@ -49,10 +52,9 @@ describe('a password input that is reused as another type', () => {
           maskAllInputs,
           maskInputOptions: { password: true },
           ignoreClass: 'ignored',
-          maskInputFn: ignored ? (text) => text : undefined,
+          attributeFilter,
         });
         const input = document.querySelector<HTMLInputElement>('#reused')!;
-        input.classList.toggle('ignored', ignored);
         input.value = 'typed-password';
         await settle();
         input.type = type;
@@ -61,23 +63,79 @@ describe('a password input that is reused as another type', () => {
         win.rrweb.record.takeFullSnapshot();
         document.querySelector<HTMLInputElement>('#other')!.click();
         await settle();
+        const checkedTexts = win.events.flatMap(({ type, data }) =>
+          type === 3 && data.source === 5 && data.isChecked ? [data.text] : [],
+        );
         const snapshot = win.events.filter((event) => event.type === 2).pop();
         return {
           attribute: input.getAttribute('value'),
+          checkedTexts,
           events: JSON.stringify(win.events),
           snapshot: JSON.stringify(snapshot),
         };
       },
       type,
       maskAllInputs,
-      ignored,
+      attributeFilter,
     );
   }
 
-  it('stays masked as an ignored radio when maskInputFn keeps the value', async () => {
-    const { events } = await recordReuse('radio', true, true);
+  it.each([
+    ['a text field', 'type="text"', true],
+    ['a field without a type', '', true],
+    ['a one-time code', 'autocomplete="one-time-code"', false],
+    ['an ignored text field', 'class="ignored"', false],
+    ['an ignored password', 'class="ignored" type="password"', false],
+  ])(
+    'masks %s that is reused as a checkbox, radio or button',
+    async (_, attributes, maskAllInputs) => {
+      for (const type of ['checkbox', 'radio', 'button']) {
+        const { attribute, events } = await recordReuse(type, maskAllInputs, {
+          attributes,
+        });
+        expect(attribute).toBe('typed-password');
+        expect(events).not.toContain('typed-password');
+        expect(events).toContain('public');
+      }
+    },
+  );
+
+  it.each(['type="text"', 'type="password"'])(
+    'records the choice when an input with %s becomes a checkbox',
+    async (attributes) => {
+      const { checkedTexts } = await recordReuse('checkbox', true, {
+        attributes,
+      });
+      expect(checkedTexts).toContain('*'.repeat('typed-password'.length));
+    },
+  );
+
+  it('stays masked when attributeFilter leaves out type', async () => {
+    const { events } = await recordReuse('checkbox', true, {
+      attributeFilter: ['class', 'value'],
+    });
     expect(events).not.toContain('typed-password');
-    expect(events).toContain('public');
+  });
+
+  it('keeps the label of a button that gets its type after it is added', async () => {
+    await page.setContent('<main></main>');
+    await page.evaluate(code);
+    const events = await page.evaluate(async () => {
+      const win = window as unknown as TestWindow;
+      win.events = [];
+      win.rrweb.record({
+        emit: (event) => win.events.push(event),
+        maskAllInputs: true,
+      });
+      const button = document.createElement('input');
+      document.querySelector('main')!.append(button);
+      button.type = 'button';
+      button.value = 'Save changes';
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      win.rrweb.record.takeFullSnapshot();
+      return JSON.stringify(win.events.slice(-1));
+    });
+    expect(events).toContain('Save changes');
   });
 
   it.each(
