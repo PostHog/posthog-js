@@ -137,6 +137,20 @@ describe('group filters read the group type they name', () => {
         { groupProperties: { organization: { tier: 'enterprise' } } },
         false,
       ],
+      [
+        'a group key that JSON turns into text, beside an empty `$group_key`',
+        'is_not_set',
+        null,
+        { groups: { organization: { toJSON: () => 'acme' } }, groupProperties: { organization: { $group_key: '' } } },
+        false,
+      ],
+      [
+        'a `$group_key` property that JSON turns into text',
+        'is_not_set',
+        null,
+        { groupProperties: { organization: { $group_key: { toJSON: () => 'acme' } } } },
+        false,
+      ],
       ['an empty-string group key', 'is_not_set', null, { groups: { organization: '' } }, true],
       [
         'only group properties that JSON leaves out',

@@ -3911,3 +3911,216 @@ describe('persistence fallback when no browser storage is available', () => {
         expect(lib.props.distinct_id).toEqual('explicit-id')
     })
 })
+
+describe('persistence write I/O efficiency', () => {
+    afterEach(() => {
+        vi.restoreAllMocks()
+    })
+
+    it.each(['localStorage', 'localStorage+cookie'] as const)(
+        'serializes the main payload once and avoids post-write localStorage.getItem read-backs (%s)',
+        (persistenceMode) => {
+            const name = uuidv7()
+            const key = `ph_${name}_posthog`
+            const lib = new PostHogPersistence({
+                ...makePostHogConfig(name, persistenceMode),
+                token: name,
+            })
+            lib.register({
+                distinct_id: 'user-1',
+                [PERSISTENCE_FEATURE_FLAG_DETAILS]: {
+                    'v2-flag': {
+                        key: 'v2-flag',
+                        enabled: true,
+                        variant: undefined,
+                        value: true,
+                        metadata: { id: 1, version: 1, config_version: 2 },
+                    },
+                    'legacy-v1-flag': {
+                        key: 'legacy-v1-flag',
+                        enabled: true,
+                        variant: undefined,
+                        metadata: { id: 2, version: 1 },
+                    },
+                },
+            })
+
+            const storageSetSpy = vi.spyOn(lib['_storage'], '_set')
+            const stringifySpy = vi.spyOn(JSON, 'stringify')
+            const getItemSpy = vi.spyOn(Storage.prototype, 'getItem')
+
+            lib.register({ unrelated: 'value-1' })
+
+            // Zero-clone fast path: no v1 flag needed compaction, so the exact props object is passed to _set.
+            expect(storageSetSpy).toHaveBeenCalledTimes(1)
+            expect(storageSetSpy.mock.calls[0][1]).toBe(lib.props)
+
+            // Main payload is stringified once (reused between fingerprint and localStorage.setItem).
+            const fullPayloadStringifies = stringifySpy.mock.calls.filter(
+                ([arg]) => arg && typeof arg === 'object' && 'unrelated' in arg
+            )
+            expect(fullPayloadStringifies).toHaveLength(1)
+
+            // Only the pre-write cross-tab reconciliation reads localStorage; no post-write read-backs.
+            expect(getItemSpy.mock.calls.filter(([k]) => k === key)).toHaveLength(1)
+
+            lib.clear()
+            lib.destroy()
+        }
+    )
+
+    describe.each([false, true])('unchanged cookie write skipping (cookieWinsOnConflict: %s)', (cookieWins) => {
+        const setupLib = (extra: Partial<PostHogConfig> = {}) => {
+            const token = uuidv7()
+            const key = `ph_${token}_posthog`
+            const lib = new PostHogPersistence({
+                ...makePostHogConfig(token, 'localStorage+cookie'),
+                token,
+                cookieWinsOnConflict: cookieWins,
+                ...extra,
+            })
+            lib.register({ distinct_id: 'user-1', $device_id: 'dev-1' })
+            return { lib, key, token }
+        }
+
+        it('skips cookie writes when only non-cookie properties change', () => {
+            const { lib, key } = setupLib()
+            const cookieSetSpy = vi.spyOn(cookieStore, '_set')
+            const documentCookieWrites = vi.spyOn(document, 'cookie', 'set')
+
+            lib.register({ local_only: 'a' })
+            lib.register({ local_only: 'b' })
+
+            expect(cookieSetSpy).not.toHaveBeenCalled()
+            expect(documentCookieWrites).not.toHaveBeenCalled()
+            expect(localStore._parse(key).local_only).toBe('b')
+
+            lib.clear()
+            lib.destroy()
+        })
+
+        it('writes the cookie when a cookie-persisted property or cookie option changes', () => {
+            const { lib, key } = setupLib()
+            const cookieSetSpy = vi.spyOn(cookieStore, '_set')
+
+            lib.register({ distinct_id: 'user-2' })
+            expect(cookieSetSpy).toHaveBeenCalled()
+            expect(cookieStore._parse(key).distinct_id).toBe('user-2')
+
+            cookieSetSpy.mockClear()
+            lib.register({ local_only: 'with-new-expiry' }, 90)
+            expect(cookieSetSpy).toHaveBeenCalled()
+
+            lib.clear()
+            lib.destroy()
+        })
+
+        it('restores the cookie when document.cookie is cleared externally between writes', () => {
+            const { lib, key } = setupLib()
+            document.cookie = `${key}=; max-age=0; path=/`
+            expect(cookieStore._get(key)).toBeNull()
+
+            lib.register({ local_only: 'after-clear' })
+
+            expect(cookieStore._parse(key)).toMatchObject({ distinct_id: 'user-1', $device_id: 'dev-1' })
+
+            lib.clear()
+            lib.destroy()
+        })
+
+        it('retries the cookie write after a previous cookieStore._set failure', () => {
+            const { lib, key } = setupLib()
+            const failSpy = vi.spyOn(cookieStore, '_set').mockReturnValue(false)
+
+            lib.register({ distinct_id: 'user-2' })
+            expect(cookieStore._parse(key).distinct_id).toBe('user-1')
+            failSpy.mockRestore()
+
+            lib.register({ local_only: 'retry' })
+            expect(cookieStore._parse(key).distinct_id).toBe('user-2')
+
+            lib.clear()
+            lib.destroy()
+        })
+    })
+
+    it('writes the cookie when re-registering a previously written value over a newer sibling cookie', () => {
+        const token = uuidv7()
+        const key = `ph_${token}_posthog`
+        const lib = new PostHogPersistence({
+            ...makePostHogConfig(token, 'localStorage+cookie'),
+            token,
+            cookieWinsOnConflict: true,
+            cookie_persisted_properties: ['custom_property'],
+        })
+        lib.register({ distinct_id: 'user-1', custom_property: 'original' })
+
+        // Sibling subdomain changes the shared cookie to a different value.
+        document.cookie = `${key}=${encodeURIComponent(
+            JSON.stringify({ distinct_id: 'user-1', custom_property: 'sibling-value' })
+        )}; path=/`
+
+        // Explicitly registering the original value back must overwrite the sibling cookie.
+        lib.register({ custom_property: 'original' })
+
+        expect(cookieStore._parse(key).custom_property).toBe('original')
+
+        lib.clear()
+        lib.destroy()
+    })
+
+    it('restores the _cpm metadata sidecar when it is externally deleted while the main cookie is unchanged', () => {
+        const token = uuidv7()
+        const key = `ph_${token}_posthog`
+        const metadataKey = getCookiePersistedPropertiesMetadataName(key)
+        const lib = new PostHogPersistence({
+            ...makePostHogConfig(token, 'localStorage+cookie'),
+            token,
+            cookieWinsOnConflict: true,
+            cookie_persisted_properties: ['custom_property'],
+        })
+        lib.register({ distinct_id: 'user-1', custom_property: 'original' })
+        const originalMetadata = cookieStore._get(metadataKey)
+        expect(originalMetadata).not.toBeNull()
+
+        document.cookie = `${metadataKey}=; max-age=0; path=/`
+        expect(cookieStore._get(metadataKey)).toBeNull()
+
+        lib.register({ local_only: 'after-cpm-delete' })
+
+        expect(cookieStore._get(metadataKey)).toBe(originalMetadata)
+
+        lib.clear()
+        lib.destroy()
+    })
+
+    it('restores the _cpm metadata sidecar when a sibling overwrites it with a different property list while the main cookie is unchanged', () => {
+        const token = uuidv7()
+        const key = `ph_${token}_posthog`
+        const metadataKey = getCookiePersistedPropertiesMetadataName(key)
+        const lib = new PostHogPersistence({
+            ...makePostHogConfig(token, 'localStorage+cookie'),
+            token,
+            cookieWinsOnConflict: true,
+            cookie_persisted_properties: ['custom_property'],
+        })
+        lib.register({ distinct_id: 'user-1', custom_property: 'original' })
+        const originalMetadata = cookieStore._parse(metadataKey)
+
+        // Sibling subdomain writes a different custom-property list into _cpm while leaving main cookie intact.
+        cookieStore._set(
+            metadataKey,
+            getCookiePersistedPropertiesMetadata({ distinct_id: 'user-1', custom_property: 'original' }, [
+                'different_property',
+            ])
+        )
+        expect(cookieStore._parse(metadataKey).p).toEqual(['different_property'])
+
+        lib.register({ local_only: 'after-cpm-overwrite' })
+
+        expect(cookieStore._parse(metadataKey)).toEqual(originalMetadata)
+
+        lib.clear()
+        lib.destroy()
+    })
+})

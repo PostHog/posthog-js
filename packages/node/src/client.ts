@@ -88,6 +88,7 @@ import {
 import {
   type FeatureFlagEvaluationContext,
   FeatureFlagsPoller,
+  groupsInRequest,
   InconclusiveMatchError,
   isUsableGroupKey,
   RequiresServerEvaluation,
@@ -2541,7 +2542,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       }
     }
 
-    const { groups, disableGeoip } = options
+    const { disableGeoip } = options
+    const groups = groupsInRequest(options.groups)
     let { onlyEvaluateLocally, personProperties, groupProperties } = options
 
     const adjustedProperties = this.addLocalPersonAndGroupProperties(
@@ -3243,7 +3245,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       return { featureFlags: {}, featureFlagPayloads: {} }
     }
 
-    const { groups, disableGeoip, flagKeys } = resolvedOptions || {}
+    const { disableGeoip, flagKeys } = resolvedOptions || {}
+    const groups = groupsInRequest(resolvedOptions?.groups)
     let { onlyEvaluateLocally, personProperties, groupProperties } = resolvedOptions || {}
     const knownAbsentPropertyKeys = readKnownAbsentPropertyKeys(resolvedOptions || {})
 
@@ -3428,7 +3431,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       })
     }
 
-    const { groups, disableGeoip } = resolvedOptions || {}
+    const { disableGeoip } = resolvedOptions || {}
+    const groups = groupsInRequest(resolvedOptions?.groups)
     const flagKeys = resolvedOptions?.flagKeys ?? undefined
     const knownAbsentPropertyKeys = readKnownAbsentPropertyKeys(resolvedOptions || {})
 
@@ -4495,6 +4499,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       this._logger.warn('The client is disabled')
       return undefined
     }
+
+    groups = groupsInRequest(groups)
 
     // Use properties directly from options if they exist
     const finalPersonProperties = sendFeatureFlagsOptions?.personProperties || {}

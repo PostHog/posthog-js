@@ -1232,6 +1232,119 @@ describe('known-absent property keys', () => {
       )
     })
 
+    const groupKeyFilter = (value: string): object => ({
+      key: '$group_key',
+      type: 'group',
+      group_type_index: 0,
+      operator: 'exact',
+      value: [value],
+    })
+    class DatabaseId {
+      toJSON(): string {
+        return 'beta'
+      }
+    }
+
+    it.each([
+      ['a database ID', new DatabaseId(), 'beta'],
+      ['a Date', new Date('2026-01-02T03:04:05.678Z'), '2026-01-02T03:04:05.678Z'],
+      ['a boxed string', Object('beta'), 'beta'],
+      ['a BigInt', BigInt(42), '42'],
+    ])('%s counts as the text that a /flags request carries', async (_name, groupKey, text) => {
+      const byOrganization = { aggregation_group_type_index: 0 }
+      const holdout = { id: 727, exclusion_percentage: 100 }
+      const half = { ...byOrganization, groups: [{ properties: [], rollout_percentage: 50 }] }
+      setup(
+        {
+          ...allFlags,
+          flags: [
+            orgFlag,
+            mixedFlag,
+            personChild,
+            { ...flag('org-key', [groupKeyFilter(text)], byOrganization), id: 5 },
+            { ...flag('org-holdout', [], { ...byOrganization, holdout }), id: 6 },
+            // Every text above hashes into the 50% rollout of org-half-3, and none into that of org-half-14.
+            { ...flag('org-half-3', [], half), id: 7 },
+            { ...flag('org-half-14', [], half), id: 8 },
+          ],
+        },
+        remote
+      )
+      const groups = { organization: groupKey } as any
+      const expected = {
+        'org-flag': true,
+        mixed: true,
+        'person-child': true,
+        'org-key': true,
+        'org-holdout': 'holdout-727',
+        'org-half-3': true,
+        'org-half-14': false,
+      }
+
+      expect(await posthog.getAllFlags('user', { groups })).toEqual(expected)
+      const snapshot = await posthog.evaluateFlags('user', { groups })
+      for (const [key, value] of Object.entries(expected)) {
+        expect(snapshot.getFlag(key)).toBe(value)
+        expect(await posthog.getFeatureFlag(key, 'user', { groups })).toBe(value)
+      }
+
+      for (const onlyEvaluateLocally of [true, false]) {
+        await posthog.captureImmediate({
+          distinctId: 'user',
+          event: 'with-flags',
+          groups,
+          sendFeatureFlags: { onlyEvaluateLocally },
+        })
+      }
+      const events = sentEvents(mockedFetch)
+      expect(events).toHaveLength(2)
+      for (const { properties } of events) {
+        for (const [key, value] of Object.entries(expected)) {
+          expect(properties[`$feature/${key}`]).toBe(value)
+        }
+      }
+      expect(flagsRequests()).toHaveLength(0)
+    })
+
+    it('capture requests flags with the text of a BigInt key when no local definitions are loaded', async () => {
+      setup({ flags: [] }, remote)
+
+      await posthog.captureImmediate({
+        distinctId: 'user',
+        event: 'with-flags',
+        groups: { organization: BigInt(42) } as any,
+        sendFeatureFlags: true,
+      })
+      expect(flagsRequests().map(({ groups }) => groups)).toEqual([{ organization: '42' }])
+      expect(sentEvents(mockedFetch)[0].properties['$feature/org-flag']).toBe('remote')
+    })
+
+    it('a flag read resolves a key object once, under the name of its group type', async () => {
+      setup(allFlags, remote)
+      const names: string[] = []
+      const groupKey = { toJSON: (name: string) => `${names.push(name)}` }
+
+      await posthog.getAllFlags('user', { groups: { organization: groupKey } as any, onlyEvaluateLocally: true })
+      expect(names).toEqual(['organization'])
+    })
+
+    it.each([
+      [
+        'throws',
+        () => {
+          throw new Error('toJSON failed')
+        },
+        // A request can't carry this key, so person-key stays unresolved.
+        { 'org-flag': false },
+      ],
+      ['returns an object', () => ({ id: 'beta' }), { 'org-flag': false, 'person-key': false }],
+    ])('a key whose toJSON method %s still counts as no group key', async (_name, toJSON, expected) => {
+      setup({ ...allFlags, flags: [orgFlag, { ...flag('person-key', [groupKeyFilter('beta')]), id: 5 }] }, remote)
+
+      const groups = { organization: { toJSON } } as any
+      expect(await posthog.getAllFlags('user', { groups, onlyEvaluateLocally: true })).toEqual(expected)
+    })
+
     it.each(['acme', 0])('a usable key %j without the needed group properties stays inconclusive', async (groupKey) => {
       setup(allFlags, remote)
 
