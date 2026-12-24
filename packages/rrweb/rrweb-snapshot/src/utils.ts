@@ -962,7 +962,8 @@ export function maskInputValue({
 }): string {
   let text = value || '';
   // maskInputFn can return the value unchanged, so it does not apply to an ignored input.
-  if (ignored) return '*'.repeat(text.length);
+  // The width is fixed because a site can use maskInputFn to hide the length.
+  if (ignored) return text && '********';
 
   if (shouldMaskInputValue(element, maskInputOptions, tagName, type)) {
     if (maskInputFn) {
