@@ -102,4 +102,23 @@ describe('privacy class names with CSS punctuation', () => {
     expect(recorded).not.toContain('secret1');
     expect(recorded).not.toContain('secret2');
   });
+
+  it.each(['private.other', 'none, .private'])(
+    'masks and blocks by the selector %s in a full snapshot',
+    (selector) => {
+      const html =
+        '<div class="private other"><p>secret</p></div><p>public</p>';
+      for (const options of [
+        { maskTextClass: selector },
+        { blockClass: selector },
+      ]) {
+        events = [];
+        start(html, options);
+        stop?.();
+        const recorded = JSON.stringify(events);
+        expect(recorded).not.toContain('secret');
+        expect(recorded).toContain('public');
+      }
+    },
+  );
 });
