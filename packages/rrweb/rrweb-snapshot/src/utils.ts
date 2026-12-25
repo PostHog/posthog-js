@@ -915,9 +915,10 @@ export function restoreSelectState(node: Node | null, mirror: Mirror): void {
 const CREDENTIAL_AUTOCOMPLETE =
   /(?:^|\s)(?:current-password|new-password|one-time-code)(?:\s|$)/i;
 
-// The type each input had when its value was masked.
-// The page can change the type, class or autocomplete later, while the typed value is still there.
-const maskedInputTypes = new WeakMap<Element, Lowercase<string>>();
+// Fields whose text was masked, and whether they were ignored.
+// The page can change the type, class or autocomplete later, while the text is still there.
+// They stay masked under any later options, because nothing shows where the text came from.
+const maskedFields = new WeakMap<Element, boolean>();
 
 function hasCredentialAutocomplete(element: Element): boolean {
   try {
@@ -933,7 +934,7 @@ function hasCredentialAutocomplete(element: Element): boolean {
 /**
  * Whether an input is ignored or the mask options cover it.
  * The `password` option also covers an input whose `autocomplete` names a password or a one-time code.
- * `getInputType` keeps returning the type of an input that was masked here, so that it stays masked.
+ * A field with text that was masked here stays masked, and `getInputType` returns `password` for it.
  */
 export function shouldMaskInputValue(
   element: Element,
@@ -942,28 +943,26 @@ export function shouldMaskInputValue(
   type: string | null,
   ignored = false,
 ): boolean {
-  const asPassword =
-    ignored ||
-    (!!maskInputOptions.password && hasCredentialAutocomplete(element));
+  const isCredential =
+    type === 'password' || hasCredentialAutocomplete(element);
   const masked =
-    asPassword ||
+    ignored ||
+    maskedFields.has(element) ||
     !!maskInputOptions[toLowerCase(tagName) as keyof MaskInputOptions] ||
-    !!(type && maskInputOptions[toLowerCase(type) as keyof MaskInputOptions]);
-  // The value of the other types is a label or a choice, not typed text.
-  if (masked && type && !/^(?:radio|checkbox|submit|button|select)/.test(type)) {
-    if (
-      asPassword ||
-      type === 'password' ||
-      (element as HTMLInputElement).value
-    ) {
-      maskedInputTypes.set(
-        element,
-        asPassword ? 'password' : toLowerCase(type),
-      );
-    } else {
-      // An empty text field has nothing to hide, and the page can reuse it as a button with a label.
-      maskedInputTypes.delete(element);
-    }
+    !!(type && maskInputOptions[toLowerCase(type) as keyof MaskInputOptions]) ||
+    !!(maskInputOptions.password && isCredential);
+  if (
+    masked &&
+    type &&
+    // The value of these types is a label or a choice, not typed text.
+    !/^(?:radio|checkbox|submit|button|select)/.test(type) &&
+    // The page can reuse an empty text field as a button, and its label must stay readable.
+    (ignored ||
+      isCredential ||
+      (element as HTMLInputElement).value ||
+      element.getAttribute('value'))
+  ) {
+    maskedFields.set(element, ignored || !!maskedFields.get(element));
   }
   return masked;
 }
@@ -988,7 +987,7 @@ export function maskInputValue({
   let text = value || '';
   // maskInputFn can return the value unchanged, so it does not apply to an ignored input.
   // The width is fixed because a site can use maskInputFn to hide the length.
-  if (ignored) return text && '********';
+  if (ignored || maskedFields.get(element)) return text && '********';
 
   if (shouldMaskInputValue(element, maskInputOptions, tagName, type)) {
     if (maskInputFn) {
@@ -1129,16 +1128,20 @@ export function isNodeMetaEqual(a: serializedNode, b: serializedNode): boolean {
  * This takes care of the case where a password input is changed to a text input.
  * In this case, we continue to consider this of type password, in order to avoid leaking sensitive data
  * where passwords should be masked.
- * An input that was masked also keeps the type it had then.
+ * A field with text that was masked is treated the same way.
  */
 export function getInputType(element: HTMLElement): Lowercase<string> | null {
   try {
     // when omitting the type of input element(e.g. <input />), the type is treated as text
     const type = (element as HTMLInputElement).type;
 
-    return type === 'password' || element.hasAttribute('data-rr-is-password')
+    return maskedFields.has(element) ||
+      element.hasAttribute('data-rr-is-password')
       ? 'password'
-      : maskedInputTypes.get(element) || (type ? toLowerCase(type) : null);
+      : type
+      ?
+        toLowerCase(type)
+      : null;
   } catch {
     // reading the native `type` accessor / `hasAttribute` on a non-native
     // `this` (a proxy or cross-realm object) throws 'Illegal invocation';

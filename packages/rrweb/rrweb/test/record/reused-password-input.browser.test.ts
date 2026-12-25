@@ -242,6 +242,74 @@ describe('a masked input that is reused as another type', () => {
     },
   );
 
+  it.each<[string, string, string[], object, object?]>([
+    [
+      'an ignored field loses its class and passwords are not masked',
+      '<input type="email" class="ignored">',
+      ['unignore'],
+      { maskInputOptions: { email: true, password: false } },
+    ],
+    [
+      'an ignored field loses its class and maskInputFn keeps the text',
+      '<input type="search" class="ignored">',
+      ['unignore'],
+      { maskAllInputs: true, maskInputFn: 'keep' },
+    ],
+    [
+      'recording restarts with other options after the type changed',
+      '<input type="email">',
+      ['retype', 'restart'],
+      { maskAllInputs: true },
+      { maskInputOptions: { text: true, password: false } },
+    ],
+    [
+      'a prefilled field is cleared and becomes a checkbox',
+      '<input type="text" value="typed-text">',
+      ['clear', 'checkbox'],
+      { maskAllInputs: true },
+    ],
+  ])('stays masked when %s', async (_, html, steps, options, restart) => {
+    await page.setContent(html);
+    await page.evaluate(code);
+    const events = await page.evaluate(
+      async (steps, options, restart) => {
+        const win = window as unknown as TestWindow;
+        const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+        win.events = [];
+        const start = ({ maskInputFn, ...rest }: Record<string, unknown>) =>
+          win.rrweb.record({
+            emit: (event) => win.events.push(event),
+            ignoreClass: 'ignored',
+            maskAllInputs: false,
+            ...rest,
+            ...(maskInputFn ? { maskInputFn: (text: string) => text } : {}),
+          });
+        let stop = start(options as Record<string, unknown>);
+        const input = document.querySelector('input')!;
+        input.value = 'typed-text';
+        await settle();
+        for (const step of steps) {
+          if (step === 'unignore') input.className = '';
+          if (step === 'retype') input.type = 'text';
+          if (step === 'clear') input.value = '';
+          if (step === 'checkbox') input.type = 'checkbox';
+          if (step === 'restart') {
+            stop?.();
+            stop = start(restart as Record<string, unknown>);
+          }
+          await settle();
+        }
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        win.rrweb.record.takeFullSnapshot();
+        return JSON.stringify(win.events);
+      },
+      steps,
+      options,
+      restart,
+    );
+    expect(events).not.toContain('typed-text');
+  });
+
   it('records the label of an empty text field that is reused as a button', async () => {
     await page.setContent('<input type="text">');
     await page.evaluate(code);
@@ -254,10 +322,6 @@ describe('a masked input that is reused as another type', () => {
         maskAllInputs: true,
       });
       const input = document.querySelector('input')!;
-      input.value = 'typed-text';
-      await settle();
-      input.value = '';
-      await settle();
       input.type = 'submit';
       input.value = 'Continue';
       await settle();

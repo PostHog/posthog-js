@@ -1121,7 +1121,7 @@ function serializeElementNode(
       inputType,
       ignored,
     );
-    // A masked input keeps its inputType when it becomes another type. The browser then copies the typed text to the `value` attribute.
+    // inputType is 'password' for a masked field that becomes another type. The browser then copies the typed text to the `value` attribute.
     const recordsValue =
       inputType !== 'radio' &&
       inputType !== 'checkbox' &&

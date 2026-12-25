@@ -606,7 +606,7 @@ function initInputObserver({
     let isChecked = false;
     let selectedOptionIds: number[] | undefined;
 
-    // `type` is the old type for a masked input that became a radio button or checkbox.
+    // `type` is 'password' for a masked input that became a radio button or checkbox.
     const currentType = (target as HTMLInputElement).type;
     if (currentType === 'radio' || currentType === 'checkbox') {
       isChecked = (target as HTMLInputElement).checked;
