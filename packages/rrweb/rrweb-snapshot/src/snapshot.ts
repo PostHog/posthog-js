@@ -310,17 +310,6 @@ export function isStylesheetLink(rel: unknown): boolean {
   return toLowerCase(rel).split(/\s+/).includes('stylesheet');
 }
 
-// Whether the element has the class, or matches a class option that holds a selector, such as `private, .other`.
-function hasClass(element: Element, className: string): boolean {
-  if (element.classList.contains(className)) return true;
-  if (!/[^\w-]/.test(className)) return false;
-  try {
-    return element.matches(`.${className}`);
-  } catch {
-    return false;
-  }
-}
-
 export function _isBlockedElement(
   element: Element,
   blockClass: string | RegExp,
@@ -328,7 +317,7 @@ export function _isBlockedElement(
 ): boolean {
   try {
     if (typeof blockClass === 'string') {
-      if (hasClass(element, blockClass)) {
+      if (element.classList.contains(blockClass)) {
         return true;
       }
     } else if (classMatchesRegex(element, blockClass, false)) {
@@ -447,7 +436,7 @@ export function needMaskingText(
   try {
     if (!checkAncestors) {
       if (typeof maskTextClass === 'string') {
-        if (hasClass(el, maskTextClass)) return true;
+        if (el.classList.contains(maskTextClass)) return true;
       } else if (classMatchesRegex(el, maskTextClass, false)) return true;
       return !!maskTextSelector && el.matches(maskTextSelector);
     }
