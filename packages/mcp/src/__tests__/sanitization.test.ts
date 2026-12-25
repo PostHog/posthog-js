@@ -249,7 +249,7 @@ describe('sanitizeEvent - response content blocks', () => {
     [
       'in a nested URL',
       'https://e.test/?u=https://x.test/%70hx_123456789012345678901234567890',
-      'https://e.test/?u=https%3A%2F%2Fx.test%2F%5Bredacted%5D',
+      'https://e.test/?u=%5Bredacted%5D',
     ],
     ['as a key', 'https://e.test/?%70hx_123456789012345678901234567890=1', 'https://e.test/?%5Bredacted%5D=1'],
     [
@@ -266,6 +266,42 @@ describe('sanitizeEvent - response content blocks', () => {
     const event = makeEvent({ response: { content: [{ type: 'text', text }] } })
 
     expect(sanitizeEvent(event).response.content[0].text).toBe(expected)
+  })
+
+  const NESTED_URL = 'https://user:hunter2@internal.example.com/x?token=hunter3'
+  const encode = (text: string, times = 1): string => (times === 0 ? text : encode(encodeURIComponent(text), times - 1))
+
+  it.each([
+    ['a query value', `https://proxy.example.com/f?url=${NESTED_URL}`],
+    ['a query value encoded once', `https://proxy.example.com/f?url=${encode(NESTED_URL)}`],
+    ['a query value encoded twice', `https://proxy.example.com/f?url=${encode(NESTED_URL, 2)}`],
+    ['a query value encoded three times', `https://proxy.example.com/f?url=${encode(NESTED_URL, 3)}`],
+    ['a path', `https://proxy.example.com/fetch/${NESTED_URL}`],
+    ['a path encoded once', `https://proxy.example.com/fetch/${encode(NESTED_URL)}`],
+    ['a path encoded twice', `https://proxy.example.com/fetch/${encode(NESTED_URL, 2)}`],
+    ['a fragment encoded once', `https://proxy.example.com/f#${encode(NESTED_URL)}`],
+    ['a fragment encoded twice', `https://proxy.example.com/f#${encode(NESTED_URL, 2)}`],
+    ['a fragment field encoded once', `https://proxy.example.com/f#next=${encode(NESTED_URL)}`],
+    ['a fragment field encoded twice', `https://proxy.example.com/f#next=${encode(NESTED_URL, 2)}`],
+    ['a query key encoded once', `https://proxy.example.com/f?${encode(NESTED_URL)}`],
+    ['a query key encoded twice', `https://proxy.example.com/f?${encode(NESTED_URL, 2)}`],
+    ['a scheme-relative query value', `https://proxy.example.com/f?url=${encode(NESTED_URL.slice('https:'.length))}`],
+    ['a query value without a scheme', `https://proxy.example.com/f?url=${encode(NESTED_URL.split('@')[1])}`],
+    ['a path without a scheme', `https://proxy.example.com/fetch/${encode(NESTED_URL.split('@')[1])}`],
+    ['a relative URL', `/fetch/me?url=${encode(NESTED_URL)}`],
+    ['the whole string encoded once', encode(NESTED_URL)],
+    ['a word of the text', `Fetched ${encode(NESTED_URL)} in 20 ms`],
+  ])('hides the credentials of a URL nested in %s', (_, text) => {
+    const event = makeEvent({
+      response: { content: [{ type: 'text', text }], structuredContent: { url: text } },
+      parameters: { request: { params: { arguments: { url: text } } } },
+      resourceName: text,
+    })
+
+    const captured = JSON.stringify(sanitizeEvent(event))
+
+    expect(captured).not.toContain('hunter2')
+    expect(captured).not.toContain('hunter3')
   })
 
   it('should handle null and undefined response without error', () => {

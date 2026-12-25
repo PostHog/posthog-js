@@ -38,21 +38,48 @@ const SENSITIVE_KEY_PATTERN =
 // is over-matching ordinary prose (`Error:foo`, `at12:30`, `C:\path`), which is
 // harmless: a match with nothing to redact is returned byte-for-byte, so the
 // text around it is never rewritten.
-const URL_PATTERN = /[a-z][a-z0-9+.-]{0,63}:[^\s<>"]+/gi
+//
+// A relative reference has no scheme, so two more alternatives find one, the same
+// two as in posthog-python and posthog-go. `//authority` matches from its `//`;
+// from `user:` on, `user` would read as the scheme and the password would stay. A
+// path-relative reference (`/cb?code=x`) matches from its `?` or `#`, because the
+// path in front is never rewritten and scanning for it would be quadratic.
+const ADDRESS_PATTERN = /[a-z][a-z0-9+.-]{0,63}:[^\s<>"]+|\/\/[^\s<>"/?#][^\s<>"]*/i
+const URL_PATTERN = /* @__PURE__ */ (() => new RegExp(`${ADDRESS_PATTERN.source}|[?#][^\\s<>"]+`, 'i'))()
+/** A run of characters a URL can contain. A URL match always runs to the end of its word. */
+const WORD_PATTERN = /[^\s<>"]+/g
 // A character no URL match can contain, so a cut just after one splits no URL.
 const URL_END_PATTERN = /[\s<>"]/
-/** The same pattern without `g`, for asking whether a value holds a URL at all. */
-const URL_PATTERN_ONCE = /* @__PURE__ */ (() => new RegExp(URL_PATTERN.source, 'i'))()
-/** Finds the first scheme that brings a real authority, i.e. what the pattern required before it went authority-less. */
-const URL_AUTHORITY_SEARCH = /[a-z][a-z0-9+.-]{0,63}:\/\//i
-/** The same, anchored: does this match *open* with an authority? */
-const URL_AUTHORITY_PATTERN = /* @__PURE__ */ (() => new RegExp(`^${URL_AUTHORITY_SEARCH.source}`, 'i'))()
-/** Every authority start in a value, in order. */
-const URL_AUTHORITY_SEARCH_ALL = /* @__PURE__ */ (() => new RegExp(URL_AUTHORITY_SEARCH.source, 'gi'))()
-/** The field separators. `?` and `#` are structural only as delimiters — see {@link isStructural}. */
+/** Does this address open with an authority? */
+const URL_AUTHORITY_PATTERN = /^(?:[a-z][a-z0-9+.-]{0,63}:)?\/\//i
+/** The scheme and authority of an address, either of which may be missing. */
+const URL_ORIGIN_PATTERN = /^(?:[a-z][a-z0-9+.-]*:)?(?:\/\/[^/\\]*)?/i
+const MAX_SCHEME_LENGTH = 64
+/** Where an authority can start: at its `//`, or at a scheme that a parser reads one after without `//`. */
+const AUTHORITY_SEARCH = /\/\/|(?:https?|wss?|ftp):(?!\/\/)/gi
+/** The field separators. `?` and `#` are structural only as delimiters — see {@link readStructure}. */
 const URL_FIELD_CHARACTERS = '=&'
-/** The legacy field separator. Never split on, only checked; see {@link sanitizeUrlFieldValue}. */
-const LEGACY_FIELD_SEPARATOR = ';'
+/**
+ * Where user info shows: at its `@`, or at a `:` in an authority that no port
+ * follows, unless the host is an IPv6 address. The personal data pass can read the end of a password as an email
+ * (`//user:long-pass@host.com`), so its marker counts as the `@` it replaced. The
+ * marker's `]` may be split off as trailing punctuation.
+ */
+const USER_INFO_PATTERN =
+  /@|\[redacted|(?:\/\/|(?:https?|wss?|ftp):[\\/]?)(?!\[[\da-f:.]+\](?::\d*)?(?:[\\/\s]|$))[^\\/\s]*:(?!\d*(?:[\\/\s]|$))/i
+/** What makes an address more than scheme, host and path; see {@link isPlainAddress}. */
+const NOT_PLAIN_PATTERN = /* @__PURE__ */ (() => new RegExp(`[?#;&=]|${USER_INFO_PATTERN.source}`, 'i'))()
+/** The `@` that can end user info, encoded any number of times, or the marker that replaced it. */
+const USER_INFO_END_PATTERN = /@|%(?:25)*40|\[redacted/i
+/** A field's name: what stands before a `=`, after a separator, a delimiter, or the legacy `;`. */
+const FIELD_NAME_PATTERN = /(?:^|[?#&;])([^=?#&;]*)=/g
+/** An ASCII character percent-encoded any number of times: `%40`, `%2540`, `%252540`. */
+const ENCODED_ASCII_PATTERN = /%(?:25)*([0-7][0-9a-f])/gi
+const ENCODED_ASCII_PATTERN_ONCE = /%[0-7][0-9a-f]/i
+/** Where decoded text opens an authority. A parser takes `https:host`, `https:/host` and `https:\\host` for one too. */
+const DECODED_AUTHORITY_PATTERN = /[\\/]{2}|[a-z]:[\\/]|(?:https?|wss?|ftp):/i
+/** The schemes that need no `//` in front of an authority. */
+const SPECIAL_SCHEME_PATTERN = /(?:https?|wss?|ftp):/i
 // The terminal class above also absorbs the prose punctuation that follows a URL
 // in a sentence, `'` included now that a URL can contain one. See
 // `splitTrailingPunctuation`.
@@ -131,9 +158,17 @@ export function shouldRedactKey(key: string): boolean {
   return SENSITIVE_KEY_PATTERN.test(key)
 }
 
+/**
+ * Whether a field's name marks its value as a credential. A name can hold a `?`,
+ * `#`, `;` or `&` of its own (`?//x.test/cb?token=…`, `?a%26token=…`), so what
+ * follows the last one is a name too.
+ */
 function shouldRedactQueryKey(key: string): boolean {
-  return (
-    shouldRedactKey(key) || SENSITIVE_QUERY_KEY_SEGMENT_PATTERN.test(key) || SENSITIVE_QUERY_KEY_EXACT_PATTERN.test(key)
+  return [key, ...['?', '#', ';', '&'].map((mark) => key.slice(key.lastIndexOf(mark) + 1))].some(
+    (name) =>
+      shouldRedactKey(name) ||
+      SENSITIVE_QUERY_KEY_SEGMENT_PATTERN.test(name) ||
+      SENSITIVE_QUERY_KEY_EXACT_PATTERN.test(name)
   )
 }
 
@@ -159,39 +194,133 @@ function exceedsUrlFieldLimit(fields: string): boolean {
 
 /** How much of the sanitizer one call is allowed to apply. */
 interface UrlSanitizeMode {
-  /** Sanitize a URL found inside a retained field value. Off past depth 1. */
+  /** Sanitize a URL found in a fragment's text, rather than drop the text. Off past depth 1. */
   allowNestedUrls: boolean
   /** Split prose punctuation off the end. Off when the match is a whole string. */
   stripPunctuation: boolean
 }
 
-/** Whether any `;`-separated piece of `value` names a credential. */
-function hasLegacySensitiveField(value: string): boolean {
-  return value.split(LEGACY_FIELD_SEPARATOR).some((piece) => shouldRedactQueryKey(piece.split('=', 1)[0]))
+/** Whether text holds a PostHog token, or reads as a field list with a credential: `a=1&password=x`, `/cb?code=x`. */
+function holdsNamedCredential(text: string): boolean {
+  if (redactCredentials(text) !== text) {
+    return true
+  }
+  // One name at a time: the text can be megabytes long, and a list of its fields longer.
+  const names = new RegExp(FIELD_NAME_PATTERN)
+  for (let field = names.exec(text); field; field = names.exec(text)) {
+    if (shouldRedactQueryKey(field[1].trim())) {
+      return true
+    }
+  }
+  return false
+}
+
+/**
+ * Whether `text` passes `test` once every percent-escape in it is decoded, at any
+ * depth. The decoded text only answers this question and is never captured: what
+ * `test` finds makes the caller drop `text` whole. An escape left over was
+ * written to survive decoding (`%25%34%30`), so it counts as found.
+ */
+function decodedMatches(text: string, test: (decoded: string) => boolean): boolean {
+  const decoded = decodeFully(text)
+  return ENCODED_ASCII_PATTERN_ONCE.test(decoded) || test(decoded)
+}
+
+function decodeFully(text: string): string {
+  return text.replace(ENCODED_ASCII_PATTERN, (_escape, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+}
+
+/** Whether percent-escapes hide a credential in text that no field rule reads: user info or a named field. */
+function hidesCredential(text: string): boolean {
+  return (
+    ENCODED_ASCII_PATTERN_ONCE.test(text) &&
+    decodedMatches(text, (decoded) => {
+      const authority = decoded.search(DECODED_AUTHORITY_PATTERN)
+      return (authority >= 0 && USER_INFO_PATTERN.test(decoded.slice(authority))) || holdsNamedCredential(decoded)
+    })
+  )
+}
+
+/**
+ * Whether an address found inside a query or fragment is only scheme, host and
+ * path. Anything else there is dropped whole, never parsed: decoding made its
+ * delimiters ambiguous, so a second parse of `password=pre%26secret` would
+ * publish the part it got wrong. posthog-python and posthog-go share this rule.
+ */
+function isPlainAddress(address: string): boolean {
+  return !decodedMatches(address, (decoded) => NOT_PLAIN_PATTERN.test(decoded))
+}
+
+/** Whether `text` ends inside an authority, so user info can go on after it. */
+function endsInAuthority(text: string): boolean {
+  let start = text.length
+  while (start > 0 && !'/\\?#'.includes(text[start - 1])) {
+    start--
+  }
+  return (
+    /[:\\/][\\/]$/.test(text.slice(Math.max(0, start - 2), start)) || SPECIAL_SCHEME_PATTERN.test(text.slice(start))
+  )
+}
+
+/** Whether user info that is still open can end in `text`, before a character it cannot hold. */
+function closesUserInfo(text: string): boolean {
+  return USER_INFO_END_PATTERN.test(text.split(/[/?#]/, 1)[0])
+}
+
+/**
+ * Splits a field list, keeping the pieces one nested address may run through
+ * together: up to the last `@` before a `/`, `?` or `#`. A password can hold a
+ * literal `&`, `=` or `@` (`?url=https://user:1&a=b@host`), and its parts look
+ * harmless as separate fields. `?url=https://host:1&to=b@host` reads the same, so
+ * an address right before an email is masked too.
+ */
+function splitFields(fields: string): string[] {
+  const pieces = fields.split('&').filter((piece) => piece !== '')
+  const closing = pieces.map(closesUserInfo)
+  const ending = pieces.map((piece) => /[/?#]/.test(piece))
+  const joined: string[] = []
+  for (let index = 0; index < pieces.length; index++) {
+    let last = index
+    if (endsInAuthority(pieces[index]) || endsInAuthority(decodeFully(pieces[index]))) {
+      for (let next = index + 1; next < pieces.length; next++) {
+        if (closing[next]) {
+          last = next
+        }
+        if (ending[next]) {
+          break
+        }
+      }
+    }
+    joined.push(pieces.slice(index, last + 1).join('%26'))
+    index = last
+  }
+  return joined
+}
+
+/**
+ * Whether a decoded field name holds a credential itself: fields of its own, or an
+ * address with user info, which can go on into the value (`https://user:pre=fix@host`).
+ */
+function holdsCredentialInKey(key: string, value: string): boolean {
+  return decodedMatches(
+    key,
+    (decoded) =>
+      (URL_PATTERN.test(decoded) &&
+        (USER_INFO_PATTERN.test(decoded) || (endsInAuthority(decoded) && closesUserInfo(value)))) ||
+      holdsNamedCredential(decoded)
+  )
 }
 
 /** The sanitized value of one query or fragment field. */
-function sanitizeUrlFieldValue(key: string, value: string, allowNestedUrls: boolean): string {
-  if (shouldRedactQueryKey(key)) {
+function sanitizeUrlFieldValue(key: string, value: string): string {
+  // The value goes whole when a piece of it names a credential. Splitting it
+  // would cut `?password=prefix;rest` in two and publish the tail as a bare key.
+  if (decodedMatches(key, shouldRedactQueryKey) || decodedMatches(value, holdsNamedCredential)) {
     return REDACTED_VALUE
   }
-  // `;` once separated fields the way `&` does, so a value carrying one may hold
-  // a credential field inside it. Splitting on it is not an option — that cuts a
-  // credential's own value in two and publishes the tail as a bare key
-  // (`?password=prefix;rest`) — so instead the whole value goes when any piece
-  // of it names a credential.
-  if (value.includes(LEGACY_FIELD_SEPARATOR) && hasLegacySensitiveField(value)) {
-    return REDACTED_VALUE
-  }
-  if (!URL_PATTERN_ONCE.test(value)) {
-    return value
-  }
-  // One level of nesting is the whole budget. Past it a URL-bearing value is
-  // dropped rather than trusted: nothing deeper would sanitize it, so a gateway
-  // address wrapping a gateway address would otherwise ship its credentials.
-  return allowNestedUrls
-    ? sanitizeUrlsInString(value, { allowNestedUrls: false, stripPunctuation: true })
-    : REDACTED_VALUE
+  return decodedMatches(value, (decoded) => URL_PATTERN.test(decoded) && NOT_PLAIN_PATTERN.test(decoded))
+    ? REDACTED_VALUE
+    : value
 }
 
 /**
@@ -204,27 +333,36 @@ function sanitizeUrlFieldValue(key: string, value: string, allowNestedUrls: bool
  */
 function sanitizeUrlFields(
   fields: string,
-  allowNestedUrls: boolean
+  keepBareKeys = false
 ): { changed: boolean; lastFieldSensitive: boolean; serialized: string } {
   const sanitized = new URLSearchParams()
   let changed = false
   let lastFieldSensitive = false
+  // Parsing drops only the empty pieces, so these line up with the parsed fields.
+  const pieces = splitFields(fields)
+  let index = 0
   // Parsing decodes each field, which can turn an encoded PostHog token
   // (`%70hx_...`) into a plain one, so tokens are redacted again after decoding.
-  for (const [decodedKey, decodedValue] of new URLSearchParams(fields)) {
+  // The parser eats one leading `?`; without one of our own it would eat the text's.
+  for (const [decodedKey, decodedValue] of new URLSearchParams(`?${pieces.join('&')}`)) {
+    // `session?.token` is code. A field without `=` has no value to redact.
+    const isBareKey = keepBareKeys && !pieces[index++].includes('=')
     const key = redactCredentials(decodedKey)
     const value = redactCredentials(decodedValue)
     changed ||= key !== decodedKey || value !== decodedValue
-    const sanitizedValue = sanitizeUrlFieldValue(key, value, allowNestedUrls)
+    const keyHoldsCredential = holdsCredentialInKey(key, value)
+    const sanitizedKey = keyHoldsCredential ? REDACTED_VALUE : key
+    const sanitizedValue = isBareKey ? value : keyHoldsCredential ? REDACTED_VALUE : sanitizeUrlFieldValue(key, value)
     // `changed` is compared, not inferred from the key: the PostHog-token pass
     // runs first, so a value can already read `[redacted]`, and calling that a
     // change would re-serialize the field only to percent-encode it.
-    changed ||= sanitizedValue !== value
+    const rewritten = sanitizedKey !== key || sanitizedValue !== value
+    changed ||= rewritten
     // Sensitivity is the separate question — whether what follows this field
     // could be more of a credential — and an already-redacted value is still a
     // credential's field.
-    lastFieldSensitive = shouldRedactQueryKey(key) || sanitizedValue !== value
-    sanitized.append(key, sanitizedValue)
+    lastFieldSensitive = rewritten || (!isBareKey && decodedMatches(key, shouldRedactQueryKey))
+    sanitized.append(sanitizedKey, sanitizedValue)
   }
   return { changed, lastFieldSensitive, serialized: sanitized.toString() }
 }
@@ -289,7 +427,7 @@ function sanitizeFragmentPart(part: string, allowNestedUrls: boolean): { value: 
   if (!part.includes('=')) {
     return { value: sanitizeFragmentText(part, allowNestedUrls), lastFieldSensitive: false }
   }
-  const fields = sanitizeUrlFields(part, allowNestedUrls)
+  const fields = sanitizeUrlFields(part)
   // Verbatim unless something was actually rewritten: only the part that changed
   // should change encoding.
   return { value: fields.changed ? fields.serialized : part, lastFieldSensitive: fields.lastFieldSensitive }
@@ -300,134 +438,146 @@ function sanitizeFragmentPart(part: string, allowNestedUrls: boolean): { value: 
  * `#intro`, or the route in front of a field list. It is text, and text can
  * carry an address, so it gets the URL pass.
  *
- * Depth is capped the way a field value's is: at the nested level a URL-bearing
- * text is dropped rather than descended into. That is also what stops
- * `resource:x#resource:x#…` from recursing once per `#`.
+ * Depth is capped at one: past it, a text that holds a URL is dropped rather than
+ * descended into. That is also what stops `resource:x#resource:x#…` from
+ * recursing once per `#`.
  */
 function sanitizeFragmentText(text: string, allowNestedUrls: boolean): string {
   if (!allowNestedUrls) {
-    return URL_PATTERN_ONCE.test(text) ? REDACTED_VALUE : text
+    // Not `URL_PATTERN`: a further `#` is no address, and `###` is a Markdown heading.
+    return ADDRESS_PATTERN.test(text) || hidesCredential(text) ? REDACTED_VALUE : text
   }
   return sanitizeUrlsInString(text, { allowNestedUrls: false, stripPunctuation: true })
 }
 
 /**
- * Every offset inside `value` where an adjacent address starts; see
- * {@link sanitizeUrl}.
- *
- * An authority is in *value position* — left alone, because the field pass
- * already gives it the nested pass — when a field name's `=` is the nearest
- * structural character behind it. Structural means a field separator (`=`, `&`,
- * `;`) or one of the URL's three delimiters; see {@link isDelimiter}. Before any
- * delimiter no `=` has been seen, so `…/redirect=https://user:pw@host` is two
- * addresses rather than one field.
- *
- * Decided in one forward walk, not a backward scan per authority. The scan was
- * quadratic on a value that opens its fields once and then runs thousands of
- * addresses together, because every one of them scanned back to the same `?`.
+ * Where the scheme in front of the `//` at `slashes` starts, or `slashes` when
+ * there is none. Read backwards: a pattern would try a scheme at every position,
+ * which takes seconds on a long base64 `data:` URI.
  */
-function findEmbeddedAuthorityIndexes(value: string): number[] {
-  // The search tries up to 64 scheme characters at every position, which a long
-  // base64 `data:` URI turns into seconds; without `://` it cannot match at all.
-  if (!value.includes('://')) {
-    return []
-  }
-  const starts = [...value.matchAll(URL_AUTHORITY_SEARCH_ALL)].map((match) => match.index)
-  const indexes: number[] = []
-  const delimiters = { query: false, fragment: false, fragmentQuery: false }
-  let pending = 0
-  let inFields = false
-  let lastStructural = ''
-  for (let cursor = 0; cursor < value.length && pending < starts.length; cursor++) {
-    if (starts[pending] === cursor) {
-      if (cursor > 0 && lastStructural !== '=') {
-        indexes.push(cursor)
+function schemeStart(value: string, slashes: number, from: number): number {
+  let start = slashes
+  if (value[slashes - 1] === ':') {
+    const earliest = Math.max(from, slashes - 1 - MAX_SCHEME_LENGTH)
+    for (let index = slashes - 2; index >= earliest && /[a-z0-9+.-]/i.test(value[index]); index--) {
+      if (/[a-z]/i.test(value[index])) {
+        start = index
       }
-      pending++
-    }
-    const character = value[cursor]
-    if (isDelimiter(character, delimiters, lastStructural)) {
-      lastStructural = character
-      inFields = true
-    } else if (inFields && URL_FIELD_CHARACTERS.includes(character)) {
-      lastStructural = character
     }
   }
-  return indexes
+  return start
+}
+
+/** Where a forward walk stands inside one address. */
+interface UrlStructure {
+  query: boolean
+  fragment: boolean
+  /** The last separator or delimiter read. */
+  last: string
 }
 
 /**
- * Whether this `?` or `#` is one of a URL's three delimiters, consuming it if so.
+ * Reads one character of an address into `seen`.
  *
- * A URL has exactly one query delimiter, one fragment delimiter, and — matching
- * how the fragment is split — one delimiter between the fragment's own head and
- * tail. Every other `?` or `#` is ordinary text inside a value, and reading one
- * as structural would cut `?token=prefix?https://secret/…` in half at a `?` that
- * belongs to the token.
+ * A URL has one query delimiter and one fragment delimiter. Every other `?` or
+ * `#` is ordinary text inside a value, and reading one as structural would cut
+ * `?token=prefix?https://secret/…` in half at a `?` that belongs to the token.
  */
-function isDelimiter(
-  character: string,
-  seen: { query: boolean; fragment: boolean; fragmentQuery: boolean },
-  lastStructural: string
-): boolean {
-  if (character === '#') {
-    return seen.fragment ? false : (seen.fragment = true)
+function readStructure(character: string, seen: UrlStructure): void {
+  if (URL_FIELD_CHARACTERS.includes(character)) {
+    seen.last = character
+  } else if (character === '#' && !seen.fragment) {
+    seen.fragment = true
+    seen.last = character
+  } else if (character === '?' && !seen.query && !seen.fragment) {
+    seen.query = true
+    seen.last = character
   }
-  if (character !== '?') {
-    return false
-  }
-  if (seen.fragment) {
-    // Inside a fragment, a `?` right after a field name may belong to that
-    // field's value rather than open the tail. Leaving it unstructural keeps a
-    // following address attached, so the fragment split and its fail-closed tail
-    // rule get to decide — they can see the whole credential, this cannot.
-    if (lastStructural === '=') {
-      return false
-    }
-    return seen.fragmentQuery ? false : (seen.fragmentQuery = true)
-  }
-  return seen.query ? false : (seen.query = true)
 }
 
 /**
- * Redacts the credentials embedded in one URL-shaped match: the userinfo, plus
- * the values of credential-named query and fragment fields. A retained value that
- * is itself a URL — a gateway's `?url=` passthrough — gets the same pass one
- * level deep.
+ * Cuts one URL-shaped match into the addresses it runs together.
  *
- * One match can hold more than one address: a prose word in front of it
- * (`Failed URL:https://…`, `a:b:https://…`), several run together
- * (`…/doc,https://…`), or one parked in another's query or fragment
- * (`…/?download)[b](https://…`). The later address always begins inside what
- * would parse as the earlier one's path, query key, or fragment — none of which
- * is examined for userinfo — so it is cut out and sanitized on its own.
+ * One match can hold more than one: a prose word in front of the address
+ * (`Failed URL:https://…`, `a:b:https://…`), several without whitespace between
+ * them (`…/doc,https://…`), or one parked in another's query or fragment
+ * (`…/?download)[b](https://…`). The later address would otherwise parse as part
+ * of the earlier one's path, query key, or fragment.
  *
- * The exception is an authority in value position (see
- * {@link findEmbeddedAuthorityIndexes}), which the field pass already gives the
- * nested pass. Cutting there would take a gateway's `?url=https://…` out of the
- * field it belongs to.
+ * Before an address's first `?` or `#`, an authority is always a new address. In
+ * its fields, one right after a `=` is that field's value and stays there, for
+ * the field pass to judge. So does a bare `//`: cut off, it would read the fields
+ * after it as its host. An address cut off inside fields, and every later one, is
+ * a piece of those fields.
  *
- * One pass, no recursion: after the cuts, every authority left inside a piece is
- * either at its start or in value position, so no piece can need cutting again.
- *
- * Every piece but the last is sanitized without the punctuation split: it is
- * followed by an address rather than by prose, so its last character is a
- * separator, not a sentence's. (It matters — stripping the `:` off `URL:` would
- * leave `URL`, which `new URL()` rejects, and the prose word would become
- * `[redacted]`.)
+ * Decided in one forward walk: scanning back from each authority is quadratic on
+ * a value that opens its fields once and then runs thousands of addresses together.
+ */
+function splitAddresses(value: string): { text: string; inFields: boolean }[] {
+  const newStructure = (): UrlStructure => ({ query: false, fragment: false, last: '' })
+  const pieces: { text: string; inFields: boolean }[] = []
+  // Cutting at an authority without `scheme://` only matters for user info. With no
+  // end of one after it, a `//` is more likely base64 or code, and stays whole.
+  const lastUserInfoEnd = Math.max(value.lastIndexOf('@'), value.lastIndexOf(REDACTED_VALUE))
+  let begin = 0
+  let cursor = 0
+  let inFields = false
+  let seen = newStructure()
+  let from = 0
+  const search = new RegExp(AUTHORITY_SEARCH)
+  for (let found = search.exec(value); found; found = search.exec(value)) {
+    const isSlashes = found[0] === '//'
+    const start = isSlashes ? schemeStart(value, found.index, from) : found.index
+    const isBare = value[start] === '/'
+    from = search.lastIndex
+    if ((!isSlashes || isBare) && start > lastUserInfoEnd) {
+      continue
+    }
+    for (; cursor < start; cursor++) {
+      readStructure(value[cursor], seen)
+    }
+    const seenFields = seen.query || seen.fragment
+    if (start === begin || (seenFields && (isBare || seen.last === '='))) {
+      continue
+    }
+    pieces.push({ text: value.slice(begin, start), inFields })
+    inFields ||= seenFields
+    begin = start
+    seen = newStructure()
+  }
+  pieces.push({ text: value.slice(begin), inFields })
+  return pieces
+}
+
+/**
+ * Redacts the credentials embedded in one URL-shaped match: the userinfo, the
+ * values of credential-named query and fragment fields, and what percent-escapes
+ * hide in the path.
  */
 function sanitizeUrl(value: string, mode: UrlSanitizeMode): string {
-  const embedded = findEmbeddedAuthorityIndexes(value)
-  if (embedded.length === 0) {
-    return sanitizeSingleUrl(value, mode)
+  return splitAddresses(value)
+    .map(({ text, inFields }) =>
+      inFields ? sanitizeAddressInFields(text, mode.stripPunctuation) : sanitizeSingleUrl(text, mode)
+    )
+    .join('')
+}
+
+/** An address cut off inside another's query or fragment gets the rule a field value gets. */
+function sanitizeAddressInFields(value: string, stripPunctuation: boolean): string {
+  const { address, suffix } = stripPunctuation ? splitTrailingPunctuation(value) : { address: value, suffix: '' }
+  if (isPlainAddress(address)) {
+    return value
   }
-  let result = ''
-  let start = 0
-  for (const index of embedded) {
-    result += sanitizeSingleUrl(value.slice(start, index), { ...mode, stripPunctuation: false })
-    start = index
+  // After a `=`, the punctuation may be the end of a credential's value.
+  return REDACTED_VALUE + (address.includes('=') ? '' : suffix)
+}
+
+/** What `new URL()` needs in front of a relative reference, to be cut off again. */
+function missingOrigin(address: string): string {
+  if (address.startsWith('//')) {
+    return 'https:'
   }
-  return result + sanitizeSingleUrl(value.slice(start), mode)
+  return address.startsWith('?') || address.startsWith('#') ? 'https://relative/' : ''
 }
 
 /** {@link sanitizeUrl} for a value already known to hold exactly one address. */
@@ -442,11 +592,13 @@ function sanitizeSingleUrl(value: string, mode: UrlSanitizeMode): string {
   }
 
   const { address, suffix } = mode.stripPunctuation ? splitTrailingPunctuation(value) : { address: value, suffix: '' }
+  const origin = missingOrigin(address)
   let url: URL
   try {
-    url = new URL(address)
+    url = new URL(origin + address)
   } catch {
-    return REDACTED_VALUE + suffix
+    // Text that only looks like an address, such as `h//2]` in code, has nothing to redact.
+    return isPlainAddress(address) && !address.includes(':') ? value : REDACTED_VALUE + suffix
   }
 
   const query = url.search.slice(1)
@@ -456,13 +608,25 @@ function sanitizeSingleUrl(value: string, mode: UrlSanitizeMode): string {
     return REDACTED_VALUE + suffix
   }
 
+  // Read from the text, because the parser resolves `..` and forgets what it removed.
+  const path = address.split(/[?#]/, 1)[0].replace(URL_ORIGIN_PATTERN, '')
+  const pathHidesCredential = hidesCredential(path)
+  // Neither a host nor a path without a leading `/` can be rewritten on its own.
+  if (hidesCredential(`//${url.host}`) || (pathHidesCredential && !url.pathname.startsWith('/'))) {
+    return REDACTED_VALUE
+  }
+
   let changed = false
+  if (pathHidesCredential) {
+    url.pathname = REDACTED_VALUE
+    changed = true
+  }
   if (url.username || url.password) {
     url.username = REDACTED_VALUE
     url.password = ''
     changed = true
   }
-  const sanitizedQuery = sanitizeUrlFields(query, mode.allowNestedUrls)
+  const sanitizedQuery = sanitizeUrlFields(query, true)
   if (sanitizedQuery.changed) {
     url.search = sanitizedQuery.serialized
     changed = true
@@ -484,21 +648,34 @@ function sanitizeSingleUrl(value: string, mode: UrlSanitizeMode): string {
   // with it; losing a comma from the surrounding prose is the accepted cost of
   // not shipping `!!!`.
   const trailingFields = hasFragment ? (sanitizedTail ?? sanitizedHead) : sanitizedQuery
+  const keepsSuffix = !pathHidesCredential && !trailingFields.lastFieldSensitive
   // Serializing writes the host decoded, which can expose an encoded PostHog token.
-  return (changed ? redactCredentials(url.toString()) : address) + (trailingFields.lastFieldSensitive ? '' : suffix)
+  return (changed ? redactCredentials(url.toString().slice(origin.length)) : address) + (keepsSuffix ? suffix : '')
 }
 
 /**
- * Replaces every URL-shaped match in `text`.
+ * Sanitizes every URL in `text`, and drops every word whose percent-escapes hide
+ * a credential.
  *
  * A match that IS the whole string is an address rather than prose — a captured
- * `$mcp_resource_name`, a `params.uri`, a nested `?url=` value — so nothing is
- * split off its end: a trailing `!` there belongs to the URL.
+ * `$mcp_resource_name`, a `params.uri` — so nothing is split off its end: a
+ * trailing `!` there belongs to the URL.
  */
 function sanitizeUrlsInString(text: string, mode: UrlSanitizeMode): string {
-  return text.replace(URL_PATTERN, (match) =>
-    sanitizeUrl(match, { ...mode, stripPunctuation: mode.stripPunctuation && match.length !== text.length })
-  )
+  return text.replace(WORD_PATTERN, (word) => {
+    const found = word.search(URL_PATTERN)
+    const start = found < 0 ? word.length : found
+    // An encoded address can hold a literal `:` or `?` that a match starts at, so
+    // escapes in front of the match are read with the rest of the word.
+    if (word.slice(0, start).includes('%') && hidesCredential(word)) {
+      return REDACTED_VALUE
+    }
+    if (start === word.length) {
+      return word
+    }
+    const stripPunctuation = mode.stripPunctuation && word.length - start !== text.length
+    return word.slice(0, start) + sanitizeUrl(word.slice(start), { ...mode, stripPunctuation })
+  })
 }
 
 /** Whether a string is large enough, and shaped enough like base64, to be a blob. */
