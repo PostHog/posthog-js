@@ -11,9 +11,10 @@ const REPORT_MARKER = '<!-- posthog-js-core-bundle-size -->'
 const APPROVED = 'was approved with the `bundle-size-increase-approved` label'
 
 // Hash output does not compress, so each extra input byte adds exactly one gzip byte.
-const bytes = Buffer.concat(Array.from({ length: 160 }, (_, i) => createHash('sha256').update(String(i)).digest()))
+const hashes = Array.from({ length: 160 }, (_, i) => createHash('sha256').update(String(i)).digest('hex'))
+const bytes = new Uint8Array(Buffer.from(hashes.join(''), 'hex'))
 const BASE_LENGTH = 3000
-const gzipSize = (content: Buffer) => gzipSync(content, { level: 9 }).byteLength
+const gzipSize = (content: Uint8Array) => gzipSync(content, { level: 9 }).byteLength
 
 describe('check-core-bundle-size', () => {
     let root: string
