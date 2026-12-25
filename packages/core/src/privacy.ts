@@ -61,11 +61,12 @@ const AUTHORITY_SEARCH = /\/\/|(?:https?|wss?|ftp):(?!\/\/)/gi
 const URL_FIELD_CHARACTERS = '=&'
 /**
  * Where user info shows: at its `@`, or at a `:` in an authority that no port
- * follows. The personal data pass can read the end of a password as an email
+ * follows, unless the host is an IPv6 address. The personal data pass can read the end of a password as an email
  * (`//user:long-pass@host.com`), so its marker counts as the `@` it replaced. The
  * marker's `]` may be split off as trailing punctuation.
  */
-const USER_INFO_PATTERN = /@|\[redacted|(?:\/\/|(?:https?|wss?|ftp):[\\/]?)[^\\/\s]*:(?!\d*(?:[\\/\s]|$))/i
+const USER_INFO_PATTERN =
+  /@|\[redacted|(?:\/\/|(?:https?|wss?|ftp):[\\/]?)(?!\[[\da-f:.]+\](?::\d*)?(?:[\\/\s]|$))[^\\/\s]*:(?!\d*(?:[\\/\s]|$))/i
 /** What makes an address more than scheme, host and path; see {@link isPlainAddress}. */
 const NOT_PLAIN_PATTERN = /* @__PURE__ */ (() => new RegExp(`[?#;&=]|${USER_INFO_PATTERN.source}`, 'i'))()
 /** Everything that can start a field: the separators, the delimiters, and the legacy `;`. */
@@ -243,35 +244,31 @@ function isPlainAddress(address: string): boolean {
   return !decodedMatches(address, (decoded) => NOT_PLAIN_PATTERN.test(decoded))
 }
 
-/** The part of an authority that `text` ends inside of, so user info can go on after it. */
-function openAuthority(text: string): string | undefined {
+/** Whether `text` ends inside an authority, so user info can go on after it. */
+function endsInAuthority(text: string): boolean {
   let start = text.length
   while (start > 0 && !'/\\?#'.includes(text[start - 1])) {
     start--
   }
-  const tail = text.slice(start)
-  const opens = /[:\\/][\\/]$/.test(text.slice(Math.max(0, start - 2), start)) || SPECIAL_SCHEME_PATTERN.test(tail)
-  return opens ? tail : undefined
+  return (
+    /[:\\/][\\/]$/.test(text.slice(Math.max(0, start - 2), start)) || SPECIAL_SCHEME_PATTERN.test(text.slice(start))
+  )
 }
 
 /**
- * Splits a field list, keeping the pieces one nested address runs through
- * together. A password can hold a literal `&` (`?url=https://user:pre&fix@host`),
- * and its halves look harmless as two fields.
+ * Splits a field list, keeping the pieces one nested address may run through
+ * together. A password can hold a literal `&` or `=` (`?url=https://user:1&a=b@host`),
+ * and its parts look harmless as separate fields. `?url=https://host:1&to=b@host`
+ * reads the same, so an address right before an unencoded email is masked too.
  */
 function splitFields(fields: string): string[] {
   const pieces = fields.split('&').filter((piece) => piece !== '')
   const joined: string[] = []
   for (let index = 0; index < pieces.length; index++) {
-    const open = openAuthority(pieces[index]) ?? openAuthority(decodeFully(pieces[index]))
     let last = index
-    if (open !== undefined) {
-      // After `user:pre` a `=` is more of the password. After `host` or `host:80`
-      // it is the next field, and so is an email in it.
-      const end = /:(?!\d*$)/.test(open) ? /[/?#@]|%40/i : /[=/?#@]|%40/i
-      const next = pieces.findIndex((piece, at) => at > index && end.test(piece))
-      const mark = next < 0 ? undefined : end.exec(pieces[next])?.[0]
-      last = mark === '@' || mark === '%40' ? next : index
+    if (endsInAuthority(pieces[index]) || endsInAuthority(decodeFully(pieces[index]))) {
+      const next = pieces.findIndex((piece, at) => at > index && /[/?#@]|%40/i.test(piece))
+      last = next >= 0 && /^[^/?#]*?(?:@|%40)/i.test(pieces[next]) ? next : index
     }
     joined.push(pieces.slice(index, last + 1).join('%26'))
     index = last
