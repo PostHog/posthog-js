@@ -549,10 +549,12 @@ function initInputObserver({
       return;
     }
 
+    const type: Lowercase<string> = getInputType(target) || '';
     if (ignoreInputFn(target)) {
+      // The page can stop ignoring the input while the typed value is still there.
+      shouldMaskInputValue(target, maskInputOptions, tagName, type, true);
       return;
     }
-    const type: Lowercase<string> = getInputType(target) || '';
     const inputMaskOptions = getInputMaskOptions(
       target,
       maskInputOptions,
@@ -604,9 +606,12 @@ function initInputObserver({
     let isChecked = false;
     let selectedOptionIds: number[] | undefined;
 
-    if (type === 'radio' || type === 'checkbox') {
+    // `type` is 'password' for a masked input that became a radio button or checkbox.
+    const currentType = (target as HTMLInputElement).type;
+    if (currentType === 'radio' || currentType === 'checkbox') {
       isChecked = (target as HTMLInputElement).checked;
-    } else if (shouldMaskInput) {
+    }
+    if (shouldMaskInput && type !== 'radio' && type !== 'checkbox') {
       text = maskInputValue({
         element: target,
         maskInputOptions: inputMaskOptions,
@@ -627,12 +632,20 @@ function initInputObserver({
     // if a radio was checked
     // the other radios with the same name attribute will be unchecked.
     const name: string | undefined = (target as HTMLInputElement).name;
-    if (type === 'radio' && name && isChecked) {
+    if (currentType === 'radio' && name && isChecked) {
       doc
         .querySelectorAll(`input[type="radio"][name="${name}"]`)
         .forEach((el) => {
           if (el !== target) {
-            const text = (el as HTMLInputElement).value;
+            const text = maskInputValue({
+              element: el as HTMLElement,
+              maskInputOptions,
+              tagName,
+              type: getInputType(el as HTMLElement),
+              value: (el as HTMLInputElement).value,
+              maskInputFn,
+              ignored: ignoreInputFn(el as HTMLElement),
+            });
             cbWithDedup(
               el,
               userTriggeredOnInput
