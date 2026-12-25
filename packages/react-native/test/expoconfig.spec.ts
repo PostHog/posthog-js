@@ -106,6 +106,14 @@ describe('addPostHogWithBundledScriptsToBundleShellScript', () => {
     expect(wrapped.indexOf('posthog-xcode.sh')).toBeLessThan(wrapped.indexOf('react-native-xcode.sh'))
   })
 
+  it('double-quotes the posthog-xcode.sh command substitution so paths with spaces survive', () => {
+    const wrapped = addPostHogWithBundledScriptsToBundleShellScript(
+      'node_modules/react-native/scripts/react-native-xcode.sh'
+    )
+    expect(wrapped.startsWith('"`"')).toBe(true)
+    expect(wrapped.indexOf('`\" ')).toBeGreaterThan(wrapped.indexOf('posthog-xcode.sh'))
+  })
+
   it('supports the alternative packager/ path', () => {
     const original = '"node_modules/react-native/packager/react-native-xcode.sh"'
     const wrapped = addPostHogWithBundledScriptsToBundleShellScript(original)
@@ -225,6 +233,22 @@ describe('modifyExistingXcodeBuildScript', () => {
     const parsed = JSON.parse(script.shellScript)
     expect(parsed.startsWith('/bin/sh ')).toBe(false)
     expect(parsed).toContain('posthog-xcode.sh')
+  })
+
+  it('migrates an existing unquoted posthog-xcode.sh invocation to the quoted form', () => {
+    const legacyPath =
+      '`\\"$NODE_BINARY\\" --print \\"require(\'path\').join(require(\'path\').dirname(require.resolve(\'posthog-react-native\')), \'..\', \'tooling\', \'posthog-xcode.sh\')\\"`'
+    const script = {
+      shellScript: JSON.stringify(
+        `${legacyPath} "../node_modules/react-native/scripts/react-native-xcode.sh"`
+      ),
+    }
+
+    modifyExistingXcodeBuildScript(script)
+
+    const parsed = JSON.parse(script.shellScript)
+    expect(parsed.startsWith('"`"')).toBe(true)
+    expect(parsed).toContain('react-native-xcode.sh')
   })
 
   it('migrates a shell-prefixed wrapper and legacy skip argument together', () => {
