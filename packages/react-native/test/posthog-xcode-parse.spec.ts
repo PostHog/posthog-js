@@ -24,6 +24,8 @@ const SCRIPT_PATH = path.resolve(__dirname, '..', 'tooling', 'posthog-xcode.sh')
 const ISOLATION_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'posthog-xcode-isolated-'))
 const ISOLATED_SCRIPT_PATH = path.join(ISOLATION_DIR, 'posthog-xcode.sh')
 const ISOLATED_BIN = path.join(ISOLATION_DIR, 'bin')
+// The wrapper adds NODE_BINARY's directory to PATH, so node gets a directory without the runner's CLIs.
+const ISOLATED_NODE = path.join(ISOLATED_BIN, 'node')
 
 const writeIsolatedScript = (): void => {
   const contents = fs.readFileSync(SCRIPT_PATH, 'utf8')
@@ -35,6 +37,7 @@ const writeIsolatedScript = (): void => {
   fs.writeFileSync(ISOLATED_SCRIPT_PATH, contents.replace(pathLine, 'export PATH="$PATH"'), { mode: 0o755 })
   fs.mkdirSync(ISOLATED_BIN)
   fs.writeFileSync(path.join(ISOLATED_BIN, 'npm'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  fs.symlinkSync(process.execPath, ISOLATED_NODE)
 }
 writeIsolatedScript()
 
@@ -194,7 +197,7 @@ describe('posthog-xcode.sh bundle command composition', () => {
         CONFIGURATION_BUILD_DIR: configurationDir,
         DERIVED_FILE_DIR: derivedDir,
         HOME: homeDir,
-        NODE_BINARY: process.execPath,
+        NODE_BINARY: ISOLATED_NODE,
         // The CLI stub reports no version. SKIP_BUNDLING skips the upload calls, and the
         // event-mode floor check with them, so the run succeeds as it did before the default.
         SKIP_BUNDLING: '1',
@@ -563,7 +566,7 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
           // (repo-less) temp directory.
           GITHUB_SHA: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
           HOME: homeDir,
-          NODE_BINARY: process.execPath,
+          NODE_BINARY: ISOLATED_NODE,
           ...plistEnv,
           ...dotenvEnv,
           ...extraEnv,
@@ -864,6 +867,63 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
     } finally {
       fs.rmSync(npmPrefix, { recursive: true, force: true })
     }
+  })
+
+  describe("with hog in the app's node_modules and neither npm nor node on PATH", () => {
+    // Needs node to start, as the launcher in the hog npm package does.
+    const HOG_NODE_LAUNCHER = [
+      '#!/usr/bin/env node',
+      "require('fs').appendFileSync(process.env.CLI_TRACE_PATH, `local hog ${process.argv.slice(2).join(' ')}\\n`)",
+      '',
+    ].join('\n')
+    let appDir: string
+    let systemBin: string
+    let appEnv: Record<string, string>
+
+    beforeEach(() => {
+      appDir = fs.mkdtempSync(path.join(os.tmpdir(), 'posthog-xcode-app-'))
+      systemBin = path.join(appDir, 'system-bin')
+      const projectDir = path.join(appDir, 'ios')
+      const localBin = path.join(appDir, 'node_modules', '.bin')
+      for (const directory of [projectDir, localBin, systemBin]) {
+        fs.mkdirSync(directory, { recursive: true })
+      }
+      fs.writeFileSync(path.join(localBin, 'hog'), HOG_NODE_LAUNCHER, { mode: 0o755 })
+      // Only the tools the wrapper runs, because a runner can have node next to them in /usr/bin.
+      for (const tool of ['awk', 'dirname', 'grep']) {
+        const toolPath = execSync(`command -v ${tool}`, { encoding: 'utf8' }).trim()
+        fs.symlinkSync(toolPath, path.join(systemBin, tool))
+      }
+      appEnv = { PROJECT_DIR: projectDir, PATH: systemBin }
+    })
+
+    afterEach(() => {
+      fs.rmSync(appDir, { recursive: true, force: true })
+    })
+
+    it('runs the local hog with the node that NODE_BINARY names', () => {
+      const { status, invocations, output } = runWrapper([], appEnv, undefined, null)
+
+      expect(output).not.toContain('error:')
+      expect(status).toBe(0)
+      expect(invocations).toHaveLength(2)
+      expect(invocations[0]).toMatch(/^local hog error-tracking clone /)
+      expect(invocations[1]).toMatch(/^local hog error-tracking upload /)
+    })
+
+    it.each([
+      ['unset', ''],
+      ['a bare command name', 'node'],
+      ['a missing file', '/nonexistent/bin/node'],
+    ])('keeps using a native hog on PATH when NODE_BINARY is %s', (_case, nodeBinary) => {
+      fs.writeFileSync(path.join(systemBin, 'hog'), HOG, { mode: 0o755 })
+
+      const { status, invocations } = runWrapper([], { ...appEnv, NODE_BINARY: nodeBinary }, undefined, null)
+
+      expect(status).toBe(0)
+      expect(invocations).toHaveLength(2)
+      expect(invocations.every((line) => line.startsWith('hog error-tracking'))).toBe(true)
+    })
   })
 
   // Records each hog step with the dry-run setting it sees and the folder it runs in.
