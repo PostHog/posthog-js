@@ -1,0 +1,68 @@
+/**
+ * @vitest-environment jsdom
+ */
+import type { eventWithTime } from '@posthog/rrweb-types';
+import type { recordOptions } from '../../src/types';
+import record from '../../src/record';
+
+describe('privacy class names with CSS punctuation', () => {
+  let stop: (() => void) | undefined;
+  let events: eventWithTime[];
+
+  beforeEach(() => {
+    events = [];
+    vi.spyOn(document, 'readyState', 'get').mockReturnValue('complete');
+  });
+  afterEach(() => {
+    stop?.();
+    stop = undefined;
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+  });
+
+  function start(html: string, options: recordOptions<eventWithTime>) {
+    document.body.innerHTML = html;
+    stop = record({ emit: (event) => events.push(event), ...options });
+  }
+
+  const classNames = ['private', 'sm:private', 'sm:hover', 'w-1/2', '2xl'];
+
+  it.each(classNames)(
+    'blocks input inside a parent that gets the class %s',
+    (blockClass) => {
+      start('<div><input></div>', { blockClass, maskAllInputs: false });
+      document.querySelector('div')!.className = `box ${blockClass}`;
+      const input = document.querySelector('input')!;
+      input.value = 'secret';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      expect(JSON.stringify(events)).not.toContain('secret');
+    },
+  );
+
+  it.each(classNames)(
+    'masks text added inside a parent with the class %s',
+    async (maskTextClass) => {
+      start(
+        `<div class="box ${maskTextClass}"><p></p></div><section><p></p></section>`,
+        { maskTextClass, maskTextSelector: 'section' },
+      );
+      document
+        .querySelectorAll('p')
+        .forEach((p) => p.append(document.createTextNode('secret')));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const recorded = JSON.stringify(events);
+      expect(recorded).toContain('******');
+      expect(recorded).not.toContain('secret');
+    },
+  );
+
+  // jsdom matches any element when a quoted attribute value has a comma, so this does not use a list.
+  it('keeps a maskTextClass that holds a selector working', async () => {
+    start('<div class="private other"><p></p></div>', {
+      maskTextClass: 'private.other',
+    });
+    document.querySelector('p')!.append(document.createTextNode('secret'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(JSON.stringify(events)).not.toContain('secret');
+  });
+});

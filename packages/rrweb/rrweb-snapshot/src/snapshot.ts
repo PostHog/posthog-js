@@ -365,6 +365,22 @@ function isBlockedIncludingAncestors(
   return false;
 }
 
+// Whether the element or an ancestor in the same tree has the class.
+export function isInsideClass(element: Element, className: string): boolean {
+  // `.sm:private` is not a valid selector, so match a name with CSS punctuation as a string.
+  if (
+    /[^\w-]|^-?(\d|$)/.test(className) &&
+    element.closest(`[class~=${JSON.stringify(className)}]`)
+  )
+    return true;
+  try {
+    // This also keeps an option working that holds a selector list, such as `private, .other`.
+    return !!element.closest(`.${className}`);
+  } catch {
+    return false;
+  }
+}
+
 export function classMatchesRegex(
   node: Node | null,
   regex: RegExp,
@@ -428,7 +444,7 @@ export function needMaskingText(
     let scope: Element | null = el;
     while (scope) {
       if (typeof maskTextClass === 'string') {
-        if (scope.closest(`.${maskTextClass}`)) return true;
+        if (isInsideClass(scope, maskTextClass)) return true;
       } else if (classMatchesRegex(scope, maskTextClass, true)) return true;
       if (maskTextSelector && scope.closest(maskTextSelector)) return true;
       const root = dom.getRootNode(scope);
