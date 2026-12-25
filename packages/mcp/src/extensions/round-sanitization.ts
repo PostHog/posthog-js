@@ -18,6 +18,8 @@ const BASE64_DATA_URL = /^data:[^,\s]*;base64,/i
 /** The characters no URL contains, which end the word a credential is in. */
 const WORD_END = /[\s<>"]/
 const JWT_OPENING = 'eyJ'
+/** Each layer costs one more pass over the word. */
+const MAX_ENCODING_DEPTH = 8
 const OPEN_AUTHORITY = /\/\/[^/?#]*$/
 /** A special scheme needs no `//`, and reads `\` as `/`. */
 const OPEN_SPECIAL_AUTHORITY = /(?:https?|wss?|ftp):[\\/]*[^\\/?#]*$/i
@@ -133,10 +135,12 @@ function unfinishedCredentialStart(head: string, limit: number): number | undefi
 
 /**
  * Whether `word` ends inside an authority at any depth of its encoding. Every
- * layer is looked at: a password's own `%3F` ends the authority one layer too deep.
+ * layer is looked at: a password's own `%3F` ends the authority one layer too
+ * deep. A word with more layers than anything real has counts as one that does.
  */
 function opensAuthority(word: string): boolean {
-  for (let text = word; ;) {
+  let text = word
+  for (let depth = 0; depth < MAX_ENCODING_DEPTH; depth++) {
     if (OPEN_AUTHORITY.test(text) || OPEN_SPECIAL_AUTHORITY.test(text)) {
       return true
     }
@@ -146,6 +150,7 @@ function opensAuthority(word: string): boolean {
     }
     text = decoded
   }
+  return true
 }
 
 /** Decodes one layer of the escapes that are whole, so a cut inside one hides nothing before it. */

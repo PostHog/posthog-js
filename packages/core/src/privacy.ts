@@ -69,15 +69,15 @@ const USER_INFO_PATTERN =
   /@|\[redacted|(?:\/\/|(?:https?|wss?|ftp):[\\/]?)(?!\[[\da-f:.]+\](?::\d*)?(?:[\\/\s]|$))[^\\/\s]*:(?!\d*(?:[\\/\s]|$))/i
 /** What makes an address more than scheme, host and path; see {@link isPlainAddress}. */
 const NOT_PLAIN_PATTERN = /* @__PURE__ */ (() => new RegExp(`[?#;&=]|${USER_INFO_PATTERN.source}`, 'i'))()
-/** What ends user info in a raw field list: its `@` at any depth of encoding, or a character it cannot hold. */
-const USER_INFO_STOP_PATTERN = /[/?#@]|%(?:25)*40|\[redacted/i
-/** Everything that can start a field: the separators, the delimiters, and the legacy `;`. */
-const FIELD_START_PATTERN = /[?#&;]/
+/** The `@` that can end user info, encoded any number of times, or the marker that replaced it. */
+const USER_INFO_END_PATTERN = /@|%(?:25)*40|\[redacted/i
+/** A field's name: what stands before a `=`, after a separator, a delimiter, or the legacy `;`. */
+const FIELD_NAME_PATTERN = /(?:^|[?#&;])([^=?#&;]*)=/g
 /** An ASCII character percent-encoded any number of times: `%40`, `%2540`, `%252540`. */
 const ENCODED_ASCII_PATTERN = /%(?:25)*([0-7][0-9a-f])/gi
 const ENCODED_ASCII_PATTERN_ONCE = /%[0-7][0-9a-f]/i
 /** Where decoded text opens an authority. A parser takes `https:host`, `https:/host` and `https:\\host` for one too. */
-const DECODED_AUTHORITY_PATTERN = /\/\/|[a-z]:[\\/]|(?:https?|wss?|ftp):/i
+const DECODED_AUTHORITY_PATTERN = /[\\/]{2}|[a-z]:[\\/]|(?:https?|wss?|ftp):/i
 /** The schemes that need no `//` in front of an authority. */
 const SPECIAL_SCHEME_PATTERN = /(?:https?|wss?|ftp):/i
 // The terminal class above also absorbs the prose punctuation that follows a URL
@@ -202,12 +202,17 @@ interface UrlSanitizeMode {
 
 /** Whether text holds a PostHog token, or reads as a field list with a credential: `a=1&password=x`, `/cb?code=x`. */
 function holdsNamedCredential(text: string): boolean {
-  return (
-    redactCredentials(text) !== text ||
-    text
-      .split(FIELD_START_PATTERN)
-      .some((field) => field.includes('=') && shouldRedactQueryKey(field.split('=', 1)[0].trim()))
-  )
+  if (redactCredentials(text) !== text) {
+    return true
+  }
+  // One name at a time: the text can be megabytes long, and a list of its fields longer.
+  const names = new RegExp(FIELD_NAME_PATTERN)
+  for (let field = names.exec(text); field; field = names.exec(text)) {
+    if (shouldRedactQueryKey(field[1].trim())) {
+      return true
+    }
+  }
+  return false
 }
 
 /**
@@ -257,21 +262,34 @@ function endsInAuthority(text: string): boolean {
   )
 }
 
+/** Whether user info that is still open can end in `text`, before a character it cannot hold. */
+function closesUserInfo(text: string): boolean {
+  return USER_INFO_END_PATTERN.test(text.split(/[/?#]/, 1)[0])
+}
+
 /**
  * Splits a field list, keeping the pieces one nested address may run through
- * together. A password can hold a literal `&` or `=` (`?url=https://user:1&a=b@host`),
- * and its parts look harmless as separate fields. `?url=https://host:1&to=b@host`
- * reads the same, so an address right before an unencoded email is masked too.
+ * together: up to the last `@` before a `/`, `?` or `#`. A password can hold a
+ * literal `&`, `=` or `@` (`?url=https://user:1&a=b@host`), and its parts look
+ * harmless as separate fields. `?url=https://host:1&to=b@host` reads the same, so
+ * an address right before an email is masked too.
  */
 function splitFields(fields: string): string[] {
   const pieces = fields.split('&').filter((piece) => piece !== '')
+  const closing = pieces.map(closesUserInfo)
+  const ending = pieces.map((piece) => /[/?#]/.test(piece))
   const joined: string[] = []
   for (let index = 0; index < pieces.length; index++) {
     let last = index
     if (endsInAuthority(pieces[index]) || endsInAuthority(decodeFully(pieces[index]))) {
-      const next = pieces.findIndex((piece, at) => at > index && USER_INFO_STOP_PATTERN.test(piece))
-      const stop = next < 0 ? '' : USER_INFO_STOP_PATTERN.exec(pieces[next])![0]
-      last = stop === '' || '/?#'.includes(stop) ? index : next
+      for (let next = index + 1; next < pieces.length; next++) {
+        if (closing[next]) {
+          last = next
+        }
+        if (ending[next]) {
+          break
+        }
+      }
     }
     joined.push(pieces.slice(index, last + 1).join('%26'))
     index = last
@@ -279,11 +297,17 @@ function splitFields(fields: string): string[] {
   return joined
 }
 
-/** Whether a decoded field name holds a credential itself: an address with user info, or fields of its own. */
-function holdsCredentialInKey(key: string): boolean {
+/**
+ * Whether a decoded field name holds a credential itself: fields of its own, or an
+ * address with user info, which can go on into the value (`https://user:pre=fix@host`).
+ */
+function holdsCredentialInKey(key: string, value: string): boolean {
   return decodedMatches(
     key,
-    (decoded) => (USER_INFO_PATTERN.test(decoded) && URL_PATTERN.test(decoded)) || holdsNamedCredential(decoded)
+    (decoded) =>
+      (URL_PATTERN.test(decoded) &&
+        (USER_INFO_PATTERN.test(decoded) || (endsInAuthority(decoded) && closesUserInfo(value)))) ||
+      holdsNamedCredential(decoded)
   )
 }
 
@@ -326,8 +350,9 @@ function sanitizeUrlFields(
     const key = redactCredentials(decodedKey)
     const value = redactCredentials(decodedValue)
     changed ||= key !== decodedKey || value !== decodedValue
-    const sanitizedKey = holdsCredentialInKey(key) ? REDACTED_VALUE : key
-    const sanitizedValue = isBareKey ? value : sanitizeUrlFieldValue(key, value)
+    const keyHoldsCredential = holdsCredentialInKey(key, value)
+    const sanitizedKey = keyHoldsCredential ? REDACTED_VALUE : key
+    const sanitizedValue = isBareKey ? value : keyHoldsCredential ? REDACTED_VALUE : sanitizeUrlFieldValue(key, value)
     // `changed` is compared, not inferred from the key: the PostHog-token pass
     // runs first, so a value can already read `[redacted]`, and calling that a
     // change would re-serialize the field only to percent-encode it.

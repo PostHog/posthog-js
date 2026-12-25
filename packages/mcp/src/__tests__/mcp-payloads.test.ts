@@ -569,7 +569,22 @@ describe('URL credential redaction', () => {
     ['https://h.test/?url=https%3A%2F%2Ffakeuser%3A12&34@x.test/', 'https://h.test/?url=%5Bredacted%5D'],
     ['https://h.test/?url=https://[::1]:x@x.test/', 'https://h.test/?url=%5Bredacted%5D'],
     ['https://h.test/?//fakeuser:fake&pass@x.test/', 'https://h.test/?%5Bredacted%5D='],
-    ['https://h.test/?https%3A%2F%2Ffakeuser%3Afakepass%26a=b', 'https://h.test/?%5Bredacted%5D=b'],
+    // Text the key opens can end in the value.
+    [
+      'https://h.test/?https%3A%2F%2Ffakeuser%3Afakepass=tail%40x.test%2F',
+      'https://h.test/?%5Bredacted%5D=%5Bredacted%5D',
+    ],
+    ['https://h.test/?https%3A%2F%2Ffakeuser%3A12=34%40x.test%2F', 'https://h.test/?%5Bredacted%5D=%5Bredacted%5D'],
+    // User info ends at its last `@`, whatever looks like one before it.
+    ['https://h.test/?u=https://fakeuser:12&a=b%2540&c=fakepass@x.test/doc', 'https://h.test/?u=%5Bredacted%5D'],
+    [
+      'https://h.test/?u=https://fakeuser:12&a=[redacted]&c=fakepass@x.test/&d=1',
+      'https://h.test/?u=%5Bredacted%5D&d=1',
+    ],
+    ['https://h.test/?u=https://example.com&a=/b&c=d@x.test', 'https://h.test/?u=https://example.com&a=/b&c=d@x.test'],
+    // A parser takes two backslashes for `//` as well.
+    ['https://h.test/f/%5C%5Cfakeuser%3Afakepass%40x.test%2F', 'https://h.test/[redacted]'],
+    ['https://h.test/f#%255C%255Cfakeuser%253Afakepass%2540x.test', 'https://h.test/f#[redacted]'],
     ['https://h.test/#url=https://fakeuser:fake&a=pass@x.test/', 'https://h.test/#url=%5Bredacted%5D'],
     // A parser reads an authority after `https:` with one slash, a `\\`, or none.
     ['//h.test/https:/fakeuser:fakepass@x.test/a', '//h.test/https://%5Bredacted%5D@x.test/a'],
@@ -649,6 +664,8 @@ describe('URL credential redaction', () => {
     ['fields after an address', 'https://h.test/?origin=https://example.com:8080&page=2&next=/a@b'],
     ['a value encoded twice with nothing in it', 'https://h.test/?q=a%2520b%252Fc&r=50%25'],
     ['a path encoded more than once', 'https://h.test/a%2520b/c%25252Fd'],
+    ['an encoded Windows path', 'https://h.test/docs/C%3A%5CUsers%5Cbob'],
+    ['an encoded address as a key', 'https://h.test/?https%3A%2F%2Fexample.com=1'],
     ['escapes outside ASCII', 'https://h.test/caf%C3%A9/%E4%BD%A0?q=%25C3%25A9'],
     // The length bound caps authority-bearing addresses only, so a long
     // authority-less match is still parsed — and a data URI holds nothing to
@@ -670,6 +687,7 @@ describe('URL credential redaction', () => {
       `resource:x?q=${'https:1+'.repeat(16_000)}`,
       `resource:x?q=${'https:1+'.repeat(16_000)}`,
     ],
+    ['separators in an encoded word', `a%20${'&'.repeat(4_000_000)}`, `a%20${'&'.repeat(4_000_000)}`],
     ['encoded addresses run together', `${'%2F%2Fa%40'.repeat(10_000)}`, '[redacted]'],
     // A fragment is itself a URL whose fragment is itself a URL: descending
     // would recurse once per `#`. Depth is capped at two, so the third level is
