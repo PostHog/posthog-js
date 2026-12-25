@@ -43,4 +43,26 @@ describe('radio groups with a blocked radio button', () => {
       expect(recorded).toContain('"text":"previous","isChecked":false');
     },
   );
+
+  it('skips a radio button inside a parent that gets blocked, and records it again once unblocked', () => {
+    const events: eventWithTime[] = [];
+    document.body.innerHTML = `<label><input id="a" type="radio" name="g" value="first"></label>
+      <input id="b" type="radio" name="g" value="second">`;
+    stop = record({
+      emit: (event) => events.push(event),
+      blockClass: 'blocked',
+    });
+    const parent = document.querySelector('label')!;
+    const pick = (id: string) => {
+      events.length = 0;
+      document.querySelector<HTMLInputElement>(`#${id}`)!.click();
+      return JSON.stringify(events);
+    };
+
+    pick('a');
+    parent.className = 'blocked';
+    expect(pick('b')).not.toContain('first');
+    parent.className = '';
+    expect(pick('a')).toContain('"text":"first","isChecked":true');
+  });
 });
