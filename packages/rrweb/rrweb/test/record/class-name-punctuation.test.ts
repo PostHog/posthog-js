@@ -65,4 +65,31 @@ describe('privacy class names with CSS punctuation', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(JSON.stringify(events)).not.toContain('secret');
   });
+
+  it.each(['none, .private', '.none, .private', 'other .private'])(
+    'masks and blocks by the selector %s in a full snapshot',
+    (selector) => {
+      const html =
+        '<div class="other"><div class="private"><p>secret</p></div></div><p>public</p>';
+      for (const options of [
+        { maskTextClass: selector },
+        { blockClass: selector },
+        { maskTextClass: selector, maskTextSelector: '.unused' },
+      ]) {
+        events = [];
+        start(html, options);
+        stop?.();
+        const recorded = JSON.stringify(events);
+        expect(recorded).not.toContain('secret');
+        expect(recorded).toContain('public');
+      }
+    },
+  );
+
+  it('does not record when a class option holds an invalid selector', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    start('<p>secret</p>', { maskTextClass: 'private, ..other' });
+    expect(events).toEqual([]);
+    expect(error).toHaveBeenCalled();
+  });
 });
