@@ -592,6 +592,7 @@ describe('URL credential redaction', () => {
     ['//h.test/https:/fakeuser:fakepass@x.test/a', '//h.test/https://%5Bredacted%5D@x.test/a'],
     ['https://h.test/https:\\fakeuser:fakepass@x.test/a', 'https://h.test/https://%5Bredacted%5D@x.test/a'],
     ['https://h.test/f/https%3Afakeuser%3Afakepass%40x.test', 'https://h.test/[redacted]'],
+    ['https://h.test,https:/fakeuser:fakepass@x.test/a', 'https://h.test,https://%5Bredacted%5D@x.test/a'],
     // A password can hold the text of a scheme.
     ['https://fakeuser:12https:x@x.test/doc', 'https://%5Bredacted%5D@x.test/doc'],
     ['https:fakeuser:12https:x@x.test/docs/guide/intro', 'https://%5Bredacted%5D@x.test/docs/guide/intro'],
