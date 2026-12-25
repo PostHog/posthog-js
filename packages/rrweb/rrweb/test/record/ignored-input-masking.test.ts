@@ -179,4 +179,15 @@ describe('ignored and credential input masking', () => {
       'marker-typed',
     ]);
   });
+
+  it('does not apply the autocomplete rule to a select', () => {
+    const events: eventWithTime[] = [];
+    document.body.innerHTML =
+      '<select autocomplete="one-time-code"><option value="marker-option" selected></option></select>';
+    stop = record({ emit: (event) => events.push(event), maskAllInputs: false });
+    // The snapshot marks the chosen option, so masking only the value would not hide the choice.
+    expect(JSON.stringify(events)).toContain(
+      '"autocomplete":"one-time-code","value":"marker-option"',
+    );
+  });
 });

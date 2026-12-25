@@ -917,8 +917,9 @@ const CREDENTIAL_AUTOCOMPLETE =
 
 function hasCredentialAutocomplete(element: Element): boolean {
   try {
-    return CREDENTIAL_AUTOCOMPLETE.test(
-      element.getAttribute('autocomplete') || '',
+    return (
+      toLowerCase(element.tagName) !== 'select' &&
+      CREDENTIAL_AUTOCOMPLETE.test(element.getAttribute('autocomplete') || '')
     );
   } catch {
     // 'Illegal invocation', as in getInputType
