@@ -447,8 +447,6 @@ function schemeStart(value: string, slashes: number, from: number): number {
 interface UrlStructure {
   query: boolean
   fragment: boolean
-  /** Past the `?` that divides the fragment into head and tail. */
-  fragmentQuery: boolean
   /** The last separator or delimiter read. */
   last: string
 }
@@ -456,11 +454,9 @@ interface UrlStructure {
 /**
  * Reads one character of an address into `seen`.
  *
- * A URL has exactly one query delimiter, one fragment delimiter, and — matching
- * how the fragment is split — one delimiter between the fragment's own head and
- * tail. Every other `?` or `#` is ordinary text inside a value, and reading one
- * as structural would cut `?token=prefix?https://secret/…` in half at a `?` that
- * belongs to the token.
+ * A URL has one query delimiter and one fragment delimiter. Every other `?` or
+ * `#` is ordinary text inside a value, and reading one as structural would cut
+ * `?token=prefix?https://secret/…` in half at a `?` that belongs to the token.
  */
 function readStructure(character: string, seen: UrlStructure): void {
   if (URL_FIELD_CHARACTERS.includes(character)) {
@@ -470,12 +466,6 @@ function readStructure(character: string, seen: UrlStructure): void {
     seen.last = character
   } else if (character === '?' && !seen.query && !seen.fragment) {
     seen.query = true
-    seen.last = character
-  } else if (character === '?' && seen.fragment && !seen.fragmentQuery && seen.last !== '=') {
-    // Right after a field name, a `?` may belong to that field's value. Leaving
-    // it unstructural keeps a following address attached, so the fragment split
-    // and its fail-closed tail rule decide.
-    seen.fragmentQuery = true
     seen.last = character
   }
 }
@@ -499,7 +489,7 @@ function readStructure(character: string, seen: UrlStructure): void {
  * a value that opens its fields once and then runs thousands of addresses together.
  */
 function splitAddresses(value: string): { text: string; inFields: boolean }[] {
-  const newStructure = (): UrlStructure => ({ query: false, fragment: false, fragmentQuery: false, last: '' })
+  const newStructure = (): UrlStructure => ({ query: false, fragment: false, last: '' })
   const pieces: { text: string; inFields: boolean }[] = []
   // Cutting at an authority without `scheme://` only matters for user info. With no
   // end of one after it, a `//` is more likely base64 or code, and stays whole.
@@ -538,19 +528,12 @@ function splitAddresses(value: string): { text: string; inFields: boolean }[] {
  * Redacts the credentials embedded in one URL-shaped match: the userinfo, the
  * values of credential-named query and fragment fields, and what percent-escapes
  * hide in the path.
- *
- * Every piece but the last is sanitized without the punctuation split: it is
- * followed by an address rather than by prose, so its last character is a
- * separator, not a sentence's.
  */
 function sanitizeUrl(value: string, mode: UrlSanitizeMode): string {
   return splitAddresses(value)
-    .map(({ text, inFields }, index, pieces) => {
-      const stripPunctuation = mode.stripPunctuation && index === pieces.length - 1
-      return inFields
-        ? sanitizeAddressInFields(text, stripPunctuation)
-        : sanitizeSingleUrl(text, { ...mode, stripPunctuation })
-    })
+    .map(({ text, inFields }) =>
+      inFields ? sanitizeAddressInFields(text, mode.stripPunctuation) : sanitizeSingleUrl(text, mode)
+    )
     .join('')
 }
 

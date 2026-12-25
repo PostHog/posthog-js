@@ -299,6 +299,7 @@ describe('URL credential redaction', () => {
   it.each([
     ['URL at length limit', `https://example.com/${'a/'.repeat(4086)}`, false],
     ['URL over length limit', `https://example.com/${'a/'.repeat(4086)}a`, true],
+    ['scheme-relative URL over length limit', `//example.com/${'a/'.repeat(4090)}`, true],
     ['query at field limit', `https://example.com/?${Array(128).fill('page=1').join('&')}`, false],
     ['query over field limit', `https://example.com/?${Array(129).fill('page=1').join('&')}`, true],
     ['empty query fields over limit', `https://example.com/?${'&'.repeat(128)}token=fakesecret`, true],
@@ -575,10 +576,19 @@ describe('URL credential redaction', () => {
     // The parser forgets what `..` removes, and the text would come back whole.
     ['https://h.test/https%3A%2F%2Fu%3Afakepass%40x.test/../y', 'https://h.test/[redacted]'],
     // No leading `/` to rewrite the path after, and an encoded host.
-    ['resource:guide%3Ftoken%3Dfakesecret', '[redacted]'],
+    ['resource:my/docs/section/guide%3Ftoken%3Dfakesecret', '[redacted]'],
     ['db://fakeuser%3Afakepass%40db.test/x', '[redacted]'],
     // Partly encoded: the match starts at the literal `:`, inside the address.
-    ['see https%3A%2F%2Ffakeuser:fakepass%40x.test now', 'see [redacted] now'],
+    ['see https%3A%2F%2Ffakeuser:fakepass%40x.test/docs/guide/intro now', 'see [redacted] now'],
+    // A legacy `;`, with or without a space after it, separates fields too.
+    ['https://h.test/f/a%3D1%3Bpassword%3Dfakesecret', 'https://h.test/[redacted]'],
+    ['https://h.test/?next=a%3D1%3B%20password%3Dfakesecret', 'https://h.test/?next=%5Bredacted%5D'],
+    // A key can hold fields of its own.
+    ['https://h.test/?x%3Ftoken%3Dfakesecret', 'https://h.test/?%5Bredacted%5D='],
+    ['https://h.test/??token=fakesecret', 'https://h.test/?%3Ftoken=%5Bredacted%5D'],
+    ['https://h.test/#a=1&token?fakesecret', 'https://h.test/#a=1&token=%5Bredacted%5D?[redacted]'],
+    // The punctuation may be the end of the credential in the path.
+    ['See https://h.test/https%3A%2F%2Fu%3Afakepass%40x.test!!, then', 'See https://h.test/[redacted] then'],
     // Encoded so that one decoding leaves another escape behind.
     ['https://h.test/?u=%2525%2534%2530', 'https://h.test/?u=%5Bredacted%5D'],
     // Past the length bound too: it only caps a match with an authority.
@@ -628,6 +638,7 @@ describe('URL credential redaction', () => {
     ['a date with an offset in a field', 'https://h.test/?since=2026-01-01T00:00:00+00:00'],
     ['fields after an address', 'https://h.test/?origin=https://example.com:8080&page=2&hint=joe@example.com'],
     ['a value encoded twice with nothing in it', 'https://h.test/?q=a%2520b%252Fc&r=50%25'],
+    ['a path encoded more than once', 'https://h.test/a%2520b/c%25252Fd'],
     ['escapes outside ASCII', 'https://h.test/caf%C3%A9/%E4%BD%A0?q=%25C3%25A9'],
     // The length bound caps authority-bearing addresses only, so a long
     // authority-less match is still parsed — and a data URI holds nothing to
@@ -691,7 +702,7 @@ describe('URL credential redaction', () => {
     // An HTML email embeds its images as `data:` URIs, one URL-shaped match as
     // long as the image, so it cannot be cut out of the scanned head. Base64 holds
     // `//` too, and looking for a scheme at every position would take seconds.
-    const html = `<p>Hi</p><img src="data:image/png;base64,${'iVBORw//0KGgo'.repeat(1_000_000)}" alt="logo"/>`
+    const html = `<p>Hi</p><img src="data:image/png;base64,${'iVBORw//0KGgo'.repeat(1_000_000)}//${'iVBORw0KGgo'.repeat(1_000)}" alt="logo"/>`
     const start = performance.now()
     expect(sanitizeCapturedValue(html)).toBe(html)
     expect(performance.now() - start).toBeLessThan(SUPER_LINEAR_BOUND_MS)
