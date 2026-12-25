@@ -558,6 +558,8 @@ describe('URL credential redaction', () => {
     ['https://h.test/?//x.test/cb?code=fakesecret', 'https://h.test/?%2F%2Fx.test%2Fcb%3Fcode=%5Bredacted%5D'],
     ['https://h.test/?a%26token=fakesecret', 'https://h.test/?a%26token=%5Bredacted%5D'],
     ['https://h.test/?a%2526token=fakesecret', 'https://h.test/?a%2526token=%5Bredacted%5D'],
+    // A nested URL that was cut off before its `@`.
+    ['https://h.test/?url=https://fakeuser:fakepass', 'https://h.test/?url=%5Bredacted%5D'],
     // A password can hold a literal `&`, which cuts it into two fields.
     ['https://h.test/?url=https://fakeuser:fake&pass@x.test/&page=2', 'https://h.test/?url=%5Bredacted%5D&page=2'],
     ['https://h.test/?url=https://fakeuser:fake%2Fpa&ss@x.test/', 'https://h.test/?url=%5Bredacted%5D'],
