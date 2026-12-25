@@ -4,6 +4,8 @@ name: Bundled Size
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
+  merge_group:
+    types: [checks_requested]
 
 permissions: {}
 
@@ -14,6 +16,7 @@ concurrency:
 
 jobs:
   affected_posthog_js:
+    if: github.event_name == 'pull_request'
     permissions:
       contents: read
     uses: ./.github/workflows/check-affected.yml
@@ -25,6 +28,7 @@ jobs:
         .github/actions/is-affected/action.yaml
 
   affected_browser:
+    if: ${{ github.event_name == 'pull_request' && !contains(fromJSON('["labeled", "unlabeled"]'), github.event.action) }}
     permissions:
       contents: read
     uses: ./.github/workflows/check-affected.yml
@@ -177,7 +181,9 @@ jobs:
 
   core_bundle_gate:
     name: Core bundle size gate
-    needs: core_bundles
+    needs: [affected_posthog_js, core_bundles]
+    # A skipped job satisfies a required check, so an upstream failure must run this job and fail it.
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && (needs.affected_posthog_js.result != 'success' || needs.core_bundles.result != 'skipped') }}
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:
@@ -186,6 +192,15 @@ jobs:
     outputs:
       over-limit: ${{ steps.compare.outputs.over-limit }}
     steps:
+      - name: Verify upstream jobs succeeded
+        if: ${{ needs.affected_posthog_js.result != 'success' || needs.core_bundles.result != 'success' }}
+        env:
+          AFFECTED_RESULT: ${{ needs.affected_posthog_js.result }}
+          BUNDLES_RESULT: ${{ needs.core_bundles.result }}
+        run: |
+          echo "::error::Upstream jobs did not succeed (affected_posthog_js: $AFFECTED_RESULT, core_bundles: $BUNDLES_RESULT)."
+          exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -245,8 +260,20 @@ jobs:
           comment-author: "github-actions[bot]"
           body-includes: "<!-- posthog-js-core-bundle-size -->"
 
+      # Label and code runs do not cancel each other, so an older commit's run can finish last.
+      - name: Check that the pull request head is unchanged
+        id: head
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          current=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)
+          if [ "$current" = "$HEAD_SHA" ]; then echo "is-current=true" >> "$GITHUB_OUTPUT"; fi
+
       - name: Create or update report comment
-        if: needs.core_bundle_gate.outputs.over-limit == 'true' || steps.fc.outputs.comment-id != ''
+        if: steps.head.outputs.is-current == 'true' && (needs.core_bundle_gate.outputs.over-limit == 'true' || steps.fc.outputs.comment-id != '')
         continue-on-error: true
         uses: peter-evans/create-or-update-comment@e8674b075228eee787fea43ef493e45ece1004c9 # v5.0.0
         with:
