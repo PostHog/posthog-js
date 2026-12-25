@@ -100,7 +100,7 @@ export const getPayloadsFromFlags = (
       })
       .map((flag) => {
         const payload = safeFlags[flag].metadata?.payload as string
-        return [flag, payload ? decodePayload(payload) : undefined]
+        return [flag, payload !== undefined ? decodePayload(payload) : undefined]
       })
   )
 }
@@ -139,7 +139,7 @@ export const createFlagsResponseFromFlagsAndPayloads = (
   // If a feature flag payload key is not in the feature flags, we treat it as true feature flag.
   const allKeys = [...new Set([...Object.keys(featureFlags ?? {}), ...Object.keys(featureFlagPayloads ?? {})])]
   const flagValues = allKeys
-    .filter((flag) => featureFlags?.[flag] !== undefined || !!featureFlagPayloads?.[flag])
+    .filter((flag) => featureFlags?.[flag] !== undefined || Object.prototype.hasOwnProperty.call(featureFlagPayloads ?? {}, flag))
     .reduce((res: Record<string, FeatureFlagValue>, key) => ((res[key] = featureFlags?.[key] ?? true), res), {})
 
   const flagDetails: PostHogFlagsAndPayloadsResponse = {
