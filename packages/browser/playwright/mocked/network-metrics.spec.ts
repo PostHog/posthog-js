@@ -1,4 +1,4 @@
-import { BrowserContext, Route } from '@playwright/test'
+import { BrowserContext, Page, Route } from '@playwright/test'
 import { OtlpHistogramDataPoint, OtlpMetricsPayload } from '@posthog/types'
 import { expect, test } from './utils/posthog-playwright-test-base'
 import { start } from './utils/setup'
@@ -13,6 +13,9 @@ function captureMetricsPayloads(context: BrowserContext) {
     })
     return payloads
 }
+
+// network-metrics.js loads after init, and requests made before it wraps `fetch` are not recorded.
+const waitForNetworkMetrics = (page: Page) => page.waitForFunction(() => !!(window.fetch as any).__posthog_wrapped__)
 
 const attributesOf = (dataPoint: OtlpHistogramDataPoint): Record<string, string | number | undefined> =>
     Object.fromEntries(dataPoint.attributes.map((a) => [a.key, a.value.stringValue ?? a.value.intValue]))
@@ -35,6 +38,7 @@ test.describe('network metrics', () => {
             page,
             context
         )
+        await waitForNetworkMetrics(page)
 
         const responses = await page.evaluate(async (url) => {
             const fetchResponse = await fetch(url)
@@ -130,6 +134,7 @@ test.describe('network metrics', () => {
             page,
             context
         )
+        await waitForNetworkMetrics(page)
 
         const responses = await page.evaluate(async () => {
             const networkMetricsFetch = window.fetch
