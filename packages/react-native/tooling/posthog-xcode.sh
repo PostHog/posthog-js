@@ -11,6 +11,10 @@ set -x -e
 # Ensure common tool paths are available so hog and posthog-cli can be found and auto-detect git
 # (Xcode runs build phases with a minimal PATH)
 export PATH="/usr/bin:/usr/local/bin:/opt/homebrew/bin:$HOME/.cargo/bin:$HOME/.local/bin:$HOME/.posthog:$PATH"
+# The npm launchers of hog and posthog-cli need node, which a version manager can leave off that PATH.
+if [[ "${NODE_BINARY:-}" == /* ]] && [ -x "$NODE_BINARY" ]; then
+  export PATH="$PATH:$(dirname "$NODE_BINARY")"
+fi
 
 print_prefixed_output() {
   local prefix="$1"
@@ -176,6 +180,11 @@ find_posthog_tool() {
   local npm_local_root
   if [ -f "$HOME/.posthog/$name" ]; then
     echo "$HOME/.posthog/$name"
+    return
+  fi
+  # The app's own install, found without npm. Its launcher cannot start without node.
+  if [ -n "${PROJECT_DIR:-}" ] && [ -x "$PROJECT_DIR/../node_modules/.bin/$name" ] && command -v node >/dev/null; then
+    echo "$PROJECT_DIR/../node_modules/.bin/$name"
     return
   fi
   npm_global_prefix=$(npm prefix -g 2>/dev/null || true)
