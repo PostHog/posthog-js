@@ -858,8 +858,7 @@ export interface SessionRecordingOptions {
      *
      * Attributes left off the list are invisible to replay, so only set this when
      * that loss of fidelity is acceptable. When unset (the default) or set to an
-     * empty array, all attributes are observed. `type` and `autocomplete` are
-     * always observed, because input masking needs them.
+     * empty array, all attributes are observed.
      *
      * A list without `id` also stops `captureJsonLd` from keeping `@id` fragments.
      *

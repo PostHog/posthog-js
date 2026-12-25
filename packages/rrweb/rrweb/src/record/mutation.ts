@@ -6,7 +6,6 @@ import {
   isShadowRoot,
   needMaskingText,
   maskInputValue,
-  shouldMaskInputValue,
   getInputMaskOptions,
   isMaskedSelectedContent,
   maskAttributeValue,
@@ -264,7 +263,7 @@ export default class MutationBuffer {
   public processMutations = (mutations: mutationRecord[]): void => {
     this.iframeManager.releaseBlockedRelayingIframes(mutations);
     if (this.iframeManager.isBlockedDocument(this.doc)) return;
-    this.processRecords(mutations); // adds mutations to the buffer
+    mutations.forEach(this.processMutation); // adds mutations to the buffer
     this.emit(); // clears buffer if not locked/frozen
   };
 
@@ -700,7 +699,7 @@ export default class MutationBuffer {
     if (!parent) return;
     // the add needs the node's next sibling recorded, and the page can insert
     // it in the same task, before the observer delivers its record
-    this.processRecords(this.takePendingRecords?.() ?? []);
+    this.takePendingRecords?.().forEach(this.processMutation);
     const childListRecord = (removedNodes: Node[], addedNodes: Node[]) =>
       ({
         type: 'childList',
@@ -809,44 +808,6 @@ export default class MutationBuffer {
       maskInputFn: this.maskInputFn,
       ignored: this.ignoreInputFn(textarea),
     });
-  };
-
-  private processRecords(mutations: mutationRecord[]): void {
-    // Changing the type copies the typed value to the `value` attribute, so mark every input before any value is read.
-    mutations.forEach(this.markMaskedInput);
-    mutations.forEach(this.processMutation);
-  }
-
-  // Marks inputs whose value was masked before their type or autocomplete changed.
-  // This keeps the value masked after e.g. a "Show password" button, or when the input becomes a checkbox.
-  private markMaskedInput = (m: mutationRecord) => {
-    const isType = m.attributeName === 'type';
-    if (!isType && m.attributeName !== 'autocomplete') return;
-    const target = m.target as HTMLElement;
-    if (toLowerCase(target.tagName) !== 'input') return;
-
-    const oldValue = m.oldValue || '';
-    // The browser treats an unknown type, such as `phone`, as text.
-    const oldInput = this.doc.createElement('input');
-    if (isType) oldInput.type = oldValue;
-    const oldType = toLowerCase(oldInput.type);
-    if (
-      (isType && oldType === 'password') ||
-      // An input that is new to the recorder has no typed value yet, only its own label or value.
-      (this.mirror.hasNode(target) &&
-        ((isType && this.ignoreInputFn(target)) ||
-          // The property masks through the password option, so it would unmask the input without it.
-          (this.maskInputOptions.password &&
-            shouldMaskInputValue(
-              target,
-              this.maskInputOptions,
-              'input',
-              isType ? oldType : null,
-              isType ? undefined : oldValue,
-            ))))
-    ) {
-      target.setAttribute('data-rr-is-password', 'true');
-    }
   };
 
   private processMutation = (m: mutationRecord) => {
@@ -961,6 +922,16 @@ export default class MutationBuffer {
           dom.iframeDocument(target as HTMLIFrameElement)
         ) {
           return;
+        }
+
+        // Keep this property on inputs that used to be password inputs
+        // This is used to ensure we do not unmask value when using e.g. a "Show password" type button
+        if (
+          attributeName === 'type' &&
+          tagNameLower === 'input' &&
+          (m.oldValue || '').toLowerCase() === 'password'
+        ) {
+          target.setAttribute('data-rr-is-password', 'true');
         }
 
         if (!ignoreAttribute(tagNameLower, attributeName, value)) {

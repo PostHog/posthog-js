@@ -115,12 +115,7 @@ export function initMutationObserver(
     // An empty array would mean "observe no attributes at all", which is never
     // what a caller wants and could come from bad config, so treat it as unset.
     if (options.attributeFilter && options.attributeFilter.length > 0) {
-      // Input masking needs the old value of these two.
-      mutationObserverInit.attributeFilter = [
-        ...options.attributeFilter,
-        'type',
-        'autocomplete',
-      ];
+      mutationObserverInit.attributeFilter = options.attributeFilter;
     }
     observer.observe(rootEl, mutationObserverInit);
     mutationBuffer.readPendingRecordsFrom(observer);
@@ -554,10 +549,12 @@ function initInputObserver({
       return;
     }
 
+    const type: Lowercase<string> = getInputType(target) || '';
     if (ignoreInputFn(target)) {
+      // The page can stop ignoring the input while the typed value is still there.
+      shouldMaskInputValue(target, maskInputOptions, tagName, type, true);
       return;
     }
-    const type: Lowercase<string> = getInputType(target) || '';
     const inputMaskOptions = getInputMaskOptions(
       target,
       maskInputOptions,
@@ -609,7 +606,7 @@ function initInputObserver({
     let isChecked = false;
     let selectedOptionIds: number[] | undefined;
 
-    // `type` is 'password' for a masked input that became a radio button or checkbox.
+    // `type` is the old type for a masked input that became a radio button or checkbox.
     const currentType = (target as HTMLInputElement).type;
     if (currentType === 'radio' || currentType === 'checkbox') {
       isChecked = (target as HTMLInputElement).checked;

@@ -171,6 +171,77 @@ describe('a masked input that is reused as another type', () => {
     },
   );
 
+  it.each([
+    ['class and type in one task', 'ignored', false, {}],
+    ['type in the same task as an input event', '', true, { sync: true }],
+    ['type while it is out of the page', '', true, { detach: true }],
+    ['type after the page drops the marker', '', true, { unmark: true }],
+    [
+      'type when passwords are not masked',
+      '',
+      true,
+      { options: { text: true, password: false } },
+    ],
+  ])(
+    'stays masked when the page changes its %s',
+    async (_, className, maskAllInputs, scenario) => {
+      await page.setContent(
+        `<main><input type="text" class="${className}"></main>`,
+      );
+      await page.evaluate(code);
+      const result = await page.evaluate(
+        async (maskAllInputs, scenario) => {
+          const { sync, detach, unmark, options } = scenario as {
+            sync?: boolean;
+            detach?: boolean;
+            unmark?: boolean;
+            options?: { text: boolean; password: boolean };
+          };
+          const win = window as unknown as TestWindow;
+          const settle = () =>
+            new Promise((resolve) => setTimeout(resolve, 20));
+          win.events = [];
+          win.rrweb.record({
+            emit: (event) => win.events.push(event),
+            maskAllInputs: options ? false : maskAllInputs,
+            maskInputOptions: options ?? { password: true },
+            ignoreClass: 'ignored',
+          });
+          const input = document.querySelector('input')!;
+          input.value = 'typed-text';
+          await settle();
+          if (detach) {
+            input.remove();
+            await settle();
+          }
+          input.className = 'toggle';
+          input.type = 'checkbox';
+          if (sync) {
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            win.rrweb.record.takeFullSnapshot();
+          }
+          if (detach) {
+            await settle();
+            document.querySelector('main')!.append(input);
+          }
+          await settle();
+          if (unmark) input.removeAttribute('data-rr-is-password');
+          await settle();
+          input.click();
+          win.rrweb.record.takeFullSnapshot();
+          return {
+            attribute: input.getAttribute('value'),
+            events: JSON.stringify(win.events),
+          };
+        },
+        maskAllInputs,
+        scenario,
+      );
+      expect(result.attribute).toBe('typed-text');
+      expect(result.events).not.toContain('typed-text');
+    },
+  );
+
   it('keeps the label of a button that gets its type after it is added', async () => {
     await page.setContent('<main></main>');
     await page.evaluate(code);

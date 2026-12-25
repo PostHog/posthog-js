@@ -1114,9 +1114,14 @@ function serializeElementNode(
     const checked = (n as HTMLInputElement).checked;
     const inputType = getInputType(n as HTMLElement);
     const ignored = tagName !== 'select' && !!ignoreInputFn?.(n);
-    const masked =
-      ignored || shouldMaskInputValue(n, inputMaskOptions, tagName, inputType);
-    // inputType stays 'password' when a password input becomes another type. The browser then copies the typed password to the `value` attribute.
+    const masked = shouldMaskInputValue(
+      n,
+      inputMaskOptions,
+      tagName,
+      inputType,
+      ignored,
+    );
+    // A masked input keeps its inputType when it becomes another type. The browser then copies the typed text to the `value` attribute.
     const recordsValue =
       inputType !== 'radio' &&
       inputType !== 'checkbox' &&
@@ -1138,7 +1143,7 @@ function serializeElementNode(
           })
         : '';
     }
-    if (checked && (inputType === 'password' || !recordsValue)) {
+    if (checked && (!recordsValue || inputType !== (n as HTMLInputElement).type)) {
       attributes.checked = checked;
     }
   }
