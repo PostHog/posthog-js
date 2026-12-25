@@ -564,6 +564,7 @@ describe('URL credential redaction', () => {
     ['https://h.test/?url=https://1234:12&34@x.test/', 'https://h.test/?url=%5Bredacted%5D'],
     ['https://h.test/?url=https://fakeuser:123&a=b@x.test/', 'https://h.test/?url=%5Bredacted%5D'],
     ['https://h.test/?url=https://fakeuser:123&a=b&c=d@x.test/', 'https://h.test/?url=%5Bredacted%5D'],
+    ['https://h.test/?url=https://[::1]:123&a=b%2540x.test/', 'https://h.test/?url=%5Bredacted%5D'],
     ['https://h.test/?url=https:fakeuser&a=b@x.test/', 'https://h.test/?url=%5Bredacted%5D'],
     ['https://h.test/?url=https%3A%2F%2Ffakeuser%3A12&34@x.test/', 'https://h.test/?url=%5Bredacted%5D'],
     ['https://h.test/?url=https://[::1]:x@x.test/', 'https://h.test/?url=%5Bredacted%5D'],
@@ -719,6 +720,7 @@ describe('URL credential redaction', () => {
 
   it.each([
     'https://h.test/?u=//fakeuser:fakepass!x@example.com/doc',
+    'https://h.test/?u=https://fakepass:123&a=b@example.com/doc',
     'https://h.test/?//fakeuser:fakepass!x@example.com/doc',
     'https://a.test/x,//fakeuser:fakepass!x@example.com/doc',
     `https://h.test/?u=https://fakepass${'p'.repeat(90)}@example.com/doc`,

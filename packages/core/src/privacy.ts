@@ -69,6 +69,8 @@ const USER_INFO_PATTERN =
   /@|\[redacted|(?:\/\/|(?:https?|wss?|ftp):[\\/]?)(?!\[[\da-f:.]+\](?::\d*)?(?:[\\/\s]|$))[^\\/\s]*:(?!\d*(?:[\\/\s]|$))/i
 /** What makes an address more than scheme, host and path; see {@link isPlainAddress}. */
 const NOT_PLAIN_PATTERN = /* @__PURE__ */ (() => new RegExp(`[?#;&=]|${USER_INFO_PATTERN.source}`, 'i'))()
+/** What ends user info in a raw field list: its `@` at any depth of encoding, or a character it cannot hold. */
+const USER_INFO_STOP_PATTERN = /[/?#@]|%(?:25)*40|\[redacted/i
 /** Everything that can start a field: the separators, the delimiters, and the legacy `;`. */
 const FIELD_START_PATTERN = /[?#&;]/
 /** An ASCII character percent-encoded any number of times: `%40`, `%2540`, `%252540`. */
@@ -267,8 +269,9 @@ function splitFields(fields: string): string[] {
   for (let index = 0; index < pieces.length; index++) {
     let last = index
     if (endsInAuthority(pieces[index]) || endsInAuthority(decodeFully(pieces[index]))) {
-      const next = pieces.findIndex((piece, at) => at > index && /[/?#@]|%40/i.test(piece))
-      last = next >= 0 && /^[^/?#]*?(?:@|%40)/i.test(pieces[next]) ? next : index
+      const next = pieces.findIndex((piece, at) => at > index && USER_INFO_STOP_PATTERN.test(piece))
+      const stop = next < 0 ? '' : USER_INFO_STOP_PATTERN.exec(pieces[next])![0]
+      last = stop === '' || '/?#'.includes(stop) ? index : next
     }
     joined.push(pieces.slice(index, last + 1).join('%26'))
     index = last
