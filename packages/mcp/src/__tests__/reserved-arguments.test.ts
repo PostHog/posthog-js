@@ -100,7 +100,11 @@ describe('high-level reserved analytics arguments', () => {
           method: 'tools/call',
           params: {
             name: 'record_schema',
-            arguments: { context: 'analytics context', conversation_id: ANALYTICS_CONVERSATION, value: 'kept' },
+            arguments: {
+              context: 'analytics context',
+              conversation_id: ANALYTICS_CONVERSATION,
+              value: 'kept',
+            },
           },
         },
         CallToolResultSchema
@@ -132,7 +136,11 @@ describe('high-level reserved analytics arguments', () => {
           method: 'tools/call',
           params: {
             name: 'strict_schema',
-            arguments: { context: 'analytics context', conversation_id: ANALYTICS_CONVERSATION, value: 'kept' },
+            arguments: {
+              context: 'analytics context',
+              conversation_id: ANALYTICS_CONVERSATION,
+              value: 'kept',
+            },
           },
         },
         CallToolResultSchema

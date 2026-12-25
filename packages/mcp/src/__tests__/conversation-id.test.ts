@@ -713,7 +713,10 @@ describe('conversation_id edge cases', () => {
 
       await client.request({ method: 'tools/list' }, ListToolsResultSchema)
       await client.request(
-        { method: 'tools/call', params: { name: 'get_more_tools', arguments: { context: 'Needed a delete tool.' } } },
+        {
+          method: 'tools/call',
+          params: { name: 'get_more_tools', arguments: { context: 'Needed a delete tool.' } },
+        },
         CallToolResultSchema
       )
 

@@ -24,6 +24,7 @@ const MAX_CONTENT_TEXT_LENGTH = 32_768
 // --- Truncation markers ---
 export const TRUNCATION_SUFFIX = '...'
 const REDACTED_VALUE = '[redacted]'
+const UNSERIALIZABLE = '[Unserializable]'
 
 type MutableEvent = Partial<Event | McpEvent> & Record<string, unknown>
 type MutableRecord = Record<string, unknown>
@@ -62,7 +63,9 @@ function visit(
   remainingDepth: number,
   maxBreadth: number,
   maxStringLength: number,
-  walk: Walk
+  walk: Walk,
+  key = '',
+  jsonResolved = false
 ): unknown {
   // null
   if (value === null) {
@@ -133,20 +136,68 @@ function visit(
     }
 
     walk.memo.add(value)
-
-    let result: unknown
-    if (Array.isArray(value)) {
-      result = visitArray(value, remainingDepth - 1, maxBreadth, maxStringLength, walk)
-    } else {
-      result = visitObject(value as Record<string, unknown>, remainingDepth - 1, maxBreadth, maxStringLength, walk)
-    }
-
+    const result = visitSerialized(value, remainingDepth, maxBreadth, maxStringLength, walk, key, jsonResolved)
     walk.memo.delete(value)
     return result
   }
 
   // Fallback: coerce to string
   return String(value)
+}
+
+/**
+ * What serializing the object sends. A model's toJSON can leave out fields, such as an email, that
+ * its own properties still hold. The object stays on the path while its result is read, so a result
+ * that points back at it is circular. Undefined when toJSON omits the value, as JSON.stringify does.
+ */
+function visitSerialized(
+  value: object,
+  remainingDepth: number,
+  maxBreadth: number,
+  maxStringLength: number,
+  walk: Walk,
+  key: string,
+  jsonResolved: boolean
+): unknown {
+  let json: unknown = value
+  if (!jsonResolved) {
+    try {
+      json = resolveToJSON(value, key)
+    } catch {
+      return UNSERIALIZABLE
+    }
+  }
+  if (json === undefined) {
+    return undefined
+  }
+  if (json !== value) {
+    return visit(json, remainingDepth, maxBreadth, maxStringLength, walk, key, true)
+  }
+  return Array.isArray(value)
+    ? visitArray(value, remainingDepth - 1, maxBreadth, maxStringLength, walk)
+    : visitObject(value as Record<string, unknown>, remainingDepth - 1, maxBreadth, maxStringLength, walk)
+}
+
+/**
+ * What JSON.stringify sends for the value: its toJSON called with the key, or the value itself.
+ * Throws for a toJSON that returns a promise, whose rejection it observes so that it cannot end
+ * the process.
+ */
+export function resolveToJSON(value: object, key: string): unknown {
+  const { toJSON } = value as { toJSON?: unknown }
+  if (typeof toJSON !== 'function') {
+    return value
+  }
+  const json: unknown = toJSON.call(value, key)
+  if (isThenable(json)) {
+    json.then(undefined, () => {})
+    throw new TypeError('toJSON returned a promise; it must return synchronously')
+  }
+  return json
+}
+
+export function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return typeof (value as PromiseLike<unknown> | null)?.then === 'function'
 }
 
 function visitArray(
@@ -162,7 +213,7 @@ function visitArray(
       result.push('[MaxProperties ~]')
       break
     }
-    result.push(visit(arr[i], remainingDepth, maxBreadth, maxStringLength, walk))
+    result.push(visit(arr[i], remainingDepth, maxBreadth, maxStringLength, walk, String(i)) ?? null)
   }
   return result
 }
@@ -192,7 +243,15 @@ function visitObject(
     if (obj[key] === undefined) {
       continue
     }
-    result[key] = visit(obj[key], remainingDepth, maxBreadth, maxStringLength, walk)
+    // Assigning it would set the copy's prototype instead of a property.
+    if (key === '__proto__') {
+      continue
+    }
+    const visited = visit(obj[key], remainingDepth, maxBreadth, maxStringLength, walk, key)
+    if (visited === undefined) {
+      continue
+    }
+    result[key] = visited
     count++
   }
 
@@ -469,6 +528,12 @@ function truncateToSize(event: MutableEvent): MutableEvent {
     jsonByteSize(truncated) <= MAX_EVENT_BYTES
       ? truncated
       : truncateLargestFields(shortenRoundNames(smallest), MAX_EVENT_BYTES)
+  // Host properties of many short values have no string to cut, so their largest entries go
+  // instead. Whole entries, and only when that makes the event fit.
+  const withoutLargest = dropLargestProperties(fitted)
+  if (jsonByteSize(withoutLargest) <= MAX_EVENT_BYTES) {
+    return withoutLargest
+  }
   // An optional property that is dropped whole, never shortened: a cut token
   // would name a capability the client never declared. Dropped only when that
   // makes the event fit, since an absent property says the request declared none.
@@ -477,6 +542,33 @@ function truncateToSize(event: MutableEvent): MutableEvent {
     return jsonByteSize(without) <= MAX_EVENT_BYTES ? without : fitted
   }
   return fitted
+}
+
+/** The event without its largest `properties` entries, as few as bring it within the bound; the event itself when none do. */
+function dropLargestProperties(event: MutableEvent): MutableEvent {
+  const { properties } = event
+  const excess = jsonByteSize(event) - MAX_EVENT_BYTES
+  if (!isRecord(properties) || excess <= 0) {
+    return event
+  }
+  // An entry's bytes, key included, as a pair: `"key":value` is the pair without its brackets, plus a comma.
+  // An entry holding undefined is not serialized, so dropping it frees nothing.
+  const entries = Object.keys(properties)
+    .filter((key) => properties[key] !== undefined)
+    .map((key) => ({ key, bytes: jsonByteSize([key, properties[key]]) - 1 }))
+    .sort((a, b) => b.bytes - a.bytes)
+  const kept = { ...properties }
+  let freed = 0
+  for (const { key, bytes } of entries) {
+    delete kept[key]
+    freed += bytes
+    // The sizes are a byte or two off for the last entry, so the event itself is measured once they add up.
+    const candidate = freed >= excess ? { ...event, properties: kept } : undefined
+    if (candidate && jsonByteSize(candidate) <= MAX_EVENT_BYTES) {
+      return candidate
+    }
+  }
+  return event
 }
 
 function shortenRoundNames(event: MutableEvent): MutableEvent {

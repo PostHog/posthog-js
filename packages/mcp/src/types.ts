@@ -272,8 +272,13 @@ export interface MCPAnalyticsOptions {
    */
   resolveOriginalTool?: (toolName: string) => { inputSchema?: unknown } | undefined
   /**
-   * Attach extra event properties on every auto-captured event. Spread into the PostHog
-   * event properties as-is; values must be JSON-serializable.
+   * Attach extra event properties on every auto-captured event, spread into the PostHog event
+   * properties. Keys the SDK owns are ignored: any starting with `$mcp_` or `$exception_`, and
+   * `$session_id`, `$set`, `$groups`, `$process_person_profile`, `$debug_images`, `$cymbal_errors`;
+   * set `$set` and `$groups` through `identify`, person processing through `eventOptions`, and
+   * change the rest in `beforeSend`. Values get the size limits and the credential redaction
+   * `$mcp_response` gets, except its random-key check, so ids are kept. A return that is not a key-value
+   * object, or a throw, is logged and adds nothing.
    */
   eventProperties?: (
     request: MCPRequestLike,
@@ -289,10 +294,11 @@ export interface MCPAnalyticsOptions {
    * virtual tools, or for an unknown tool.
    *
    * Returned properties are merged before `beforeSend`, whether or not `$mcp_response` is
-   * captured. Keys starting with `$mcp_` are ignored. Other keys win over `eventProperties`
-   * on collision and also appear on the `$exception` sibling for an `isError` result.
-   * Values must be JSON-serializable and are sent without the redaction `$mcp_response` gets.
-   * A throw, or a promise from an `async` callback, is logged and adds nothing. A rejection is handled.
+   * captured. Keys the SDK owns are ignored, as for `eventProperties`. Other keys win over
+   * `eventProperties` on collision and also appear on the `$exception` sibling for an `isError`
+   * result. Values are redacted and limited as for `eventProperties`. A throw, a
+   * return that is not a key-value object, or a promise from an `async` callback, is logged and
+   * adds nothing. A rejection is handled.
    */
   resultProperties?: (context: {
     toolName: string

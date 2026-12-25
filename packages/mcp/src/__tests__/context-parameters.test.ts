@@ -103,7 +103,10 @@ describe('addContextParameterToTool', () => {
         'tool already has a context property',
         {
           name: 'has-context',
-          inputSchema: { type: 'object', properties: { context: { type: 'number', description: 'existing' } } },
+          inputSchema: {
+            type: 'object',
+            properties: { context: { type: 'number', description: 'existing' } },
+          },
         },
         "already has 'context' parameter",
       ],
