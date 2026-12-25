@@ -1,6 +1,7 @@
 import type { JsonRecord } from '../types'
 import type { LoggerFn } from './logger'
 import { sanitizeHostValue } from './mcp-payloads'
+import { sanitizeName } from './round-sanitization'
 import { limitEntries, normalize, resolveToJSON } from './truncation'
 
 const SDK_OWNED_PREFIXES = ['$mcp_', '$exception_']
@@ -54,7 +55,8 @@ export function captureHostProperties(callbackName: string, returned: unknown, l
       }
     }
     if (ignored.length > 0) {
-      logger(`${callbackName} keys the SDK owns are ignored: ${ignored.join(', ')}`)
+      // A key is host data too, so it gets the credential passes before it reaches the log.
+      logger(`${callbackName} keys the SDK owns are ignored: ${ignored.map(sanitizeName).join(', ')}`)
     }
     // The string limit comes last, so the credential passes see each value whole.
     const limited = limitEntries(hostOwned) as JsonRecord

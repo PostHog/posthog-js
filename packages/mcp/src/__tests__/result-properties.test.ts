@@ -674,6 +674,15 @@ describe.each(['eventProperties', 'resultProperties'] as const)('%s host propert
     expect(logged).not.toContain('hunter2')
   })
 
+  it('logs an ignored key with the credential passes, so a password in it stays out of the log', async () => {
+    const messages: string[] = []
+    await captureWith({ '$mcp_https://svc:password@example.test/doc': 'x', plan: 'pro' }, (m) => messages.push(m))
+
+    const logged = messages.find((message) => message.includes(callbackName) && message.includes('example.test'))
+    expect(logged).toBeDefined()
+    expect(logged).not.toContain('password')
+  })
+
   const cyclic = {
     calls: 0,
     toJSON() {
