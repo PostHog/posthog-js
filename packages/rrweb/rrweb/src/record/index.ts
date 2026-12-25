@@ -317,6 +317,18 @@ export function inlineDeferredStylesheets(
   };
 }
 
+// A class name has no spaces, so a class option with one, such as `private, .other`, can only be a selector.
+// As part of the selector option it gets the same checks, and it applies to full snapshots too.
+function withClassSelector(
+  selector: string | null,
+  className: string | RegExp,
+): string | null {
+  const name = typeof className === 'string' ? className.trim() : '';
+  if (!/\s/.test(name)) return selector;
+  const classSelector = name[0] === '.' ? name : `.${name}`;
+  return selector ? `${selector}, ${classSelector}` : classSelector;
+}
+
 function record<T = eventWithTime>(
   options: recordOptions<T> = {},
 ): listenerHandler | undefined {
@@ -344,11 +356,11 @@ function record<T = eventWithTime>(
     checkoutEveryNms,
     checkoutEveryNth,
     blockClass = 'rr-block',
-    blockSelector = null,
+    blockSelector: blockSelectorOption = null,
     ignoreClass = 'rr-ignore',
     ignoreSelector = null,
     maskTextClass = 'rr-mask',
-    maskTextSelector = null,
+    maskTextSelector: maskTextSelectorOption = null,
     inlineStylesheet = true,
     inlineStylesheetBudgetRules,
     maskAllInputs,
@@ -391,6 +403,12 @@ function record<T = eventWithTime>(
     maxBase64ImageLength: 1048576,
     ..._dataURLOptions,
   };
+
+  const blockSelector = withClassSelector(blockSelectorOption, blockClass);
+  const maskTextSelector = withClassSelector(
+    maskTextSelectorOption,
+    maskTextClass,
+  );
 
   // A cross-origin child cannot see whether the parent blocks it, so the
   // parent has to judge each relayed event. A block selector's past matches
