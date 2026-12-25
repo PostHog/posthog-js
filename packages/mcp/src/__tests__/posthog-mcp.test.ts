@@ -1210,9 +1210,17 @@ describe('PostHogMCP', () => {
     it.each([2_000, 200_000])(
       'hides a URL credential of %i characters that the cut leaves unfinished',
       async (length) => {
-        const credentials = ['custom://user:', 'https://', 'https:', 'see https://h.test/?u=https%3A%2F%2F'].map(
-          (start) => `${start}hunter2${'p'.repeat(length)}@internal.test`
-        )
+        const credentials = [
+          'custom://user:',
+          'https://',
+          'https:',
+          '//user:',
+          'see https://h.test/?u=https%3A%2F%2F',
+          'https%253A%252F%252Fuser%253A',
+          'see /r?u=%252F%252Fuser%253A',
+          // An encoded delimiter in the password itself must not read as the end of the authority.
+          ...['%253F', '%252F', '%2523'].map((delimiter) => `https%3A%2F%2Fuser%3Ahunter2${delimiter}`),
+        ].map((start) => `${start}hunter2${'p'.repeat(length)}@internal.test`)
         const jwt = `eyJhunter2${'p'.repeat(length)}.payload.signature`
         const names = [...credentials, jwt]
         posthog.captureInputRequired({

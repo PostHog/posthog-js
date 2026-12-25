@@ -128,13 +128,29 @@ function unfinishedCredentialStart(head: string, limit: number): number | undefi
     return undefined
   }
   const word = head.slice(start)
-  const opens = (text: string): boolean => OPEN_AUTHORITY.test(text) || OPEN_SPECIAL_AUTHORITY.test(text)
-  return word.includes(JWT_OPENING) || opens(word) || opens(decodeLoosely(word)) ? start : undefined
+  return word.includes(JWT_OPENING) || opensAuthority(word) ? start : undefined
 }
 
-/** Decodes the escapes that are whole, at any depth, so a cut inside one hides nothing before it. */
+/**
+ * Whether `word` ends inside an authority at any depth of its encoding. Every
+ * layer is looked at: a password's own `%3F` ends the authority one layer too deep.
+ */
+function opensAuthority(word: string): boolean {
+  for (let text = word; ;) {
+    if (OPEN_AUTHORITY.test(text) || OPEN_SPECIAL_AUTHORITY.test(text)) {
+      return true
+    }
+    const decoded = decodeLoosely(text)
+    if (decoded === text) {
+      return false
+    }
+    text = decoded
+  }
+}
+
+/** Decodes one layer of the escapes that are whole, so a cut inside one hides nothing before it. */
 function decodeLoosely(text: string): string {
-  return text.replace(/%(?:25)*([0-7][0-9a-f])/gi, (_escape, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+  return text.replace(/%([0-7][0-9a-f])/gi, (_escape, hex: string) => String.fromCharCode(parseInt(hex, 16)))
 }
 
 /** Judged by its ends, so a string of any length costs the same. */

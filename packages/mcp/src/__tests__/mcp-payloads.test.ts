@@ -557,6 +557,19 @@ describe('URL credential redaction', () => {
     ['https://h.test/?//x.test/cb?code=fakesecret', 'https://h.test/?%2F%2Fx.test%2Fcb%3Fcode=%5Bredacted%5D'],
     ['https://h.test/?a%26token=fakesecret', 'https://h.test/?a%26token=%5Bredacted%5D'],
     ['https://h.test/?a%2526token=fakesecret', 'https://h.test/?a%2526token=%5Bredacted%5D'],
+    // A password can hold a literal `&`, which cuts it into two fields.
+    ['https://h.test/?url=https://fakeuser:fake&pass@x.test/&page=2', 'https://h.test/?url=%5Bredacted%5D&page=2'],
+    ['https://h.test/?url=https://fakeuser:fake%2Fpa&ss@x.test/', 'https://h.test/?url=%5Bredacted%5D'],
+    ['https://h.test/?url=https://1234:12&34@x.test/', 'https://h.test/?url=%5Bredacted%5D'],
+    ['https://h.test/?//fakeuser:fake&pass@x.test/', 'https://h.test/?%5Bredacted%5D='],
+    ['https://h.test/?https%3A%2F%2Ffakeuser%3Afakepass%26a=b', 'https://h.test/?%5Bredacted%5D=b'],
+    ['https://h.test/#url=https://fakeuser:fake&a=pass@x.test/', 'https://h.test/#url=%5Bredacted%5D'],
+    // A parser reads an authority after `https:` with one slash, a `\\`, or none.
+    ['//h.test/https:/fakeuser:fakepass@x.test/a', '//h.test/https://%5Bredacted%5D@x.test/a'],
+    ['https://h.test/https:\\fakeuser:fakepass@x.test/a', 'https://h.test/https://%5Bredacted%5D@x.test/a'],
+    ['https://h.test/f/https%3Afakeuser%3Afakepass%40x.test', 'https://h.test/[redacted]'],
+    // Encoding the slash in front of a PostHog token hides the token's start.
+    ['https://h.test/f/https%3A%2F%2Fx.test%2Fphx_123456789012345678901234567890', 'https://h.test/[redacted]'],
     // Every address after one cut off inside fields is a piece of those fields.
     ['https://a.test/?https://b.test/p=x?https://c.test/password=fakesecret', 'https://a.test/?[redacted][redacted]'],
     // The parser forgets what `..` removes, and the text would come back whole.
@@ -607,6 +620,13 @@ describe('URL credential redaction', () => {
     ['an encoded email in a path', 'https://calendar.test/calendars/team%40example.com/events'],
     ['an encoded plain address', 'https://p.test/fetch/https%3A%2F%2Fexample.com%2Fdocs'],
     ['a plain address in a field', 'https://p.test/?url=https%3A%2F%2Fexample.com%2Fdocs'],
+    [
+      'a plain address in a field, encoded twice',
+      'https://p.test/?url=https%253A%252F%252Fexample.com%253A8080%252Fmy%2520doc',
+    ],
+    ['a search with qualifiers in a field', 'https://github.test/issues?q=is%3Aissue+is%3Aopen+label%3A%22bug%22'],
+    ['a date with an offset in a field', 'https://h.test/?since=2026-01-01T00:00:00+00:00'],
+    ['fields after an address', 'https://h.test/?origin=https://example.com:8080&page=2&hint=joe@example.com'],
     ['a value encoded twice with nothing in it', 'https://h.test/?q=a%2520b%252Fc&r=50%25'],
     ['escapes outside ASCII', 'https://h.test/caf%C3%A9/%E4%BD%A0?q=%25C3%25A9'],
     // The length bound caps authority-bearing addresses only, so a long
@@ -618,16 +638,21 @@ describe('URL credential redaction', () => {
   })
 
   it.each([
-    // A fragment is itself a URL whose fragment is itself a URL: descending
-    // would recurse once per `#`. Depth is capped at two, so the third level is
-    // dropped whole.
     ['escapes of escapes', `https://a.test/${'%25'.repeat(2_500)}`, `https://a.test/${'%25'.repeat(2_500)}`],
     [
       'a field value of escapes of escapes',
       `resource:x?q=${'%25'.repeat(100_000)}`,
       `resource:x?q=${'%25'.repeat(100_000)}`,
     ],
+    [
+      'schemes with ports in a field value',
+      `resource:x?q=${'https:1+'.repeat(16_000)}`,
+      `resource:x?q=${'https:1+'.repeat(16_000)}`,
+    ],
     ['encoded addresses run together', `${'%2F%2Fa%40'.repeat(10_000)}`, '[redacted]'],
+    // A fragment is itself a URL whose fragment is itself a URL: descending
+    // would recurse once per `#`. Depth is capped at two, so the third level is
+    // dropped whole.
     ['a fragment nested once per `#`', `${'resource:x#'.repeat(5_900)}intro`, 'resource:x#resource:x#[redacted]'],
     // Fields opened once, then many addresses: deciding value position by
     // scanning backwards made every one of them walk to the same `?`. There are
