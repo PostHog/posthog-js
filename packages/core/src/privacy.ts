@@ -186,7 +186,7 @@ function exceedsUrlFieldLimit(fields: string): boolean {
 
 /** How much of the sanitizer one call is allowed to apply. */
 interface UrlSanitizeMode {
-  /** Keep a plain address found inside a field value. Off past depth 1. */
+  /** Sanitize a URL found in a fragment's text, rather than drop the text. Off past depth 1. */
   allowNestedUrls: boolean
   /** Split prose punctuation off the end. Off when the match is a whole string. */
   stripPunctuation: boolean
@@ -240,16 +240,15 @@ function holdsCredentialInKey(key: string): boolean {
 }
 
 /** The sanitized value of one query or fragment field. */
-function sanitizeUrlFieldValue(key: string, value: string, allowNestedUrls: boolean): string {
+function sanitizeUrlFieldValue(key: string, value: string): string {
   // The value goes whole when a piece of it names a credential. Splitting it
   // would cut `?password=prefix;rest` in two and publish the tail as a bare key.
   if (decodedMatches(key, shouldRedactQueryKey) || decodedMatches(value, namesCredential)) {
     return REDACTED_VALUE
   }
-  if (!decodedMatches(value, (decoded) => URL_PATTERN.test(decoded))) {
-    return value
-  }
-  return allowNestedUrls && isPlainAddress(value) ? value : REDACTED_VALUE
+  return isPlainAddress(value) || !decodedMatches(value, (decoded) => URL_PATTERN.test(decoded))
+    ? value
+    : REDACTED_VALUE
 }
 
 /**
@@ -262,7 +261,6 @@ function sanitizeUrlFieldValue(key: string, value: string, allowNestedUrls: bool
  */
 function sanitizeUrlFields(
   fields: string,
-  allowNestedUrls: boolean,
   keepBareKeys = false
 ): { changed: boolean; lastFieldSensitive: boolean; serialized: string } {
   const sanitized = new URLSearchParams()
@@ -281,7 +279,7 @@ function sanitizeUrlFields(
     const value = redactCredentials(decodedValue)
     changed ||= key !== decodedKey || value !== decodedValue
     const sanitizedKey = holdsCredentialInKey(key) ? REDACTED_VALUE : key
-    const sanitizedValue = isBareKey ? value : sanitizeUrlFieldValue(key, value, allowNestedUrls)
+    const sanitizedValue = isBareKey ? value : sanitizeUrlFieldValue(key, value)
     // `changed` is compared, not inferred from the key: the PostHog-token pass
     // runs first, so a value can already read `[redacted]`, and calling that a
     // change would re-serialize the field only to percent-encode it.
@@ -356,7 +354,7 @@ function sanitizeFragmentPart(part: string, allowNestedUrls: boolean): { value: 
   if (!part.includes('=')) {
     return { value: sanitizeFragmentText(part, allowNestedUrls), lastFieldSensitive: false }
   }
-  const fields = sanitizeUrlFields(part, allowNestedUrls)
+  const fields = sanitizeUrlFields(part)
   // Verbatim unless something was actually rewritten: only the part that changed
   // should change encoding.
   return { value: fields.changed ? fields.serialized : part, lastFieldSensitive: fields.lastFieldSensitive }
@@ -573,7 +571,7 @@ function sanitizeSingleUrl(value: string, mode: UrlSanitizeMode): string {
     url.password = ''
     changed = true
   }
-  const sanitizedQuery = sanitizeUrlFields(query, mode.allowNestedUrls, true)
+  const sanitizedQuery = sanitizeUrlFields(query, true)
   if (sanitizedQuery.changed) {
     url.search = sanitizedQuery.serialized
     changed = true
