@@ -312,15 +312,21 @@ test.describe('Session recording - masking', () => {
         expect(snapshotBytes).not.toContain('just some text')
     })
 
-    test('never emits the value of ignored inputs when inputs are unmasked', async ({ page, context }) => {
+    test('never emits the value of ignored or credential inputs when inputs are unmasked', async ({
+        page,
+        context,
+    }) => {
         const addFields = (prefix: string) => {
-            for (const { name, className = '' } of [
+            for (const { name, className = '', autocomplete = '' } of [
                 { name: 'IGNORED', className: 'ph-ignore-input' },
+                { name: 'CODE', autocomplete: 'one-time-code' },
+                { name: 'PASSWORD', autocomplete: 'current-password' },
                 { name: 'PUBLIC' },
             ]) {
                 const field = document.createElement('input')
                 field.id = `${prefix}_${name}`
                 field.className = className
+                field.setAttribute('autocomplete', autocomplete)
                 field.setAttribute('value', `${name}_${prefix}_VALUE`)
                 document.body.append(field)
             }
@@ -335,7 +341,7 @@ test.describe('Session recording - masking', () => {
         )
         await waitForSessionRecordingToStart(page)
         await page.evaluate(addFields, 'ADDED')
-        for (const name of ['IGNORED', 'PUBLIC']) {
+        for (const name of ['IGNORED', 'CODE', 'PASSWORD', 'PUBLIC']) {
             await page.locator(`#SNAPSHOT_${name}`).fill(`${name}_TYPED_VALUE`)
         }
 
