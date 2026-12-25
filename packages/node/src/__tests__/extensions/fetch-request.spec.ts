@@ -436,5 +436,49 @@ describe('fetch request instrumentation', () => {
       expect(spans[0].events.some((e) => e.name === 'exception')).toBe(false)
       expect(spans[0].status?.code).not.toBe('error')
     })
+
+    it('uses custom getRoute option for Hono 5 contexts without req.routePath', async () => {
+      const c = {
+        req: {
+          raw: new Request('http://localhost/api/users/42'),
+        },
+        res: new Response(),
+      }
+      let matchedRoute = '/*'
+      await posthogHonoMiddleware(posthog, { getRoute: () => matchedRoute })(c, async () => {
+        matchedRoute = '/api/users/:id'
+        c.res = new Response('ok', { status: 200 })
+      })
+      expect(spans[0].name).toBe('GET /api/users/:id')
+      expect(spans[0].attributes['http.route']).toBe('/api/users/:id')
+    })
+
+    it('treats /* from custom getRoute as unmatched', async () => {
+      const c = {
+        req: {
+          raw: new Request('http://localhost/missing'),
+        },
+        res: new Response(),
+      }
+      await posthogHonoMiddleware(posthog, { getRoute: () => '/*' })(c, async () => {
+        c.res = new Response('not found', { status: 404 })
+      })
+      expect(spans[0].name).toBe('GET')
+      expect(spans[0].attributes['http.route']).toBeUndefined()
+    })
+
+    it('falls back to method-only span name when req.routePath is absent and no getRoute is provided', async () => {
+      const c = {
+        req: {
+          raw: new Request('http://localhost/api/users/42'),
+        },
+        res: new Response(),
+      }
+      await posthogHonoMiddleware(posthog)(c, async () => {
+        c.res = new Response('ok', { status: 200 })
+      })
+      expect(spans[0].name).toBe('GET')
+      expect(spans[0].attributes['http.route']).toBeUndefined()
+    })
   })
 })
