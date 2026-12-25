@@ -297,6 +297,11 @@ function splitFields(fields: string): string[] {
   return joined
 }
 
+/** Whether text shows the end of user info, or names a credential. */
+function showsCredential(text: string): boolean {
+  return USER_INFO_END_PATTERN.test(text) || holdsNamedCredential(text)
+}
+
 /**
  * Whether a decoded field name holds a credential itself: fields of its own, or an
  * address with user info, which can go on into the value (`https://user:pre=fix@host`).
@@ -444,8 +449,8 @@ function sanitizeFragmentPart(part: string, allowNestedUrls: boolean): { value: 
  */
 function sanitizeFragmentText(text: string, allowNestedUrls: boolean): string {
   if (!allowNestedUrls) {
-    // Not `URL_PATTERN`: a further `#` is no address, and `###` is a Markdown heading.
-    return ADDRESS_PATTERN.test(text) || hidesCredential(text) ? REDACTED_VALUE : text
+    // A plain address stays, as in a field: `#{A::B},#{C::D}` is code, and `###` a heading.
+    return (ADDRESS_PATTERN.test(text) && !isPlainAddress(text)) || hidesCredential(text) ? REDACTED_VALUE : text
   }
   return sanitizeUrlsInString(text, { allowNestedUrls: false, stripPunctuation: true })
 }
@@ -524,6 +529,10 @@ function splitAddresses(value: string): { text: string; inFields: boolean }[] {
   let inFields = false
   let seen = newStructure()
   let from = 0
+  // Whether the walk may be inside an authority: the last character that ends one,
+  // and the last thing that can open one without `//`, a scheme or an escape.
+  let lastStop = -1
+  let lastOpener = -1
   const search = new RegExp(AUTHORITY_SEARCH)
   for (let found = search.exec(value); found; found = search.exec(value)) {
     const isSlashes = found[0] === '//'
@@ -535,6 +544,21 @@ function splitAddresses(value: string): { text: string; inFields: boolean }[] {
     }
     for (; cursor < start; cursor++) {
       readStructure(value[cursor], seen)
+      // Right after an escape, a slash can be the second one of `%2F/`.
+      if ('/\\?#'.includes(value[cursor]) && value[cursor - 3] !== '%') {
+        lastStop = cursor
+      } else if (value[cursor] === '%') {
+        lastOpener = cursor
+      }
+    }
+    // `https:` can be part of a password, but `https:/` cannot: user info holds no slash.
+    const inAuthority =
+      lastOpener > lastStop || /[:\\/][\\/]/.test(value.slice(Math.max(0, lastStop - 1), lastStop + 1))
+    if (!isSlashes) {
+      lastOpener = start
+      if (inAuthority && !/[\\/]/.test(value.charAt(from))) {
+        continue
+      }
     }
     const seenFields = seen.query || seen.fragment
     if (start === begin || (seenFields && (isBare || seen.last === '='))) {
@@ -597,8 +621,10 @@ function sanitizeSingleUrl(value: string, mode: UrlSanitizeMode): string {
   try {
     url = new URL(origin + address)
   } catch {
-    // Text that only looks like an address, such as `h//2]` in code, has nothing to redact.
-    return isPlainAddress(address) && !address.includes(':') ? value : REDACTED_VALUE + suffix
+    // Code often looks like a relative address: `//go:build`, `${name//[[:space:]]/}`. It
+    // stays unless it shows a credential. After a scheme, a cut-off password shows none.
+    const isCode = origin !== '' || !address.includes(':')
+    return isCode && !decodedMatches(address, showsCredential) ? value : REDACTED_VALUE + suffix
   }
 
   const query = url.search.slice(1)

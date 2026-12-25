@@ -592,6 +592,15 @@ describe('URL credential redaction', () => {
     ['//h.test/https:/fakeuser:fakepass@x.test/a', '//h.test/https://%5Bredacted%5D@x.test/a'],
     ['https://h.test/https:\\fakeuser:fakepass@x.test/a', 'https://h.test/https://%5Bredacted%5D@x.test/a'],
     ['https://h.test/f/https%3Afakeuser%3Afakepass%40x.test', 'https://h.test/[redacted]'],
+    // A password can hold the text of a scheme.
+    ['https://fakeuser:12https:x@x.test/doc', 'https://%5Bredacted%5D@x.test/doc'],
+    ['https:fakeuser:12https:x@x.test/docs/guide/intro', 'https://%5Bredacted%5D@x.test/docs/guide/intro'],
+    ['https://h.test/f/https%3A%2F%2Ffakeuser:12https:x@x.test/doc', 'https://h.test/[redacted]'],
+    ['https://h.test/f/https%3A%2F/fakeuser:12https:x@x.test/doc', 'https://h.test/[redacted]'],
+    ['https://h.test/a,https:fakeuser:fakepass@x.test/doc', 'https://h.test/a,https://%5Bredacted%5D@x.test/doc'],
+    // Text that does not parse goes when it shows a credential.
+    ['//fakeuser:fakepass@[x.test/doc', '[redacted]'],
+    ['//x.test:port/cb?token=fakesecret', '[redacted]'],
     // Encoding the slash in front of a PostHog token hides the token's start.
     ['https://h.test/f/https%3A%2F%2Fx.test%2Fphx_123456789012345678901234567890', 'https://h.test/[redacted]'],
     // Every address after one cut off inside fields is a piece of those fields.
@@ -647,6 +656,9 @@ describe('URL credential redaction', () => {
     ['Markdown headings', '# One ## Two #### Four'],
     ['relative references without credentials', '/docs?page=2 ./a#intro ?x #123 what? //cdn.test/a.js'],
     ['optional chaining and other code', 'foo(session?.token) and user?.password; h//2][w//2] // note'],
+    ['Go directives', '//go:build linux && !darwin //nolint:errcheck,gosec //lint:ignore ST1012 reason'],
+    ['Bash substitution', 'if [[ -z "${BODY//[[:space:]]/}" ]]; then echo "${PATH//:/ }"; fi'],
+    ['Ruby interpolation', '"#{Errors::QUOTA},#{Errors::MISSING}" "#{root}#{File::SEPARATOR}"'],
     ['an encoded slash in a path', 'https://gitlab.test/api/v4/projects/group%2Fproject/issues?page=2'],
     ['an encoded scope in a path', 'https://registry.test/%40scope%2Fpackage/-/package-1.0.0.tgz'],
     ['an encoded range in a path', 'https://sheets.test/v4/values/My%20Sheet%21A1%3AB2'],
