@@ -369,7 +369,7 @@ function isBlockedIncludingAncestors(
 export function isInsideClass(element: Element, className: string): boolean {
   // `.sm:private` is not a valid selector, so match a name with CSS punctuation as a string.
   if (
-    /[^\w-]|^-?\d/.test(className) &&
+    /[^\w-]|^-?(\d|$)/.test(className) &&
     element.closest(`[class~=${JSON.stringify(className)}]`)
   )
     return true;
