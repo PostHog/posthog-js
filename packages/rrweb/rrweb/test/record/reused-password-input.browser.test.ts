@@ -242,6 +242,56 @@ describe('a masked input that is reused as another type', () => {
     },
   );
 
+  it('records the label of an empty text field that is reused as a button', async () => {
+    await page.setContent('<input type="text">');
+    await page.evaluate(code);
+    const events = await page.evaluate(async () => {
+      const win = window as unknown as TestWindow;
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+      win.events = [];
+      win.rrweb.record({
+        emit: (event) => win.events.push(event),
+        maskAllInputs: true,
+      });
+      const input = document.querySelector('input')!;
+      input.value = 'typed-text';
+      await settle();
+      input.value = '';
+      await settle();
+      input.type = 'submit';
+      input.value = 'Continue';
+      await settle();
+      win.rrweb.record.takeFullSnapshot();
+      return JSON.stringify(win.events.slice(-1));
+    });
+    expect(events).toContain('Continue');
+  });
+
+  it.each(['textarea', 'input'])('keeps a cleared and retyped %s masked after it loses its one-time code hint', async (tagName) => {
+    await page.setContent(`<${tagName} autocomplete="one-time-code">`);
+    await page.evaluate(code);
+    const events = await page.evaluate(async () => {
+      const win = window as unknown as TestWindow;
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+      win.events = [];
+      win.rrweb.record({
+        emit: (event) => win.events.push(event),
+        maskAllInputs: false,
+        maskInputOptions: { password: true },
+      });
+      const field = document.querySelector<HTMLInputElement>('[autocomplete]')!;
+      field.removeAttribute('autocomplete');
+      for (const value of ['typed-code', '', 'typed-code']) {
+        field.value = value;
+        await settle();
+      }
+      win.rrweb.record.takeFullSnapshot();
+      return JSON.stringify(win.events);
+    });
+    expect(events).toContain('*'.repeat('typed-code'.length));
+    expect(events).not.toContain('typed-code');
+  });
+
   it('keeps the label of a button that gets its type after it is added', async () => {
     await page.setContent('<main></main>');
     await page.evaluate(code);

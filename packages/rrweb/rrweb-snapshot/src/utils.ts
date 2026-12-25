@@ -949,14 +949,21 @@ export function shouldMaskInputValue(
     asPassword ||
     !!maskInputOptions[toLowerCase(tagName) as keyof MaskInputOptions] ||
     !!(type && maskInputOptions[toLowerCase(type) as keyof MaskInputOptions]);
-  // The value of these types is a label or a choice, not typed text.
-  if (
-    masked &&
-    type &&
-    toLowerCase(tagName) === 'input' &&
-    !/^(?:radio|checkbox|submit|button)$/.test(type)
-  ) {
-    maskedInputTypes.set(element, asPassword ? 'password' : toLowerCase(type));
+  // The value of the other types is a label or a choice, not typed text.
+  if (masked && type && !/^(?:radio|checkbox|submit|button|select)/.test(type)) {
+    if (
+      asPassword ||
+      type === 'password' ||
+      (element as HTMLInputElement).value
+    ) {
+      maskedInputTypes.set(
+        element,
+        asPassword ? 'password' : toLowerCase(type),
+      );
+    } else {
+      // An empty text field has nothing to hide, and the page can reuse it as a button with a label.
+      maskedInputTypes.delete(element);
+    }
   }
   return masked;
 }
