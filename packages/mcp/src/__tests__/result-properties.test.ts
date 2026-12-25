@@ -452,7 +452,7 @@ describe.each(['eventProperties', 'resultProperties'] as const)('%s host propert
       async () => failure
     )
     const result = await callTool(server)
-    await flushCaptures()
+    await waitForCaptures()
     expect(result).toEqual(failure)
     const [toolCall] = capture.findCapturesByEvent('$mcp_tool_call')
     const [exception] = capture.findCapturesByEvent('$exception')
