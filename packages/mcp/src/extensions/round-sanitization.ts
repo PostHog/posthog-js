@@ -18,7 +18,7 @@ const BASE64_DATA_URL = /^data:[^,\s]*;base64,/i
 /** The characters no URL contains, which end the word a credential is in. */
 const WORD_END = /[\s<>"]/
 const JWT_OPENING = 'eyJ'
-const OPEN_AUTHORITY = /:\/\/[^/?#]*$/
+const OPEN_AUTHORITY = /\/\/[^/?#]*$/
 /** A special scheme needs no `//`, and reads `\` as `/`. */
 const OPEN_SPECIAL_AUTHORITY = /(?:https?|wss?|ftp):[\\/]*[^\\/?#]*$/i
 
@@ -116,8 +116,8 @@ function commonPrefix(left: string, right: string): string {
 /**
  * Where the word running off the end of `head` starts, when it starts inside what
  * is kept and opens a credential whose end the scan never reached: a URL's user
- * info, which only its `@` marks, or a JWT, which needs its second `.`. A URL in
- * a query is read once decoded, so the word is looked at decoded too.
+ * info, which only its `@` marks, or a JWT, which needs its second `.`. An
+ * encoded URL is read decoded, so the word is looked at decoded too.
  */
 function unfinishedCredentialStart(head: string, limit: number): number | undefined {
   let start = head.length
@@ -132,9 +132,9 @@ function unfinishedCredentialStart(head: string, limit: number): number | undefi
   return word.includes(JWT_OPENING) || opens(word) || opens(decodeLoosely(word)) ? start : undefined
 }
 
-/** Decodes the escapes that are whole, so a cut inside one hides nothing before it. */
+/** Decodes the escapes that are whole, at any depth, so a cut inside one hides nothing before it. */
 function decodeLoosely(text: string): string {
-  return text.replace(/%([0-7][0-9a-f])/gi, (_escape, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+  return text.replace(/%(?:25)*([0-7][0-9a-f])/gi, (_escape, hex: string) => String.fromCharCode(parseInt(hex, 16)))
 }
 
 /** Judged by its ends, so a string of any length costs the same. */
