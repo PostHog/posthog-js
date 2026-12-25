@@ -263,6 +263,12 @@ describe('a masked input that is reused as another type', () => {
       { maskInputOptions: { text: true, password: false } },
     ],
     [
+      'an empty field is ignored, filled by a script and then loses its class',
+      '<input type="text">',
+      ['ignoreAndFill', 'unignore'],
+      {},
+    ],
+    [
       'a prefilled field is cleared and becomes a checkbox',
       '<input type="text" value="typed-text">',
       ['clear', 'checkbox'],
@@ -286,9 +292,13 @@ describe('a masked input that is reused as another type', () => {
           });
         let stop = start(options as Record<string, unknown>);
         const input = document.querySelector('input')!;
-        input.value = 'typed-text';
+        if (!steps.includes('ignoreAndFill')) input.value = 'typed-text';
         await settle();
         for (const step of steps) {
+          if (step === 'ignoreAndFill') {
+            input.className = 'ignored';
+            input.setAttribute('value', 'typed-text');
+          }
           if (step === 'unignore') input.className = '';
           if (step === 'retype') input.type = 'text';
           if (step === 'clear') input.value = '';

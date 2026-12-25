@@ -985,11 +985,19 @@ export function maskInputValue({
   ignored?: boolean;
 }): string {
   let text = value || '';
+  // This also remembers the field, so it runs before the early return.
+  const masked = shouldMaskInputValue(
+    element,
+    maskInputOptions,
+    tagName,
+    type,
+    ignored,
+  );
   // maskInputFn can return the value unchanged, so it does not apply to an ignored input.
   // The width is fixed because a site can use maskInputFn to hide the length.
   if (ignored || maskedFields.get(element)) return text && '********';
 
-  if (shouldMaskInputValue(element, maskInputOptions, tagName, type)) {
+  if (masked) {
     if (maskInputFn) {
       text = maskInputFn(text, element);
     } else {
