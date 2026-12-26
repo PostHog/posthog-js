@@ -529,10 +529,6 @@ function splitAddresses(value: string): { text: string; inFields: boolean }[] {
   let inFields = false
   let seen = newStructure()
   let from = 0
-  // Whether the walk may be inside an authority: the last character that ends one,
-  // and the last thing that can open one without `//`, a scheme or an escape.
-  let lastStop = -1
-  let lastOpener = -1
   const search = new RegExp(AUTHORITY_SEARCH)
   for (let found = search.exec(value); found; found = search.exec(value)) {
     const isSlashes = found[0] === '//'
@@ -544,25 +540,16 @@ function splitAddresses(value: string): { text: string; inFields: boolean }[] {
     }
     for (; cursor < start; cursor++) {
       readStructure(value[cursor], seen)
-      // Right after an escape, a slash can be the second one of `%2F/`.
-      if ('/\\?#'.includes(value[cursor]) && value[cursor - 3] !== '%') {
-        lastStop = cursor
-      } else if (value[cursor] === '%') {
-        lastOpener = cursor
-      }
-    }
-    // `https:` can be part of a password, but `https:/` cannot: user info holds no slash.
-    const inAuthority =
-      lastOpener > lastStop || /[:\\/][\\/]/.test(value.slice(Math.max(0, lastStop - 1), lastStop + 1))
-    if (!isSlashes) {
-      lastOpener = start
-      if (inAuthority && !/[\\/]/.test(value.charAt(from))) {
-        continue
-      }
     }
     const seenFields = seen.query || seen.fragment
     if (start === begin || (seenFields && (isBare || seen.last === '='))) {
       continue
+    }
+    // `https:` without a slash can be an address, or part of a password. Read as
+    // either, the other one leaks, so the rest goes whole: it holds an `@`.
+    if (!isSlashes && !/[\\/]/.test(value.charAt(from))) {
+      pieces.push({ text: value.slice(begin), inFields: true })
+      return pieces
     }
     pieces.push({ text: value.slice(begin, start), inFields })
     inFields ||= seenFields

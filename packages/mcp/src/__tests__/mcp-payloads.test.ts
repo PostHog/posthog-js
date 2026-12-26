@@ -593,12 +593,12 @@ describe('URL credential redaction', () => {
     ['https://h.test/https:\\fakeuser:fakepass@x.test/a', 'https://h.test/https://%5Bredacted%5D@x.test/a'],
     ['https://h.test/f/https%3Afakeuser%3Afakepass%40x.test', 'https://h.test/[redacted]'],
     ['https://h.test,https:/fakeuser:fakepass@x.test/a', 'https://h.test,https://%5Bredacted%5D@x.test/a'],
-    // A password can hold the text of a scheme.
-    ['https://fakeuser:12https:x@x.test/doc', 'https://%5Bredacted%5D@x.test/doc'],
-    ['https:fakeuser:12https:x@x.test/docs/guide/intro', 'https://%5Bredacted%5D@x.test/docs/guide/intro'],
-    ['https://h.test/f/https%3A%2F%2Ffakeuser:12https:x@x.test/doc', 'https://h.test/[redacted]'],
-    ['https://h.test/f/https%3A%2F/fakeuser:12https:x@x.test/doc', 'https://h.test/[redacted]'],
-    ['https://h.test/a,https:fakeuser:fakepass@x.test/doc', 'https://h.test/a,https://%5Bredacted%5D@x.test/doc'],
+    // Without a slash, `https:` is an address or part of a password, so all of it goes.
+    ['https://fakeuser:12https:x@x.test/doc', '[redacted]'],
+    ['https:fakeuser:12https:x@x.test/docs/guide/intro', '[redacted]'],
+    ['https://h.test/f/https%3A%2F%2Ffakeuser:12https:x@x.test/doc', '[redacted]'],
+    ['https://h.test/caf%C3%A9/https:fakeuser:fakepass@x.test/doc', '[redacted]'],
+    ['https://h.test/?https%3A%2F%2Ffakeuser:12https:x@x.test/doc', '[redacted]'],
     // Text that does not parse goes when it shows a credential.
     ['//fakeuser:fakepass@[x.test/doc', '[redacted]'],
     ['//x.test:port/cb?token=fakesecret', '[redacted]'],
