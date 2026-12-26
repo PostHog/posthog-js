@@ -49,6 +49,23 @@ function warnCanvasCapture(message: string, ...details: unknown[]): void {
   console.warn(`[replay] canvas capture: ${message}`, ...details);
 }
 
+// Reading a WebGL canvas without preserveDrawingBuffer clears it first, which wipes the
+// frame the page just drew if the page's animation callback ran before ours. Callbacks run
+// in the order they were requested, so sleeping on a timer would lose our place.
+// A canvas without `__context` got its context before recording patched getContext, or has
+// none yet, so it has to be treated the same way.
+function mustKeepFrameOrder(canvas: ICanvas): boolean {
+  if (!canvas.__context) return true;
+  if (!['webgl', 'webgl2'].includes(canvas.__context)) return false;
+  const context = canvas.getContext(canvas.__context) as
+    | WebGLRenderingContext
+    | WebGL2RenderingContext
+    | null;
+  // a lost context has no attributes to read, and it can be restored later
+  if (!context || context.isContextLost?.()) return true;
+  return context.getContextAttributes()?.preserveDrawingBuffer !== true;
+}
+
 export class CanvasManager {
   private pendingCanvasMutations: pendingCanvasMutationsMap = new Map();
   private rafStamps: RafStamps = { latestId: 0, invokeId: null };
@@ -365,7 +382,8 @@ export class CanvasManager {
       }
       lastSnapshotTime = timestamp;
 
-      getCanvas()
+      const canvases = getCanvas();
+      canvases
         .forEach(async (canvas: HTMLCanvasElement) => {
           const id = this.mirror.getId(canvas);
           // every canvas the mirror does not know yet shares id -1: one dedup key in the
@@ -476,7 +494,11 @@ export class CanvasManager {
             snapshotInProgressMap.set(id, false);
           }
         });
-      scheduleNextSnapshot();
+      if (canvases.some((canvas) => mustKeepFrameOrder(canvas as ICanvas))) {
+        rafId = requestAnimationFrame(takeCanvasSnapshots);
+      } else {
+        scheduleNextSnapshot();
+      }
     };
 
     rafId = requestAnimationFrame(takeCanvasSnapshots);

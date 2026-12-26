@@ -271,6 +271,32 @@ describe('CanvasManager FPS observer', () => {
       expect(rafCallbacks.size).toBe(0);
     });
 
+    const webgl = (preserveDrawingBuffer: boolean) => ({
+      __context: 'webgl',
+      getContext: () => ({
+        getContextAttributes: () => ({ preserveDrawingBuffer }),
+      }),
+    });
+
+    it.each([
+      ['request every frame', 'WebGL without preserveDrawingBuffer', webgl(false), 1],
+      ['request every frame', 'an unknown context', {}, 1],
+      ['sleep', 'WebGL with preserveDrawingBuffer', webgl(true), 0],
+      ['sleep', '2d', { __context: '2d' }, 0],
+    ])('should %s for a canvas with %s', (_, __, canvas, pendingFrames) => {
+      createCanvasManager({
+        ...win,
+        document: {
+          querySelectorAll: (selector: string) =>
+            selector === 'canvas' ? [canvas] : [],
+        },
+      });
+
+      flushRaf(1000);
+
+      expect(rafCallbacks.size).toBe(pendingFrames);
+    });
+
     it('should not wake up at 0 fps', () => {
       createCanvasManager(win, undefined, 0);
       flushRaf(1000);
