@@ -66,6 +66,11 @@ export class BucketedRateLimiter<T extends string | number> {
   }
 
   private _applyRefill(bucket: Bucket, now: number): void {
+    // The clock moved back. Without this, the bucket wouldn't refill until the clock passes `lastAccess` again.
+    if (now < bucket.lastAccess) {
+      bucket.lastAccess = now
+    }
+
     const elapsedMs = now - bucket.lastAccess
     const refillIntervals = Math.floor(elapsedMs / this._refillInterval)
 
@@ -79,7 +84,7 @@ export class BucketedRateLimiter<T extends string | number> {
   // A bucket that has refilled completely limits like a new one, so removing it loses nothing. The pass looks at every
   // bucket, so it runs at most once per refill interval.
   private _removeRefilledBuckets(now: number): void {
-    if (now - this._lastRemoval < this._refillInterval) {
+    if (now >= this._lastRemoval && now - this._lastRemoval < this._refillInterval) {
       return
     }
     this._lastRemoval = now
