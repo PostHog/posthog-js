@@ -211,7 +211,7 @@ describe('AI capture lane wiring (Node SDK)', () => {
     expect(harness.eventsIn(AI_CAPTURE_PATH)).toEqual(['$ai_a', '$ai_b', '$ai_c'])
   })
 
-  it('treats a 413 as terminal: one request, a CaptureError naming the AI lane, no bisection', async () => {
+  it('keeps a 413 batch for the next flush, which sends it in halves', async () => {
     const posthog = harness.makeClient({ captureMaxRetries: 3 })
     const onError = vi.fn()
     posthog.on('error', onError)
@@ -219,25 +219,20 @@ describe('AI capture lane wiring (Node SDK)', () => {
       Promise.resolve(url.includes(AI_CAPTURE_PATH) ? v413Response() : routeByUrl(url))
     )
 
-    const uuids = ['$ai_a', '$ai_b', '$ai_c'].map((event) =>
+    ;['$ai_a', '$ai_b', '$ai_c'].forEach((event) =>
       posthog.captureAi({ distinctId: 'u', event, properties: { $ai_model: 'gpt-4o-mini' } })
     )
     await expect(posthog.flush()).resolves.not.toThrow()
 
     expect(harness.callsTo(AI_CAPTURE_PATH)).toHaveLength(1)
     expect(harness.eventsIn(AI_CAPTURE_PATH)).toEqual(['$ai_a', '$ai_b', '$ai_c'])
-    expect(onError).toHaveBeenCalledTimes(1)
-    const error = onError.mock.calls[0][0] as CaptureError
-    expect(error).toBeInstanceOf(CaptureError)
-    expect(error.endpoint).toBe(AI_CAPTURE_PATH)
-    expect(error.retryExhausted).toEqual(uuids)
-    expect((error.cause as Error).message).toContain('HTTP 413')
+    expect(onError).not.toHaveBeenCalled()
 
     harness.useDefaultRouting()
     posthog.captureAi({ distinctId: 'u', event: '$ai_next', properties: {} })
     posthog.capture({ distinctId: 'u', event: 'custom', properties: {} })
     await posthog.flush()
-    expect(await deliveredEventsIn(AI_CAPTURE_PATH)).toEqual(['$ai_next'])
+    expect(await deliveredEventsIn(AI_CAPTURE_PATH)).toEqual(['$ai_a', '$ai_b', '$ai_c', '$ai_next'])
     expect(harness.eventsIn(ANALYTICS_CAPTURE_PATH)).toEqual(['custom'])
   })
 

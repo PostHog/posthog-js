@@ -1,7 +1,7 @@
 import { type Logger, type PostHogEventProperties, safeSetTimeout } from '@posthog/core'
 
 import { CaptureError, CaptureLossTally, type CaptureDroppedEvent, describeCaptureLoss } from '@posthog/core/capture-v1'
-import type { V1SendOptions } from '@posthog/core/capture-v1'
+import type { V1SendDeferral, V1SendOptions } from '@posthog/core/capture-v1'
 import { type SerializedV1Event, serializeBuiltV1Event, serializeV1Event, wireProblem } from '@posthog/core/capture-v1'
 import type { V1Event } from '@posthog/core/capture-v1'
 import type { CaptureEndpoint } from '@posthog/core/capture-v1'
@@ -9,6 +9,9 @@ import { removeAiContent } from '@posthog/core/capture-v1'
 
 /** Upper bound on the uuids one local-drop report lists; the message still carries the full count. */
 const MAX_REPORTED_LOCAL_DROPS = 100
+
+/** Ceiling for a wait the server asked for with `Retry-After`, matching the sender's own cap. */
+const MAX_RETRY_AFTER_WAIT_MS = 30_000
 
 /** What a lane needs from its sender. `V1CaptureSender` implements it. */
 export interface CaptureLaneSender {
@@ -110,8 +113,8 @@ type CheckedEvent =
  *
  * Every event is serialized once, on enqueue. Batches are cut by count and by
  * serialized bytes, keeping queue order. An event whose last attempt got no HTTP
- * response goes back to the head of the queue for the next flush; every other
- * failure is final and reported by the sender.
+ * response, or one the server asked to resend, goes back to the head of the queue
+ * for the next flush; every other failure is final and reported by the sender.
  */
 export class CaptureLane {
   private readonly config: CaptureLaneConfig
@@ -128,6 +131,10 @@ export class CaptureLane {
   // Events the server accepted, so a drain stops once a pass delivers nothing.
   private acceptedCount = 0
   private holdingWithoutTimer = false
+  // Set while a `413` asks for smaller batches; cleared once a batch goes out whole.
+  private batchSizeCap?: number
+  // When the server asked to wait with `Retry-After`, the time the next timed flush may start.
+  private retryAfterUntilMs = 0
 
   constructor(config: CaptureLaneConfig, hooks: CaptureLaneHooks) {
     this.config = config
@@ -331,6 +338,8 @@ export class CaptureLane {
     clearTimeout(this.abortTimer)
     this.abortTimer = undefined
     this.clearFlushTimer()
+    this.batchSizeCap = undefined
+    this.retryAfterUntilMs = 0
     this.reportLocalDrops(this.queue.splice(0))
     if (this.abortController.signal.aborted) {
       this.abortController = new AbortController()
@@ -378,10 +387,12 @@ export class CaptureLane {
           continue
         }
         let unsent: QueuedEvent[]
+        let deferral: V1SendDeferral | undefined
         try {
           unsent = await this.hooks.sender.send(batch, {
             signal: this.abortController.signal,
             keepUnsent: true,
+            onDeferred: (reported) => (deferral = reported),
             ...this.sizeRefusalOptions(),
             onAccepted: (count) => (this.acceptedCount += count),
           })
@@ -397,10 +408,13 @@ export class CaptureLane {
           }
         }
         if (unsent.length > 0) {
-          this.requeue(unsent)
-          // The network is likely down, so the rest of the queue waits for the next flush too.
+          this.applyDeferral(deferral, unsent.length)
+          this.requeue(unsent, deferral?.reason)
+          // Whatever kept this batch is likely to keep the next one, so the rest waits for the next flush.
           break
         }
+        // The batch went out whole, so a batch size a `413` cut earlier is no longer needed.
+        this.batchSizeCap = undefined
       }
     } catch (error) {
       this.safely(() => this.hooks.onError(error))
@@ -428,7 +442,8 @@ export class CaptureLane {
     const batch: QueuedEvent[] = []
     let bytes = 0
     let consumed = 0
-    while (consumed < this.queue.length && batch.length < this.config.maxBatchSize) {
+    const maxBatchSize = Math.min(this.config.maxBatchSize, this.batchSizeCap ?? Infinity)
+    while (consumed < this.queue.length && batch.length < maxBatchSize) {
       const next = this.refit(this.queue[consumed])
       if (!next) {
         consumed++
@@ -457,14 +472,30 @@ export class CaptureLane {
     return checked.message ? { ...checked.event, message: checked.message } : queued
   }
 
-  private requeue(events: QueuedEvent[]): void {
+  private requeue(events: QueuedEvent[], reason = 'network failure'): void {
     this.queue.unshift(...events)
     while (this.queue.length > this.config.maxQueueSize) {
       this.recordLocalDrop(this.queue.shift()!.uuid, 'queueFull')
     }
     this.hooks.logger.debug(
-      `Kept ${events.length} event(s) for ${this.config.endpoint} after a network failure; the next flush sends them`
+      `Kept ${events.length} event(s) for ${this.config.endpoint} (${reason}); the next flush sends them`
     )
+  }
+
+  /**
+   * Takes what the sender asked for with the events it kept: a smaller batch after a `413`, and a
+   * wait before the next timed flush after a `Retry-After`.
+   */
+  private applyDeferral(deferral: V1SendDeferral | undefined, keptCount: number): void {
+    if (!deferral) {
+      return
+    }
+    if (deferral.tooLarge) {
+      this.batchSizeCap = Math.max(1, Math.floor(keptCount / 2))
+    }
+    if (deferral.retryAfterMs !== undefined && deferral.retryAfterMs > 0) {
+      this.retryAfterUntilMs = this.now() + Math.min(deferral.retryAfterMs, MAX_RETRY_AFTER_WAIT_MS)
+    }
   }
 
   private isTooLarge(event: SerializedV1Event): boolean {
@@ -544,10 +575,11 @@ export class CaptureLane {
     if (this.flushTimer || !this.config.flushIntervalMs) {
       return
     }
+    const delayMs = Math.max(this.config.flushIntervalMs, this.retryAfterUntilMs - this.now())
     this.flushTimer = safeSetTimeout(() => {
       this.flushTimer = undefined
       this.flushInBackground()
-    }, this.config.flushIntervalMs)
+    }, delayMs)
   }
 
   private clearFlushTimer(): void {
