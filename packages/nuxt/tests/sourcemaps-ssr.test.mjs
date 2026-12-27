@@ -190,6 +190,34 @@ for (const [clientLoading, expectedClientPlugin] of [
   assert.deepEqual(pluginCalls, [{ src: expectedClientPlugin, mode: 'client' }])
 }
 
+// `disabled` keeps the composables but registers neither SDK and uploads no sourcemaps.
+{
+  const spawnCalls = []
+  const { mod, pluginCalls, serverPluginCalls } = loadModule({ spawnCalls })
+  const hooks = []
+  const nuxt = {
+    options: { dev: false, runtimeConfig: { public: {} } },
+    hook: (name) => hooks.push(name),
+    hooks: { afterEach: () => hooks.push('afterEach') },
+  }
+  await mod.setup(
+    {
+      host: 'https://us.i.posthog.com',
+      publicKey: 'phc_test',
+      disabled: true,
+      clientConfig: {},
+      serverConfig: {},
+      sourcemaps: { enabled: true, projectId: '123' },
+    },
+    nuxt
+  )
+  assert.deepEqual(pluginCalls, [{ src: './runtime/vue-plugin-disabled', mode: 'client' }])
+  assert.deepEqual(serverPluginCalls, [])
+  assert.deepEqual(hooks, [])
+  assert.deepEqual(spawnCalls, [])
+  assert.equal(nuxt.options.runtimeConfig.public.posthog, undefined)
+}
+
 function setupWithConfig({ clientConfig = {}, serverConfig = {}, prepare = false, dev = true, sourcemaps }) {
   const { mod } = loadModule()
   const nuxt = {

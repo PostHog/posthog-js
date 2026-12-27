@@ -313,7 +313,31 @@ function testFeatureFlagComposableReadsEagerClientSynchronously() {
   assert.equal(enabled.value, true)
   scope.stop()
 }
+function testDisabledPluginProvidesNoClient() {
+  // No 'posthog-js' entry: loadRuntime throws if the plugin imports the SDK.
+  const plugin = loadRuntime('vue-plugin-disabled.ts', {
+    '#app': { defineNuxtPlugin: (plugin) => plugin },
+  }).default
+  const nuxtApp = fakeNuxtApp()
+
+  const provided = plugin.setup(nuxtApp)
+
+  assert.equal(plugin.name, 'posthog-client')
+  assert.equal(provided.provide.posthog(), undefined)
+  assert.deepEqual(nuxtApp.hooks, {})
+
+  const { useFeatureFlagEnabled } = loadRuntime('composables/useFeatureFlagEnabled.ts', {
+    '#app': { useNuxtApp: () => ({ $posthog: provided.provide.posthog }) },
+    vue,
+  })
+  const scope = vue.effectScope()
+  const enabled = scope.run(() => useFeatureFlagEnabled('beta'))
+  assert.equal(enabled.value, undefined)
+  scope.stop()
+}
+
 testEagerVueErrorHandlerCapturesInfoString()
+testDisabledPluginProvidesNoClient()
 await testLazyPluginInitializesWhenNuxtIsReady()
 await testLazyPluginLeavesAnAlreadyInitializedClientAlone()
 await testLazyPluginLogsWhenPostHogFailsToLoad()
