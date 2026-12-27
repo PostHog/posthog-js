@@ -1,3 +1,5 @@
+import { matchSemverOperand, parseSemverVersion, readSemverOperand } from './featureFlagSemver'
+import type { SemverOperand } from './featureFlagSemver'
 import { parsePayload } from './featureFlagUtils'
 import type { FeatureFlagValue, JsonType } from './types'
 
@@ -55,6 +57,18 @@ const KNOWN_ABSENT_MATCHING_OPERATORS = [
   'not_regex',
 ]
 
+const SEMVER_OPERATORS = [
+  'semver_eq',
+  'semver_neq',
+  'semver_gt',
+  'semver_gte',
+  'semver_lt',
+  'semver_lte',
+  'semver_tilde',
+  'semver_caret',
+  'semver_wildcard',
+]
+
 // Operators the local evaluator implements, as handled by assertFeatureFlagFilterSupported.
 const LOCALLY_SUPPORTED_OPERATORS = [
   ...KNOWN_ABSENT_MATCHING_OPERATORS,
@@ -70,15 +84,7 @@ const LOCALLY_SUPPORTED_OPERATORS = [
   'lte',
   'is_date_after',
   'is_date_before',
-  'semver_eq',
-  'semver_neq',
-  'semver_gt',
-  'semver_gte',
-  'semver_lt',
-  'semver_lte',
-  'semver_tilde',
-  'semver_caret',
-  'semver_wildcard',
+  ...SEMVER_OPERATORS,
 ]
 
 // This value is intentionally larger than Number.MAX_SAFE_INTEGER. Changing its rounding changes
@@ -507,21 +513,16 @@ function asciiLowercase(value: unknown): string {
 
 type SemverTuple = [number, number, number]
 
-function parseSemverNumericIdentifier(
-  part: string,
-  raw: string,
-  parsingPolicy: FeatureFlagSemverParsingPolicy
-): number {
-  if (!/^\d+$/.test(part) || (parsingPolicy === 'strict' && part.length > 1 && part[0] === '0')) {
-    throw new InconclusiveMatchError(`Invalid semver: ${raw}`)
-  }
-  return parseInt(part, 10)
-}
-
 export function parseFeatureFlagSemver(
   value: string,
   parsingPolicy: FeatureFlagSemverParsingPolicy = 'strict'
 ): SemverTuple {
+  if (parsingPolicy === 'strict') {
+    const version = parseSemverVersion(String(value))
+    if (version === null) throw new InconclusiveMatchError(`Invalid semver: ${value}`)
+    return [Number(version.major), Number(version.minor), Number(version.patch)]
+  }
+
   const text = String(value).trim().replace(/^[vV]/, '')
   const baseVersion = text.split('-')[0].split('+')[0]
 
@@ -532,10 +533,23 @@ export function parseFeatureFlagSemver(
   const parts = baseVersion.split('.')
   const parsePart = (part: string | undefined): number => {
     if (part === undefined || part === '') return 0
-    return parseSemverNumericIdentifier(part, value, parsingPolicy)
+    if (!/^\d+$/.test(part)) throw new InconclusiveMatchError(`Invalid semver: ${value}`)
+    return parseInt(part, 10)
   }
 
   return [parsePart(parts[0]), parsePart(parts[1]), parsePart(parts[2])]
+}
+
+/** Reads a filter value like the flags service, which sees the JSON text of anything but a string. */
+function readSemverFilter(operator: string, value: unknown): SemverOperand {
+  const operand = isSemverText(value) ? readSemverOperand(operator, String(value)) : null
+  if (operand === null) throw new InconclusiveMatchError(`Invalid semver for ${operator}: ${value}`)
+  return operand
+}
+
+// The JSON text of any other value, such as `["1.2.3"]` or `true`, is never a version.
+function isSemverText(value: unknown): boolean {
+  return typeof value === 'string' || typeof value === 'number'
 }
 
 function compareSemverTuples(a: SemverTuple, b: SemverTuple): number {
@@ -546,19 +560,13 @@ function compareSemverTuples(a: SemverTuple, b: SemverTuple): number {
   return 0
 }
 
-function computeTildeBounds(
-  value: string,
-  parsingPolicy: FeatureFlagSemverParsingPolicy
-): { lower: SemverTuple; upper: SemverTuple } {
-  const parsed = parseFeatureFlagSemver(value, parsingPolicy)
+function computeTildeBounds(value: string): { lower: SemverTuple; upper: SemverTuple } {
+  const parsed = parseFeatureFlagSemver(value, 'legacy-permissive')
   return { lower: [parsed[0], parsed[1], parsed[2]], upper: [parsed[0], parsed[1] + 1, 0] }
 }
 
-function computeCaretBounds(
-  value: string,
-  parsingPolicy: FeatureFlagSemverParsingPolicy
-): { lower: SemverTuple; upper: SemverTuple } {
-  const [major, minor, patch] = parseFeatureFlagSemver(value, parsingPolicy)
+function computeCaretBounds(value: string): { lower: SemverTuple; upper: SemverTuple } {
+  const [major, minor, patch] = parseFeatureFlagSemver(value, 'legacy-permissive')
   const lower: SemverTuple = [major, minor, patch]
   let upper: SemverTuple
   if (major > 0) upper = [major + 1, 0, 0]
@@ -567,26 +575,15 @@ function computeCaretBounds(
   return { lower, upper }
 }
 
-function computeWildcardBounds(
-  value: string,
-  parsingPolicy: FeatureFlagSemverParsingPolicy
-): { lower: SemverTuple; upper: SemverTuple } {
+function computeWildcardBounds(value: string): { lower: SemverTuple; upper: SemverTuple } {
   const text = String(value).trim().replace(/^[vV]/, '')
   const cleanedText = text.replace(/\.\*$/, '').replace(/\*$/, '')
   if (!cleanedText) throw new InconclusiveMatchError(`Invalid wildcard semver: ${value}`)
 
   const parts = cleanedText.split('.')
   const parseWildcardPart = (part: string): number => {
-    if (parsingPolicy === 'legacy-permissive') {
-      const parsed = parseInt(part, 10)
-      if (!isNaN(parsed)) return parsed
-    } else {
-      try {
-        return parseSemverNumericIdentifier(part, value, parsingPolicy)
-      } catch {
-        // Normalize wildcard parsing failures to the historical wildcard-specific error.
-      }
-    }
+    const parsed = parseInt(part, 10)
+    if (!isNaN(parsed)) return parsed
     throw new InconclusiveMatchError(`Invalid wildcard semver: ${value}`)
   }
 
@@ -666,8 +663,12 @@ export function assertFeatureFlagFilterSupported(
   options: Pick<MatchFeatureFlagPropertyOptions, 'semverParsingPolicy'> = {}
 ): void {
   const value = property.value
-  const parsingPolicy = options.semverParsingPolicy ?? 'strict'
-  switch (property.operator || 'exact') {
+  const operator = property.operator || 'exact'
+  if (options.semverParsingPolicy !== 'legacy-permissive' && SEMVER_OPERATORS.includes(operator)) {
+    readSemverFilter(operator, value)
+    return
+  }
+  switch (operator) {
     case 'exact':
     case 'is_not':
       for (const item of Array.isArray(value) ? value : [value]) {
@@ -699,16 +700,16 @@ export function assertFeatureFlagFilterSupported(
     case 'semver_gte':
     case 'semver_lt':
     case 'semver_lte':
-      parseFeatureFlagSemver(String(value), parsingPolicy)
+      parseFeatureFlagSemver(String(value), 'legacy-permissive')
       return
     case 'semver_tilde':
-      computeTildeBounds(String(value), parsingPolicy)
+      computeTildeBounds(String(value))
       return
     case 'semver_caret':
-      computeCaretBounds(String(value), parsingPolicy)
+      computeCaretBounds(String(value))
       return
     case 'semver_wildcard':
-      computeWildcardBounds(String(value), parsingPolicy)
+      computeWildcardBounds(String(value))
       return
     default:
       throw new InconclusiveMatchError(`Unknown operator: ${property.operator}`)
@@ -752,7 +753,6 @@ function matchPropertyValue(
   const key = property.key
   const value = property.value
   const operator = property.operator || 'exact'
-  const parsingPolicy = options.semverParsingPolicy ?? 'strict'
 
   const hasProperty = Object.prototype.hasOwnProperty.call(propertyValues, key)
   if (!hasProperty) {
@@ -805,12 +805,19 @@ function matchPropertyValue(
   }
 
   // Lazy, because only the semver operators may parse either side.
+  if (options.semverParsingPolicy !== 'legacy-permissive' && SEMVER_OPERATORS.includes(operator)) {
+    const operand = readSemverFilter(operator, value)
+    const version = isSemverText(overrideValue) ? parseSemverVersion(String(overrideValue)) : null
+    // The flags service does not match a value that is not a version, whatever the operator.
+    return version !== null && matchSemverOperand(operator, version, operand)
+  }
+
   const parseContextSemver = (): SemverTuple =>
-    readContextValue(() => parseFeatureFlagSemver(String(overrideValue), parsingPolicy))
+    readContextValue(() => parseFeatureFlagSemver(String(overrideValue), 'legacy-permissive'))
   // Parses the filter before the context, so a bad filter reports unsupported_definition even
   // when the context value is bad too.
   const compareContextSemverToFilter = (): number => {
-    const filterParsed = parseFeatureFlagSemver(String(value), parsingPolicy)
+    const filterParsed = parseFeatureFlagSemver(String(value), 'legacy-permissive')
     return compareSemverTuples(parseContextSemver(), filterParsed)
   }
   const isContextSemverWithin = ({ lower, upper }: { lower: SemverTuple; upper: SemverTuple }): boolean => {
@@ -878,11 +885,11 @@ function matchPropertyValue(
     case 'semver_lte':
       return compareContextSemverToFilter() <= 0
     case 'semver_tilde':
-      return isContextSemverWithin(computeTildeBounds(String(value), parsingPolicy))
+      return isContextSemverWithin(computeTildeBounds(String(value)))
     case 'semver_caret':
-      return isContextSemverWithin(computeCaretBounds(String(value), parsingPolicy))
+      return isContextSemverWithin(computeCaretBounds(String(value)))
     case 'semver_wildcard':
-      return isContextSemverWithin(computeWildcardBounds(String(value), parsingPolicy))
+      return isContextSemverWithin(computeWildcardBounds(String(value)))
     default:
       throw new InconclusiveMatchError(`Unknown operator: ${operator}`)
   }

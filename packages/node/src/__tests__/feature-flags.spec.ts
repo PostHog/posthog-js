@@ -4498,7 +4498,7 @@ describe('semver parsing', () => {
 
   it('strips v prefix', () => {
     expect(parseSemver('v1.2.3')).toEqual([1, 2, 3])
-    expect(parseSemver('V1.2.3')).toEqual([1, 2, 3])
+    expect(() => parseSemver('V1.2.3')).toThrow(InconclusiveMatchError)
   })
 
   it('strips leading and trailing whitespace', () => {
@@ -4519,19 +4519,15 @@ describe('semver parsing', () => {
     expect(parseSemver('1')).toEqual([1, 0, 0])
   })
 
-  it('ignores extra components beyond third', () => {
-    expect(parseSemver('1.2.3.4')).toEqual([1, 2, 3])
-    expect(parseSemver('1.2.3.4.5.6')).toEqual([1, 2, 3])
+  it('rejects extra components beyond third', () => {
+    expect(() => parseSemver('1.2.3.4')).toThrow(InconclusiveMatchError)
+    expect(() => parseSemver('1.2.3.4.5.6')).toThrow(InconclusiveMatchError)
   })
 
-  it('rejects leading zeros per semver 2.0.0 §2', () => {
-    expect(() => parseSemver('01.02.03')).toThrow(InconclusiveMatchError)
-    expect(() => parseSemver('1.07.3')).toThrow(InconclusiveMatchError)
-    expect(() => parseSemver('001.2.3')).toThrow(InconclusiveMatchError)
-    // Literal "0" components remain valid.
+  it('ignores leading zeros', () => {
+    expect(parseSemver('01.02.03')).toEqual([1, 2, 3])
+    expect(parseSemver('3.08')).toEqual([3, 8, 0])
     expect(parseSemver('0.1.0')).toEqual([0, 1, 0])
-    expect(parseSemver('1.0.0')).toEqual([1, 0, 0])
-    expect(parseSemver('0.0.0')).toEqual([0, 0, 0])
   })
 
   it('throws on invalid input', () => {
@@ -4562,12 +4558,12 @@ describe('semver operators', () => {
       expect(matchProperty({ key: 'version', value: 'v1.2.3', operator: 'semver_eq' }, { version: '1.2.3' })).toBe(true)
     })
 
-    it('matches with pre-release stripped', () => {
+    it('does not match a pre-release with its release', () => {
       expect(matchProperty({ key: 'version', value: '1.2.3', operator: 'semver_eq' }, { version: '1.2.3-alpha' })).toBe(
-        true
+        false
       )
       expect(matchProperty({ key: 'version', value: '1.2.3-alpha', operator: 'semver_eq' }, { version: '1.2.3' })).toBe(
-        true
+        false
       )
     })
 
@@ -4852,14 +4848,14 @@ describe('semver operators', () => {
       ).toThrow(InconclusiveMatchError)
     })
 
-    it('throws InconclusiveMatchError for invalid override value', () => {
-      expect(() =>
-        matchProperty({ key: 'version', value: '1.2.3', operator: 'semver_eq' }, { version: 'not-a-version' })
-      ).toThrow(InconclusiveMatchError)
-      expect(() => matchProperty({ key: 'version', value: '1.2.3', operator: 'semver_eq' }, { version: '' })).toThrow(
-        InconclusiveMatchError
-      )
-    })
+    it.each(['semver_eq', 'semver_neq', 'semver_lt', 'semver_caret'])(
+      'returns false for %s when the property is not a version',
+      (operator) => {
+        for (const version of ['not-a-version', '', '1.2.3.4', 'V1.2.3', ['1.2.3'], true]) {
+          expect(matchProperty({ key: 'version', value: '1.2.3', operator }, { version })).toBe(false)
+        }
+      }
+    )
 
     it('throws InconclusiveMatchError for invalid flag value', () => {
       expect(() =>
@@ -4878,32 +4874,13 @@ describe('semver operators', () => {
       )
     })
 
-    // Per semver 2.0.0 §2, numeric identifiers MUST NOT include leading zeros.
-    it.each(['01.2.3', '1.02.3', '1.2.03', '1.07.3', '001.2.3'])('rejects leading-zero override value %p', (bad) => {
-      expect(() => matchProperty({ key: 'version', value: '1.2.3', operator: 'semver_eq' }, { version: bad })).toThrow(
-        InconclusiveMatchError
-      )
-    })
-
-    it.each<[string]>([
-      ['semver_eq'],
-      ['semver_neq'],
-      ['semver_gt'],
-      ['semver_gte'],
-      ['semver_lt'],
-      ['semver_lte'],
-      ['semver_tilde'],
-      ['semver_caret'],
-    ])('rejects leading-zero flag value for %s', (operator) => {
-      expect(() => matchProperty({ key: 'version', value: '1.07.3', operator }, { version: '1.8.0' })).toThrow(
-        InconclusiveMatchError
-      )
-    })
-
-    it.each(['01.*', '1.07.*'])('rejects leading-zero wildcard pattern %p', (pattern) => {
-      expect(() =>
-        matchProperty({ key: 'version', value: pattern, operator: 'semver_wildcard' }, { version: '1.2.3' })
-      ).toThrow(InconclusiveMatchError)
+    it.each([
+      ['semver_eq', '1.7.3', '1.07.3'],
+      ['semver_eq', '1.07.3', '1.7.3'],
+      ['semver_tilde', '3.08', '3.8.4'],
+      ['semver_wildcard', '3.08.*', '3.8.4'],
+    ])('%s ignores leading zeros in %p and %p', (operator, value, version) => {
+      expect(matchProperty({ key: 'version', value, operator }, { version })).toBe(true)
     })
 
     it('still accepts literal zero components', () => {
@@ -4912,13 +4889,10 @@ describe('semver operators', () => {
       expect(matchProperty({ key: 'version', value: '0.0.0', operator: 'semver_eq' }, { version: '0.0.0' })).toBe(true)
     })
 
-    it('handles 4-part versions', () => {
-      expect(matchProperty({ key: 'version', value: '1.2.3.4', operator: 'semver_eq' }, { version: '1.2.3' })).toBe(
-        true
-      )
-      expect(matchProperty({ key: 'version', value: '1.2.3', operator: 'semver_eq' }, { version: '1.2.3.4' })).toBe(
-        true
-      )
+    it('throws InconclusiveMatchError for a 4-part flag value', () => {
+      expect(() =>
+        matchProperty({ key: 'version', value: '1.2.3.4', operator: 'semver_eq' }, { version: '1.2.3' })
+      ).toThrow(InconclusiveMatchError)
     })
 
     it('handles numeric property values', () => {
@@ -4926,10 +4900,19 @@ describe('semver operators', () => {
       expect(matchProperty({ key: 'version', value: '1.0.0', operator: 'semver_eq' }, { version: 1 })).toBe(true)
     })
 
-    it('pre-release suffixes are stripped on both sides', () => {
-      expect(
-        matchProperty({ key: 'version', value: '1.2.3-beta.1', operator: 'semver_eq' }, { version: '1.2.3-alpha.2' })
-      ).toBe(true)
+    // The results of the flags service, which orders versions with the Rust `semver` crate.
+    it.each([
+      ['semver_gte', '1.2.3', '1.2.3-alpha', false],
+      ['semver_lt', '1.2.3', '1.2.3-alpha', true],
+      ['semver_gt', '1.2.3-alpha.2', '1.2.3-alpha.10', true],
+      ['semver_gt', '1.2.3-beta', '1.2.3-alpha', false],
+      ['semver_eq', '1.2.3', '1.2.3+build', false],
+      ['semver_caret', '1.2.3', '1.3.0-alpha', false],
+      ['semver_caret', '1.2.3-alpha', '1.2.3-beta', true],
+      ['semver_tilde', '1.2.3', '1.2.4-alpha', false],
+      ['semver_wildcard', '1.2.*', '1.2.3-alpha', false],
+    ])('%s %p on %p is %p', (operator, value, version, expected) => {
+      expect(matchProperty({ key: 'version', value, operator }, { version })).toBe(expected)
     })
   })
 })

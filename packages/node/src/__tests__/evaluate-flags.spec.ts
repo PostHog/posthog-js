@@ -1664,8 +1664,8 @@ describe('evaluateFlags', () => {
       ],
       [
         'a context value the evaluator cannot use',
-        { properties: [{ key: 'version', type: 'person', value: '1.2.3', operator: 'semver_gt' }] },
-        { version: 'not-semver' },
+        { properties: [{ key: 'seats', type: 'person', value: '323', operator: 'exact' }] },
+        { seats: 323 },
         'missing_context',
       ],
       [
