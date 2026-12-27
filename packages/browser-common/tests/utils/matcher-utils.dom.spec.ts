@@ -35,6 +35,11 @@ describe('doesDeviceTypeMatch', () => {
         expect(doesDeviceTypeMatch(deviceTypes as string[] | undefined)).toBe(expected)
     })
 
+    it.each(['unknown', 'constructor', '__proto__'])('returns false for the unknown match type %s', (matchType) => {
+        setUserAgent(DESKTOP_UA)
+        expect(doesDeviceTypeMatch(['Mobile'], matchType as any)).toBe(false)
+    })
+
     it('exact match type is case-sensitive', () => {
         setUserAgent(DESKTOP_UA)
         expect(doesDeviceTypeMatch(['Desktop'], 'exact')).toBe(true)

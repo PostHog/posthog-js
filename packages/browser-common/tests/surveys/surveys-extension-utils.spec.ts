@@ -349,6 +349,17 @@ describe('doesSurveyUrlMatch', () => {
         mockTargetingUrl(undefined)
     })
 
+    it.each(['unknown', 'constructor', '__proto__'])(
+        'should return false for the unknown match type %s',
+        (matchType) => {
+            mockTargetingUrl('https://example.com/path')
+            const survey = {
+                conditions: { url: 'nonexistent.com', urlMatchType: matchType as any, events: null, actions: null },
+            }
+            expect(doesSurveyUrlMatch(survey, host)).toBe(false)
+        }
+    )
+
     it('should return true when no URL conditions are set', () => {
         const survey = { conditions: { cancelEvents: null, events: null, actions: null } }
         expect(doesSurveyUrlMatch(survey, host)).toBe(true)

@@ -112,6 +112,24 @@ describe('getActiveMatchingSurveys', () => {
       expect(result).toHaveLength(0)
     })
 
+    it.each(['unknown', 'constructor', '__proto__'])(
+      'should exclude surveys with the unknown device type match type %s',
+      (matchType) => {
+        const surveys = [
+          createMockSurvey({
+            conditions: {
+              deviceTypes: ['Desktop'],
+              deviceTypesMatchType: matchType as SurveyMatchType,
+            },
+          }),
+        ]
+
+        const result = getActiveMatchingSurveys(surveys, mockFlags, mockSeenSurveys, mockActivatedSurveys)
+
+        expect(result).toHaveLength(0)
+      }
+    )
+
     it('should handle icontains match type for device types', () => {
       const surveys = [
         createMockSurvey({
