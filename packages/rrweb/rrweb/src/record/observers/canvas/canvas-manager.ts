@@ -57,13 +57,19 @@ function warnCanvasCapture(message: string, ...details: unknown[]): void {
 function mustKeepFrameOrder(canvas: ICanvas): boolean {
   if (!canvas.__context) return true;
   if (!['webgl', 'webgl2'].includes(canvas.__context)) return false;
-  const context = canvas.getContext(canvas.__context) as
-    | WebGLRenderingContext
-    | WebGL2RenderingContext
-    | null;
-  // a lost context has no attributes to read, and it can be restored later
-  if (!context || context.isContextLost?.()) return true;
-  return context.getContextAttributes()?.preserveDrawingBuffer !== true;
+  try {
+    const context = canvas.getContext(canvas.__context) as
+      | WebGLRenderingContext
+      | WebGL2RenderingContext
+      | null;
+    // a lost context has no attributes to read, and it can be restored later
+    if (!context || context.isContextLost?.()) return true;
+    return context.getContextAttributes()?.preserveDrawingBuffer !== true;
+  } catch {
+    // e.g. after transferControlToOffscreen(). This runs before the next frame is
+    // scheduled, so letting it throw would stop capture for every canvas on the page.
+    return true;
+  }
 }
 
 export class CanvasManager {

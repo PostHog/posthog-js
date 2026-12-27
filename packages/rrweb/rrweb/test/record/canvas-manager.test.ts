@@ -278,9 +278,18 @@ describe('CanvasManager FPS observer', () => {
       }),
     });
 
+    // e.g. tagged by a failed getContext call after transferControlToOffscreen()
+    const throwingWebgl = {
+      __context: 'webgl',
+      getContext: () => {
+        throw new Error('InvalidStateError');
+      },
+    };
+
     it.each([
       ['request every frame', 'WebGL without preserveDrawingBuffer', webgl(false), 1],
       ['request every frame', 'an unknown context', {}, 1],
+      ['request every frame', 'a getContext that throws', throwingWebgl, 1],
       ['sleep', 'WebGL with preserveDrawingBuffer', webgl(true), 0],
       ['sleep', '2d', { __context: '2d' }, 0],
     ])('should %s for a canvas with %s', (_, __, canvas, pendingFrames) => {
