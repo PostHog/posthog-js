@@ -4,10 +4,12 @@ import {
   MAX_PAYLOAD_SIZE_BYTES,
   MOBILE_HEADER_DENY_LIST,
   MOBILE_HEADER_DENY_SUBSTRINGS,
+  PAYLOAD_CONTENT_DENY_LIST,
   containsCreditCardNumberInText,
   containsSSNInText,
   hasDisallowedControlCharacters,
   isDeniedHeader,
+  isHostDenyListMarker,
   isHostOnDenyList as isHostOnCoreDenyList,
   isNeverRecordBodyContentType,
   redactDeniedHeaders,
@@ -548,33 +550,164 @@ export type CapturedBodyPayload =
   | { kind: 'bytes'; bytes: Uint8Array; contentType?: string; byteLength: number }
   | { kind: 'too-large'; byteLength: 0 }
 
-export const finalizeCapturedBody = (
-  payload: CapturedBodyPayload | undefined
-): { value: string; isMarker: boolean } | undefined => {
-  if (!payload) {
-    return undefined
-  }
-  if (payload.kind === 'marker') {
-    return { value: payload.value, isMarker: true }
-  }
-  if (payload.kind === 'too-large') {
-    return { value: BODY_TOO_LARGE_MARKER, isMarker: true }
-  }
-  if (payload.kind === 'text') {
-    if (!payload.value || payload.byteLength === 0) {
+// Without a JIT, scrubbing this many characters takes about 1 ms on a desktop.
+const BODY_PART_LENGTH = 4096
+// No card number, SSN, keyword or escape contains any other character, so a text can be cut at one without a change to
+// what the scrubber finds. U+212A (the Kelvin sign) is here because toLowerCase() makes a "k" of it.
+const CUT_REGEX = /[^0-9A-Za-z_ \-+%\\\u00a0\u212a]/g
+
+/** The part goes to the end when what follows would be shorter than a part. */
+const joinShortRest = (end: number, length: number): number => (length - end < BODY_PART_LENGTH ? length : end)
+
+const NUMBER_SEPARATOR_REGEX = /[ +]/g
+const MAX_CARD_DIGITS = 19
+
+/**
+ * Cuts a long list of numbers, which has no other place to cut and is the slowest text to scan for card numbers. The
+ * next part repeats enough digits to hold every card number that the cut splits.
+ */
+const findNumberListCut = (text: string, start: number, from: number): { end: number; next: number } | undefined => {
+  NUMBER_SEPARATOR_REGEX.lastIndex = from
+  const end = NUMBER_SEPARATOR_REGEX.exec(text)?.index ?? start
+  let digits = 0
+  for (let i = end - 1; i > start; i--) {
+    const char = text[i]
+    if (char >= '0' && char <= '9') {
+      digits += 1
+    } else if (char !== ' ' && char !== '+' && char !== '-') {
       return undefined
+    } else if (digits >= MAX_CARD_DIGITS - 1 && char !== '-') {
+      return { end, next: i + 1 }
     }
-    if (payload.byteLength > MAX_PAYLOAD_SIZE_BYTES) {
-      return { value: BODY_TOO_LARGE_MARKER, isMarker: true }
-    }
-    if (hasDisallowedControlCharacters(payload.value)) {
-      return undefined
-    }
-    return { value: payload.value, isMarker: false }
   }
-  const decoded = decodeStrictBodyBytes(payload.bytes, payload.contentType)
-  if (!decoded) {
-    return undefined
+  return undefined
+}
+
+/** Where the part that begins at `start` ends, and where the next one begins. */
+const findTextPart = (text: string, start: number): { end: number; next: number } => {
+  const from = start + BODY_PART_LENGTH
+  CUT_REGEX.lastIndex = from
+  const end = joinShortRest(CUT_REGEX.exec(text)?.index ?? text.length, text.length)
+  const cut = end - from > BODY_PART_LENGTH ? findNumberListCut(text, start, from) : undefined
+  return cut && cut.end < end ? cut : { end, next: end }
+}
+
+const findUtf8PartEnd = (bytes: Uint8Array, start: number): number => {
+  let end = start + BODY_PART_LENGTH
+  // Not inside a character, and not at 0xEF, which can start a U+FEFF that TextDecoder removes from the start.
+  while (end < bytes.length && ((bytes[end] & 0xc0) === 0x80 || bytes[end] === 0xef)) {
+    end += 1
   }
-  return { value: decoded, isMarker: false }
+  return joinShortRest(end, bytes.length)
+}
+
+/**
+ * Turns a captured body into the text to record. A large body takes several steps, so that the caller can let other
+ * tasks run between them. The result is the same as that of one pass over the whole body.
+ */
+export class BodyCheck {
+  /** The body before scrubbing. Like `result`, only valid once `step()` has returned true. */
+  public unscrubbed: string | undefined
+  private _state: 'decode' | 'check' | 'done' = 'decode'
+  private _position = 0
+  private _decodedParts: string[] = []
+  private _redacted: string | undefined
+  // The index of the keyword that `_redacted` names. -1 for a card number or an SSN, which come before any keyword.
+  private _redactedRank = PAYLOAD_CONTENT_DENY_LIST.length
+
+  constructor(
+    private readonly _payload: CapturedBodyPayload | undefined,
+    private readonly _direction: 'Request' | 'Response',
+    private readonly _useScrubber: boolean
+  ) {}
+
+  public get result(): string | undefined {
+    return this.unscrubbed === undefined ? undefined : (this._redacted ?? this.unscrubbed)
+  }
+
+  /** Does the next part of the work. Returns true once none is left, which for a small body is the first time. */
+  public step(): boolean {
+    if (this._state === 'decode') {
+      this._decode()
+    }
+    if (this._state === 'check') {
+      this._checkNextPart()
+    }
+    return this._state === 'done'
+  }
+
+  private _finish(text: string | undefined): void {
+    this.unscrubbed = text
+    this._state = 'done'
+  }
+
+  private _startChecks(text: string): void {
+    this.unscrubbed = text
+    this._position = 0
+    this._state = 'check'
+  }
+
+  private _decode(): void {
+    const payload = this._payload
+    if (!payload || (payload.kind === 'text' && (!payload.value || payload.byteLength === 0))) {
+      this._finish(undefined)
+    } else if (payload.kind === 'marker') {
+      this._finish(payload.value)
+    } else if (
+      payload.kind === 'too-large' ||
+      (payload.kind === 'text' && payload.byteLength > MAX_PAYLOAD_SIZE_BYTES)
+    ) {
+      this._finish(BODY_TOO_LARGE_MARKER)
+    } else if (payload.kind === 'text') {
+      this._startChecks(payload.value)
+    } else {
+      this._decodeNextPart(payload.bytes, payload.contentType)
+    }
+  }
+
+  private _decodeNextPart(bytes: Uint8Array, contentType: string | undefined): void {
+    const isUtf8 = /^utf-?8$/.test(extractCharset(contentType))
+    const end = isUtf8 ? findUtf8PartEnd(bytes, this._position) : bytes.length
+    const decoded = decodeStrictBodyBytes(bytes.slice(this._position, end), contentType)
+    if (decoded === undefined) {
+      this._finish(undefined)
+      return
+    }
+    this._decodedParts.push(decoded)
+    this._position = end
+    if (end === bytes.length) {
+      this._startChecks(this._decodedParts.join(''))
+    }
+  }
+
+  private _checkNextPart(): void {
+    const text = this.unscrubbed!
+    const { end, next } = findTextPart(text, this._position)
+    const part = text.slice(this._position, end)
+    // Decoding has already checked bytes for these.
+    if (this._payload?.kind === 'text' && hasDisallowedControlCharacters(part)) {
+      this._finish(undefined)
+      return
+    }
+    if (this._useScrubber && this._redactedRank !== -1) {
+      const scrubbed =
+        part.length === text.length ? scrubBodyText(part, this._direction) : scrubPayload(part, this._direction)
+      if (scrubbed !== part) {
+        this._redact(scrubbed)
+      }
+    }
+    this._position = next
+    if (end === text.length) {
+      this._finish(text)
+    }
+  }
+
+  private _redact(redacted: string): void {
+    const rank = PAYLOAD_CONTENT_DENY_LIST.findIndex((keyword) => redacted.endsWith(`: ${keyword}`))
+    // As in scrubBodyText(), a deny list marker is kept whatever keyword its host contains.
+    if (rank < this._redactedRank && (rank === -1 || !isHostDenyListMarker(this.unscrubbed!))) {
+      this._redactedRank = rank
+      this._redacted = redacted
+    }
+  }
 }

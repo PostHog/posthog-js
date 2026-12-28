@@ -515,6 +515,7 @@ describe('session replay network capture lifecycle', () => {
       token?: string
       defaultOptIn?: boolean
       storedOptOut?: boolean
+      cachedConfig?: object
     }
 
     const createShared = async ({
@@ -524,13 +525,15 @@ describe('session replay network capture lifecycle', () => {
       token = 'shared-project',
       defaultOptIn = true,
       storedOptOut = false,
+      cachedConfig,
     }: SharedClientOptions = {}): Promise<PostHog> => {
       const client = new PostHogClient(token, {
         host: HOST,
-        ...(storedOptOut
+        ...(storedOptOut || cachedConfig
           ? {
               customStorage: {
-                getItem: async () => JSON.stringify({ version: 'v1', content: { opted_out: true } }),
+                getItem: async () =>
+                  JSON.stringify({ version: 'v1', content: { opted_out: storedOptOut, remote_config: cachedConfig } }),
                 setItem: async () => {},
               },
             }
@@ -1004,6 +1007,94 @@ describe('session replay network capture lifecycle', () => {
         const other = await createShared({ config: PAYLOADS, token: 'other-project' })
         await reload(other, PAYLOADS_OFF)
         expect(await requestKinds()).toEqual(['headers+bodies'])
+      })
+    })
+
+    describe('payloads before the first loaded /config', () => {
+      const setConfigResponse = (respond: () => Response): void => {
+        const respondToOthers = globalThis.fetch
+        globalThis.fetch = (async (input: any, init: any) =>
+          String(input).includes('/config') ? respond() : respondToOthers(input, init)) as typeof fetch
+      }
+      const holdConfigRequest = (): (() => Promise<void>) => {
+        let answer!: () => void
+        configRequest = new Promise<void>((resolve) => (answer = resolve))
+        return async () => {
+          answer()
+          await flushMacrotasks()
+        }
+      }
+
+      const setPlatform = async (os: 'ios' | 'android'): Promise<void> => {
+        // Resetting the modules gave the client its own Platform.
+        const reactNative = await import('react-native')
+        reactNative.Platform.OS = os
+        nativeState = os === 'ios' ? IOS_STATE : ANDROID_STATE
+      }
+
+      beforeEach(() => setPlatform('android'))
+
+      it.each([
+        ['on', PAYLOADS_ON, 'headers+bodies'],
+        ['off', PAYLOADS_OFF, 'timing'],
+      ])('are left out on Android, then follow it when it has them %s', async (_name, loaded, expected) => {
+        const answerConfig = holdConfigRequest()
+        remoteConfig = loaded
+        await createShared({ config: PAYLOADS, cachedConfig: PAYLOADS_ON })
+        expect(await requestKinds()).toEqual(['timing'])
+        setNative({ replayActivationGeneration: 2 })
+        expect(await requestKinds()).toEqual(['timing'])
+
+        const finishRequest = startRequest()
+        await answerConfig()
+        await finishRequest()
+        const [{ item }] = appRecords()
+        expect(item.responseStatus).toBe(200)
+        expect(item).not.toHaveProperty('responseHeaders')
+        expect(item).not.toHaveProperty('responseBody')
+
+        expect(await requestKinds()).toEqual([expected])
+      })
+
+      it('are recorded on iOS, which drops them itself when that /config turns them off', async () => {
+        await setPlatform('ios')
+        const answerConfig = holdConfigRequest()
+        await createShared({ config: PAYLOADS, cachedConfig: PAYLOADS_ON })
+        expect(await requestKinds()).toEqual(['headers+bodies'])
+        await answerConfig()
+      })
+
+      it.each([
+        ['fails', () => new Response('{}', { status: 400 })],
+        ['is answered with 304', () => new Response(null, { status: 304 })],
+      ])('stay left out on Android while the load %s', async (_name, respond) => {
+        const working = globalThis.fetch
+        setConfigResponse(respond)
+        const client = await createShared({ config: PAYLOADS, cachedConfig: PAYLOADS_ON })
+        await client.reloadRemoteConfigAsync()
+        expect(await requestKinds()).toEqual(['timing'])
+
+        globalThis.fetch = working
+        await client.shutdown()
+        await createShared({ config: PAYLOADS, cachedConfig: PAYLOADS_ON })
+        expect(await requestKinds()).toEqual(['headers+bodies'])
+      })
+
+      it('do not wait again on Android for another client, a client created again, or after reset()', async () => {
+        const first = await createShared({ config: PAYLOADS })
+        const answerConfig = holdConfigRequest()
+        const second = await createShared({ config: PAYLOADS })
+        expect(await requestKinds()).toEqual(['headers+bodies'])
+
+        await shutDown(second)
+        await shutDown(first)
+        const third = await createShared({ config: PAYLOADS, cachedConfig: PAYLOADS_ON })
+        expect(await requestKinds()).toEqual(['headers+bodies'])
+
+        third.reset()
+        setNative({ replayActivationGeneration: 2, lifecycleGeneration: 1 })
+        expect(await requestKinds()).toEqual(['headers+bodies'])
+        await answerConfig()
       })
     })
 
@@ -2203,13 +2294,15 @@ describe('session replay network capture lifecycle', () => {
       })
     })
 
-    it.each<[string, (client: PostHog) => unknown]>([
+    const stops: Array<[string, (client: PostHog) => unknown]> = [
       ['stopSessionRecording()', (client) => client.stopSessionRecording()],
       ['reset()', (client) => client.reset()],
       ['optOut()', (client) => client.optOut()],
       ['shutdown()', (client) => client.shutdown()],
       ['a native stop', () => pushNativeState({ ...IOS_STATE, replayActive: false })],
-    ])('drops the records that wait for the next slice on %s', async (_name, stop) => {
+    ]
+
+    it.each(stops)('drops the records that wait for the next slice on %s', async (_name, stop) => {
       const client = await createClientWithRecordCost(4)
       for (let i = 0; i < 5; i++) {
         sendXhr(`item-${i}`)
@@ -2234,6 +2327,199 @@ describe('session replay network capture lifecycle', () => {
       sendXhr('after-restart')
       vi.runAllTimers()
       expect(recorded().map((item) => item.name.split('/').pop())).toEqual(['item-0', 'item-1', 'after-restart'])
+    })
+
+    describe('a large body', () => {
+      const largeBody = (length: number): string => '{"some":"text"},'.repeat(length / 16)
+      const LARGE_BODY = largeBody(64_000)
+
+      // Every look at the clock moves it, so a slice ends after its second step whatever the machine speed.
+      const useSteppingClock = (): void => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+        let now = Date.now()
+        vi.spyOn(Date, 'now').mockImplementation(() => (now += 5))
+      }
+
+      const createClientWithSteppingClock = async (config?: PostHogSessionReplayConfig): Promise<PostHog> => {
+        const client = await createClient({ sessionReplayConfig: config })
+        pushNativeState(IOS_STATE)
+        await flushMacrotasks()
+        pluginMock.captureNetworkEvent.mockClear()
+        useSteppingClock()
+        return client
+      }
+
+      const sendBody = (name: string, body: string): void => {
+        CompletingXMLHttpRequest.responseText = body
+        sendXhr(name)
+      }
+      const recordedNames = (): string[] => recorded().map((item) => item.name.split('/').pop())
+
+      const reads: Array<[string, () => Promise<void> | void]> = [
+        ['text', () => sendBody('large', LARGE_BODY)],
+        [
+          'bytes',
+          async () => {
+            appResponse = () => new Response(LARGE_BODY, { status: 200, headers: JSON_HEADERS })
+            await (await fetch('https://api.example.com/large')).arrayBuffer()
+          },
+        ],
+      ]
+
+      it.each(reads)('of %s lets other tasks run before it is recorded', async (_name, read) => {
+        await createClientWithSteppingClock()
+        await read()
+        const other = vi.fn(() => expect(recorded()).toHaveLength(0))
+        vi.advanceTimersToNextTimer()
+        setTimeout(other, 0)
+        expect(vi.getTimerCount()).toBe(2)
+        vi.runAllTimers()
+        expect(other).toHaveBeenCalledTimes(1)
+        expect(recorded().map((item) => item.responseBody)).toEqual([LARGE_BODY])
+      })
+
+      it.each(reads)('of %s is given to the mask callback once, after its last part', async (_name, read) => {
+        const mask = vi.fn((request) => request)
+        await createClientWithSteppingClock({ maskCapturedNetworkRequest: mask })
+        await read()
+        vi.advanceTimersToNextTimer()
+        expect(mask).not.toHaveBeenCalled()
+        vi.runAllTimers()
+        expect(mask).toHaveBeenCalledTimes(1)
+        expect(mask.mock.calls[0][0].responseBody).toBe(LARGE_BODY)
+      })
+
+      it.each([
+        [
+          'redacted for a keyword',
+          '"password"',
+          '[SessionRecording] Response body redacted as might contain: password',
+        ],
+        ['left out for a control character', '\u0000', undefined],
+      ])('is %s in its last part', async (_name, end, expected) => {
+        await createClientWithSteppingClock()
+        sendBody('large', LARGE_BODY + end)
+        vi.runAllTimers()
+        expect(recorded().map((item) => item.responseBody)).toEqual([expected])
+      })
+
+      it('of the request is paused before the response', async () => {
+        await createClientWithSteppingClock()
+        appResponse = () => new Response(LARGE_BODY, { status: 200, headers: JSON_HEADERS })
+        await (await fetch(APP_URL, { method: 'POST', headers: JSON_HEADERS, body: LARGE_BODY })).text()
+        vi.runAllTimers()
+        expect(recorded()).toHaveLength(1)
+        expect(recorded()[0]).toMatchObject({ requestBody: LARGE_BODY, responseBody: LARGE_BODY })
+      })
+
+      it('holds back the next record, which keeps its place', async () => {
+        await createClientWithSteppingClock()
+        sendBody('large', LARGE_BODY)
+        sendBody('small', '{}')
+        vi.advanceTimersToNextTimer()
+        sendBody('later', '{}')
+        expect(vi.getTimerCount()).toBe(1)
+        expect(recorded()).toHaveLength(0)
+        vi.runAllTimers()
+        expect(recordedNames()).toEqual(['large', 'small', 'later'])
+      })
+
+      it.each(stops)('is dropped while it is paused on %s', async (_name, stop) => {
+        const client = await createClientWithSteppingClock()
+        sendBody('large', LARGE_BODY)
+        vi.advanceTimersToNextTimer()
+        expect(vi.getTimerCount()).toBe(1)
+        const stopped = stop(client)
+        await vi.advanceTimersByTimeAsync(100)
+        expect(recorded()).toHaveLength(0)
+        vi.useRealTimers()
+        void stopped
+      })
+
+      it('is recorded without the body when body capture is turned off while it is paused', async () => {
+        await createClientWithSteppingClock()
+        sendBody('large', LARGE_BODY)
+        vi.advanceTimersToNextTimer()
+        pushNativeState({ ...IOS_STATE, remoteRecordBody: false })
+        vi.advanceTimersToNextTimer()
+        expect(recordedNames()).toEqual(['large'])
+        expect(recorded()[0]).not.toHaveProperty('responseBody')
+      })
+
+      // 17 bodies of 900,000 bytes fit in the budget.
+      it.each([
+        ['counts against the budget while it is paused', () => {}, 16, true],
+        [
+          'gives its budget back when it is dropped',
+          () => {
+            pushNativeState({ ...IOS_STATE, replayActive: false })
+            pushNativeState({ ...IOS_STATE, replayActivationGeneration: 2 })
+          },
+          17,
+          false,
+        ],
+      ])('%s', async (_name, whilePaused, expected, isRecorded) => {
+        await createClientWithSteppingClock()
+        sendBody('large', largeBody(900_000))
+        vi.advanceTimersToNextTimer()
+        whilePaused()
+        for (let i = 0; i < 20; i++) {
+          sendBody(`next-${i}`, 'a'.repeat(900_000))
+        }
+        await vi.runAllTimersAsync()
+        expect(recordedNames().filter((name) => name.startsWith('next'))).toHaveLength(expected)
+        expect(recordedNames().includes('large')).toBe(isRecorded)
+      })
+
+      it('counts as one of the 32 records while it is paused', async () => {
+        await createClientWithSteppingClock()
+        sendBody('large', LARGE_BODY)
+        vi.advanceTimersToNextTimer()
+        for (let i = 0; i < 40; i++) {
+          sendBody(`next-${i}`, '{}')
+        }
+        await vi.runAllTimersAsync()
+        expect(recorded()).toHaveLength(32)
+      })
+
+      it('is dropped alone when resuming it throws', () => {
+        let failures = 0
+        const emitNetworkEvent = vi.fn(async () => {})
+        const capture = new PostHogReplayNetworkCapture({
+          getHost: () => HOST,
+          getSnapshotEndpoint: () => '/s/',
+          getSessionId: () => 'session',
+          isOptedOut: () => {
+            if (failures > 0) {
+              failures -= 1
+              throw new Error('storage')
+            }
+            return false
+          },
+          isDisabled: () => false,
+          isShutDown: () => false,
+          getConfig: () => ({ captureNetworkBodies: true }),
+          emitNetworkEvent,
+          nativeCallTimeoutMs: 10_000,
+          logWarning: () => {},
+        })
+        capture.applyRemoteConfig(PAYLOADS_ON)
+        capture.applyNativeState(IOS_STATE)
+        capture.install()
+        try {
+          useSteppingClock()
+          sendBody('large', LARGE_BODY)
+          sendBody('small', '{}')
+          vi.advanceTimersToNextTimer()
+          failures = 1
+          vi.runAllTimers()
+          expect(emitNetworkEvent.mock.calls.map(([item]: any[]) => item.name)).toEqual([
+            'https://api.example.com/small',
+          ])
+        } finally {
+          capture.uninstall()
+        }
+      })
     })
   })
 })

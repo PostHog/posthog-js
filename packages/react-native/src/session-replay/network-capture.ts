@@ -4,13 +4,14 @@ import type {
   PostHogSessionReplayNetworkState,
 } from '@posthog/react-native-plugin'
 import type { PostHogCapturedNetworkRequest, PostHogSessionReplayConfig } from '../types'
+import { getPlatformOS } from '../utils'
 import {
+  BodyCheck,
   CapturedBodyPayload,
   CleanedUrlInfo,
   MAX_NETWORK_BODY_BYTES,
   cleanRecordedUrl,
   extractCharset,
-  finalizeCapturedBody,
   isExcludedBodyContentType,
   isHostOnDenyList,
   isOwnIngestionRequest,
@@ -19,7 +20,6 @@ import {
   parseContentLength,
   parseRemoteNetworkCaptureConfig,
   redactHeaders,
-  scrubBodyText,
   utf8Length,
 } from './network-payload-cleaner'
 
@@ -30,7 +30,7 @@ const MAX_PENDING_NETWORK_RECORDS = 32
 // Records without headers, bodies or a callback are small and cheap. Same limit as posthog-ios and posthog-android.
 const MAX_PENDING_NETWORK_TIMING_RECORDS = 1024
 const MAX_PENDING_NETWORK_BODY_BYTES = 16_000_000
-// About half a 60 fps frame, so scrubbing a full queue leaves the JS thread time to render between slices.
+// About half a 60 fps frame, so scrubbing a large body or a full queue leaves the JS thread time to render between slices.
 const DRAIN_TIME_BUDGET_MS = 8
 
 type FetchFn = typeof fetch
@@ -236,6 +236,12 @@ interface PendingNetworkRecord {
   copiedBodyBytes: number
   carriesPayload: boolean
   enqueuedClearEpoch: number
+  // Set when processing starts, and kept while it is paused.
+  processing?: {
+    maskCallback: PostHogSessionReplayConfig['maskCapturedNetworkRequest']
+    requestCheck: BodyCheck
+    responseCheck: BodyCheck
+  }
 }
 
 interface XhrTrackState {
@@ -618,7 +624,10 @@ const captureRequestBody = (
     : { kind: 'bytes', bytes: content.slice(), contentType: headers['content-type'], byteLength }
 }
 
-/** Checks the host that answered after redirects, then the host that the app asked for. */
+/**
+ * Checks the host that answered after redirects, then the host that the app asked for. React Native 0.82 and 0.83 on
+ * Android report the requested URL as `responseURL`, so a redirect to a denied host is not seen there.
+ */
 const findDeniedResponseHost = (hostname: string, getFinalUrl: () => unknown): string | undefined => {
   try {
     const finalUrl = getFinalUrl()
@@ -708,6 +717,7 @@ export class PostHogReplayNetworkCapture {
     headers: false,
     body: false,
   }
+  private _hasLoadedConfig = false
 
   // Local monotonic epochs guard against bridge races when JS stops/resets/opts out synchronously.
   private _localStopEpoch = 0
@@ -724,8 +734,8 @@ export class PostHogReplayNetworkCapture {
   private _waitingRecords: PendingNetworkRecord[] = []
   private _waitingPayloadRecords = 0
   private _waitingBytes = 0
-  private _inFlightPayloadRecords = 0
-  private _inFlightBytes = 0
+  // The record being processed. A large body can keep it here for several slices.
+  private _inFlightRecord: PendingNetworkRecord | undefined
   private _clearEpoch = 0
   private _drainTimer: ReturnType<typeof setTimeout> | undefined
   private _hasLoggedMaskFailure = false
@@ -902,6 +912,7 @@ export class PostHogReplayNetworkCapture {
       headers: !flags.headers,
       body: !flags.body,
     }
+    this._hasLoadedConfig = true
     this._setRemoteFlags(flags)
 
     if (recordingOff) {
@@ -1075,7 +1086,12 @@ export class PostHogReplayNetworkCapture {
 
     const mirrorState = this._mirrorState
     // Only capture headers/bodies when mirror is confirmed active AND timing + respective flag are true.
-    const canCapturePayloads = mirrorState === 'active' && this._remoteNetworkTimingEnabled
+    // posthog-android uploads what it buffered before its first live /config with the payloads, also when that config
+    // turned them off. So on Android the flags of a cached /config, which native reports too, are not enough.
+    const canCapturePayloads =
+      mirrorState === 'active' &&
+      this._remoteNetworkTimingEnabled &&
+      (this._hasLoadedConfig || getPlatformOS() !== 'android')
     const captureHeadersAtStart = canCapturePayloads && this._isLocalHeadersEnabled() && this._remoteRecordHeaders
     const captureBodiesAtStart = canCapturePayloads && this._isLocalBodiesEnabled() && this._remoteRecordBody
 
@@ -1216,13 +1232,16 @@ export class PostHogReplayNetworkCapture {
 
   private _hasPayloadRoom(bytes: number, otherRecords = 0): boolean {
     expireHeldBodies(this._host.nativeCallTimeoutMs)
-    const usedRecords = this._inFlightPayloadRecords + this._waitingPayloadRecords + otherRecords
+    const inFlightRecords = this._inFlightRecord?.carriesPayload ? 1 : 0
+    const usedRecords = inFlightRecords + this._waitingPayloadRecords + otherRecords
     // A mask callback can return larger bodies than it got, so the budget can be overdrawn. Zero bytes still fit then.
     return usedRecords < MAX_PENDING_NETWORK_RECORDS && (bytes === 0 || bytes <= this._freeBodyBytes())
   }
 
   private _freeBodyBytes(): number {
-    return MAX_PENDING_NETWORK_BODY_BYTES - this._inFlightBytes - this._waitingBytes - heldBodyBytes
+    return (
+      MAX_PENDING_NETWORK_BODY_BYTES - (this._inFlightRecord?.copiedBodyBytes ?? 0) - this._waitingBytes - heldBodyBytes
+    )
   }
 
   /** Runs `copy` only when its result can be kept. `size` is the least number of bytes that the body has. */
@@ -1255,7 +1274,7 @@ export class PostHogReplayNetworkCapture {
    * was being read, so the request body goes as well when it does not fit, and the rest of the record is kept.
    */
   private _enqueueRecord(
-    record: Omit<PendingNetworkRecord, 'carriesPayload' | 'enqueuedClearEpoch'>,
+    record: Omit<PendingNetworkRecord, 'carriesPayload' | 'enqueuedClearEpoch' | 'processing'>,
     readSkipped = false
   ): void {
     if (!this._isStartValidForProcessing(record.start)) {
@@ -1300,6 +1319,7 @@ export class PostHogReplayNetworkCapture {
 
   private _clearPendingQueue(): void {
     this._clearEpoch += 1
+    this._inFlightRecord = undefined
     this._waitingRecords = []
     this._waitingPayloadRecords = 0
     this._waitingBytes = 0
@@ -1311,27 +1331,58 @@ export class PostHogReplayNetworkCapture {
 
   private _drainQueue(): void {
     const sliceStart = Date.now()
-    while (this._waitingRecords.length > 0) {
-      const next = this._waitingRecords.shift()!
-      this._waitingPayloadRecords -= next.carriesPayload ? 1 : 0
-      this._waitingBytes -= next.copiedBodyBytes
-      this._inFlightPayloadRecords = next.carriesPayload ? 1 : 0
-      this._inFlightBytes = next.copiedBodyBytes
+    while (this._inFlightRecord || this._waitingRecords.length > 0) {
+      const record = this._inFlightRecord ?? this._takeWaitingRecord()
+      let isDone = true
       try {
-        this._processPendingRecord(next)
+        isDone = this._checkBodies(record)
+        if (isDone) {
+          this._processPendingRecord(record)
+        }
       } catch {
         // Drop the failing record so a per-record error never escapes into the host app or stalls the queue.
-      } finally {
-        this._inFlightPayloadRecords = 0
-        this._inFlightBytes = 0
+      }
+      if (isDone) {
+        this._inFlightRecord = undefined
       }
       const elapsed = Date.now() - sliceStart
       // A negative value means the wall clock moved back, so the time spent is unknown.
-      if (this._waitingRecords.length > 0 && (elapsed < 0 || elapsed >= DRAIN_TIME_BUDGET_MS)) {
+      if ((!isDone || this._waitingRecords.length > 0) && (elapsed < 0 || elapsed >= DRAIN_TIME_BUDGET_MS)) {
         this._scheduleDrain()
         return
       }
     }
+  }
+
+  private _takeWaitingRecord(): PendingNetworkRecord {
+    const next = this._waitingRecords.shift()!
+    this._waitingPayloadRecords -= next.carriesPayload ? 1 : 0
+    this._waitingBytes -= next.copiedBodyBytes
+    this._inFlightRecord = next
+    return next
+  }
+
+  private _getProcessing(record: PendingNetworkRecord): NonNullable<PendingNetworkRecord['processing']> {
+    if (!record.processing) {
+      const maskCallback = this._host.getConfig()?.maskCapturedNetworkRequest
+      // Default body scrubber runs ONLY when maskCapturedNetworkRequest is not supplied.
+      const useScrubber = typeof maskCallback !== 'function'
+      record.processing = {
+        maskCallback,
+        requestCheck: new BodyCheck(record.requestBody, 'Request', useScrubber),
+        responseCheck: new BodyCheck(record.responseBody, 'Response', useScrubber),
+      }
+    }
+    return record.processing
+  }
+
+  /** Checks the next part of the bodies. Returns true once none is left, or when the record needs no bodies. */
+  private _checkBodies(record: PendingNetworkRecord): boolean {
+    if (!this._isStartValidForProcessing(record.start) || !this._resolvedPayloadGates(record.start).bodies) {
+      return true
+    }
+    const { requestCheck, responseCheck } = this._getProcessing(record)
+    return requestCheck.step() && responseCheck.step()
   }
 
   private _processPendingRecord(record: PendingNetworkRecord): void {
@@ -1343,28 +1394,13 @@ export class PostHogReplayNetworkCapture {
     }
 
     const preGates = this._resolvedPayloadGates(record.start)
+    const { maskCallback, requestCheck, responseCheck } = this._getProcessing(record)
 
     const requestHeaders = preGates.headers ? redactHeaders(record.rawRequestHeaders) : undefined
     const responseHeaders = preGates.headers ? redactHeaders(record.rawResponseHeaders) : undefined
 
-    const finalizedReqBody = preGates.bodies ? finalizeCapturedBody(record.requestBody) : undefined
-    const finalizedResBody = preGates.bodies ? finalizeCapturedBody(record.responseBody) : undefined
-
-    const maskCallback = this._host.getConfig()?.maskCapturedNetworkRequest
-
-    let requestBody = finalizedReqBody?.value
-    let responseBody = finalizedResBody?.value
-
-    if (typeof maskCallback !== 'function') {
-      // Default body scrubber runs ONLY when maskCapturedNetworkRequest is not supplied,
-      // and skips Step 2/3 placeholder markers (host deny list & size limit).
-      if (finalizedReqBody && !finalizedReqBody.isMarker) {
-        requestBody = scrubBodyText(finalizedReqBody.value, 'Request')
-      }
-      if (finalizedResBody && !finalizedResBody.isMarker) {
-        responseBody = scrubBodyText(finalizedResBody.value, 'Response')
-      }
-    }
+    const requestBody = preGates.bodies ? requestCheck.result : undefined
+    const responseBody = preGates.bodies ? responseCheck.result : undefined
 
     let requestObj: PostHogCapturedNetworkRequest = {
       url: record.urlInfo.cleanUrl,
@@ -1464,11 +1500,11 @@ export class PostHogReplayNetworkCapture {
       }
       if (finalRequestBody !== undefined) {
         wireItem['requestBody'] = finalRequestBody
-        wireBodyBytes += wireBytes(finalRequestBody, finalizedReqBody?.value, record.requestBody)
+        wireBodyBytes += wireBytes(finalRequestBody, requestCheck.unscrubbed, record.requestBody)
       }
       if (finalResponseBody !== undefined) {
         wireItem['responseBody'] = finalResponseBody
-        wireBodyBytes += wireBytes(finalResponseBody, finalizedResBody?.value, record.responseBody)
+        wireBodyBytes += wireBytes(finalResponseBody, responseCheck.unscrubbed, record.responseBody)
       }
     } catch {
       if (typeof maskCallback === 'function') {

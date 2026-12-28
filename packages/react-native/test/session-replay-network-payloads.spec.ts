@@ -4,6 +4,7 @@ import { PostHog, PostHogCapturedNetworkRequest, PostHogCustomStorage, PostHogSe
 import { OptionalReactNativePlugin } from '../src/optional/OptionalPlugin'
 import {
   BODY_TOO_LARGE_MARKER,
+  BodyCheck,
   cleanRecordedUrl,
   containsPaymentCardNumber,
   containsUsSsn,
@@ -413,6 +414,177 @@ describe('network-payload-cleaner pure rules', () => {
     expect(scrubBodyText('{"optionId":"a2086e30-2564-40d2-b260-074641cd3b89"}', 'Response')).toBe(
       '{"optionId":"a2086e30-2564-40d2-b260-074641cd3b89"}'
     )
+  })
+})
+
+describe('BodyCheck', () => {
+  type Payload = ConstructorParameters<typeof BodyCheck>[0]
+
+  const run = (payload: Payload, useScrubber = true): { result: string | undefined; steps: number } => {
+    const check = new BodyCheck(payload, 'Response', useScrubber)
+    let steps = 1
+    while (!check.step()) {
+      steps += 1
+    }
+    return { result: check.result, steps }
+  }
+  const textPayload = (value: string): Payload => ({ kind: 'text', value, byteLength: value.length })
+  const bytesPayload = (bytes: Uint8Array, contentType?: string): Payload => ({
+    kind: 'bytes',
+    bytes,
+    contentType,
+    byteLength: bytes.byteLength,
+  })
+
+  // A fixed seed, so that a failure repeats.
+  const createRandom = (seed: number): ((below: number) => number) => {
+    let state = seed
+    return (below) => {
+      state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0
+      return Math.floor((state / 2 ** 32) * below)
+    }
+  }
+  const pick = <T>(random: (below: number) => number, items: readonly T[]): T => items[random(items.length)]
+
+  const FILLER = ['.', ',', '"', '\n', '\t', '/', 'é', '中', '😀', 'x', 'a.b', '1.', '7,', ' ', '\u2028', '=']
+  const SENSITIVE = [
+    ['4242 4242 4242 4242', '4242424242424242', '4242+4242+4242+4242', '4242%204242%2B4242%2D4242'],
+    ['4242\u00a04242\u00a04242\u00a04242', '4242\\u00a04242\\u00a04242\\u00a04242', '4 2 4 2 4 2 4 2 4 2 4 2 4 2 4 2'],
+    ['%34%32%34%32%34%32%34%32%34%32%34%32%34%32%34%32', '4242%2520424242424242', '%C2%A04242424242424242'],
+    ['123-45-6789', '123456789', '_123-45-6789', '\\u0031\\u0032\\u0033-45-6789', '%5Cu0031%5Cu003223-45-6789'],
+    ['password', 'ToKeN', 'mysql_pwd', 'private_key', 'api%5Fkey', '\\u0074oken', 'pass%77ord', 'se\\\\u0063ret'],
+    ['to\u212aen', 'TO\u212aEN', 'api_\u212aey', '\\u212a', 'cred\u0130entials', 'to\u017fken', 'aut\u212a'],
+    ['4242 4242 4242 4241', 'x4242424242424242x', '000-45-6789', 'pass.word', 'to\\nken', '%', '\\', '%2', '\\u00'],
+  ].flat()
+
+  const randomText = (random: (below: number) => number): string => {
+    const parts: string[] = []
+    let length = 0
+    const end = 9_000 + random(20_000)
+    while (length < end) {
+      // Around each multiple of the part length, where the text is cut.
+      const untilCut = 4_096 - (length % 4_096)
+      const next = untilCut <= 40 && random(30) === 0 ? pick(random, SENSITIVE) : pick(random, FILLER)
+      parts.push(next)
+      length += next.length
+    }
+    return parts.join('')
+  }
+
+  it('finds in the parts of a text what the scrubber finds in the whole text', () => {
+    const random = createRandom(1)
+    const results = new Map<string, number>()
+    for (let i = 0; i < 1_500; i++) {
+      const text = randomText(random)
+      const expected = scrubBodyText(text, 'Response')
+      const { result, steps } = run(textPayload(text))
+      if (result !== expected) {
+        throw new Error(`Round ${i}: got ${result?.slice(0, 100)}, expected ${expected.slice(0, 100)}`)
+      }
+      expect(steps).toBeGreaterThan(1)
+      const kind = expected === text ? 'unchanged' : expected
+      results.set(kind, (results.get(kind) ?? 0) + 1)
+    }
+    expect(results.get('unchanged')).toBeGreaterThan(50)
+    expect(results.get('[SessionRecording] Response body redacted')).toBeGreaterThan(50)
+    expect(results.size).toBeGreaterThan(6)
+  })
+
+  it.each([
+    ['a card number after a keyword', ['password', '4242424242424242'], '[SessionRecording] Response body redacted'],
+    [
+      'the first keyword of the list after another one',
+      ['token', 'secret', 'auth'],
+      '[SessionRecording] Response body redacted as might contain: secret',
+    ],
+  ])('names %s in a later part', (_name, words, expected) => {
+    const text = words.map((word) => `"${word}"${'.'.repeat(5_000)}`).join('')
+    expect(scrubBodyText(text, 'Response')).toBe(expected)
+    expect(run(textPayload(text)).result).toBe(expected)
+  })
+
+  it('keeps a deny list marker whose host has a keyword and is longer than a part', () => {
+    const marker = `auth.${'a.'.repeat(6_000)}segment.io is in deny list`
+    expect(scrubBodyText(marker, 'Response')).toBe(marker)
+    expect(run(textPayload(marker))).toEqual({ result: marker, steps: 2 })
+  })
+
+  it('leaves a text with a control character in any part out, and does not scrub for a mask callback', () => {
+    const text = `password${'.'.repeat(20_000)}`
+    expect(run(textPayload(text), false).result).toBe(text)
+    for (const useScrubber of [true, false]) {
+      expect(run(textPayload(`${text}\u0001`), useScrubber).result).toBeUndefined()
+      expect(run(textPayload(`\u0001${text}`), useScrubber).result).toBeUndefined()
+    }
+  })
+
+  it('takes one step for a small body and for a text that cannot be cut', () => {
+    expect(run(textPayload('{"ok":true}')).steps).toBe(1)
+    expect(run(bytesPayload(new TextEncoder().encode('{"ok":true}'))).steps).toBe(1)
+    expect(run(textPayload('a_b-'.repeat(5_000))).steps).toBe(1)
+  })
+
+  it.each([' ', '+'])('cuts a long list of numbers with %j between them, without losing a card number', (separator) => {
+    // Of these digits and the 9s around them, only the whole card passes the check.
+    const cards = ['4000000000000002', '4000 0000 0000 0002', '4000000000000000006'.split('').join(' ')]
+    for (const card of cards) {
+      // The first cut is at 4,096, so every one of these cards ends or starts at another distance from it.
+      for (let start = 4_055; start <= 4_100; start++) {
+        const before = (start % 2 === 0 ? '' : '99 ') + '9 '.repeat(Math.floor((start - 1) / 2))
+        const text = `${before.slice(0, start - 1)} ${card}${' 9'.repeat(10_000)}`.split(' ').join(separator)
+        const { result, steps } = run(textPayload(text))
+        expect(result, `${card} at ${start}`).toBe('[SessionRecording] Response body redacted')
+        expect(steps).toBe(5)
+      }
+    }
+    const list = '1 9 '.repeat(6_000).split(' ').join(separator)
+    expect(run(textPayload(list))).toEqual({ result: list, steps: 5 })
+  })
+
+  describe.each([
+    ['with TextDecoder', globalThis.TextDecoder],
+    ['without TextDecoder', undefined],
+  ])('bytes %s', (_name, decoder) => {
+    const originalTextDecoder = globalThis.TextDecoder
+    beforeEach(() => {
+      globalThis.TextDecoder = decoder as typeof TextDecoder
+    })
+    afterEach(() => {
+      globalThis.TextDecoder = originalTextDecoder
+    })
+
+    it('decode in parts to what they decode to as a whole', () => {
+      const random = createRandom(2)
+      // U+FFFD makes decodeStrictBodyBytes() use its own decoder, which keeps a leading U+FEFF. So not both in one body.
+      const alphabets = ['\ufeff', '\ufffd'].map((character) => ['a', '.', 'é', '中', '😀', '\uff01', character])
+      let undecodable = 0
+      for (let i = 0; i < 200; i++) {
+        const characters = pick(random, alphabets)
+        const text = Array.from({ length: 6_000 }, () => pick(random, characters)).join('')
+        const bytes = new TextEncoder().encode(text)
+        if (random(3) === 0) {
+          bytes[pick(random, [0, 4_094, 4_095, 4_096, 4_097, 4_098, bytes.length - 1])] = pick(
+            random,
+            [0xff, 0x80, 0xe4, 1]
+          )
+        }
+        const expected = decodeStrictBodyBytes(bytes)
+        undecodable += expected === undefined ? 1 : 0
+        const { result, steps } = run(bytesPayload(bytes), false)
+        if (result !== expected) {
+          throw new Error(`Round ${i} decodes differently`)
+        }
+        expect(steps > 2 || expected === undefined).toBe(true)
+      }
+      expect(undecodable).toBeGreaterThan(20)
+      expect(undecodable).toBeLessThan(180)
+    })
+  })
+
+  it('decodes another charset in one step', () => {
+    const text = '中.'.repeat(5_000)
+    const bytes = new Uint8Array(new Uint16Array([...text].map((character) => character.charCodeAt(0))).buffer)
+    expect(run(bytesPayload(bytes, 'text/plain; charset=utf-16le'), false).result).toBe(text)
   })
 })
 
@@ -1618,6 +1790,8 @@ describe('React Native JS network headers & bodies capture', () => {
       await createClient({ sessionReplayConfig: { captureNetworkBodies: true } })
       pushNativeState(ACTIVE_STATE)
       await post(via, url, body, type)
+      // A body of the size limit can take several macrotasks.
+      await waitForExpect(5_000, () => expect(pluginMock.captureNetworkEvent).toHaveBeenCalled())
       await flushMacrotasks()
       expect(pluginMock.captureNetworkEvent).toHaveBeenCalledTimes(1)
       return pluginMock.captureNetworkEvent.mock.calls[0][0].requestBody
