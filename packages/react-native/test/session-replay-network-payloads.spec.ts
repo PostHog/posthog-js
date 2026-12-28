@@ -3646,6 +3646,8 @@ describe('React Native JS network headers & bodies capture', () => {
     })
 
     it('inspects input.body on Request and Request-like inputs without clobbering via undefined/null init.body (#28)', async () => {
+      // expo/fetch sends the body of a Request that the app read before, for example to sign it.
+      const READ_URL = 'https://api.example.com/rn-request-read'
       const customFetch = vi.fn(async (input: RequestInfo | URL) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
         if (url.includes('/config')) {
@@ -3662,8 +3664,10 @@ describe('React Native JS network headers & bodies capture', () => {
           )
         }
         if (input instanceof Request) {
-          // Verify PostHog did not disturb Request's body stream before underlying fetch ran.
-          expect(input.bodyUsed).toBe(false)
+          // As React Native's fetch does. The first use also shows that PostHog did not disturb the Request before.
+          if (input.bodyUsed && input.url !== READ_URL) {
+            throw new TypeError('Already read')
+          }
           await input.text()
         }
         return new Response('{"ok":true}', {
@@ -3680,6 +3684,7 @@ describe('React Native JS network headers & bodies capture', () => {
 
       // 0. React Native's Request has no `body`, and Expo SDK 56 sends its _bodyInit.
       const nodeRequest = globalThis.Request
+      const REUSED_URL = 'https://api.example.com/rn-request-reused'
       class ReactNativeRequest {
         method = 'POST'
         bodyUsed = false
@@ -3690,6 +3695,7 @@ describe('React Native JS network headers & bodies capture', () => {
           readonly _noBody?: boolean
         ) {}
         async text(): Promise<string> {
+          this.bodyUsed = true
           return this._bodyInit ?? ''
         }
       }
@@ -3703,6 +3709,12 @@ describe('React Native JS network headers & bodies capture', () => {
         }
         const withInit = new ReactNativeRequest('https://api.example.com/rn-request-init', '{"a":1}')
         await (await fetch(withInit as unknown as Request, { body: '{"init":1}' })).text()
+        const read = new ReactNativeRequest(READ_URL, '{"a":1}') as unknown as Request
+        await read.text()
+        await (await fetch(read)).text()
+        const reused = new ReactNativeRequest(REUSED_URL, '{"a":1}') as unknown as Request
+        await (await fetch(reused)).text()
+        await expect(fetch(reused)).rejects.toThrow('Already read')
       } finally {
         globalThis.Request = nodeRequest
       }
@@ -3730,7 +3742,7 @@ describe('React Native JS network headers & bodies capture', () => {
 
       const byUrl = new Map(pluginMock.captureNetworkEvent.mock.calls.map(([item]) => [item.name, item]))
       expect(
-        ['rn-request', 'rn-request-without-body', 'rn-request-init'].map((path) => {
+        ['rn-request', 'rn-request-without-body', 'rn-request-init', 'rn-request-read'].map((path) => {
           const item = byUrl.get(`https://api.example.com/${path}`)
           return [item?.requestBody, item?.transferSize]
         })
@@ -3738,6 +3750,16 @@ describe('React Native JS network headers & bodies capture', () => {
         ['{"a":1}', 18],
         [undefined, 11],
         ['{"init":1}', 21],
+        ['{"a":1}', 18],
+      ])
+      // The second fetch() rejects before it sends anything.
+      expect(
+        pluginMock.captureNetworkEvent.mock.calls
+          .filter(([item]) => item.name === REUSED_URL)
+          .map(([item]) => [item.responseStatus, item.requestBody])
+      ).toEqual([
+        [200, '{"a":1}'],
+        [undefined, undefined],
       ])
       expect(byUrl.get('https://api.example.com/real-request')).toMatchObject({
         method: 'POST',

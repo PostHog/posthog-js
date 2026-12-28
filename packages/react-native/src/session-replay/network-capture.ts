@@ -2215,6 +2215,7 @@ export class PostHogReplayNetworkCapture {
       let method = 'GET'
       let requestHeaders: Record<string, string> = {}
       let requestBodyRaw: unknown = undefined
+      let isUsedRequest = false
 
       try {
         if (typeof input === 'string') {
@@ -2226,6 +2227,7 @@ export class PostHogReplayNetworkCapture {
           method = input.method || 'GET'
           requestHeaders = normalizeHeaderMap(input.headers)
           requestBodyRaw = getRequestBody(input)
+          isUsedRequest = input.bodyUsed === true
         } else if (input && typeof input === 'object' && typeof (input as { url?: unknown }).url === 'string') {
           rawUrl = (input as { url: string }).url
           if (typeof (input as { method?: unknown }).method === 'string') {
@@ -2353,6 +2355,8 @@ export class PostHogReplayNetworkCapture {
           }
           try {
             const endTime = Date.now()
+            // React Native's fetch rejects a used Request before it sends anything. expo/fetch does send its body.
+            const requestBody = isUsedRequest ? undefined : capturedReqBody
             self._enqueueRecord({
               start: capturedStart,
               urlInfo: capturedUrlInfo,
@@ -2363,9 +2367,9 @@ export class PostHogReplayNetworkCapture {
               transferSize: undefined,
               rawRequestHeaders: requestHeaders,
               rawResponseHeaders: undefined,
-              requestBody: capturedReqBody?.payload,
+              requestBody: requestBody?.payload,
               responseBody: undefined,
-              copiedBodyBytes: bodyBytes(capturedReqBody),
+              copiedBodyBytes: bodyBytes(requestBody),
             })
           } catch {
             // Never swallow the app's fetch rejection.
