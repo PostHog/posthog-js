@@ -332,9 +332,9 @@ export type PostHogSessionReplayConfig = {
    * On Android, bodies are left out of requests that start before the project's settings have loaded from PostHog
    * in this app launch. If they can't load, for example offline, no bodies are recorded unless a later load succeeds,
    * such as one from `reloadRemoteConfigAsync()`.
-   * If a custom `fetch` returns its own kind of response object, the body is recorded as its `text()`, `arrayBuffer()`,
-   * `bytes()`, `blob()` or stream gives it, so data that these decrypt is recorded decrypted. Use
-   * `maskCapturedNetworkRequest` to redact or drop it.
+   * If your app decrypts responses in its own code, the decrypted body can be recorded, for example when a custom
+   * `fetch` returns its own kind of response object or `Response` subclass, or when the app replaces `clone()` or
+   * other response members. Use `maskCapturedNetworkRequest` to redact or drop it.
    * Unless this client sets that callback, a body is redacted by default only if it seems to hold a card number, a US
    * SSN or a keyword from a fixed list, such as `password`, `secret`, `token` or `auth`. Other credential names,
    * such as `jwt` or `sessionId`, need the callback.
