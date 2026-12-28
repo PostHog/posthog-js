@@ -306,7 +306,8 @@ export type PostHogSessionReplayConfig = {
    * A header's value is redacted only if its name is on a fixed list or contains a listed word, such as `auth`,
    * `token`, `secret`, `cookie` or `api-key`. Other headers that carry credentials, such as
    * `Ocp-Apim-Subscription-Key` or `X-Functions-Key`, are recorded as they are. Redact them with
-   * `maskCapturedNetworkRequest`.
+   * `maskCapturedNetworkRequest`. That callback replaces the default redaction of bodies, so with
+   * `captureNetworkBodies` on it must redact those too.
    * When enabled, JavaScript owns network request capture and native network recording is turned off at setup.
    * Requests that don't go through the global `fetch` or `XMLHttpRequest`, such as native image loads, are then
    * not recorded.
