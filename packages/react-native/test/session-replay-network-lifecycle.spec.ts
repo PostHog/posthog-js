@@ -1780,6 +1780,64 @@ describe('session replay network capture lifecycle', () => {
           expect(await requestKinds()).toEqual(['headers'])
         })
 
+        const withGroup = (conditions: object): object => ({
+          ...PAYLOADS_ON,
+          sessionRecording: {
+            ...PAYLOADS_ON.sessionRecording,
+            version: 2,
+            triggerGroups: [{ id: 'g1', name: 'Group', sampleRate: 1, conditions }],
+          },
+        })
+        const loadConfig = async (client: PostHog, config: object): Promise<void> => {
+          remoteConfig = config
+          await client.reloadRemoteConfigAsync()
+          await flushMacrotasks()
+          await waitForNativePluginEvaluation(client)
+        }
+
+        it.each<[string, object, (client: PostHog) => Promise<unknown>, (client: PostHog) => unknown]>([
+          [
+            'the trigger groups',
+            withGroup({ matchType: 'all' }),
+            (client) => loadConfig(client, withGroup({ matchType: 'any', events: [{ name: 'go' }] })),
+            (client) => client.capture('go'),
+          ],
+          [
+            'the project switch',
+            PAYLOADS_ON,
+            (client) => loadConfig(client, { ...PAYLOADS_ON, sessionRecording: false }),
+            (client) => loadConfig(client, PAYLOADS_ON),
+          ],
+          ['an opt-out', PAYLOADS_ON, (client) => client.optOut(), (client) => client.optIn()],
+        ])(
+          'holds when %s paused and resumed a recording that another client started before it',
+          async (_name, config, pause, resume) => {
+            remoteConfig = config
+            const recording = await createShared({ config: PAYLOADS, replay: false })
+            const stopped = await createShared({ replay: false })
+            await recording.startSessionRecording()
+            expect(await requestKinds()).toEqual(['headers+bodies'])
+
+            let refuse!: () => void
+            onNativeStop = () => new Promise((_resolve, reject) => (refuse = () => reject(new Error('bridge'))))
+            const stopping = stopped.stopSessionRecording()
+            await waitForExpect(2000, () => expect(refuse).toBeDefined())
+            onNativeStop = () => {}
+            await pause(recording)
+            expect(nativeState!.replayActive).toBe(false)
+            plugin.startRecording.mockClear()
+            await resume(recording)
+            await waitForExpect(2000, () => expect(plugin.startRecording).toHaveBeenCalledTimes(1))
+            await flushMacrotasks()
+            expect(nativeState!.replayActive).toBe(true)
+            expect(await requestKinds()).toEqual([])
+
+            refuse()
+            await stopping
+            expect(await requestKinds()).toEqual(['headers+bodies'])
+          }
+        )
+
         it.each([
           ['before', true],
           ['after', false],
@@ -1814,21 +1872,97 @@ describe('session replay network capture lifecycle', () => {
         )
       })
 
-      it('ends when native never answers it', async () => {
-        const client = await createShared({ config: PAYLOADS })
-        onNativeStop = () => new Promise(() => {})
+      const passTimeWithoutAnswer = async (run: () => unknown): Promise<void> => {
+        const stops = plugin.stopRecording.mock.calls.length
         vi.useFakeTimers()
-        void client.stopSessionRecording()
-        await vi.advanceTimersByTimeAsync(9_000)
-        pluginMock.captureNetworkEvent.mockClear()
-        await (await fetch(APP_URL)).text()
-        await vi.advanceTimersByTimeAsync(900)
-        expect(appRecords()).toEqual([])
-
-        await vi.advanceTimersByTimeAsync(100)
-        vi.useRealTimers()
+        try {
+          run()
+          await vi.advanceTimersByTimeAsync(60_000)
+        } finally {
+          vi.useRealTimers()
+        }
+        expect(plugin.stopRecording.mock.calls.length).toBeGreaterThan(stops)
         expect(nativeState!.replayActive).toBe(true)
-        expect(await requestKinds()).toEqual(['headers+bodies'])
+      }
+
+      it.each([
+        ['native has stopped', false, []],
+        ['native refuses it', true, ['headers+bodies']],
+      ])('holds however long native takes, until %s', async (_name, refuses, expected) => {
+        const client = await createShared({ config: PAYLOADS })
+        let answer!: () => void
+        onNativeStop = () =>
+          new Promise((resolve, reject) => (answer = refuses ? () => reject(new Error('bridge')) : resolve))
+        await passTimeWithoutAnswer(() => client.stopSessionRecording())
+        setNative({ replayActive: true, explicitlyStopped: false, replayActivationGeneration: 9 })
+        expect(await requestKinds()).toEqual([])
+
+        answer()
+        await waitForNativePluginEvaluation(client)
+        expect(await requestKinds()).toEqual(expected)
+      })
+
+      it('holds however long native takes after an optIn()', async () => {
+        const client = await optOutAndStop(() => {})
+        const finishStop = deferStop()
+        await passTimeWithoutAnswer(() => {
+          void client.optIn()
+          void client.stopSessionRecording()
+        })
+        setNative({ replayActive: true, explicitlyStopped: false, replayActivationGeneration: 9 })
+        expect(await requestKinds()).toEqual([])
+
+        finishStop()
+        await settleOptIn(client)
+        expect(nativeState!.replayActive).toBe(false)
+        expect(await requestKinds()).toEqual([])
+      })
+
+      describe('of an automatic stop', () => {
+        let flagOn: boolean
+
+        beforeEach(() => {
+          flagOn = true
+          const answerOthers = globalThis.fetch
+          globalThis.fetch = (async (input: any, init: any) =>
+            String(input).includes('/flags')
+              ? new Response(JSON.stringify({ featureFlags: { beta: flagOn } }), { headers: JSON_HEADERS })
+              : answerOthers(input, init)) as typeof fetch
+        })
+
+        const turnFlag = async (client: PostHog, on: boolean): Promise<void> => {
+          flagOn = on
+          await client.reloadFeatureFlagsAsync()
+        }
+        const turnProject = async (client: PostHog, on: boolean): Promise<void> => {
+          remoteConfig = on ? PAYLOADS_ON : { ...PAYLOADS_ON, sessionRecording: false }
+          await client.reloadRemoteConfigAsync()
+        }
+
+        it.each([
+          ['the linked flag', true, turnFlag],
+          ['the project, for a recording the app started', false, turnProject],
+        ])('resumes the recording after a late answer, turned off and on by %s', async (_name, replay, turn) => {
+          if (replay) {
+            remoteConfig = { ...PAYLOADS_ON, sessionRecording: { ...PAYLOADS_ON.sessionRecording, linkedFlag: 'beta' } }
+          }
+          const client = await createShared({ config: PAYLOADS, replay, preloadFlags: true })
+          if (!replay) {
+            await client.startSessionRecording()
+          }
+          const finishStop = deferStop()
+          await passTimeWithoutAnswer(() => turn(client, false))
+          finishStop()
+          await waitForNativePluginEvaluation(client)
+          expect(nativeState!.replayActive).toBe(false)
+
+          plugin.startRecording.mockClear()
+          await turn(client, true)
+          await flushMacrotasks()
+          await waitForNativePluginEvaluation(client)
+          expect(plugin.startRecording).toHaveBeenCalledTimes(1)
+          expect(await requestKinds()).toEqual(['headers+bodies'])
+        })
       })
 
       it('lasts until native answers when its client shuts down', async () => {
