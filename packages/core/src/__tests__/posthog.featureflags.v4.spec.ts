@@ -10,7 +10,7 @@ describe('PostHog Core typed /flags?v=4 records', () => {
     vi.spyOn(posthog as any, 'requestsTypedFlagRecords').mockReturnValue(true)
   }
 
-  const load = async (flags: Record<string, unknown>, rest: Record<string, unknown> = {}): Promise<void> => {
+  const load = async (flags: Record<string, unknown> | null, rest: Record<string, unknown> = {}): Promise<void> => {
     mocks.fetch.mockImplementation((url) =>
       Promise.resolve({
         status: 200,
@@ -104,6 +104,16 @@ describe('PostHog Core typed /flags?v=4 records', () => {
     expect(read('failed')).toMatchObject({ variant: 'blue', payload: 1 })
     expect(read('unreadable')).toMatchObject({ enabled: false, payload: null })
     expect(read('absent')).toMatchObject({ variant: 'blue', payload: 1 })
+  })
+
+  it('still captures events after a response with null flags', async () => {
+    await load(null)
+    const captured: any[] = []
+    posthog.on('capture', (event) => captured.push(event))
+    posthog.capture('garden visited')
+
+    expect(posthog.getFeatureFlags()).toEqual({})
+    expect(captured.map(({ event }) => event)).toEqual(['garden visited'])
   })
 
   it('reads the older response of a server without v4 and logs that once', async () => {

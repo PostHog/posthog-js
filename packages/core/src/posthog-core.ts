@@ -1633,7 +1633,9 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
       // The typed value and rule metadata of a stored v4 record are internal.
       details = {
         ...details,
-        flags: Object.fromEntries(Object.entries(details.flags).map(([key, flag]) => [key, publicFlagDetail(flag)])),
+        flags: Object.fromEntries(
+          Object.entries(details.flags ?? {}).map(([key, flag]) => [key, publicFlagDetail(flag)])
+        ),
       }
     }
     const overriddenFlags = this.getPersistedProperty<PostHogFlagsResponse['featureFlags']>(
