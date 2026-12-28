@@ -755,13 +755,29 @@ describe('React Native JS network capture session activity and native bridge gua
         await shutDown(first)
       })
 
-      it('turns that off when the client that had it on is gone', async () => {
-        await shutDown(await startNativeRecording())
-        pluginMock.stopRecording.mockClear()
-        await addMaskClient()
-        expect(defaultTurnOffNetworkRecording).toHaveBeenCalledTimes(1)
-        expect(await recordedNames()).toEqual([])
-        expectOnlyNetworkSettingChanged()
+      it.each([
+        ['warns when', ACTIVE_STATE, false, 1],
+        ['does not warn when nothing records and', { ...ACTIVE_STATE, replayActive: false }, false, 0],
+        ['does not warn for a client with replay on when', ACTIVE_STATE, true, 0],
+      ])('%s the client that had it on is gone', async (_name, state, enableSessionReplay, warnings) => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        try {
+          await shutDown(await startNativeRecording())
+          pluginMock.stopRecording.mockClear()
+          if (enableSessionReplay) {
+            pluginMock.isEnabled.mockImplementation(() => new Promise(() => {}))
+          }
+          mockState.current = state
+          await addMaskClient(enableSessionReplay)
+          expect(defaultTurnOffNetworkRecording).toHaveBeenCalledTimes(1)
+          expect(await recordedNames()).toEqual(enableSessionReplay ? [`${ITEM_URL}?masked`] : [])
+          expect(
+            warnSpy.mock.calls.filter(([message]) => String(message).includes('has session replay on'))
+          ).toHaveLength(warnings)
+          expectOnlyNetworkSettingChanged()
+        } finally {
+          warnSpy.mockRestore()
+        }
       })
 
       it('records once when two clients with a callback wait for native', async () => {

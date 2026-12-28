@@ -237,13 +237,18 @@ const installCapture = (client: ReplayNetworkClient, startOrder?: number): void 
 export const getReplayNetworkCapture = (client: ReplayNetworkClient): PostHogReplayNetworkCapture | undefined =>
   capture?.project === client.project && liveClients.has(client) ? capture.controller : undefined
 
-const warnMaskCallbackNotApplied = (): void => {
+const MASK_CALLBACK_NOT_APPLIED =
+  "Native network recording could not be turned off, so maskCapturedNetworkRequest doesn't apply to the requests that it records. " +
+  'Upgrade @posthog/react-native-plugin and rebuild your app. If app code sets up PostHogSDK.shared on iOS, ' +
+  "set sessionReplayConfig.captureNetworkTelemetry = false in the app's PostHogConfig."
+const NOTHING_RECORDS_NETWORK =
+  'Native network recording was turned off so that maskCapturedNetworkRequest is not bypassed. ' +
+  'No network requests are recorded until a PostHog client of this project has session replay on.'
+
+/** Not logWarning(): that prints only in debug mode. */
+const warn = (message: string): void => {
   try {
-    console.warn(
-      "[PostHog] Native network recording could not be turned off, so maskCapturedNetworkRequest doesn't apply to the requests that it records. " +
-        'Upgrade @posthog/react-native-plugin and rebuild your app. If app code sets up PostHogSDK.shared on iOS, ' +
-        "set sessionReplayConfig.captureNetworkTelemetry = false in the app's PostHogConfig."
-    )
+    console.warn(`[PostHog] ${message}`)
   } catch {
     // A throwing console must not reach the app.
   }
@@ -270,7 +275,7 @@ const replaceNativeNetworkRecording = async (
   if (!isOff) {
     // A plugin without the JS bridge is warned about already, and a client with replay on turns this off in its setup().
     if (liveClients.has(client) && (hasNetworkCaptureBridge() || !client.wantsReplay())) {
-      warnMaskCallbackNotApplied()
+      warn(MASK_CALLBACK_NOT_APPLIED)
     }
     return
   }
@@ -280,6 +285,9 @@ const replaceNativeNetworkRecording = async (
   if (installer && isCaptureSupported()) {
     installCapture(installer)
     await syncReplayNetworkState(installer)
+    if (capture && !capture.driver && capture.controller.getMirrorSnapshot().replayActive) {
+      warn(NOTHING_RECORDS_NETWORK)
+    }
   }
 }
 
