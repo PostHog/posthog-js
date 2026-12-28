@@ -251,8 +251,10 @@ interface XhrTrackState {
   urlInfo?: CleanedUrlInfo
   start?: StartSnapshot
   startTime?: number
-  requestBody?: CapturedBodyPayload
+  requestBody?: HeldRequestBody
   requestBodySize?: number
+  readResponse?: () => unknown
+  responseBuffer?: CapturedResponseBody
   skip?: boolean
   abortedOrErrored?: boolean
   responseBeforeAbort?: { status: number; rawHeaders: string | null }
@@ -269,11 +271,66 @@ type EmitResponse = (
   readSkipped?: boolean
 ) => void
 
+/** A captured request body until its record is queued. `payload` is cleared when the copy has to go before that. */
+interface HeldRequestBody {
+  payload?: CapturedBodyPayload
+  release: () => void
+}
+
+/**
+ * Request bodies that were copied for requests that have not ended. Over the limit the oldest copies are dropped, and
+ * their requests are recorded without a body. The references are weak, because a response that the app drops unread
+ * never ends its request here.
+ */
+class RequestBodyCopies {
+  private readonly _copies = new Set<{ held: { deref(): HeldRequestBody | undefined }; bytes: number }>()
+  private _bytes = 0
+
+  hold(payload: CapturedBodyPayload | undefined, body: unknown): HeldRequestBody {
+    const held: HeldRequestBody = { payload, release: () => undefined }
+    const bytes = payload?.byteLength ?? 0
+    // A string is the app's own, not a copy.
+    if (bytes === 0 || typeof body === 'string') {
+      return held
+    }
+    const copy = { held: typeof WeakRef === 'function' ? new WeakRef(held) : { deref: () => held }, bytes }
+    held.release = () => {
+      if (this._copies.delete(copy)) {
+        this._bytes -= bytes
+      }
+    }
+    this._copies.add(copy)
+    this._bytes += bytes
+    this._dropOldest(MAX_PENDING_NETWORK_BODY_BYTES)
+    return held
+  }
+
+  clear(): void {
+    this._dropOldest(0)
+  }
+
+  private _dropOldest(limit: number): void {
+    for (const copy of this._copies) {
+      if (this._bytes <= limit) {
+        return
+      }
+      const held = copy.held.deref()
+      if (held) {
+        held.payload = undefined
+      }
+      this._copies.delete(copy)
+      this._bytes -= copy.bytes
+    }
+  }
+}
+
+const bodyBytes = (body: HeldRequestBody | undefined): number => body?.payload?.byteLength ?? 0
+
 /** Capture state shared by a wrapped fetch response and all of its clones, so that they emit one record together. */
 interface ResponseCapture {
   start: StartSnapshot
   contentType: string | undefined
-  requestBytes: number
+  requestBody: HeldRequestBody | undefined
   emit: EmitResponse
   finalized: boolean
   liveBranches: number
@@ -291,6 +348,8 @@ const finalizeCapture = (capture: ResponseCapture): EmitResponse => {
   const { emit } = capture
   capture.finalized = true
   capture.chunks = []
+  capture.requestBody?.release()
+  capture.requestBody = undefined
   capture.emit = () => undefined
   return emit
 }
@@ -326,6 +385,57 @@ const joinResponseCapture = (capture: ResponseCapture) => {
         finishResponse(capture, undefined, !capture.hasArrived)
       }
     },
+  }
+}
+
+const getTextMethod = (response: object): unknown => {
+  try {
+    return Reflect.get(response, 'text', response)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Runs the json() of a response and passes on the text that it reads with its own text(), as the one of expo/fetch
+ * does. So capture neither parses nor serializes anything. A json() that reads in another way passes on no text.
+ */
+const callJsonWatchingText = (
+  response: object,
+  text: unknown,
+  onText: (text: unknown) => void,
+  callJson: () => unknown
+): unknown => {
+  // The app can have put its own text() on the response since `text` was looked up.
+  if (typeof text !== 'function' || getTextMethod(response) !== text) {
+    return callJson()
+  }
+  const watchedText = function (this: unknown, ...args: unknown[]): unknown {
+    const result: unknown = text.apply(this, args)
+    if (typeof (result as PromiseLike<unknown> | undefined)?.then === 'function') {
+      ;(result as PromiseLike<unknown>).then(onText, () => undefined)
+    } else {
+      onText(result)
+    }
+    return result
+  }
+  const own = Object.getOwnPropertyDescriptor(response, 'text')
+  Reflect.defineProperty(response, 'text', {
+    value: watchedText,
+    writable: true,
+    enumerable: own?.enumerable ?? false,
+    configurable: true,
+  })
+  try {
+    return callJson()
+  } finally {
+    if (Object.getOwnPropertyDescriptor(response, 'text')?.value === watchedText) {
+      if (own) {
+        Reflect.defineProperty(response, 'text', own)
+      } else {
+        Reflect.deleteProperty(response, 'text')
+      }
+    }
   }
 }
 
@@ -502,55 +612,6 @@ const classifyCapturedTextBody = (text: string): CapturedResponseBody | undefine
 /** For text that the platform decoded: U+FFFD stands for bytes it could not decode, so neither text nor size is right. */
 const classifyResponseText = (text: string): CapturedResponseBody | undefined =>
   text.length <= MAX_NETWORK_BODY_BYTES && text.includes('\uFFFD') ? undefined : classifyCapturedTextBody(text)
-
-// Never more than what JSON.stringify() writes, or a body of exactly the size limit would be left out.
-const minJsonLength = (item: unknown): number => {
-  switch (typeof item) {
-    case 'string':
-      return item.length + 2
-    case 'number':
-      return String(item).length
-    case 'boolean':
-      return item ? 4 : 5
-    case 'object':
-      return item === null ? 4 : 1
-    default:
-      return 0
-  }
-}
-
-/**
- * For a response that is only available as a parsed value. Its size is not the received size, so none is returned.
- * Gives up at `room`, and on a number that lost digits, which could be a card number the scrubber then misses.
- */
-const classifyParsedJson = (value: unknown, room: number): CapturedResponseBody | undefined => {
-  const limit = Math.min(room, MAX_NETWORK_BODY_BYTES)
-  let length = 0
-  let isRoot = true
-  try {
-    const text = JSON.stringify(value, function (this: unknown, key: string, item: unknown): unknown {
-      if (typeof item === 'number' && !(Math.abs(item) <= Number.MAX_SAFE_INTEGER)) {
-        throw new RangeError('Inexact number')
-      }
-      const itemLength = minJsonLength(item)
-      if (itemLength > 0) {
-        // A separator for each member, and for a key also its quotes and colon.
-        length += itemLength + (isRoot ? 0 : Array.isArray(this) ? 1 : key.length + 4)
-      }
-      isRoot = false
-      if (length > limit) {
-        throw new RangeError('Too large')
-      }
-      return item
-    })
-    return typeof text === 'string' ? { payload: classifyResponseText(text)?.payload } : undefined
-  } catch {
-    if (length <= limit) {
-      return undefined
-    }
-    return limit < MAX_NETWORK_BODY_BYTES ? NO_ROOM : { payload: { kind: 'too-large', byteLength: 0 } }
-  }
-}
 
 const isUnreadableRequestBody = (body: unknown): boolean => {
   if (body === null || body === undefined) {
@@ -739,6 +800,7 @@ export class PostHogReplayNetworkCapture {
   private _clearEpoch = 0
   private _drainTimer: ReturnType<typeof setTimeout> | undefined
   private _hasLoggedMaskFailure = false
+  private readonly _requestBodyCopies = new RequestBodyCopies()
 
   // Active fetch call stack used to detect synchronous XHR spawning by `whatwg-fetch`,
   // plus per-(method, cleanUrl) counters used to deduplicate async pre-wrapped `whatwg-fetch` calls.
@@ -1234,14 +1296,10 @@ export class PostHogReplayNetworkCapture {
     expireHeldBodies(this._host.nativeCallTimeoutMs)
     const inFlightRecords = this._inFlightRecord?.carriesPayload ? 1 : 0
     const usedRecords = inFlightRecords + this._waitingPayloadRecords + otherRecords
-    // A mask callback can return larger bodies than it got, so the budget can be overdrawn. Zero bytes still fit then.
-    return usedRecords < MAX_PENDING_NETWORK_RECORDS && (bytes === 0 || bytes <= this._freeBodyBytes())
-  }
-
-  private _freeBodyBytes(): number {
-    return (
+    const freeBytes =
       MAX_PENDING_NETWORK_BODY_BYTES - (this._inFlightRecord?.copiedBodyBytes ?? 0) - this._waitingBytes - heldBodyBytes
-    )
+    // A mask callback can return larger bodies than it got, so the budget can be overdrawn. Zero bytes still fit then.
+    return usedRecords < MAX_PENDING_NETWORK_RECORDS && (bytes === 0 || bytes <= freeBytes)
   }
 
   /** Runs `copy` only when its result can be kept. `size` is the least number of bytes that the body has. */
@@ -1256,17 +1314,6 @@ export class PostHogReplayNetworkCapture {
     }
     const copiedBytes = size > MAX_NETWORK_BODY_BYTES ? 0 : size
     return this._hasPayloadRoom(requestBytes + copiedBytes) ? copy() : NO_ROOM
-  }
-
-  /** The size is only known from serializing, so that stops once the record no longer fits. */
-  private _copyJsonIfRoom(
-    start: StartSnapshot,
-    requestBytes: number,
-    value: unknown
-  ): CapturedResponseBody | undefined {
-    return this._copyIfRoom(start, requestBytes, 1, () =>
-      classifyParsedJson(value, this._freeBodyBytes() - requestBytes)
-    )
   }
 
   /**
@@ -1323,6 +1370,7 @@ export class PostHogReplayNetworkCapture {
     this._waitingRecords = []
     this._waitingPayloadRecords = 0
     this._waitingBytes = 0
+    this._requestBodyCopies.clear()
     if (this._drainTimer !== undefined) {
       clearTimeout(this._drainTimer)
       this._drainTimer = undefined
@@ -1621,7 +1669,13 @@ export class PostHogReplayNetworkCapture {
               state.startTime = Date.now()
               state.requestBodySize = measureRequestBodyBytes(body)
               if (start.captureBodiesAtStart) {
-                state.requestBody = captureRequestBody(body, state.method, state.requestHeaders, urlInfo.hostname)
+                state.requestBody = self._requestBodyCopies.hold(
+                  captureRequestBody(body, state.method, state.requestHeaders, urlInfo.hostname),
+                  body
+                )
+                if (this.responseType === 'arraybuffer') {
+                  self._watchXhrBuffer(this, state)
+                }
               }
               self._attachXhrListeners(this, state)
             }
@@ -1713,6 +1767,9 @@ export class PostHogReplayNetworkCapture {
         xhr.removeEventListener('timeout', markIncomplete)
         xhr.removeEventListener('loadend', onLoadEnd)
       }
+      if (state.readResponse && Object.getOwnPropertyDescriptor(xhr, 'response')?.get === state.readResponse) {
+        Reflect.deleteProperty(xhr, 'response')
+      }
       if (
         !this._installed ||
         state.completed ||
@@ -1729,6 +1786,8 @@ export class PostHogReplayNetworkCapture {
       } catch {
         // Never throw into the app's XHR callbacks.
       }
+      // The app can keep the XHR, which must not keep the copy alive.
+      state.responseBuffer = undefined
     }
 
     if (typeof xhr.addEventListener === 'function') {
@@ -1745,6 +1804,9 @@ export class PostHogReplayNetworkCapture {
     const startTime = state.startTime!
     const endTime = Date.now()
     const duration = Math.max(0, endTime - startTime)
+    const requestBody = state.requestBody?.payload
+    state.requestBody?.release()
+    state.requestBody = undefined
 
     const liveStatus = typeof xhr.status === 'number' && xhr.status > 0 ? xhr.status : undefined
     const incomplete = state.abortedOrErrored === true || liveStatus === undefined
@@ -1785,7 +1847,7 @@ export class PostHogReplayNetworkCapture {
         responseBodyByteCount
       )
 
-      const copiedBodyBytes = (state.requestBody?.byteLength ?? 0) + (responseBody?.byteLength ?? 0)
+      const copiedBodyBytes = (requestBody?.byteLength ?? 0) + (responseBody?.byteLength ?? 0)
 
       const record = {
         start,
@@ -1797,7 +1859,7 @@ export class PostHogReplayNetworkCapture {
         transferSize,
         rawRequestHeaders: state.requestHeaders,
         rawResponseHeaders,
-        requestBody: state.requestBody,
+        requestBody,
         responseBody,
         copiedBodyBytes,
       }
@@ -1820,7 +1882,7 @@ export class PostHogReplayNetworkCapture {
       return
     }
 
-    const requestBytes = state.requestBody?.byteLength ?? 0
+    const requestBytes = requestBody?.byteLength ?? 0
     const responseType = xhr.responseType ?? ''
     let body: CapturedResponseBody | undefined
     try {
@@ -1830,22 +1892,63 @@ export class PostHogReplayNetworkCapture {
         if (typeof text === 'string') {
           body = this._copyIfRoom(start, requestBytes, text.length, () => classifyResponseText(text))
         }
-      } else if (responseType === 'json') {
-        const value: unknown = xhr.response
-        // React Native answers null for text that is not JSON.
-        if (value !== null) {
-          body = this._copyJsonIfRoom(start, requestBytes, value)
-        }
+      } else if (responseType === 'arraybuffer') {
+        state.readResponse?.()
+        body = state.responseBuffer
       } else if (responseType === 'blob') {
         // React Native's whatwg-fetch uses this response type.
         this._readBlob(xhr.response, rawResponseHeaders['content-type'], start, requestBytes, enqueueXhr)
         return
       }
+      // No body for 'json': its text is not available, and an app handler can already have changed the parsed value.
     } catch {
       // Omit failed response body read without failing the request record.
     }
     if (body !== NO_ROOM) {
       enqueueXhr(body?.payload, body?.byteLength)
+    }
+  }
+
+  /**
+   * Copies the buffer when it is first read. React Native gives every reader the same one, and an app handler that runs
+   * before 'loadend' can decrypt it in place.
+   */
+  private _watchXhrBuffer(xhr: XMLHttpRequest, state: XhrTrackState): void {
+    if (Object.prototype.hasOwnProperty.call(xhr, 'response')) {
+      return
+    }
+    const readResponse = (): unknown => {
+      const value: unknown = Reflect.get(Object.getPrototypeOf(xhr), 'response', xhr)
+      if (this._installed && !state.responseBuffer && value instanceof ArrayBuffer) {
+        state.responseBuffer = this._copyXhrBuffer(xhr, state, value) ?? {}
+      }
+      return value
+    }
+    if (Reflect.defineProperty(xhr, 'response', { get: readResponse, configurable: true })) {
+      state.readResponse = readResponse
+    }
+  }
+
+  private _copyXhrBuffer(
+    xhr: XMLHttpRequest,
+    { method, urlInfo, start, requestBody }: XhrTrackState,
+    buffer: ArrayBuffer
+  ): CapturedResponseBody | undefined {
+    try {
+      const headers = parseRawResponseHeaders(xhr.getAllResponseHeaders())
+      const preCheck = evaluateResponseBodyPreCheck(
+        method,
+        xhr.status,
+        headers,
+        urlInfo!.hostname,
+        () => xhr.responseURL
+      )
+      return preCheck.action === 'copy'
+        ? this._classifyBytes(start!, headers['content-type'], bodyBytes(requestBody), new Uint8Array(buffer))
+        : undefined
+    } catch {
+      // The app already has its response; the request is recorded without this body.
+      return undefined
     }
   }
 
@@ -2027,7 +2130,7 @@ export class PostHogReplayNetworkCapture {
       // Non-XHR fetch (e.g. `expo/fetch`, custom fetch): capture here.
       let urlInfo: CleanedUrlInfo | null = null
       let start: StartSnapshot | null = null
-      let capturedReqBody: CapturedBodyPayload | undefined
+      let capturedReqBody: HeldRequestBody | undefined
       let requestBodySize: number | undefined
 
       try {
@@ -2036,7 +2139,10 @@ export class PostHogReplayNetworkCapture {
         if (urlInfo && start) {
           requestBodySize = measureRequestBodyBytes(requestBodyRaw)
           if (start.captureBodiesAtStart) {
-            capturedReqBody = captureRequestBody(requestBodyRaw, method, requestHeaders, urlInfo.hostname)
+            capturedReqBody = self._requestBodyCopies.hold(
+              captureRequestBody(requestBodyRaw, method, requestHeaders, urlInfo.hostname),
+              requestBodyRaw
+            )
           }
         }
       } catch {
@@ -2081,6 +2187,7 @@ export class PostHogReplayNetworkCapture {
           const claimed = releaseInFlightAndTryClaim(self._pendingXhrLoadedClaims, isWhatwgFetchResponse(response))
           const isRecordedXhr = self._claimXhrBlob(response)
           if (!self._installed || claimed || isRecordedXhr) {
+            capturedReqBody?.release()
             return response
           }
           try {
@@ -2095,11 +2202,13 @@ export class PostHogReplayNetworkCapture {
               requestBodySize
             )
           } catch {
+            capturedReqBody?.release()
             return response
           }
         },
         (error) => {
           const claimed = releaseInFlightAndTryClaim(self._pendingXhrFailedClaims, isWhatwgFetchRejection(error))
+          capturedReqBody?.release()
           if (!self._installed || claimed) {
             throw error
           }
@@ -2115,9 +2224,9 @@ export class PostHogReplayNetworkCapture {
               transferSize: undefined,
               rawRequestHeaders: requestHeaders,
               rawResponseHeaders: undefined,
-              requestBody: capturedReqBody,
+              requestBody: capturedReqBody?.payload,
               responseBody: undefined,
-              copiedBodyBytes: capturedReqBody?.byteLength ?? 0,
+              copiedBodyBytes: bodyBytes(capturedReqBody),
             })
           } catch {
             // Never swallow the app's fetch rejection.
@@ -2153,13 +2262,14 @@ export class PostHogReplayNetworkCapture {
     method: string,
     startTime: number,
     requestHeaders: Record<string, string>,
-    requestBody: CapturedBodyPayload | undefined,
+    requestBody: HeldRequestBody | undefined,
     requestBodySize: number | undefined
   ): Response {
     const statusCode = typeof response.status === 'number' && response.status > 0 ? response.status : undefined
     const rawResponseHeaders = normalizeHeaderMap(response.headers)
 
     const emit: EmitResponse = (responseBody, observedBytes, incomplete = false, endTime = Date.now(), readSkipped) => {
+      requestBody?.release()
       const transferSize = this._computeTransferSize(
         method,
         statusCode,
@@ -2178,9 +2288,9 @@ export class PostHogReplayNetworkCapture {
         transferSize,
         rawRequestHeaders: requestHeaders,
         rawResponseHeaders,
-        requestBody,
+        requestBody: requestBody?.payload,
         responseBody,
-        copiedBodyBytes: (requestBody?.byteLength ?? 0) + (responseBody?.byteLength ?? 0),
+        copiedBodyBytes: bodyBytes(requestBody) + (responseBody?.byteLength ?? 0),
       }
       this._enqueueRecord(record, readSkipped)
     }
@@ -2209,7 +2319,7 @@ export class PostHogReplayNetworkCapture {
     return this._wrapFetchResponse(response, {
       start,
       contentType: rawResponseHeaders['content-type'],
-      requestBytes: requestBody?.byteLength ?? 0,
+      requestBody,
       emit,
       finalized: false,
       liveBranches: 0,
@@ -2227,7 +2337,8 @@ export class PostHogReplayNetworkCapture {
     if (capture.finalized) {
       return
     }
-    const { start, requestBytes, contentType } = capture
+    const { start, contentType } = capture
+    const requestBytes = bodyBytes(capture.requestBody)
     let body: CapturedResponseBody | undefined
     try {
       if (method === 'blob') {
@@ -2240,11 +2351,9 @@ export class PostHogReplayNetworkCapture {
       }
       if (method === 'text' && typeof result === 'string') {
         body = this._copyIfRoom(start, requestBytes, result.length, () => classifyResponseText(result))
-      } else if (method === 'json') {
-        body = this._copyJsonIfRoom(start, requestBytes, result)
       } else if (method === 'arrayBuffer' || method === 'bytes') {
         const bytes = asBytes(result)
-        body = bytes && this._classifyBytes(capture, bytes.byteLength, () => bytes.slice())
+        body = bytes && this._classifyBytes(start, contentType, requestBytes, bytes)
       }
     } catch {
       // Omit a body that could not be copied; the app already has its result.
@@ -2252,13 +2361,18 @@ export class PostHogReplayNetworkCapture {
     finishResponse(capture, body)
   }
 
-  private _classifyBytes(capture: ResponseCapture, byteLength: number, copy: () => Uint8Array): CapturedResponseBody {
-    const { start, requestBytes, contentType } = capture
+  private _classifyBytes(
+    start: StartSnapshot,
+    contentType: string | undefined,
+    requestBytes: number,
+    source: { byteLength: number; slice: () => Uint8Array }
+  ): CapturedResponseBody {
+    const { byteLength } = source
     const body = this._copyIfRoom(start, requestBytes, byteLength, () => ({
       payload:
         byteLength > MAX_NETWORK_BODY_BYTES
           ? { kind: 'too-large', byteLength: 0 }
-          : { kind: 'bytes', bytes: copy(), contentType, byteLength },
+          : { kind: 'bytes', bytes: source.slice(), contentType, byteLength },
       byteLength,
     }))
     return body ?? { byteLength }
@@ -2266,8 +2380,9 @@ export class PostHogReplayNetworkCapture {
 
   /**
    * The app keeps using its response: every method runs on it as if it was not captured, and capture copies the
-   * result. `body` is the only replaced value, by a stream that copies what the app reads. Neither reads ahead, and
-   * `response.body` is not touched before the app does, because that switches expo/fetch into streaming.
+   * result, or for json() the text that it read. `body` is the only replaced value, by a stream that copies what the
+   * app reads. Neither reads ahead, and `response.body` is not touched before the app does, because that switches
+   * expo/fetch into streaming.
    */
   private _wrapFetchResponse(response: Response, capture: ResponseCapture): Response {
     const branch = joinResponseCapture(capture)
@@ -2327,7 +2442,10 @@ export class PostHogReplayNetworkCapture {
       } else {
         finishResponse(
           capture,
-          this._classifyBytes(capture, totalBytes, () => concatUint8Arrays(chunks, totalBytes))
+          this._classifyBytes(capture.start, capture.contentType, bodyBytes(capture.requestBody), {
+            byteLength: totalBytes,
+            slice: () => concatUint8Arrays(chunks, totalBytes),
+          })
         )
       }
     }
@@ -2512,12 +2630,36 @@ export class PostHogReplayNetworkCapture {
         }
         // Decided now: by the time the app calls this method, it can have put its own in the same place.
         const isReplaced = hasReplacedBodyMethod(target)
-        const finish = isReplaced
-          ? () => finishResponse(capture)
-          : (result: unknown) => this._finishRead(capture, prop, result)
-        // json() only starts to parse once it has the whole body.
-        const isParseError = (err: unknown): boolean => !isReplaced && prop === 'json' && err instanceof SyntaxError
-        return (...args: unknown[]) => observeRead(() => value.apply(target, args), finish, isParseError)
+        if (isReplaced || prop !== 'json') {
+          const finish = isReplaced
+            ? () => finishResponse(capture)
+            : (result: unknown) => this._finishRead(capture, prop, result)
+          return (...args: unknown[]) =>
+            observeRead(
+              () => value.apply(target, args),
+              finish,
+              () => false
+            )
+        }
+        const textMethod = getTextMethod(target)
+        return (...args: unknown[]) => {
+          let text: unknown
+          const onText = (received: unknown): void => {
+            text = received
+          }
+          const finish = (): void => this._finishRead(capture, 'text', text)
+          return observeRead(
+            () => callJsonWatchingText(target, textMethod, onText, () => value.apply(target, args)),
+            finish,
+            (err) => {
+              if (text !== undefined) {
+                finish()
+              }
+              // json() only starts to parse once it has the whole body.
+              return err instanceof SyntaxError
+            }
+          )
+        }
       },
     })
   }

@@ -1,3 +1,5 @@
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { AppState, Linking, Platform } from 'react-native'
 import type { PostHogSessionReplayNetworkState } from '@posthog/react-native-plugin'
 import { PostHog, PostHogCapturedNetworkRequest, PostHogCustomStorage, PostHogSessionReplayConfig } from '../src'
@@ -457,25 +459,40 @@ describe('BodyCheck', () => {
     ['4242 4242 4242 4241', 'x4242424242424242x', '000-45-6789', 'pass.word', 'to\\nken', '%', '\\', '%2', '\\u00'],
   ].flat()
 
-  const randomText = (random: (below: number) => number): string => {
+  // The only places to cut are the escapes of punctuation.
+  const ENCODED_FILLER = [
+    ['%22', '%2522', '%252522', '%2C', '%2c', '%253A', '%7B', '%257d', '%2F', '%C2%22', '%C2%2522', '%25C2%2522'],
+    ['%C2', '%25C2', '%25', '%2525', '%20', '%2520', '%5C', '%2B', '%2', '%'],
+    ['\\', '+', '-', '_', 'x', '7', '42', 'u00'],
+  ].flat()
+  const ENCODED_SENSITIVE = [
+    ...SENSITIVE,
+    ...['100%254242+4242+4242+4242', '%254000%200000%200000%200002', '%2525123-45-6789', '%2522252-53-1234%2522'],
+    ...['%2522password%2522', 'pass%2577ord', '%5Cu0074oken', '%25C2%25A04242%25C2%25A0424242424242', '%221234567%22'],
+  ]
+
+  const randomText = (random: (below: number) => number, filler = FILLER, sensitive = SENSITIVE): string => {
     const parts: string[] = []
     let length = 0
     const end = 9_000 + random(20_000)
     while (length < end) {
       // Around each multiple of the part length, where the text is cut.
       const untilCut = 4_096 - (length % 4_096)
-      const next = untilCut <= 40 && random(30) === 0 ? pick(random, SENSITIVE) : pick(random, FILLER)
+      const next = untilCut <= 40 && random(30) === 0 ? pick(random, sensitive) : pick(random, filler)
       parts.push(next)
       length += next.length
     }
     return parts.join('')
   }
 
-  it('finds in the parts of a text what the scrubber finds in the whole text', () => {
+  it.each([
+    ['text', 1_500, FILLER, SENSITIVE],
+    ['percent-encoded text', 500, ENCODED_FILLER, ENCODED_SENSITIVE],
+  ])('finds in the parts of a %s what the scrubber finds in the whole text', (_name, rounds, filler, sensitive) => {
     const random = createRandom(1)
     const results = new Map<string, number>()
-    for (let i = 0; i < 1_500; i++) {
-      const text = randomText(random)
+    for (let i = 0; i < rounds; i++) {
+      const text = randomText(random, filler, sensitive)
       const expected = scrubBodyText(text, 'Response')
       const { result, steps } = run(textPayload(text))
       if (result !== expected) {
@@ -522,6 +539,44 @@ describe('BodyCheck', () => {
     expect(run(textPayload('{"ok":true}')).steps).toBe(1)
     expect(run(bytesPayload(new TextEncoder().encode('{"ok":true}'))).steps).toBe(1)
     expect(run(textPayload('a_b-'.repeat(5_000))).steps).toBe(1)
+  })
+
+  it.each([1, 2, 3])('cuts JSON without dots that is percent-encoded %i times', (times) => {
+    const encode = (value: string): string =>
+      `data=${Array.from({ length: times }).reduce<string>((encoded) => encodeURIComponent(encoded), value)}`
+    const json = JSON.stringify(Array.from({ length: 1_000 }, (_, id) => ({ id, name: `a${id} b` })))
+    const text = encode(json)
+    const { result, steps } = run(textPayload(text))
+    expect(result).toBe(text)
+    // Every part ends at the first escaped quote, comma, colon or brace after its length.
+    expect(steps).toBeGreaterThanOrEqual(Math.floor(text.length / (4_096 + 50)))
+    expect(run(textPayload(encode(`${json}"4242 4242 4242 4242"`))).result).toBe(
+      '[SessionRecording] Response body redacted'
+    )
+  })
+
+  it.each([
+    ['a list of numbers', '1+2+3+'],
+    ['numbers with many spaces between them', `1${' '.repeat(226)}`],
+    ['words that are longer than two parts', `${'x'.repeat(8_200)}.`],
+  ])('does not scan the rest of the text for each part of %s', (_name, words) => {
+    const text = words.repeat(Math.ceil(250_000 / words.length))
+    const exec = RegExp.prototype.exec
+    let scanned = 0
+    // Also called by String.prototype.search().
+    const spy = vi.spyOn(RegExp.prototype, 'exec').mockImplementation(function (this: RegExp, value: string) {
+      const from = this.global ? this.lastIndex : 0
+      const match = exec.call(this, value)
+      scanned += (match ? match.index : value.length) - from
+      return match
+    })
+    try {
+      run(textPayload(text), false)
+    } finally {
+      spy.mockRestore()
+    }
+    expect(scanned).toBeGreaterThan(0)
+    expect(scanned).toBeLessThan(3 * text.length)
   })
 
   it.each([' ', '+'])('cuts a long list of numbers with %j between them, without losing a card number', (separator) => {
@@ -1890,6 +1945,192 @@ describe('React Native JS network headers & bodies capture', () => {
       // 15 and not 16, as the 11 bytes of each response count too.
       expect(pluginMock.captureNetworkEvent).toHaveBeenCalledTimes(15)
     }, 20_000)
+
+    describe('copies for requests that have not ended', () => {
+      const REMOTE_CONFIG = {
+        capturePerformance: true,
+        sessionRecording: { endpoint: '/s/', networkPayloadCapture: { recordHeaders: true, recordBody: true } },
+        hasFeatureFlags: false,
+      }
+      const LARGE = TOO_LARGE.slice(1)
+      const originalSlice = Uint8Array.prototype.slice
+      const originalWeakRef = globalThis.WeakRef
+      let collectGarbage: () => void
+      let copies: WeakRef<Uint8Array>[]
+      let xhrs: FakeXMLHttpRequest[]
+      let respond: (url: string, init?: RequestInit) => Promise<unknown>
+
+      const countCopies = async (): Promise<number> => {
+        // A WeakRef keeps its target until the task that made or read it has ended.
+        await flushMacrotasks()
+        collectGarbage()
+        return copies.filter((copy) => copy.deref() !== undefined).length
+      }
+      const startUpload = (name: string, body: unknown = LARGE): FakeXMLHttpRequest => {
+        void post('XMLHttpRequest', `https://api.example.com/${name}`, body, 'text/plain')
+        return xhrs[xhrs.length - 1]
+      }
+      const upload = async (name: string): Promise<Response> =>
+        fetch(`https://api.example.com/${name}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain' },
+          body: LARGE,
+        })
+      // An image, so that no response body takes room.
+      const finish = (xhr: FakeXMLHttpRequest, event = 'load'): void => {
+        xhr.status = event === 'load' ? 200 : 0
+        xhr._responseHeaders = 'content-type: image/png\r\n'
+        xhr._dispatch(event)
+        xhr._dispatch('loadend')
+      }
+      const recordedItem = async (name: string): Promise<any> => {
+        const find = () =>
+          pluginMock.captureNetworkEvent.mock.calls.map(([item]) => item).find((item) => item.name.endsWith(`/${name}`))
+        await waitForExpect(5_000, () => expect(find()).toBeDefined())
+        return find()
+      }
+
+      beforeEach(async () => {
+        setFlagsFromString('--expose-gc')
+        collectGarbage = runInNewContext('gc')
+        copies = []
+        xhrs = []
+        respond = async () => new Response('{"ok":true}', { headers: { 'content-type': 'application/json' } })
+        Uint8Array.prototype.slice = function (...args) {
+          const copy = originalSlice.apply(this, args)
+          if (copy.length === LARGE.length) {
+            copies.push(new originalWeakRef(copy))
+          }
+          return copy
+        }
+        await createClient({
+          // The callback replaces the scrubber, which is slow for bodies of this size.
+          sessionReplayConfig: { captureNetworkBodies: true, maskCapturedNetworkRequest: (request) => request },
+          baseFetch: ((url: string, init?: RequestInit) =>
+            url.includes('api.example.com')
+              ? respond(url, init)
+              : Promise.resolve(new Response(JSON.stringify(REMOTE_CONFIG)))) as unknown as typeof fetch,
+        })
+        pushNativeState(ACTIVE_STATE)
+        FakeXMLHttpRequest.nextResponder = ({ xhr }) => {
+          xhrs.push(xhr)
+        }
+      })
+
+      afterEach(() => {
+        Uint8Array.prototype.slice = originalSlice
+        globalThis.WeakRef = originalWeakRef
+      })
+
+      it.each<[string, () => unknown, number]>([
+        ['bytes', () => LARGE, 4],
+        ['URLSearchParams', () => new URLSearchParams({ d: 'a'.repeat(999_998) }), 4],
+        ['strings, which are not copies', () => 'a'.repeat(1_000_000), 0],
+      ])(
+        'drops the oldest over the byte limit, for %s',
+        async (_name, makeBody, dropped) => {
+          for (let i = 0; i < 20; i++) {
+            startUpload(`upload-${i}`, makeBody())
+          }
+          expect(await countCopies()).toBe(makeBody() === LARGE ? 16 : 0)
+          const hasBody: boolean[] = []
+          for (const [i, xhr] of xhrs.entries()) {
+            finish(xhr)
+            hasBody.push((await recordedItem(`upload-${i}`)).requestBody !== undefined)
+          }
+          expect(hasBody).toEqual(Array.from({ length: 20 }, (_unused, i) => i >= dropped))
+        },
+        20_000
+      )
+
+      it.each<[string, (client: PostHog) => unknown]>([
+        ['stopSessionRecording()', (client) => client.stopSessionRecording()],
+        ['reset()', (client) => client.reset()],
+        ['optOut()', (client) => client.optOut()],
+        ['shutdown()', (client) => client.shutdown()],
+      ])('are gone after %s', async (_name, end) => {
+        const unanswered: unknown[] = []
+        respond = () => new Promise((resolve) => unanswered.push(resolve))
+        for (let i = 0; i < 3; i++) {
+          startUpload(`upload-${i}`)
+          void upload(`fetch-${i}`)
+        }
+        expect(await countCopies()).toBe(6)
+        await end(posthog!)
+        expect(await countCopies()).toBe(0)
+        // Both kept until here, so the copies are not gone because their requests are.
+        expect([xhrs.length, unanswered.length]).toEqual([3, 3])
+      })
+
+      it.each([
+        // The last one can still be on the stack.
+        ['are not kept', true, 1],
+        ['stay within the limit without WeakRef', false, 16],
+      ])('of responses that the app drops unread %s', async (_name, hasWeakRef, limit) => {
+        if (!hasWeakRef) {
+          Reflect.deleteProperty(globalThis, 'WeakRef')
+        }
+        for (let i = 0; i < 20; i++) {
+          await upload(`unread-${i}`)
+        }
+        expect(await countCopies()).toBeLessThanOrEqual(limit)
+        await (await upload('read')).text()
+        expect((await recordedItem('read')).requestBody).toHaveLength(LARGE.length)
+      })
+
+      const viaXhr = async (url: string, init?: RequestInit): Promise<unknown> => {
+        await Promise.resolve()
+        const xhr = new XMLHttpRequest()
+        xhr.open('POST', url)
+        xhr.send(init?.body as XMLHttpRequestBodyInit)
+        finish(xhrs[xhrs.length - 1])
+        return { ok: true, status: 200, headers: new Headers(), _bodyInit: '' }
+      }
+      it.each<[string, () => Promise<unknown>]>([
+        ['an XMLHttpRequest that loads', async () => finish(startUpload('other'))],
+        ['an XMLHttpRequest that fails', async () => finish(startUpload('other'), 'error')],
+        ['an XMLHttpRequest that is aborted', async () => finish(startUpload('other'), 'abort')],
+        ['a fetch that is read', async () => (await upload('other')).text()],
+        ['a fetch that is cancelled', async () => (await upload('other')).body!.cancel()],
+        [
+          'a fetch without a response body',
+          async () => {
+            respond = async () => new Response(null, { status: 204 })
+            await upload('other')
+          },
+        ],
+        [
+          'a fetch that fails',
+          async () => {
+            respond = async () => Promise.reject(new Error('offline'))
+            await expect(upload('other')).rejects.toThrow('offline')
+          },
+        ],
+        [
+          'a fetch whose XMLHttpRequest is recorded',
+          async () => {
+            respond = viaXhr
+            await upload('other')
+          },
+        ],
+      ])(
+        'make room again after %s',
+        async (_name, endAnother) => {
+          const slow = startUpload('slow')
+          // Enough to pass the limit also with only those that the full queue drops.
+          for (let i = 0; i < 35; i++) {
+            await endAnother()
+          }
+          // The queue takes 15 or 16 of them, and has to have room for the slow one.
+          await waitForExpect(10_000, () =>
+            expect(pluginMock.captureNetworkEvent.mock.calls.length).toBeGreaterThanOrEqual(15)
+          )
+          finish(slow)
+          expect((await recordedItem('slow')).requestBody).toHaveLength(LARGE.length)
+        },
+        20_000
+      )
+    })
   })
 
   describe('PR #6353 review fixes: blob FileReader, async pre-wrapped fetch dedupe, fast size cap, and missing TextDecoder/Blob guards', () => {
@@ -2385,8 +2626,8 @@ describe('React Native JS network headers & bodies capture', () => {
         })
         expect(byUrl.get('https://api.example.com/large-xhr-json')).toMatchObject({
           requestBody: BODY_TOO_LARGE_MARKER,
-          responseBody: BODY_TOO_LARGE_MARKER,
         })
+        expect(byUrl.get('https://api.example.com/large-xhr-json')).not.toHaveProperty('responseBody')
         expect(byUrl.get('https://api.example.com/large-fetch-text')).toMatchObject({
           responseBody: BODY_TOO_LARGE_MARKER,
         })
@@ -2425,7 +2666,18 @@ describe('React Native JS network headers & bodies capture', () => {
             blob: async () => ({ text: async () => 'custom-blob-body' }),
           } as unknown as Response
         }
-        const bodyText = url.includes('json') ? '{"decoded":true}' : 'plain-text-body'
+        const bodyText = 'plain-text-body'
+        if (url.includes('json')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ 'content-type': 'application/json' }),
+            text: async () => '{"decoded":true}',
+            async json(this: Response) {
+              return JSON.parse(await this.text())
+            },
+          } as unknown as Response
+        }
         const stream = new ReadableStream<Uint8Array>({
           start(controller) {
             controller.enqueue(encoder.encode(bodyText))
@@ -3588,7 +3840,10 @@ describe('React Native JS network headers & bodies capture', () => {
             headers: new Headers({ 'content-type': 'application/json' }),
             body: null,
             bodyUsed: false,
-            json: async () => ({ fallback: true }),
+            text: async () => '{"fallback":true}',
+            async json(this: Response) {
+              return JSON.parse(await this.text())
+            },
           } as unknown as Response
         }
         if (url.includes('/expo-form')) {

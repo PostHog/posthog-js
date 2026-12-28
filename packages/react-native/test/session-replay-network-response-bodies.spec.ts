@@ -84,22 +84,27 @@ interface XhrAnswer {
   responseURL?: string
 }
 
-// Like React Native's XMLHttpRequest: abort() clears the response before it dispatches the events.
+// Like React Native's XMLHttpRequest: `response` is a getter that gives the same object each time, and abort() clears
+// the response before it dispatches the events.
 class FakeXMLHttpRequest {
   static listenedTo = new Set<string>()
   readyState = 0
   status = 0
   responseType: XMLHttpRequestResponseType = ''
   responseURL: string | undefined
-  response: unknown = ''
+  private _response: unknown = ''
   private _headers: string | null = null
   private _listeners: Record<string, Array<() => void>> = {}
+
+  get response(): unknown {
+    return this._response
+  }
 
   get responseText(): string {
     if (this.responseType !== '' && this.responseType !== 'text') {
       throw new Error('InvalidStateError')
     }
-    return this.response as string
+    return this._response as string
   }
 
   open(): void {
@@ -124,7 +129,7 @@ class FakeXMLHttpRequest {
   }
 
   complete(response: unknown): void {
-    this.response = response
+    this._response = response
     this._finish('load')
   }
 
@@ -169,6 +174,31 @@ const sendXhr = (url: string, { response = '{"ok":true}', responseType = '', ...
   xhr.receiveHeaders(answer)
   xhr.complete(response)
 }
+
+// Like expo/fetch, whose json() parses what its own text() gives.
+class ExpoResponse {
+  readonly ok = true
+  constructor(
+    private readonly _read: () => Promise<string>,
+    readonly headers: Headers,
+    readonly status: number
+  ) {}
+  async text(): Promise<string> {
+    return this._read()
+  }
+  async json(): Promise<unknown> {
+    return JSON.parse(await this.text())
+  }
+}
+const expoResponse = (
+  body: string | (() => Promise<string>),
+  { headers = {}, status = 200 }: { headers?: Record<string, string>; status?: number } = {}
+): Response =>
+  new ExpoResponse(
+    typeof body === 'string' ? async () => body : body,
+    new Headers({ ...JSON_HEADERS, ...headers }),
+    status
+  ) as unknown as Response
 
 class FakeFileReader {
   static instances: FakeFileReader[] = []
@@ -431,7 +461,7 @@ describe('session replay network response bodies', () => {
 
   describe('host deny list after a redirect', () => {
     const redirectedResponse = (descriptor: PropertyDescriptor): Response =>
-      Object.defineProperty(new Response('{"res":1}', { headers: JSON_HEADERS }), 'url', descriptor)
+      Object.defineProperty(expoResponse('{"res":1}'), 'url', descriptor)
 
     it.each<[string, () => Promise<unknown>]>([
       [
@@ -492,14 +522,17 @@ describe('session replay network response bodies', () => {
     const CARD_JSON = '{"pan":4479667352342682672}'
     const PRETTY_JSON = '{\n  "a": 1\n}'
 
-    const responses: Array<[string, (text: string, headers?: Record<string, string>) => Response]> = [
-      ['a Response', (text, headers) => new Response(text, { headers: { ...JSON_HEADERS, ...headers } })],
+    // The last value tells if json() reads the text with text(), which is the only way that capture can see it.
+    const responses: Array<[string, (text: string, headers?: Record<string, string>) => Response, boolean]> = [
+      ['an expo/fetch response', (text, headers) => expoResponse(text, { headers }), true],
+      ['a Response', (text, headers) => new Response(text, { headers: { ...JSON_HEADERS, ...headers } }), false],
       [
         'a runtime without TextDecoder',
         (text, headers) => {
           Reflect.deleteProperty(globalThis, 'TextDecoder')
           return new Response(text, { headers: { ...JSON_HEADERS, ...headers } })
         },
+        false,
       ],
       [
         'a response whose body is not a stream',
@@ -507,40 +540,66 @@ describe('session replay network response bodies', () => {
           Object.defineProperty(new Response(text, { headers: { ...JSON_HEADERS, ...headers } }), 'body', {
             value: null,
           }),
+        false,
       ],
     ]
 
-    describe.each(responses)('json() on %s', (_name, respond) => {
+    describe.each(responses)('json() on %s', (_name, respond, readsText) => {
       const readJson = async (text: string, headers?: Record<string, string>): Promise<unknown> => {
         appResponse = () => respond(text, headers)
         return (await fetch(APP_URL)).json()
       }
 
-      it('records the parsed value, with the size from Content-Length only', async () => {
+      it('records the received text, or only the size from Content-Length', async () => {
         await createClient()
         expect(await readJson(PRETTY_JSON)).toEqual({ a: 1 })
         await readJson(PRETTY_JSON, { 'content-length': String(PRETTY_JSON.length) })
         await drain()
-        expect(recorded().map((item) => [item.responseBody, item.transferSize])).toEqual([
-          ['{"a":1}', undefined],
-          ['{"a":1}', PRETTY_JSON.length],
-        ])
+        expect(recorded().map((item) => [item.responseBody, item.transferSize])).toEqual(
+          readsText
+            ? [
+                [PRETTY_JSON, PRETTY_JSON.length],
+                [PRETTY_JSON, PRETTY_JSON.length],
+              ]
+            : [
+                [undefined, undefined],
+                [undefined, PRETTY_JSON.length],
+              ]
+        )
       })
 
-      it('omits a body whose card number the parsed value rounds', async () => {
+      it('does not record a card number that the parsed value rounds', async () => {
         await createClient()
         await readJson(CARD_JSON)
         await drain()
         expect(recorded()).toHaveLength(1)
-        expect(recorded()[0]).not.toHaveProperty('responseBody')
+        expect(JSON.stringify(recorded()[0])).not.toMatch(/44796673/)
       })
 
-      it('records the marker for a large value', async () => {
+      it('gives the app its value without any other parsing or serializing', async () => {
+        await createClient()
+        const text = JSON.stringify(Object.fromEntries(Array.from({ length: 100_000 }, (_unused, i) => [`k${i}`, i])))
+        appResponse = () => respond(text)
+        const response = await fetch(APP_URL)
+        const stringify = vi.spyOn(JSON, 'stringify')
+        const parse = vi.spyOn(JSON, 'parse')
+        try {
+          const value = (await response.json()) as Record<string, number>
+          expect(value.k99999).toBe(99_999)
+          expect(stringify).not.toHaveBeenCalled()
+          expect(parse.mock.calls.length).toBeLessThanOrEqual(1)
+        } finally {
+          stringify.mockRestore()
+          parse.mockRestore()
+        }
+      })
+
+      it('records no large body', async () => {
         await createClient()
         const big = 'a'.repeat(1_000_001)
         expect(await readJson(JSON.stringify({ big }))).toEqual({ big })
         await drain()
-        expect(recorded().map((item) => item.responseBody)).toEqual([BODY_TOO_LARGE_MARKER])
+        expect(recorded().map((item) => item.responseBody)).toEqual([readsText ? BODY_TOO_LARGE_MARKER : undefined])
       })
 
       it('rejects with a SyntaxError for text that is not JSON', async () => {
@@ -548,19 +607,22 @@ describe('session replay network response bodies', () => {
         await expect(readJson('plain words')).rejects.toBeInstanceOf(SyntaxError)
         await drain()
         expect(recorded()).toHaveLength(1)
+        expect(recorded()[0].responseBody).toBe(readsText ? 'plain words' : undefined)
       })
 
       it('reads as if it was not captured once body capture is off', async () => {
         await createClient()
-        appResponse = () => respond('{"a":1}')
+        const received = respond('{"a":1}')
+        appResponse = () => received
         const response = await fetch(APP_URL)
         pushNativeState({ remoteRecordBody: false })
-        const text = vi.spyOn(Response.prototype, 'text')
-        const json = vi.spyOn(Response.prototype, 'json')
+        const platform = Object.getPrototypeOf(received) as Response
+        const text = vi.spyOn(platform, 'text')
+        const json = vi.spyOn(platform, 'json')
         try {
           expect(await response.json()).toEqual({ a: 1 })
           expect(json).toHaveBeenCalledTimes(1)
-          expect(text).not.toHaveBeenCalled()
+          expect(text).toHaveBeenCalledTimes(readsText ? 1 : 0)
         } finally {
           text.mockRestore()
           json.mockRestore()
@@ -575,31 +637,17 @@ describe('session replay network response bodies', () => {
       const PAGE = '<html>Bad gateway</html>'
       const PAGE_INIT = { status: 502, headers: { 'content-type': 'text/html', 'content-length': String(PAGE.length) } }
 
-      // Like expo/fetch, whose json() reads its own text() first.
-      class ExpoResponse {
-        readonly status = PAGE_INIT.status
-        readonly headers = new Headers(PAGE_INIT.headers)
-        constructor(private readonly _read: () => Promise<string>) {}
-        async text(): Promise<string> {
-          return this._read()
-        }
-        async json(): Promise<unknown> {
-          return JSON.parse(await this.text())
-        }
-      }
-      const expoResponse = (read: () => Promise<string>): Response => new ExpoResponse(read) as unknown as Response
-
-      it.each<[string, () => Response]>([
-        ['a Response', () => new Response(PAGE, PAGE_INIT)],
-        ['expo/fetch', () => expoResponse(async () => PAGE)],
-      ])('keeps the size of a whole body that is not JSON, for %s', async (_name, respond) => {
+      it.each<[string, () => Response, string | undefined]>([
+        ['a Response', () => new Response(PAGE, PAGE_INIT), undefined],
+        ['expo/fetch', () => expoResponse(PAGE, PAGE_INIT), PAGE],
+      ])('keeps what is known of a whole body that is not JSON, for %s', async (_name, respond, recordedBody) => {
         await createClient()
         appResponse = respond
         await expect((await fetch(APP_URL)).json()).rejects.toBeInstanceOf(SyntaxError)
         await drain()
         expect(recorded()).toHaveLength(1)
         expect(recorded()[0]).toMatchObject({ responseStatus: 502, transferSize: PAGE.length })
-        expect(recorded()[0]).not.toHaveProperty('responseBody')
+        expect(recorded()[0].responseBody).toBe(recordedBody)
       })
 
       it('leaves the body to the original when it is the one of a clone', async () => {
@@ -645,9 +693,9 @@ describe('session replay network response bodies', () => {
             return new Response(stream, PAGE_INIT)
           },
         ],
-        ['a transport error', () => expoResponse(failWith(new TypeError('Network request failed')))],
-        ['an abort', () => expoResponse(failWith(new DOMException('Aborted', 'AbortError')))],
-        ['a body that was already used', () => expoResponse(failWith(new TypeError('Body already used')))],
+        ['a transport error', () => expoResponse(failWith(new TypeError('Network request failed')), PAGE_INIT)],
+        ['an abort', () => expoResponse(failWith(new DOMException('Aborted', 'AbortError')), PAGE_INIT)],
+        ['a body that was already used', () => expoResponse(failWith(new TypeError('Body already used')), PAGE_INIT)],
         [
           'a parse error of a json() that the app replaced',
           () =>
@@ -699,7 +747,7 @@ describe('session replay network response bodies', () => {
       expect(recorded().map((item) => item.responseBody)).toEqual(['{"raw":1}'])
     })
 
-    const parsedReads: Array<[string, (value: unknown, headers?: string) => Promise<unknown>]> = [
+    const parsedReads: Array<[string, (value: unknown) => Promise<unknown>]> = [
       [
         'a custom json()',
         async (value) => {
@@ -709,98 +757,49 @@ describe('session replay network response bodies', () => {
       ],
       [
         "XMLHttpRequest with responseType 'json'",
-        async (value, headers) => sendXhr(APP_URL, { responseType: 'json', response: value, headers }),
+        async (value) => sendXhr(APP_URL, { responseType: 'json', response: value }),
       ],
     ]
 
     describe.each(parsedReads)('%s', (_name, read) => {
-      it('records a body that the parsed value holds exactly', async () => {
+      it('records the request without a body, and does not look at the parsed value', async () => {
         await createClient()
-        await read({ a: [1, -2.5, 'text', null, true] })
-        await drain()
-        expect(recorded().map((item) => item.responseBody)).toEqual(['{"a":[1,-2.5,"text",null,true]}'])
-      })
-
-      it.each([
-        ['an object', JSON.parse(CARD_JSON)],
-        ['an array', JSON.parse('[1,[4479667352342682672]]')],
-        ['a plain number', JSON.parse('4479667352342682672')],
-      ])('omits a body with a number that lost digits in %s', async (_shape, value) => {
-        await createClient()
-        await read(value)
+        const look = vi.fn(() => 'looked at')
+        await read(Object.defineProperty({ toJSON: look }, 'member', { enumerable: true, get: look }))
+        expect(look).not.toHaveBeenCalled()
         await drain()
         expect(recorded()).toHaveLength(1)
-        expect(recorded()[0].responseBody).toBeUndefined()
-      })
-
-      it('serializes nothing when body capture is off', async () => {
-        await createClient()
-        const stringify = vi.spyOn(JSON, 'stringify')
-        try {
-          pushNativeState({ remoteRecordBody: false })
-          await read({ a: 1 })
-          expect(stringify).not.toHaveBeenCalled()
-        } finally {
-          stringify.mockRestore()
-        }
-        await drain()
-        expect(recorded()).toHaveLength(1)
-        expect(recorded()[0].responseBody).toBeUndefined()
-      })
-
-      it('stops serializing at the size limit', async () => {
-        await createClient()
-        let visited = 0
-        const value = Array.from({ length: 1_000 }, () =>
-          Object.defineProperty({}, 'chunk', {
-            enumerable: true,
-            get: () => {
-              visited++
-              return 'a'.repeat(10_000)
-            },
-          })
-        )
-        await read(value)
-        await drain()
-        expect(recorded().map((item) => item.responseBody)).toEqual([BODY_TOO_LARGE_MARKER])
-        expect(visited).toBeLessThanOrEqual(101)
-      })
-
-      it.each<[string, unknown]>([
-        ['numbers', Array(900_000).fill(0.1234567890123456)],
-        ['booleans', Array(300_000).fill(false)],
-        ['empty strings', Array(400_000).fill('')],
-        ['short keys', Array(200_000).fill({ a: 1 })],
-      ])('does not build a string over the size limit from %s', async (_shape, value) => {
-        await createClient()
-        const stringify = vi.spyOn(JSON, 'stringify')
-        let longest = 0
-        try {
-          await read(value)
-          longest = Math.max(...stringify.mock.results.map(({ value: text }) => String(text ?? '').length))
-          expect(stringify).toHaveBeenCalled()
-        } finally {
-          stringify.mockRestore()
-        }
-        expect(longest).toBeLessThanOrEqual(1_000_000)
-        await drain()
-        expect(recorded().map((item) => item.responseBody)).toEqual([BODY_TOO_LARGE_MARKER])
-      })
-
-      it.each<[string, (filler: string) => unknown]>([
-        ['an array', (filler) => [filler, 1.5, -2, true, false, null, '', [], [[]]]],
-        ['an object', (filler) => ({ filler, a: 1.5, b: { c: [{}, { d: null }] }, e: undefined })],
-        ['a string', (filler) => filler],
-      ])('keeps %s of exactly the size limit', async (_shape, make) => {
-        await createClient({ maskCapturedNetworkRequest: (request) => request })
-        const value = make('x'.repeat(1_000_000 - JSON.stringify(make('')).length))
-        const text = JSON.stringify(value)
-        expect(text).toHaveLength(1_000_000)
-        await read(value)
-        await drain()
-        expect(recorded()[0].responseBody === text).toBe(true)
+        expect(recorded()[0].responseStatus).toBe(200)
+        expect(recorded()[0]).not.toHaveProperty('responseBody')
       })
     })
+
+    it('keeps a body of exactly the size limit', async () => {
+      await createClient({ maskCapturedNetworkRequest: (request) => request })
+      const text = JSON.stringify('x'.repeat(999_998))
+      appResponse = () => expoResponse(text)
+      await (await fetch(APP_URL)).json()
+      await drain()
+      expect(recorded()[0].responseBody === text).toBe(true)
+    })
+
+    it.each(['readystatechange', 'load'])(
+      "does not record what a %s handler decrypted in a responseType 'json' value",
+      async (event) => {
+        await createClient()
+        const xhr = startXhr(APP_URL, 'json')
+        xhr.receiveHeaders()
+        xhr.addEventListener(event, () => {
+          if (xhr.readyState === 4) {
+            ;(xhr.response as { note: string }).note = 'decrypted'
+          }
+        })
+        xhr.complete({ note: 'cipher' })
+        await drain()
+        expect(recorded()).toHaveLength(1)
+        expect(JSON.stringify(recorded()[0])).not.toContain('decrypted')
+      }
+    )
 
     it("records no body for a responseType 'json' that was not JSON", async () => {
       await createClient()
@@ -921,6 +920,10 @@ describe('session replay network response bodies', () => {
       ExpoLikeResponse.calls = []
     })
 
+    // The json() of a Response does not use text(), so capture gets no text from it.
+    const recordedFrom = (method: string, response: unknown, body: string): string | undefined =>
+      method === 'json' && response instanceof Response ? undefined : body
+
     describe.each(kinds)('%s', (_kind, make) => {
       const overrideMethod = (response: any, method: string): any => {
         const original = response[method].bind(response)
@@ -934,7 +937,7 @@ describe('session replay network response bodies', () => {
           settle(() => overrideMethod(response, method)[method]())
         )
         expect(seen).toHaveProperty('wrapped')
-        expect(records.map((item) => item.responseBody)).toEqual([BODY])
+        expect(records.map((item) => item.responseBody)).toEqual([recordedFrom(method, make(), BODY)])
       })
 
       it.each(['text', 'json', 'arrayBuffer'])('keeps a %s() that an inner fetch wrapper replaced', async (method) => {
@@ -990,27 +993,113 @@ describe('session replay network response bodies', () => {
           expect(value.length ?? value.byteLength).toBeGreaterThanOrEqual(2_000_000)
           expect(ExpoLikeResponse.calls).not.toContain('body')
           await drain()
-          expect(recorded().map((item) => item.responseBody)).toEqual([BODY_TOO_LARGE_MARKER])
+          expect(recorded().map((item) => item.responseBody)).toEqual([
+            recordedFrom(method, make(), BODY_TOO_LARGE_MARKER),
+          ])
         }
       })
     })
 
-    it('keeps a json() that the app replaced on Response.prototype', async () => {
+    it.each<[string, () => { json(): Promise<unknown> }, () => any, string | undefined]>([
+      ['Response', () => Response.prototype, kinds[0][1], undefined],
+      ['Response, with a null body', () => Response.prototype, kinds[1][1], undefined],
+      ['the expo/fetch class', () => ExpoLikeResponse.prototype, kinds[2][1], BODY],
+    ])('keeps a json() that the app replaced on the prototype of %s', async (_name, getProto, make, recordedBody) => {
       await createClient()
-      const platformJson = Response.prototype.json
-      Response.prototype.json = async function () {
+      const proto = getProto()
+      const platformJson = proto.json
+      proto.json = async function () {
         return { patched: await platformJson.call(this) }
       }
       try {
-        for (const [, make] of kinds.slice(0, 2)) {
-          pluginMock.captureNetworkEvent.mockClear()
-          const { seen, records } = await expectSame(make, async (response) => response.json())
-          expect(seen).toEqual({ patched: { a: 1 } })
-          expect(records.map((item) => item.responseBody)).toEqual(['{"patched":{"a":1}}'])
-        }
+        const { seen, records } = await expectSame(make, async (response) => response.json())
+        expect(seen).toEqual({ patched: { a: 1 } })
+        expect(records.map((item) => item.responseBody)).toEqual([recordedBody])
       } finally {
-        Response.prototype.json = platformJson
+        proto.json = platformJson
       }
+    })
+
+    describe('json() that reads its own text()', () => {
+      const literal = (members: object): any => ({
+        ok: true,
+        status: 200,
+        headers: new Headers(JSON_HEADERS),
+        async json(this: Response) {
+          return JSON.parse(await this.text())
+        },
+        ...members,
+      })
+
+      it.each<[string, () => any, string | undefined]>([
+        ['a class method', () => new ExpoLikeResponse(BODY), BODY],
+        ['an own method', () => literal({ text: async () => BODY }), BODY],
+        ['a method that gives a string', () => literal({ text: () => BODY }), BODY],
+        [
+          'an own method that cannot be configured',
+          () => Object.defineProperty(literal({}), 'text', { value: async () => BODY }),
+          undefined,
+        ],
+        ['a frozen response', () => Object.freeze(new BodylessResponse(BODY)), undefined],
+      ])('leaves the response as it was for %s', async (_name, make, recordedBody) => {
+        await createClient()
+        const raw = make()
+        appResponse = () => raw
+        const before = Object.getOwnPropertyDescriptor(raw, 'text')
+        const reading = (await fetch(APP_URL)).json()
+        expect(Object.getOwnPropertyDescriptor(raw, 'text')).toEqual(before)
+        expect(await reading).toEqual({ a: 1 })
+        await drain()
+        expect(recorded().map((item) => item.responseBody)).toEqual([recordedBody])
+      })
+
+      it('does not record a text() that the app put there after it took json()', async () => {
+        await createClient()
+        const { records } = await expectSame(
+          () => new ExpoLikeResponse(BODY),
+          async (response) => {
+            const { json } = response
+            response.text = async () => '{"secret":"plain"}'
+            return json.call(response)
+          }
+        )
+        expect(records).toHaveLength(1)
+        expect(records[0]).not.toHaveProperty('responseBody')
+      })
+
+      it('keeps a text() that json() itself puts on the response', async () => {
+        await createClient()
+        const cached = async (): Promise<string> => 'cached'
+        const { seen } = await expectSame(
+          () =>
+            literal({
+              text: async () => BODY,
+              async json(this: any) {
+                const text = this.text()
+                this.text = cached
+                return JSON.parse(await text)
+              },
+            }),
+          async (response) => [await response.json(), await response.text()]
+        )
+        expect(seen).toEqual([{ a: 1 }, 'cached'])
+      })
+
+      it('gives the app the error of a text() that throws at once', async () => {
+        await createClient()
+        const { seen, records } = await expectSame(
+          () =>
+            literal({
+              text: () => {
+                throw new TypeError('Locked')
+              },
+            }),
+          async (response) => settle(() => response.json())
+        )
+        expect(seen).toBe('TypeError: Locked')
+        expect(records).toHaveLength(1)
+        expect(records[0]).not.toHaveProperty('responseBody')
+      })
     })
 
     it('gives the app methods that it made read-only', async () => {
@@ -1522,54 +1611,35 @@ describe('session replay network response bodies', () => {
       }
     }
 
-    const jsonReads: Array<[string, (value: unknown) => Promise<unknown>]> = [
-      [
-        "XMLHttpRequest with responseType 'json'",
-        async (value) => sendXhr(APP_URL, { responseType: 'json', response: value }),
-      ],
-      [
-        'a custom json()',
-        async (value) => {
-          appResponse = () =>
-            ({ ok: true, status: 200, headers: new Headers(JSON_HEADERS), json: async () => value }) as any
-          return (await fetch(APP_URL)).json()
-        },
-      ],
-    ]
-
-    it.each(jsonReads)('does no work on a body it cannot keep, for %s', async (_name, read) => {
-      await createClient()
-      fillPayloadSlots()
-      const toJSON = vi.fn(() => 'serialized')
-      await read({ toJSON })
-      expect(toJSON).not.toHaveBeenCalled()
-      await drain()
-      expect(recorded()).toHaveLength(32)
-    })
-
-    it.each(jsonReads)(
-      'stops serializing once a body no longer fits next to the others, for %s',
-      async (_name, read) => {
-        await createClient({ maskCapturedNetworkRequest: (request) => request })
-        for (let i = 0; i < 16; i++) {
-          sendXhr(`https://api.example.com/fill-${i}`, { response: 't'.repeat(999_000) })
-        }
-        const toJSON = vi.fn(() => 'serialized')
-        await read([...Array(999).fill('a'.repeat(1_000)), { toJSON }])
-        const upload = startXhr(APP_URL, 'json', 'r'.repeat(15_000))
-        upload.receiveHeaders()
-        upload.complete([...Array(2).fill('a'.repeat(1_000)), { toJSON }])
-        expect(toJSON).not.toHaveBeenCalled()
-        await read({ fits: 'a'.repeat(15_000) })
-        await drain()
-        expect(recorded()).toHaveLength(17)
-        expect(recorded()[16].responseBody).toHaveLength(15_011)
+    it('records a json() text only while it fits next to the others', async () => {
+      await createClient({ maskCapturedNetworkRequest: (request) => request })
+      for (let i = 0; i < 16; i++) {
+        sendXhr(`https://api.example.com/fill-${i}`, { response: 't'.repeat(999_000) })
       }
-    )
+      const read = async (value: unknown): Promise<void> => {
+        appResponse = () => expoResponse(JSON.stringify(value))
+        expect(await (await fetch(APP_URL)).json()).toEqual(value)
+      }
+      await read({ large: 'a'.repeat(900_000) })
+      const upload = startXhr(APP_URL, '', 'r'.repeat(15_000))
+      upload.receiveHeaders()
+      upload.complete('a'.repeat(2_000))
+      await read({ fits: 'a'.repeat(15_000) })
+      await drain()
+      expect(recorded()).toHaveLength(17)
+      expect(recorded()[16].responseBody).toHaveLength(15_011)
+    })
 
     it.each<[string, () => Promise<unknown>]>([
       ['XMLHttpRequest', async () => sendXhr(APP_URL)],
       ['fetch', async () => (await fetch(APP_URL)).text()],
+      [
+        'json() of expo/fetch',
+        async () => {
+          appResponse = () => expoResponse('{"ok":true}')
+          return (await fetch(APP_URL)).json()
+        },
+      ],
     ])('does not measure text it cannot keep, for %s', async (_name, read) => {
       await createClient()
       fillPayloadSlots()
@@ -1871,6 +1941,126 @@ describe('session replay network response bodies', () => {
       vi.useRealTimers()
       await client.shutdown()
       expect(FakeXMLHttpRequest.prototype.abort).toBe(original)
+    })
+  })
+
+  describe("an XMLHttpRequest with responseType 'arraybuffer'", () => {
+    const BODY = '{"ok":true}'
+    const bufferOf = (text: string): ArrayBuffer => new TextEncoder().encode(text).buffer as ArrayBuffer
+    const send = (response: unknown, answer: XhrAnswer = {}): void =>
+      sendXhr(APP_URL, { responseType: 'arraybuffer', response, ...answer })
+
+    it.each<[string, () => unknown, string | undefined, number | undefined]>([
+      ['text', () => bufferOf(BODY), BODY, BODY.length],
+      ['text outside ASCII', () => bufferOf('añ日😀'), 'añ日😀', 10],
+      ['the marker for more than the size limit', () => new ArrayBuffer(1_000_001), BODY_TOO_LARGE_MARKER, 1_000_001],
+      ['no body for bytes that are not text', () => new Uint8Array([0xff, 0xfe]).buffer, undefined, 2],
+      ['no body for no bytes', () => new ArrayBuffer(0), undefined, undefined],
+      ['no body for a buffer that never came', () => null, undefined, undefined],
+    ])('records %s', async (_name, makeResponse, responseBody, transferSize) => {
+      await createClient()
+      send(makeResponse())
+      await drain()
+      expect(recorded().map((item) => [item.responseBody, item.transferSize])).toEqual([[responseBody, transferSize]])
+    })
+
+    it('decodes the charset of the Content-Type', async () => {
+      await createClient()
+      send(new Uint8Array([0xe9]).buffer, { headers: 'content-type: text/plain; charset=iso-8859-1\r\n' })
+      await drain()
+      expect(recorded().map((item) => item.responseBody)).toEqual(['é'])
+    })
+
+    it.each<[string, XhrAnswer, string | undefined]>([
+      ['a content type that is never recorded', { headers: 'content-type: image/png\r\n' }, undefined],
+      ['a denied final host', { responseURL: DENIED_URL }, DENIED_MARKER],
+    ])('does not copy a buffer from %s', async (_name, answer, responseBody) => {
+      await createClient()
+      const slice = vi.spyOn(Uint8Array.prototype, 'slice')
+      try {
+        const xhr = startXhr(APP_URL, 'arraybuffer')
+        xhr.addEventListener('load', () => void xhr.response)
+        xhr.receiveHeaders(answer)
+        xhr.complete(bufferOf(BODY))
+        expect(slice).not.toHaveBeenCalled()
+      } finally {
+        slice.mockRestore()
+      }
+      await drain()
+      expect(recorded().map((item) => item.responseBody)).toEqual([responseBody])
+    })
+
+    it('copies nothing once body capture is off', async () => {
+      await createClient()
+      const xhr = startXhr(APP_URL, 'arraybuffer')
+      xhr.receiveHeaders()
+      pushNativeState({ remoteRecordBody: false })
+      const slice = vi.spyOn(Uint8Array.prototype, 'slice')
+      try {
+        xhr.complete(bufferOf(BODY))
+        expect(slice).not.toHaveBeenCalled()
+      } finally {
+        slice.mockRestore()
+      }
+    })
+
+    it.each(['readystatechange', 'load'])(
+      'records the received bytes when a %s handler decrypts them',
+      async (event) => {
+        await createClient()
+        const buffer = bufferOf('{"note":"cipher"}')
+        const xhr = startXhr(APP_URL, 'arraybuffer')
+        const seen: unknown[] = []
+        xhr.addEventListener(event, () => {
+          if (xhr.readyState === 4) {
+            seen.push(xhr.response)
+            new Uint8Array(xhr.response as ArrayBuffer).set(new TextEncoder().encode('{"note":"plain!"}'))
+          }
+        })
+        xhr.receiveHeaders()
+        xhr.complete(buffer)
+        expect(seen).toEqual([buffer])
+        expect(seen[0]).toBe(buffer)
+        expect(xhr.response).toBe(buffer)
+        expect(Object.getOwnPropertyDescriptor(xhr, 'response')).toBeUndefined()
+        await drain()
+        expect(recorded().map((item) => item.responseBody)).toEqual(['{"note":"cipher"}'])
+      }
+    )
+
+    it('records the received bytes when a load handler moves the buffer away', async () => {
+      await createClient()
+      const xhr = startXhr(APP_URL, 'arraybuffer')
+      xhr.addEventListener('load', () => {
+        const buffer = xhr.response as ArrayBuffer
+        structuredClone(buffer, { transfer: [buffer] })
+      })
+      xhr.receiveHeaders()
+      xhr.complete(bufferOf(BODY))
+      await drain()
+      expect(recorded().map((item) => item.responseBody)).toEqual([BODY])
+    })
+
+    it('drops the record when its body no longer fits', async () => {
+      await createClient({ maskCapturedNetworkRequest: (request) => request })
+      for (let i = 0; i < 17; i++) {
+        send(bufferOf('t'.repeat(1_000_000)))
+      }
+      await drain()
+      expect(recorded()).toHaveLength(16)
+    })
+
+    it('is used again for a second request', async () => {
+      await createClient()
+      const xhr = startXhr(APP_URL, 'arraybuffer')
+      xhr.receiveHeaders()
+      xhr.complete(bufferOf('"first"'))
+      ;(xhr as unknown as XMLHttpRequest).open('GET', APP_URL)
+      xhr.send()
+      xhr.receiveHeaders()
+      xhr.complete(bufferOf('"second"'))
+      await drain()
+      expect(recorded().map((item) => item.responseBody)).toEqual(['"first"', '"second"'])
     })
   })
 

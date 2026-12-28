@@ -554,12 +554,13 @@ export type CapturedBodyPayload =
 const BODY_PART_LENGTH = 4096
 // No card number, SSN, keyword or escape contains any other character, so a text can be cut at one without a change to
 // what the scrubber finds. U+212A (the Kelvin sign) is here because toLowerCase() makes a "k" of it.
-const CUT_REGEX = /[^0-9A-Za-z_ \-+%\\\u00a0\u212a]/g
+// The same goes for the start of an escape that stands for such a character, also when it is encoded more than once.
+const CUT_REGEX = /[^0-9A-Za-z_ \-+%\\\u00a0\u212a]|%(?:25){0,3}(?:2[1-46-9ACEFacef]|3[A-Fa-f]|[57][BDbd])/g
 
 /** The part goes to the end when what follows would be shorter than a part. */
 const joinShortRest = (end: number, length: number): number => (length - end < BODY_PART_LENGTH ? length : end)
 
-const NUMBER_SEPARATOR_REGEX = /[ +]/g
+const NUMBER_SEPARATOR_REGEX = /[ +]/
 const MAX_CARD_DIGITS = 19
 
 /**
@@ -567,10 +568,14 @@ const MAX_CARD_DIGITS = 19
  * next part repeats enough digits to hold every card number that the cut splits.
  */
 const findNumberListCut = (text: string, start: number, from: number): { end: number; next: number } | undefined => {
-  NUMBER_SEPARATOR_REGEX.lastIndex = from
-  const end = NUMBER_SEPARATOR_REGEX.exec(text)?.index ?? start
+  const separator = text.slice(from, from + BODY_PART_LENGTH).search(NUMBER_SEPARATOR_REGEX)
+  if (separator === -1) {
+    return undefined
+  }
+  const end = from + separator
   let digits = 0
-  for (let i = end - 1; i > start; i--) {
+  // Repeating more than half a part would take too many parts.
+  for (let i = end - 1; i > start + BODY_PART_LENGTH / 2; i--) {
     const char = text[i]
     if (char >= '0' && char <= '9') {
       digits += 1
@@ -586,10 +591,16 @@ const findNumberListCut = (text: string, start: number, from: number): { end: nu
 /** Where the part that begins at `start` ends, and where the next one begins. */
 const findTextPart = (text: string, start: number): { end: number; next: number } => {
   const from = start + BODY_PART_LENGTH
+  // Near `from` first: a scan to the next cut can take the whole text, and only a part that ends there may do that.
+  const nearby = text.slice(from, from + BODY_PART_LENGTH + 1)
+  const isCutFar = nearby.length > BODY_PART_LENGTH && nearby.search(CUT_REGEX) === -1
+  const numberListCut = isCutFar ? findNumberListCut(text, start, from) : undefined
+  if (numberListCut) {
+    return numberListCut
+  }
   CUT_REGEX.lastIndex = from
   const end = joinShortRest(CUT_REGEX.exec(text)?.index ?? text.length, text.length)
-  const cut = end - from > BODY_PART_LENGTH ? findNumberListCut(text, start, from) : undefined
-  return cut && cut.end < end ? cut : { end, next: end }
+  return { end, next: end }
 }
 
 const findUtf8PartEnd = (bytes: Uint8Array, start: number): number => {
