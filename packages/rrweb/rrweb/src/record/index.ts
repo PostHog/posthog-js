@@ -323,9 +323,8 @@ function withClassSelector(
   selector: string | null,
   className: string | RegExp,
 ): string | null {
-  const name = typeof className === 'string' ? className.trim() : '';
-  if (!/\s/.test(name)) return selector;
-  const classSelector = name[0] === '.' ? name : `.${name}`;
+  if (typeof className !== 'string' || !/\s/.test(className)) return selector;
+  const classSelector = className[0] === '.' ? className : `.${className}`;
   return selector ? `${selector}, ${classSelector}` : classSelector;
 }
 
@@ -355,11 +354,11 @@ function record<T = eventWithTime>(
     emit,
     checkoutEveryNms,
     checkoutEveryNth,
-    blockClass = 'rr-block',
+    blockClass: blockClassOption = 'rr-block',
     blockSelector: blockSelectorOption = null,
     ignoreClass = 'rr-ignore',
     ignoreSelector = null,
-    maskTextClass = 'rr-mask',
+    maskTextClass: maskTextClassOption = 'rr-mask',
     maskTextSelector: maskTextSelectorOption = null,
     inlineStylesheet = true,
     inlineStylesheetBudgetRules,
@@ -404,11 +403,31 @@ function record<T = eventWithTime>(
     ..._dataURLOptions,
   };
 
+  const blockClass =
+    typeof blockClassOption === 'string'
+      ? blockClassOption.trim()
+      : blockClassOption;
+  const maskTextClass =
+    typeof maskTextClassOption === 'string'
+      ? maskTextClassOption.trim()
+      : maskTextClassOption;
   const blockSelector = withClassSelector(blockSelectorOption, blockClass);
   const maskTextSelector = withClassSelector(
     maskTextSelectorOption,
     maskTextClass,
   );
+  const blockSelectorSource =
+    blockSelector !== blockSelectorOption
+      ? blockSelectorOption
+        ? 'blockSelector / blockClass'
+        : 'blockClass'
+      : 'blockSelector';
+  const maskTextSelectorSource =
+    maskTextSelector !== maskTextSelectorOption
+      ? maskTextSelectorOption
+        ? 'maskTextSelector / maskTextClass'
+        : 'maskTextClass'
+      : 'maskTextSelector';
 
   // A cross-origin child cannot see whether the parent blocks it, so the
   // parent has to judge each relayed event. A block selector's past matches
@@ -440,8 +459,11 @@ function record<T = eventWithTime>(
   }
   // The browser rejects a whole selector list if any part is invalid or
   // unsupported, which would silently record everything it should block or mask.
-  const privacySelectors = { blockSelector, maskTextSelector };
-  for (const [name, selector] of Object.entries(privacySelectors)) {
+  const privacySelectors: [string, string | null][] = [
+    [blockSelectorSource, blockSelector],
+    [maskTextSelectorSource, maskTextSelector],
+  ];
+  for (const [name, selector] of privacySelectors) {
     if (!selector) continue;
     try {
       document.createDocumentFragment().querySelector(selector);
@@ -456,7 +478,7 @@ function record<T = eventWithTime>(
   }
   if (recordCrossOriginIframes !== recordCrossOriginIframesOption) {
     console.warn(
-      'rrweb: cross-origin iframes are not recorded because a blockSelector is set',
+      `rrweb: cross-origin iframes are not recorded because a ${blockSelectorSource} is set`,
     );
   }
   if (!inEmittingFrame && !passEmitsToParent) {

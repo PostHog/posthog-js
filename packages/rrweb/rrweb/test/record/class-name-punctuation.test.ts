@@ -107,12 +107,30 @@ describe('privacy class names with CSS punctuation', () => {
     'masks and blocks by the selector %s in a full snapshot',
     (selector) => {
       const html =
-        '<div class="other"><div class="private"><p>secret</p></div></div><p>public</p>';
-      for (const options of [
-        { maskTextClass: selector },
-        { blockClass: selector },
-        { maskTextClass: selector, maskTextSelector: '.unused' },
-      ]) {
+        '<div class="other"><div class="private"><p>secret</p></div></div><div class="explicit"><p>selector-only</p></div><p>public</p>';
+      for (const [options, hidesExplicit] of [
+        [{ maskTextClass: selector }, false],
+        [{ blockClass: selector }, false],
+        [{ maskTextClass: selector, maskTextSelector: '.explicit' }, true],
+        [{ blockClass: selector, blockSelector: '.explicit' }, true],
+      ] as const) {
+        events = [];
+        start(html, options);
+        stop?.();
+        const recorded = JSON.stringify(events);
+        expect(recorded).not.toContain('secret');
+        if (hidesExplicit) expect(recorded).not.toContain('selector-only');
+        else expect(recorded).toContain('selector-only');
+        expect(recorded).toContain('public');
+      }
+    },
+  );
+
+  it.each(['private ', ' private'])(
+    'masks and blocks a padded class name %j in a full snapshot',
+    (padded) => {
+      const html = '<div class="private"><p>secret</p></div><p>public</p>';
+      for (const options of [{ maskTextClass: padded }, { blockClass: padded }]) {
         events = [];
         start(html, options);
         stop?.();
@@ -123,10 +141,22 @@ describe('privacy class names with CSS punctuation', () => {
     },
   );
 
-  it('does not record when a class option holds an invalid selector', () => {
+  it('does not record when a class option holds an invalid selector and names the class option', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     start('<p>secret</p>', { maskTextClass: 'private, ..other' });
     expect(events).toEqual([]);
-    expect(error).toHaveBeenCalled();
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining('maskTextClass'),
+      expect.anything(),
+    );
+  });
+
+  it('names blockClass in the cross-origin iframe warning when blockClass holds a selector', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    start('<p>public</p>', {
+      blockClass: 'none, .private',
+      recordCrossOriginIframes: true,
+    });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('blockClass'));
   });
 });
