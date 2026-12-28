@@ -733,11 +733,18 @@ export function stripUrlCredentialsAndFragment(url: string): string {
   return stripUrlCredentials(withoutFragment)
 }
 
-const ENCODED_TEXT_REGEX = /[+%\\]/
-// `25` repeats when text was encoded more than once. Only ASCII and the non-breaking space matter to the checks.
-const FORM_ESCAPE_REGEX = /\+|%C2%A0|%(?:25){0,3}([0-7][0-9A-F])/gi
+const ENCODED_TEXT_REGEX = /[+%\\\u00a0]/
+// `25` repeats when text was encoded more than once. `C2` starts the UTF-8 form of U+0080 to U+00BF, such as the
+// non-breaking space. Other non-ASCII bytes only have to stop looking like hex digits next to a number.
+const FORM_ESCAPE_REGEX = /[+\u00a0]|%(?:25){0,3}(?:C2%(?:25){0,3})?([0-9A-F]{2})/gi
 // Several backslashes are JSON inside a JSON string.
 const JSON_ESCAPE_REGEX = /\\+(?:u([0-9A-F]{4})|[bfnrt])?/gi
+
+// The checks accept only a space or a hyphen between digit groups.
+function decodeCharacter(hex: string | undefined, fallback: string): string {
+  const char = hex ? String.fromCharCode(parseInt(hex, 16)) : fallback
+  return char === '+' || char === '\u00a0' ? ' ' : char
+}
 
 /**
  * Replaces form and JSON escapes, so that the content checks see the text that they stand for. Never throws on
@@ -745,14 +752,8 @@ const JSON_ESCAPE_REGEX = /\\+(?:u([0-9A-F]{4})|[bfnrt])?/gi
  */
 function decodeForContentChecks(payload: string): string {
   return payload
-    .replace(FORM_ESCAPE_REGEX, (_escape, hex?: string) => {
-      const char = hex ? String.fromCharCode(parseInt(hex, 16)) : ' '
-      return char === '+' ? ' ' : char
-    })
-    .replace(JSON_ESCAPE_REGEX, (_escape, hex?: string) => {
-      const char = hex ? String.fromCharCode(parseInt(hex, 16)) : '\n'
-      return char === '\u00a0' ? ' ' : char
-    })
+    .replace(FORM_ESCAPE_REGEX, (_escape, hex?: string) => decodeCharacter(hex, ' '))
+    .replace(JSON_ESCAPE_REGEX, (_escape, hex?: string) => decodeCharacter(hex, '\n'))
 }
 
 /**
