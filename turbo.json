@@ -12,6 +12,7 @@
                 "package.json",
                 ".babelrc",
                 "babel.config.js",
+                "babel.modern.config.js",
                 "rollup.config.mjs",
                 "oxc.config.mjs",
                 "rolldown.dts*.config.mts",
