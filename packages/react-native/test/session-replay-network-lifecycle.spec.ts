@@ -3,7 +3,7 @@ import type { PostHogSessionReplayNetworkState } from '@posthog/react-native-plu
 import { PostHog, PostHogCustomStorage, PostHogSessionReplayConfig } from '../src'
 import { OptionalReactNativePlugin } from '../src/optional/OptionalPlugin'
 import { PostHogReplayNetworkCapture } from '../src/session-replay/network-capture'
-import { waitForExpect } from './test-utils'
+import { waitForExpect, waitForNativeChain, waitForNativePluginEvaluation } from './test-utils'
 
 // Some tests push about 16 MB of bodies through the capture, which takes seconds on a busy CI runner.
 vi.setConfig({ testTimeout: 30_000 })
@@ -488,6 +488,19 @@ describe('session replay network capture lifecycle', () => {
       capture.applyRemoteConfig(PAYLOADS_ON)
       expect(flags(capture)).toEqual([true, true, true])
     })
+
+    it('neither turn recording off for good nor lift what a loaded /config turned off', () => {
+      const recordingOff = { ...PAYLOADS_ON, sessionRecording: false }
+      const capture = createCapture()
+      capture.applyCachedRemoteConfig(recordingOff)
+      capture.applyNativeState(IOS_STATE)
+      expect(capture.getMirrorSnapshot().replayActive).toBe(true)
+
+      capture.applyRemoteConfig(recordingOff)
+      capture.applyCachedRemoteConfig(PAYLOADS_ON)
+      capture.applyNativeState(IOS_STATE)
+      expect(capture.getMirrorSnapshot().replayActive).toBe(false)
+    })
   })
 
   describe('capture shared by the clients of a project', () => {
@@ -501,6 +514,7 @@ describe('session replay network capture lifecycle', () => {
       push?: boolean
       token?: string
       defaultOptIn?: boolean
+      storedOptOut?: boolean
     }
 
     const createShared = async ({
@@ -509,10 +523,18 @@ describe('session replay network capture lifecycle', () => {
       push = false,
       token = 'shared-project',
       defaultOptIn = true,
+      storedOptOut = false,
     }: SharedClientOptions = {}): Promise<PostHog> => {
       const client = new PostHogClient(token, {
         host: HOST,
-        persistence: 'memory',
+        ...(storedOptOut
+          ? {
+              customStorage: {
+                getItem: async () => JSON.stringify({ version: 'v1', content: { opted_out: true } }),
+                setItem: async () => {},
+              },
+            }
+          : { persistence: 'memory' }),
         defaultOptIn,
         enableSessionReplay: replay,
         preloadFeatureFlags: false,
@@ -981,6 +1003,290 @@ describe('session replay network capture lifecycle', () => {
         await createShared({ config: PAYLOADS })
         const other = await createShared({ config: PAYLOADS, token: 'other-project' })
         await reload(other, PAYLOADS_OFF)
+        expect(await requestKinds()).toEqual(['headers+bodies'])
+      })
+    })
+
+    describe('recording turned off by a loaded /config', () => {
+      const RECORDING_OFF = { ...PAYLOADS_ON, sessionRecording: false }
+
+      const reload = async (client: PostHog, config: object): Promise<void> => {
+        remoteConfig = config
+        await client.reloadRemoteConfigAsync()
+        await flushMacrotasks()
+      }
+
+      it('drops a request in flight, also when a later /config turns it on before the response', async () => {
+        const client = await createShared({ config: PAYLOADS })
+        const respond = startRequest()
+        await reload(client, RECORDING_OFF)
+        await reload(client, PAYLOADS_ON)
+        pushNativeState(IOS_STATE)
+        await respond()
+        expect(appRecords()).toEqual([])
+        expect(await requestKinds()).toEqual(['headers+bodies'])
+      })
+
+      it('holds while native still records, until a later /config turns it on', async () => {
+        const mask = vi.fn((item: any) => item)
+        const client = await createShared({ config: { ...PAYLOADS, maskCapturedNetworkRequest: mask } })
+        await reload(client, RECORDING_OFF)
+        expect(await requestKinds()).toEqual([])
+        setNative({ stopGeneration: 1, lifecycleGeneration: 1, replayActivationGeneration: 2 })
+        expect(await requestKinds()).toEqual([])
+        expect(mask).not.toHaveBeenCalled()
+
+        await reload(client, PAYLOADS_ON)
+        expect(await requestKinds()).toEqual(['headers+bodies'])
+      })
+
+      it('holds before native has reported a state', async () => {
+        remoteConfig = RECORDING_OFF
+        nativeState = null
+        const client = await createShared({ config: PAYLOADS })
+        expect(await requestKinds()).toEqual([])
+
+        nativeState = IOS_STATE
+        await reload(client, PAYLOADS_ON)
+        expect(await requestKinds()).toEqual(['headers+bodies'])
+      })
+
+      it('holds for a client that takes over, until that one loads a /config that turns it on', async () => {
+        const first = await createShared({ config: PAYLOADS })
+        await reload(first, RECORDING_OFF)
+        const second = await createShared({ config: PAYLOADS })
+        await second.startSessionRecording()
+        await shutDown(first)
+        pushNativeState(IOS_STATE)
+        expect(await requestKinds()).toEqual([])
+
+        await reload(second, PAYLOADS_ON)
+        expect(await requestKinds()).toEqual(['headers+bodies'])
+      })
+    })
+
+    describe('a stop that native has not handled yet', () => {
+      const plugin = OptionalReactNativePlugin as any
+      let onNativeStop: () => void | Promise<void>
+
+      // As on both platforms: a stop or start is ignored while opted out, and opt-in starts the recorder unless a stop
+      // was the last one that counted.
+      const simulateNative = (): void => {
+        let wanted = true
+        const generations = (): Partial<PostHogSessionReplayNetworkState> => ({
+          stopGeneration: nativeState!.stopGeneration + 1,
+          lifecycleGeneration: nativeState!.lifecycleGeneration + 1,
+          replayActivationGeneration: nativeState!.replayActivationGeneration + 1,
+        })
+        plugin.stopRecording.mockImplementation(async () => {
+          if (!nativeState!.optedOut) {
+            await onNativeStop()
+            wanted = false
+            setNative({ replayActive: false, explicitlyStopped: true, stopGeneration: nativeState!.stopGeneration + 1 })
+          }
+        })
+        plugin.startRecording.mockImplementation(async () => {
+          if (!nativeState!.optedOut) {
+            wanted = true
+            setNative({
+              replayActive: true,
+              explicitlyStopped: false,
+              replayActivationGeneration: nativeState!.replayActivationGeneration + 1,
+            })
+          }
+        })
+        plugin.setOptOut.mockImplementation(async (optedOut: boolean) => {
+          if (optedOut !== nativeState!.optedOut) {
+            setNative({ ...generations(), replayActive: !optedOut && wanted, optedOut })
+          }
+        })
+        plugin.reset.mockImplementation(async () => setNative(generations()))
+      }
+
+      const deferStop = (): (() => void) => {
+        let finish!: () => void
+        const finished = new Promise<void>((resolve) => (finish = resolve))
+        onNativeStop = () => finished
+        return finish
+      }
+
+      beforeEach(() => {
+        onNativeStop = () => {}
+        simulateNative()
+      })
+
+      afterEach(() => {
+        for (const method of ['stopRecording', 'startRecording', 'setOptOut', 'reset']) {
+          plugin[method].mockImplementation(async () => {})
+        }
+      })
+
+      it.each<[string, Partial<PostHogSessionReplayNetworkState>]>([
+        ['a reset()', { replayActivationGeneration: 2, stopGeneration: 1, lifecycleGeneration: 1 }],
+        ['a setup()', { lifecycleGeneration: 1 }],
+        ['an automatic stop and start', { replayActivationGeneration: 2, stopGeneration: 1 }],
+        ['an opt-out', { replayActive: false, optedOut: true, lifecycleGeneration: 1 }],
+        ['another stop', { replayActive: false, explicitlyStopped: true }],
+      ])('holds when native reports %s from before it', async (_name, earlier) => {
+        const mask = vi.fn((item: any) => item)
+        const client = await createShared({ config: { ...PAYLOADS, maskCapturedNetworkRequest: mask } })
+        const finishStop = deferStop()
+        const stopping = client.stopSessionRecording()
+        setNative(earlier)
+        setNative({ replayActive: true, optedOut: false, explicitlyStopped: false })
+        expect(await requestKinds()).toEqual([])
+        expect(mask).not.toHaveBeenCalled()
+
+        finishStop()
+        await stopping
+        expect(await requestKinds()).toEqual([])
+        await client.startSessionRecording()
+        expect(await requestKinds()).toEqual(['headers+bodies'])
+      })
+
+      it('holds when the app stops while a reset() is on its way to native', async () => {
+        const client = await createShared({ config: PAYLOADS })
+        const resetNative = plugin.reset.getMockImplementation()
+        let runReset!: () => void
+        plugin.reset.mockImplementation(async () => {
+          await new Promise<void>((resolve) => (runReset = resolve))
+          await resetNative()
+        })
+        client.reset()
+        await waitForExpect(2000, () => expect(plugin.reset).toHaveBeenCalledTimes(1))
+        const finishStop = deferStop()
+        const stopping = client.stopSessionRecording()
+        runReset()
+        await waitForExpect(2000, () => expect(nativeState!.lifecycleGeneration).toBe(1))
+        expect(await requestKinds()).toEqual([])
+
+        finishStop()
+        await stopping
+        await client.startSessionRecording()
+        expect(await requestKinds()).toEqual(['headers+bodies'])
+      })
+
+      const stops: Array<[string, (client: PostHog) => void]> = [
+        [
+          'optIn()',
+          (client) => {
+            void client.optIn()
+            void client.stopSessionRecording()
+          },
+        ],
+        [
+          'optIn(), with a native state from before it',
+          (client) => {
+            void client.optIn()
+            pushNativeState(nativeState!)
+            void client.stopSessionRecording()
+          },
+        ],
+        [
+          'a reset() that ends the opt-out',
+          (client) => {
+            client.reset()
+            void client.stopSessionRecording()
+          },
+        ],
+        [
+          'optIn(), and before a reset()',
+          (client) => {
+            void client.optIn()
+            void client.stopSessionRecording()
+            client.reset()
+          },
+        ],
+        [
+          'optIn(), and before another optOut() and optIn()',
+          (client) => {
+            void client.optIn()
+            void client.stopSessionRecording()
+            void client.optOut()
+            void client.optIn()
+          },
+        ],
+      ]
+
+      const optOutAndStop = async (run: (client: PostHog) => void): Promise<PostHog> => {
+        setNative({ replayActive: false, optedOut: true })
+        const client = await createShared({ config: PAYLOADS, storedOptOut: true })
+        plugin.stopRecording.mockClear()
+        run(client)
+        return client
+      }
+
+      const settleOptIn = async (client: PostHog): Promise<void> => {
+        await waitForExpect(2000, () => expect(nativeState!.optedOut).toBe(false))
+        await waitForNativeChain(client)
+        await flushMacrotasks()
+        await waitForNativePluginEvaluation(client)
+        await flushMacrotasks()
+      }
+
+      it.each(stops)('holds until native has opted in and stopped when it follows %s', async (_name, run) => {
+        let finishStop!: () => void
+        const client = await optOutAndStop((optedOut) => {
+          finishStop = deferStop()
+          run(optedOut)
+        })
+        await waitForExpect(2000, () => expect(nativeState!.optedOut).toBe(false))
+        await waitForExpect(2000, () => expect(plugin.stopRecording.mock.calls.length).toBeGreaterThan(1))
+        expect(nativeState!.replayActive).toBe(true)
+        expect(await requestKinds()).toEqual([])
+
+        finishStop()
+        await settleOptIn(client)
+        expect(nativeState!.replayActive).toBe(false)
+        expect(await requestKinds()).toEqual([])
+        await client.startSessionRecording()
+        expect(await requestKinds()).toEqual(['headers+bodies'])
+      })
+
+      it.each(stops)('follows native again when native refuses it after %s', async (_name, run) => {
+        const client = await optOutAndStop((optedOut) => {
+          onNativeStop = () => Promise.reject(new Error('bridge'))
+          run(optedOut)
+        })
+        await settleOptIn(client)
+        expect(nativeState!.replayActive).toBe(true)
+        expect(await requestKinds()).toEqual(['headers+bodies'])
+      })
+
+      it('ends with a start, also when native still reports the opt-out', async () => {
+        pluginMock.isEnabled.mockImplementation(async () => nativeState!.replayActive)
+        const startNative = plugin.startRecording.getMockImplementation()
+        let runStart!: () => void
+        const canStart = new Promise<void>((resolve) => (runStart = resolve))
+        plugin.startRecording.mockImplementation(async () => {
+          if (!nativeState!.optedOut) {
+            await canStart
+            await startNative()
+          }
+        })
+        const client = await optOutAndStop((optedOut) => {
+          void optedOut.optIn()
+          pushNativeState(nativeState!)
+          void optedOut.stopSessionRecording()
+          void optedOut.startSessionRecording()
+        })
+        await waitForExpect(2000, () => expect(nativeState!.replayActive).toBe(true))
+        await flushMacrotasks()
+        expect(await requestKinds()).toEqual(['headers+bodies'])
+
+        runStart()
+        await settleOptIn(client)
+        expect(await requestKinds()).toEqual(['headers+bodies'])
+      })
+
+      it('does not hold back the other client once its own client has shut down', async () => {
+        await createShared({ config: PAYLOADS })
+        setNative({ replayActive: false, optedOut: true })
+        const leaving = await createShared({ config: HEADERS, storedOptOut: true })
+        void leaving.optIn()
+        void leaving.stopSessionRecording()
+        await shutDown(leaving)
+        await settleOptIn(leaving)
         expect(await requestKinds()).toEqual(['headers+bodies'])
       })
     })

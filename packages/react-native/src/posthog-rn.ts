@@ -632,6 +632,8 @@ export class PostHog extends PostHogCoreBase {
   private _remoteConfigRequest?: number
   private _replayNetworkBridgeUnsupportedWarned = false
   private _replayNetworkNotAppliedWarned = false
+  // Settles after the evaluation that follows the last opt-in. Unset while none is on its way to native.
+  private _replayOptIn?: Promise<void>
   // True when the last evaluation wanted to record but the native start failed, so the next
   // matching trigger-group event retries it.
   private _sessionReplayStartFailed = false
@@ -2350,7 +2352,7 @@ export class PostHog extends PostHogCoreBase {
     // Clearing the opt-out opts native back in, and posthog-ios optIn() restarts the recorder,
     // so re-evaluate replay as optIn() does.
     if (this._isInitialized && wasOptedOut && !this.optedOut) {
-      void nativeOptIn.then(() => this._evaluateAndStartSessionReplay(undefined, true)).catch(() => {})
+      void this._evaluateSessionReplayAfterOptIn(nativeOptIn)
     }
 
     // Logout must be durable so a crash in the debounce window can't resurface the previous user.
@@ -2670,12 +2672,23 @@ export class PostHog extends PostHogCoreBase {
     // there is nothing to restart, because startup evaluates replay against the saved consent.
     // Waits for native opt-in, because posthog-ios ignores a start while it is opted out.
     if (this._isInitialized && wasOptedOut) {
-      const replay = Promise.all([result, nativeOptIn])
-        .then(() => this._evaluateAndStartSessionReplay(undefined, true))
-        .catch(() => {})
+      const replay = this._evaluateSessionReplayAfterOptIn(Promise.all([result, nativeOptIn]))
       return Promise.all([result, replay]).then(() => undefined)
     }
     return result
+  }
+
+  private _evaluateSessionReplayAfterOptIn(optedIn: Promise<unknown>): Promise<void> {
+    const replay = optedIn
+      .then(() => this._evaluateAndStartSessionReplay(undefined, true))
+      .catch(() => {})
+      .then(() => {
+        if (this._replayOptIn === replay) {
+          this._replayOptIn = undefined
+        }
+      })
+    this._replayOptIn = replay
+    return replay
   }
 
   /**
@@ -4035,8 +4048,15 @@ export class PostHog extends PostHogCoreBase {
             networkCapture?.clearPendingLocalStop(stopToken)
           }
         }
-        const stopped = await this._stopSessionRecording(true, endStopHold)
-        if (!stopped) {
+        // Native also ignores a stop until an opt-in reaches it, and the evaluation after that stops it again.
+        const optIn = this._replayOptIn
+        const stopped = await this._stopSessionRecording(true, optIn ? undefined : endStopHold)
+        if (optIn) {
+          void optIn.then(() => {
+            endStopHold()
+            return this._syncNativeReplayNetworkState()
+          })
+        } else if (!stopped) {
           endStopHold()
           const synced = await this._syncNativeReplayNetworkState()
           if (!synced && stopToken !== null) {

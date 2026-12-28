@@ -685,9 +685,14 @@ export class PostHogReplayNetworkCapture {
   private _remoteRecordHeaders = false
   private _remoteRecordBody = false
   private _hasRemoteConfig = false
-  // Flags that the last /config loaded in this process had off. Native loads its own /config and reports no version,
+  // What the last /config loaded in this process had off. Native loads its own /config and reports no version,
   // so its "on" can be older than this "off". Only a later loaded /config lifts it.
-  private _offInConfig: RemoteFlags = { timing: false, headers: false, body: false }
+  private _offInConfig: RemoteFlags & { recording: boolean } = {
+    recording: false,
+    timing: false,
+    headers: false,
+    body: false,
+  }
 
   // Local monotonic epochs guard against bridge races when JS stops/resets/opts out synchronously.
   private _localStopEpoch = 0
@@ -696,6 +701,7 @@ export class PostHogReplayNetworkCapture {
   // Android reports no disable generations, so a payload turned off and on again mid-request is only visible here.
   private _localHeadersDisableEpoch = 0
   private _localBodyDisableEpoch = 0
+  // Set by the app's stop, and ended by its token, by a start, or once native reports that stop.
   private _pendingLocalStopMinStopGen: number | null = null
   private _pendingLocalLifecycleHold: { token: number; minLifecycleGen: number } | null = null
 
@@ -817,29 +823,16 @@ export class PostHogReplayNetworkCapture {
 
     const pendingMin = this._pendingLocalStopMinStopGen
     if (pendingMin !== null) {
-      if (pendingMin === Number.POSITIVE_INFINITY) {
-        // Stop was called while mirror was 'unknown': do not lift on arbitrary stopGeneration or
-        // lifecycleGeneration; lift only when native reports explicitlyStopped or optedOut (or when
-        // clearPendingLocalStop runs after stopRecording() settles).
-        if (state.explicitlyStopped === true || state.optedOut === true) {
-          this._pendingLocalStopMinStopGen = null
-        } else {
-          this._applyRemoteFlagsFromState(state)
-          return
-        }
-      } else {
-        const lifecycleAdvanced =
-          this._lifecycleGeneration !== null && state.lifecycleGeneration > this._lifecycleGeneration
-        if (state.stopGeneration >= pendingMin || lifecycleAdvanced || state.optedOut === true) {
-          // Native has observed our synchronous JS stop or moved to a newer setup/lifecycle; lift the local guard.
-          this._pendingLocalStopMinStopGen = null
-        } else {
-          // Stale native push from before our synchronous stopSessionRecording(): keep stopped state
-          // locally, while still picking up updated remote flags.
-          this._applyRemoteFlagsFromState(state)
-          return
-        }
+      // Only a stop sets explicitlyStopped. The generations alone also grow with a reset(), setup() or opt-in that
+      // native handles before the stop. Without a known generation (Infinity) any reported stop counts.
+      const isStopReported =
+        state.explicitlyStopped === true &&
+        (pendingMin === Number.POSITIVE_INFINITY || state.stopGeneration >= pendingMin)
+      if (!isStopReported) {
+        this._applyRemoteFlagsFromState(state)
+        return
       }
+      this._pendingLocalStopMinStopGen = null
     }
 
     const wasActive = this._replayActive
@@ -847,7 +840,7 @@ export class PostHogReplayNetworkCapture {
     const prevLifecycleGen = this._lifecycleGeneration
 
     this._optedOut = state.optedOut === true
-    this._replayActive = state.replayActive === true
+    this._replayActive = state.replayActive === true && !this._offInConfig.recording
     this._explicitlyStopped = state.explicitlyStopped === true
     this._replayActivationGeneration = state.replayActivationGeneration
     this._stopGeneration = state.stopGeneration
@@ -881,31 +874,34 @@ export class PostHogReplayNetworkCapture {
   /** Updates the remote flags from a `/config` response that was loaded in this process, never from `/flags`. */
   public applyRemoteConfig(remoteConfig: unknown): void {
     const flags = readRemoteFlags(remoteConfig)
-    this._offInConfig = { timing: !flags.timing, headers: !flags.headers, body: !flags.body }
-    this._setRemoteFlags(flags)
-
-    if (
+    const recordingOff =
       typeof remoteConfig === 'object' &&
       remoteConfig !== null &&
       (remoteConfig as Record<string, unknown>)['sessionRecording'] === false
-    ) {
+    this._offInConfig = {
+      recording: recordingOff,
+      timing: !flags.timing,
+      headers: !flags.headers,
+      body: !flags.body,
+    }
+    this._setRemoteFlags(flags)
+
+    if (recordingOff) {
       this.onRemoteSessionRecordingDisabled()
     }
   }
 
   public onRemoteSessionRecordingDisabled(): void {
-    const wasActive = this._replayActive
-    if (wasActive || this._mirrorState !== 'unknown') {
-      this._replayActive = false
-      this._mirrorState = 'known-inactive'
-      this._localStopEpoch += 1
-      this._clearPendingQueue()
-    }
+    this._replayActive = false
+    this._mirrorState = 'known-inactive'
+    this._localStopEpoch += 1
+    this._clearPendingQueue()
   }
 
   /** Synchronous mirror update when the app calls `stopSessionRecording()`. */
   public onExplicitStop(optedOut: boolean): number | null {
-    if (optedOut || this._optedOut) {
+    // Not native's opt-out: it can be older than an opt-in on its way there.
+    if (optedOut) {
       return null
     }
     this._replayActive = false
@@ -921,7 +917,7 @@ export class PostHogReplayNetworkCapture {
 
   /** Synchronous mirror update when the app calls `startSessionRecording()`. */
   public onExplicitStart(optedOut: boolean): void {
-    if (optedOut || this._optedOut) {
+    if (optedOut) {
       return
     }
     this._explicitlyStopped = false
@@ -956,7 +952,6 @@ export class PostHogReplayNetworkCapture {
     if (this._mirrorState === 'active') {
       this._mirrorState = 'known-inactive'
     }
-    this._pendingLocalStopMinStopGen = null
     this._localLifecycleGeneration += 1
     this._localStopEpoch += 1
     this._pendingLocalLifecycleHold = {
@@ -971,7 +966,6 @@ export class PostHogReplayNetworkCapture {
     this._optedOut = true
     this._replayActive = false
     this._mirrorState = 'known-inactive'
-    this._pendingLocalStopMinStopGen = null
     this._localLifecycleGeneration += 1
     this._localStopEpoch += 1
     this._pendingLocalLifecycleHold = {
