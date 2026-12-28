@@ -699,5 +699,110 @@ describe('SiteApps', () => {
             )
             expect(siteAppsInstance.apps).toEqual({})
         })
+
+        it('does not re-initialize apps or stack eventCaptured listeners when onRemoteConfig is called again', () => {
+            init()
+
+            siteAppsInstance.onRemoteConfig({ ok: true, config: {} as RemoteConfig })
+            siteAppsInstance.onRemoteConfig({ ok: true, config: {} as RemoteConfig })
+
+            expect(assignableWindow._POSTHOG_REMOTE_CONFIG?.[token]?.siteApps?.[0].init).toHaveBeenCalledTimes(1)
+            expect(assignableWindow._POSTHOG_REMOTE_CONFIG?.[token]?.siteApps?.[1].init).toHaveBeenCalledTimes(1)
+            expect(posthog.on).toHaveBeenCalledTimes(1)
+        })
+
+        it('catches errors from buffered events on async load and stops buffering when all apps finish', () => {
+            init()
+            emitCaptureEvent?.('test_event1', { event: 'test_event1' } as any)
+            siteAppsInstance.onRemoteConfig({ ok: true, config: {} as RemoteConfig })
+
+            appConfigs[0].processEvent.mockImplementation(() => {
+                throw new Error('boom')
+            })
+            expect(() => appConfigs[0].callback(true)).not.toThrow()
+            expect(siteAppsInstance.apps['1'].errored).toBe(true)
+            expect(removeCaptureHook).not.toHaveBeenCalled()
+
+            appConfigs[1].callback(true)
+            expect(removeCaptureHook).toHaveBeenCalledTimes(1)
+            expect(siteAppsInstance['_bufferedInvocations'].length).toBe(0)
+        })
+
+        it('stops buffering when synchronous buffered event processing throws', () => {
+            init(({ callback }) => {
+                callback(true)
+            })
+            emitCaptureEvent?.('test_event1', { event: 'test_event1' } as any)
+            const loaders = assignableWindow._POSTHOG_REMOTE_CONFIG?.[token]?.siteApps as any[]
+            loaders[0].init = vi.fn(({ callback }: AppConfig) => {
+                callback(true)
+                return {
+                    processEvent: vi.fn(() => {
+                        throw new Error('sync boom')
+                    }),
+                }
+            })
+
+            siteAppsInstance.onRemoteConfig({ ok: true, config: {} as RemoteConfig })
+
+            expect(siteAppsInstance.apps['1'].errored).toBe(true)
+            expect(removeCaptureHook).toHaveBeenCalledTimes(1)
+            expect(siteAppsInstance['_bufferedInvocations'].length).toBe(0)
+        })
+
+        it('does not replay buffered events twice if callback(true) is invoked more than once', () => {
+            init()
+            emitCaptureEvent?.('test_event1', { event: 'test_event1' } as any)
+            siteAppsInstance.onRemoteConfig({ ok: true, config: {} as RemoteConfig })
+
+            appConfigs[0].callback(true)
+            appConfigs[0].callback(true)
+
+            expect(siteAppsInstance.apps['1'].processEvent).toHaveBeenCalledTimes(1)
+        })
+
+        it('stops buffering when loader.init throws synchronously', () => {
+            init()
+            emitCaptureEvent?.('test_event1', { event: 'test_event1' } as any)
+            assignableWindow._POSTHOG_REMOTE_CONFIG = {
+                [token]: {
+                    config: {},
+                    siteApps: [
+                        {
+                            id: '1',
+                            init: vi.fn(() => {
+                                throw new Error('init boom')
+                            }),
+                        },
+                    ],
+                },
+            } as any
+
+            siteAppsInstance.onRemoteConfig({ ok: true, config: {} as RemoteConfig })
+
+            expect(siteAppsInstance.apps['1'].errored).toBe(true)
+            expect(removeCaptureHook).toHaveBeenCalledTimes(1)
+            expect(siteAppsInstance['_bufferedInvocations'].length).toBe(0)
+        })
+
+        it('initializes only newly added apps on repeated onRemoteConfig calls', () => {
+            init()
+            siteAppsInstance.onRemoteConfig({ ok: true, config: {} as RemoteConfig })
+            const thirdInit = vi.fn(({ callback }: AppConfig) => {
+                callback(true)
+                return { processEvent: vi.fn() }
+            })
+            assignableWindow._POSTHOG_REMOTE_CONFIG?.[token]?.siteApps?.push({
+                id: '3',
+                init: thirdInit,
+            } as any)
+
+            siteAppsInstance.onRemoteConfig({ ok: true, config: {} as RemoteConfig })
+
+            expect(assignableWindow._POSTHOG_REMOTE_CONFIG?.[token]?.siteApps?.[0].init).toHaveBeenCalledTimes(1)
+            expect(assignableWindow._POSTHOG_REMOTE_CONFIG?.[token]?.siteApps?.[1].init).toHaveBeenCalledTimes(1)
+            expect(thirdInit).toHaveBeenCalledTimes(1)
+            expect(posthog.on).toHaveBeenCalledTimes(1)
+        })
     })
 })

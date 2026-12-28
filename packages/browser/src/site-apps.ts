@@ -16,6 +16,7 @@ export class SiteApps implements Extension {
     private _bufferedInvocations: SiteAppGlobals[]
     private _siteAppElementPatchCount = 0
     private _restoreSiteAppElementPatches?: () => void
+    private _eventCapturedListenerRegistered = false
 
     constructor(private _instance: PostHog) {
         // events captured between loading posthog-js and the site app; up to 1000 events
@@ -293,8 +294,13 @@ export class SiteApps implements Extension {
 
     setupSiteApp(loader: SiteAppLoader) {
         const app = this.apps[loader.id]
+        const stopBufferingIfDone = () => {
+            if (Object.values(this.apps).every((app) => app.processedBuffer || app.errored)) {
+                this._stopBuffering?.()
+            }
+        }
         const processBufferedEvents = () => {
-            if (!app.errored && this._bufferedInvocations.length) {
+            if (!app.errored && !app.processedBuffer && this._bufferedInvocations.length) {
                 logger.info(`Processing ${this._bufferedInvocations.length} events for site app with id ${loader.id}`)
                 this._bufferedInvocations.forEach((globals) =>
                     this._runWithPreparedSiteAppElements(() => app.processEvent?.(globals))
@@ -302,8 +308,15 @@ export class SiteApps implements Extension {
                 app.processedBuffer = true
             }
 
-            if (Object.values(this.apps).every((app) => app.processedBuffer || app.errored)) {
-                this._stopBuffering?.()
+            stopBufferingIfDone()
+        }
+        const runProcessBufferedEvents = () => {
+            try {
+                processBufferedEvents()
+            } catch (e) {
+                logger.error(`Error while processing buffered events PostHog app with config id ${loader.id}`, e)
+                app.errored = true
+                stopBufferingIfDone()
             }
         }
 
@@ -314,7 +327,9 @@ export class SiteApps implements Extension {
             logger.info(`Site app with id ${loader.id} ${success ? 'loaded' : 'errored'}`)
             // ensure that we don't call processBufferedEvents until after init() returns and we've set up processEvent
             if (hasInitReturned) {
-                processBufferedEvents()
+                runProcessBufferedEvents()
+            } else if (!success) {
+                stopBufferingIfDone()
             }
         }
 
@@ -341,17 +356,14 @@ export class SiteApps implements Extension {
 
         // if the app loaded synchronously, process the events now
         if (hasInitReturned && app.loaded) {
-            try {
-                processBufferedEvents()
-            } catch (e) {
-                logger.error(`Error while processing buffered events PostHog app with config id ${loader.id}`, e)
-                app.errored = true
-            }
+            runProcessBufferedEvents()
         }
     }
 
     private _setupSiteApps() {
-        const siteAppLoaders = this.siteAppLoaders || []
+        const siteAppLoaders = (this.siteAppLoaders || []).filter(
+            (loader) => !Object.prototype.hasOwnProperty.call(this.apps, loader.id)
+        )
 
         // do this in 2 passes, so that this.apps is populated before we call init
         for (const loader of siteAppLoaders) {
@@ -393,7 +405,10 @@ export class SiteApps implements Extension {
             this._setupSiteApps()
 
             // NOTE: We could improve this to only fire if we actually have listeners for the event
-            this._instance.on('eventCaptured', (event) => this._onCapturedEvent(event))
+            if (!this._eventCapturedListenerRegistered) {
+                this._eventCapturedListenerRegistered = true
+                this._instance.on('eventCaptured', (event) => this._onCapturedEvent(event))
+            }
 
             return
         }
