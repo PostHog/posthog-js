@@ -277,6 +277,7 @@ interface ResponseCapture {
   overflowed: boolean
   copyDisabled: boolean
   hasOtherChunks: boolean
+  hasArrived: boolean
 }
 
 /** Ends the capture. The app can keep its response, which must not keep the copied request body alive through `emit`. */
@@ -300,21 +301,23 @@ const finishResponse = (capture: ResponseCapture, body?: CapturedResponseBody, i
 
 /**
  * Registers one response (the original or a clone) as able to complete the shared record. A branch that is cancelled
- * or whose read fails is released: the record waits for the others, and is incomplete once none is left.
+ * or whose read fails is released: the record waits for the others. Once none is left it is incomplete, unless a
+ * branch had received the whole body before it failed.
  */
 const joinResponseCapture = (capture: ResponseCapture) => {
   let released = false
   capture.liveBranches += 1
   return {
     isReleased: (): boolean => released,
-    release: (): void => {
+    release: (hasArrived = false): void => {
       if (released) {
         return
       }
       released = true
+      capture.hasArrived ||= hasArrived
       capture.liveBranches -= 1
       if (capture.liveBranches === 0) {
-        finishResponse(capture, undefined, true)
+        finishResponse(capture, undefined, !capture.hasArrived)
       }
     },
   }
@@ -543,7 +546,7 @@ const classifyParsedJson = (value: unknown, room: number): CapturedResponseBody 
   }
 }
 
-const isOneShotOrBinaryRequestBody = (body: unknown): boolean => {
+const isUnreadableRequestBody = (body: unknown): boolean => {
   if (body === null || body === undefined) {
     return false
   }
@@ -553,8 +556,8 @@ const isOneShotOrBinaryRequestBody = (body: unknown): boolean => {
   if (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams) {
     return false
   }
-  // FormData, Blob, ArrayBuffer, TypedArray, DataView, ReadableStream, or RN file upload objects ({ uri }).
-  return true
+  // FormData, Blob, ReadableStream, or RN file upload objects ({ uri }).
+  return !(body instanceof ArrayBuffer || ArrayBuffer.isView(body))
 }
 
 const captureRequestBody = (
@@ -577,15 +580,21 @@ const captureRequestBody = (
   if (isExcludedBodyContentType(headers['content-type'], false)) {
     return undefined
   }
-  if (isOneShotOrBinaryRequestBody(body)) {
+  if (isUnreadableRequestBody(body)) {
     return undefined
   }
   if (isUndecodedContentEncoding(headers)) {
     return undefined
   }
 
-  const text = typeof body === 'string' ? body : (body as URLSearchParams).toString()
-  if (text.length === 0) {
+  let content: string | Uint8Array
+  try {
+    content = typeof body === 'string' ? body : (asBytes(body) ?? (body as URLSearchParams).toString())
+  } catch {
+    // The app moved the buffer away, for example with structuredClone().
+    return undefined
+  }
+  if (content.length === 0) {
     return undefined
   }
 
@@ -599,8 +608,14 @@ const captureRequestBody = (
     return { kind: 'too-large', byteLength: 0 }
   }
 
-  // Step 4: UTF-8 byte length check.
-  return classifyCapturedTextBody(text)?.payload
+  // Step 4: byte length check.
+  if (typeof content === 'string') {
+    return classifyCapturedTextBody(content)?.payload
+  }
+  const { byteLength } = content
+  return byteLength > MAX_NETWORK_BODY_BYTES
+    ? { kind: 'too-large', byteLength: 0 }
+    : { kind: 'bytes', bytes: content.slice(), contentType: headers['content-type'], byteLength }
 }
 
 /** Checks the host that answered after redirects, then the host that the app asked for. */
@@ -722,6 +737,9 @@ export class PostHogReplayNetworkCapture {
   private _pendingXhrLoadedClaims = new Map<string, number>()
   private _pendingXhrFailedClaims = new Map<string, number>()
   private _xhrStates = new WeakMap<XMLHttpRequest, XhrTrackState>()
+  // Blobs that a recorded XHR received during a fetch. React Native's fetch keeps the same object in its response, which
+  // links the two when the app's fetch wrapper awaits and changes the URL.
+  private _xhrResponseBlobs = new WeakSet<object>()
 
   // Original & wrapped globals for clean, non-clobbering uninstall on _shutdown().
   private _originalFetch: FetchFn | undefined
@@ -1404,6 +1422,7 @@ export class PostHogReplayNetworkCapture {
       copy && body === copied ? copy.byteLength : utf8Length(body)
 
     let wireItem: Record<string, unknown>
+    let timestampMs = record.timestamp
     let wireBodyBytes = 0
     try {
       if (typeof requestObj !== 'object' || requestObj === null || typeof requestObj.url !== 'string') {
@@ -1416,10 +1435,15 @@ export class PostHogReplayNetworkCapture {
       const finalResponseBody =
         postGates.bodies && typeof requestObj.responseBody === 'string' ? requestObj.responseBody : undefined
 
+      const { timestamp } = requestObj
+      if (typeof timestamp === 'number' && Number.isFinite(timestamp)) {
+        timestampMs = timestamp
+      }
+
       wireItem = {
         name: requestObj.url,
         method: requestObj.method ?? record.method,
-        timestamp: requestObj.timestamp ?? record.timestamp,
+        timestamp: timestampMs,
         initiatorType: 'fetch',
         entryType: 'resource',
       }
@@ -1463,7 +1487,7 @@ export class PostHogReplayNetworkCapture {
       sessionId: record.start.sessionId || null,
     }
 
-    const answer = this._host.emitNetworkEvent(wireItem, record.timestamp, meta)
+    const answer = this._host.emitNetworkEvent(wireItem, timestampMs, meta)
     if (wireBodyBytes === 0) {
       answer.catch(() => {})
       return
@@ -1702,6 +1726,10 @@ export class PostHogReplayNetworkCapture {
       }
     }
 
+    if (!incomplete && this._inFlightFetchCounts.size > 0) {
+      this._rememberXhrBlob(xhr)
+    }
+
     const rawResponseHeaders =
       statusCode !== undefined && typeof xhr.getAllResponseHeaders === 'function'
         ? parseRawResponseHeaders(beforeAbort ? beforeAbort.rawHeaders : xhr.getAllResponseHeaders())
@@ -1782,6 +1810,25 @@ export class PostHogReplayNetworkCapture {
     }
     if (body !== NO_ROOM) {
       enqueueXhr(body?.payload, body?.byteLength)
+    }
+  }
+
+  private _rememberXhrBlob(xhr: XMLHttpRequest): void {
+    try {
+      if (xhr.responseType === 'blob' && xhr.response) {
+        this._xhrResponseBlobs.add(xhr.response)
+      }
+    } catch {
+      // Without the link the request can be recorded twice, which is better than not at all.
+    }
+  }
+
+  /** True once for each XHR, so a response that the app's fetch wrapper caches does not hide a later fetch. */
+  private _claimXhrBlob(response: unknown): boolean {
+    try {
+      return this._xhrResponseBlobs.delete((response as { _bodyInit?: object })._bodyInit!)
+    } catch {
+      return false
     }
   }
 
@@ -1996,7 +2043,8 @@ export class PostHogReplayNetworkCapture {
       return fetchPromise.then(
         (response) => {
           const claimed = releaseInFlightAndTryClaim(self._pendingXhrLoadedClaims, isWhatwgFetchResponse(response))
-          if (!self._installed || claimed) {
+          const isRecordedXhr = self._claimXhrBlob(response)
+          if (!self._installed || claimed || isRecordedXhr) {
             return response
           }
           try {
@@ -2134,6 +2182,7 @@ export class PostHogReplayNetworkCapture {
       overflowed: false,
       copyDisabled: false,
       hasOtherChunks: false,
+      hasArrived: false,
     })
   }
 
@@ -2363,7 +2412,11 @@ export class PostHogReplayNetworkCapture {
       }
     }
 
-    const observeRead = (call: () => unknown, finish: (result: unknown) => void): unknown => {
+    const observeRead = (
+      call: () => unknown,
+      finish: (result: unknown) => void,
+      failedAfterRead: (err: unknown) => boolean
+    ): unknown => {
       let result: unknown
       try {
         result = withAppLock(call)
@@ -2381,7 +2434,7 @@ export class PostHogReplayNetworkCapture {
           return value
         },
         (err) => {
-          branch.release()
+          branch.release(failedAfterRead(err))
           throw err
         }
       )
@@ -2422,10 +2475,13 @@ export class PostHogReplayNetworkCapture {
           return value.bind(target)
         }
         // Decided now: by the time the app calls this method, it can have put its own in the same place.
-        const finish = hasReplacedBodyMethod(target)
+        const isReplaced = hasReplacedBodyMethod(target)
+        const finish = isReplaced
           ? () => finishResponse(capture)
           : (result: unknown) => this._finishRead(capture, prop, result)
-        return (...args: unknown[]) => observeRead(() => value.apply(target, args), finish)
+        // json() only starts to parse once it has the whole body.
+        const isParseError = (err: unknown): boolean => !isReplaced && prop === 'json' && err instanceof SyntaxError
+        return (...args: unknown[]) => observeRead(() => value.apply(target, args), finish, isParseError)
       },
     })
   }

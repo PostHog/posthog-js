@@ -571,6 +571,102 @@ describe('session replay network response bodies', () => {
       })
     })
 
+    describe('a json() that rejects', () => {
+      const PAGE = '<html>Bad gateway</html>'
+      const PAGE_INIT = { status: 502, headers: { 'content-type': 'text/html', 'content-length': String(PAGE.length) } }
+
+      // Like expo/fetch, whose json() reads its own text() first.
+      class ExpoResponse {
+        readonly status = PAGE_INIT.status
+        readonly headers = new Headers(PAGE_INIT.headers)
+        constructor(private readonly _read: () => Promise<string>) {}
+        async text(): Promise<string> {
+          return this._read()
+        }
+        async json(): Promise<unknown> {
+          return JSON.parse(await this.text())
+        }
+      }
+      const expoResponse = (read: () => Promise<string>): Response => new ExpoResponse(read) as unknown as Response
+
+      it.each<[string, () => Response]>([
+        ['a Response', () => new Response(PAGE, PAGE_INIT)],
+        ['expo/fetch', () => expoResponse(async () => PAGE)],
+      ])('keeps the size of a whole body that is not JSON, for %s', async (_name, respond) => {
+        await createClient()
+        appResponse = respond
+        await expect((await fetch(APP_URL)).json()).rejects.toBeInstanceOf(SyntaxError)
+        await drain()
+        expect(recorded()).toHaveLength(1)
+        expect(recorded()[0]).toMatchObject({ responseStatus: 502, transferSize: PAGE.length })
+        expect(recorded()[0]).not.toHaveProperty('responseBody')
+      })
+
+      it('leaves the body to the original when it is the one of a clone', async () => {
+        await createClient()
+        appResponse = () => new Response(PAGE, PAGE_INIT)
+        const response = await fetch(APP_URL)
+        await expect(response.clone().json()).rejects.toBeInstanceOf(SyntaxError)
+        await drain()
+        expect(recorded()).toHaveLength(0)
+        expect(await response.text()).toBe(PAGE)
+        await drain()
+        expect(recorded().map((item) => [item.responseBody, item.transferSize])).toEqual([[PAGE, PAGE.length]])
+      })
+
+      it('keeps the size when the app then cancels the original', async () => {
+        await createClient()
+        appResponse = () => new Response(PAGE, PAGE_INIT)
+        const response = await fetch(APP_URL)
+        await expect(response.clone().json()).rejects.toBeInstanceOf(SyntaxError)
+        await response.body!.cancel()
+        await drain()
+        expect(recorded().map((item) => [item.responseBody, item.transferSize])).toEqual([[undefined, PAGE.length]])
+      })
+
+      const failWith = (error: Error) => async (): Promise<string> => {
+        throw error
+      }
+      it.each<[string, () => Response]>([
+        [
+          'a stream that breaks off',
+          () => {
+            let isFirst = true
+            const stream = new ReadableStream<Uint8Array>({
+              pull(controller) {
+                if (isFirst) {
+                  isFirst = false
+                  controller.enqueue(new TextEncoder().encode('<html>'))
+                } else {
+                  controller.error(new TypeError('Connection lost'))
+                }
+              },
+            })
+            return new Response(stream, PAGE_INIT)
+          },
+        ],
+        ['a transport error', () => expoResponse(failWith(new TypeError('Network request failed')))],
+        ['an abort', () => expoResponse(failWith(new DOMException('Aborted', 'AbortError')))],
+        ['a body that was already used', () => expoResponse(failWith(new TypeError('Body already used')))],
+        [
+          'a parse error of a json() that the app replaced',
+          () =>
+            Object.assign(new Response(PAGE, PAGE_INIT), {
+              json: async () => JSON.parse('not the body'),
+            }),
+        ],
+      ])('has no size after %s', async (_name, respond) => {
+        await createClient()
+        appResponse = respond
+        await expect((await fetch(APP_URL)).json()).rejects.toThrow()
+        await drain()
+        expect(recorded()).toHaveLength(1)
+        expect(recorded()[0].responseStatus).toBe(502)
+        expect(recorded()[0]).not.toHaveProperty('transferSize')
+        expect(recorded()[0]).not.toHaveProperty('responseBody')
+      })
+    })
+
     // A response object of the app's fetch library, with its own json().
     const customResponse = (json: () => Promise<unknown>): Response =>
       ({ ok: true, status: 200, headers: new Headers(JSON_HEADERS), text: async () => '{"raw":1}', json }) as any

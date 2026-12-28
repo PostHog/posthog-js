@@ -1402,6 +1402,84 @@ describe('React Native JS network headers & bodies capture', () => {
       expect(String(maskWarnings[0][0])).not.toContain('/broken')
     })
 
+    it('gives maskCapturedNetworkRequest headers that are already redacted', async () => {
+      const seen: PostHogCapturedNetworkRequest[] = []
+      await createClient({
+        sessionReplayConfig: {
+          captureNetworkHeaders: true,
+          maskCapturedNetworkRequest: (req) => {
+            // A copy, so that a redaction after the callback cannot change it.
+            seen.push(JSON.parse(JSON.stringify(req)))
+            return req
+          },
+        },
+      })
+      pushNativeState(ACTIVE_STATE)
+      FakeXMLHttpRequest.nextResponder = ({ xhr }) => {
+        xhr.status = 200
+        xhr._responseHeaders = 'Set-Cookie: sid=secret\r\nVary: Origin\r\n'
+        xhr._dispatch('load')
+        xhr._dispatch('loadend')
+      }
+
+      const xhr = new XMLHttpRequest()
+      xhr.open('GET', 'https://api.example.com/items')
+      xhr.setRequestHeader('Authorization', 'Bearer secret')
+      xhr.setRequestHeader('X-Gist-Encoded-User-Token', 'secret')
+      xhr.setRequestHeader('Content-Type', 'application/json')
+      xhr.send()
+      await flushMacrotasks()
+
+      expect(seen).toHaveLength(1)
+      expect(seen[0].requestHeaders).toEqual({
+        authorization: 'redacted',
+        'x-gist-encoded-user-token': 'redacted',
+        'content-type': 'application/json',
+      })
+      expect(seen[0].responseHeaders).toEqual({ 'set-cookie': 'redacted', vary: 'Origin' })
+    })
+
+    it.each<[string, (req: PostHogCapturedNetworkRequest) => PostHogCapturedNetworkRequest, number | undefined]>([
+      ['a changed time', (req) => ({ ...req, timestamp: 1_760_000_000_000 }), 1_760_000_000_000],
+      ['the epoch', (req) => ({ ...req, timestamp: 0 }), 0],
+      ['NaN', (req) => ({ ...req, timestamp: NaN }), undefined],
+      ['Infinity', (req) => ({ ...req, timestamp: Infinity }), undefined],
+      ['a string', (req) => ({ ...req, timestamp: '1760000000000' as unknown as number }), undefined],
+      ['no time', ({ timestamp: _timestamp, ...req }) => req, undefined],
+      [
+        'a getter with another answer each time',
+        (req) => {
+          let reads = 0
+          return {
+            ...req,
+            get timestamp(): number {
+              return ++reads
+            },
+          }
+        },
+        1,
+      ],
+    ])('gives the record and its request one time when the callback returns %s', async (_name, mask, expected) => {
+      let startTime: number | undefined
+      await createClient({
+        sessionReplayConfig: {
+          maskCapturedNetworkRequest: (req) => {
+            startTime = req.timestamp
+            return mask(req)
+          },
+        },
+      })
+      pushNativeState(ACTIVE_STATE)
+
+      await (await fetch('https://api.example.com/items')).text()
+      await flushMacrotasks()
+
+      expect(pluginMock.captureNetworkEvent).toHaveBeenCalledTimes(1)
+      const [item, timestampMs] = pluginMock.captureNetworkEvent.mock.calls[0]
+      expect(startTime).toBeGreaterThan(0)
+      expect([item.timestamp, timestampMs]).toEqual([expected ?? startTime, expected ?? startTime])
+    })
+
     it('drops a record whose maskCapturedNetworkRequest returns a revoked Proxy or throwing getter without stalling subsequent queued records', async () => {
       const client = await createClient({
         sessionReplayConfig: {
@@ -1504,6 +1582,140 @@ describe('React Native JS network headers & bodies capture', () => {
         startMirrorState: 'unknown',
       })
     })
+  })
+
+  describe('request bodies that are bytes in memory', () => {
+    const JSON_BYTES = new TextEncoder().encode('{"a":1}')
+    const TOO_LARGE = new Uint8Array(1_000_001).fill(0x61)
+    const inBuffer = (bytes: Uint8Array): { buffer: ArrayBuffer; offset: number } => {
+      const padded = new Uint8Array(bytes.length + 8).fill(0x78)
+      padded.set(bytes, 4)
+      return { buffer: padded.buffer, offset: 4 }
+    }
+    const detached = (): ArrayBuffer => {
+      const buffer = new ArrayBuffer(7)
+      structuredClone(buffer, { transfer: [buffer] })
+      return buffer
+    }
+
+    const post = async (via: string, url: string, body: unknown, contentType = 'application/json'): Promise<void> => {
+      if (via === 'fetch') {
+        const response = fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': contentType },
+          body: body as BodyInit,
+        })
+        await (await response).text()
+        return
+      }
+      const xhr = new XMLHttpRequest()
+      xhr.open('POST', url)
+      xhr.setRequestHeader('Content-Type', contentType)
+      xhr.send(body as XMLHttpRequestBodyInit)
+    }
+
+    const recordedBody = async (via: string, body: unknown, url = 'https://api.example.com/items', type?: string) => {
+      await createClient({ sessionReplayConfig: { captureNetworkBodies: true } })
+      pushNativeState(ACTIVE_STATE)
+      await post(via, url, body, type)
+      await flushMacrotasks()
+      expect(pluginMock.captureNetworkEvent).toHaveBeenCalledTimes(1)
+      return pluginMock.captureNetworkEvent.mock.calls[0][0].requestBody
+    }
+
+    describe.each(['fetch', 'XMLHttpRequest'])('through %s', (via) => {
+      it.each<[string, () => unknown]>([
+        ['a Uint8Array', () => JSON_BYTES.slice()],
+        ['an ArrayBuffer', () => JSON_BYTES.slice().buffer],
+        [
+          'a view of a part of its buffer',
+          () => {
+            const { buffer, offset } = inBuffer(JSON_BYTES)
+            return new Uint8Array(buffer, offset, JSON_BYTES.length)
+          },
+        ],
+        [
+          'a DataView of a part of its buffer',
+          () => {
+            const { buffer, offset } = inBuffer(JSON_BYTES)
+            return new DataView(buffer, offset, JSON_BYTES.length)
+          },
+        ],
+      ])('records %s as text', async (_name, makeBody) => {
+        expect(await recordedBody(via, makeBody())).toBe('{"a":1}')
+      })
+
+      it.each<[string, () => unknown, string | undefined]>([
+        ['the marker for more than the size limit', () => TOO_LARGE, BODY_TOO_LARGE_MARKER],
+        ['a body of exactly the size limit', () => TOO_LARGE.slice(1), 'a'.repeat(1_000_000)],
+        ['nothing for bytes that are not text', () => new Uint8Array([0xff, 0xfe]), undefined],
+        ['nothing for no bytes', () => new Uint8Array(0), undefined],
+        ['nothing for a detached buffer', detached, undefined],
+        [
+          'nothing for a view of a detached buffer',
+          () => {
+            const body = JSON_BYTES.slice()
+            structuredClone(body.buffer, { transfer: [body.buffer] })
+            return body
+          },
+          undefined,
+        ],
+        [
+          'nothing for a view that its buffer became too small for',
+          () => {
+            const buffer = new (ArrayBuffer as any)(8, { maxByteLength: 8 })
+            const body = new Uint8Array(buffer, 4, 4)
+            buffer.resize(2)
+            return body
+          },
+          undefined,
+        ],
+        ['nothing for a Blob', () => new Blob(['{"a":1}']), undefined],
+        ['nothing for a file', () => ({ uri: 'file:///a.json' }), undefined],
+      ])('records %s', async (_name, makeBody, expected) => {
+        expect(await recordedBody(via, makeBody(), undefined, 'text/plain')).toBe(expected)
+      })
+
+      it('records the marker for a denied host', async () => {
+        expect(await recordedBody(via, JSON_BYTES.slice(), 'https://api.segment.io/v1/batch')).toBe(
+          'api.segment.io is in deny list'
+        )
+      })
+
+      it('records nothing for a content type that is never recorded', async () => {
+        expect(await recordedBody(via, JSON_BYTES.slice(), undefined, 'application/octet-stream')).toBeUndefined()
+      })
+    })
+
+    it('records the bytes that were sent when the app reuses the buffer', async () => {
+      await createClient({ sessionReplayConfig: { captureNetworkBodies: true } })
+      pushNativeState(ACTIVE_STATE)
+      const body = JSON_BYTES.slice()
+      const pending = post('fetch', 'https://api.example.com/items', body)
+      body.fill(0x20)
+      await pending
+      await flushMacrotasks()
+      expect(pluginMock.captureNetworkEvent.mock.calls.map(([item]) => item.requestBody)).toEqual(['{"a":1}'])
+    })
+
+    it('scrubs them like other text', async () => {
+      expect(await recordedBody('fetch', new TextEncoder().encode('{"password":"hunter2"}'))).not.toContain('hunter2')
+    })
+
+    it('counts them against the byte limit', async () => {
+      await createClient({ sessionReplayConfig: { captureNetworkBodies: true } })
+      pushNativeState(ACTIVE_STATE)
+      const body = TOO_LARGE.slice(1)
+      for (let i = 0; i < 18; i++) {
+        void post('XMLHttpRequest', `https://api.example.com/big-${i}`, body, 'text/plain')
+      }
+      await waitForExpect(15_000, () =>
+        expect(pluginMock.captureNetworkEvent.mock.calls.length).toBeGreaterThanOrEqual(15)
+      )
+      await flushMacrotasks()
+      // 15 and not 16, as the 11 bytes of each response count too.
+      expect(pluginMock.captureNetworkEvent).toHaveBeenCalledTimes(15)
+    }, 20_000)
   })
 
   describe('PR #6353 review fixes: blob FileReader, async pre-wrapped fetch dedupe, fast size cap, and missing TextDecoder/Blob guards', () => {
@@ -1796,6 +2008,135 @@ describe('React Native JS network headers & bodies capture', () => {
       expect(countByUrl('https://api.example.com/profile')).toBe(1)
       expect(countByUrl('https://api.example.com/same')).toBe(2)
       expect(countByUrl('https://api.example.com/expo-direct')).toBe(2)
+    })
+
+    describe('an app fetch wrapper that awaits and then changes the URL', () => {
+      const APP_URL = 'https://api.example.com/items'
+      const SENT_URL = 'https://api.example.com/items?v=2'
+
+      // Like React Native's fetch: the response keeps the blob of its XMLHttpRequest in `_bodyInit`, also in a clone.
+      const makeResponse = (body: Blob, status = 200): Response =>
+        ({
+          status,
+          headers: new Headers(),
+          _bodyInit: body,
+          text: () => body.text(),
+          clone: () => makeResponse(body, status),
+        }) as unknown as Response
+      const reactNativeFetch = (url: string): Promise<Response> =>
+        new Promise((resolve, reject) => {
+          const xhr = new XMLHttpRequest()
+          xhr.open('GET', url)
+          xhr.responseType = 'blob'
+          xhr.addEventListener('load', () => {
+            const body = xhr.response
+            setTimeout(() => resolve(makeResponse(body, xhr.status)), 0)
+          })
+          xhr.addEventListener('error', () => reject(new TypeError('Network request failed')))
+          xhr.send()
+        })
+      const sendBlobXhr = (url: string): void => {
+        const xhr = new XMLHttpRequest()
+        xhr.open('GET', url)
+        xhr.responseType = 'blob'
+        xhr.send()
+      }
+
+      const recordedUrls = async (
+        wrapper: (url: string) => Promise<Response>,
+        run: () => Promise<unknown> = async () => (await fetch(APP_URL)).text(),
+        sessionReplayConfig: PostHogSessionReplayConfig = { captureNetworkBodies: true }
+      ): Promise<string[]> => {
+        const configFetch = async (): Promise<Response> =>
+          new Response(
+            JSON.stringify({
+              capturePerformance: true,
+              sessionRecording: { endpoint: '/s/', networkPayloadCapture: { recordHeaders: true, recordBody: true } },
+              hasFeatureFlags: false,
+            })
+          )
+        await createClient({
+          sessionReplayConfig,
+          baseFetch: (async (input: RequestInfo | URL) => {
+            await Promise.resolve()
+            return String(input).includes('/config') ? configFetch() : wrapper(String(input))
+          }) as typeof fetch,
+        })
+        pushNativeState(ACTIVE_STATE)
+        globalThis.FileReader = FakeFileReader as unknown as typeof FileReader
+        FakeXMLHttpRequest.nextResponder = ({ url, xhr }) => {
+          const isFailure = url.includes('/fail')
+          xhr.status = isFailure ? 0 : 200
+          xhr.response = isFailure ? '' : new Blob(['{"ok":true}'])
+          xhr._dispatch(isFailure ? 'error' : 'load')
+          xhr._dispatch('loadend')
+        }
+        await run()
+        await flushMacrotasks()
+        return pluginMock.captureNetworkEvent.mock.calls.map(([item]) => item.name).sort()
+      }
+
+      it.each<[string, (url: string) => Promise<Response>, PostHogSessionReplayConfig?]>([
+        ['with bodies', () => reactNativeFetch(SENT_URL)],
+        ['with headers only', () => reactNativeFetch(SENT_URL), { captureNetworkHeaders: true }],
+        ['when it returns a clone', async () => (await reactNativeFetch(SENT_URL)).clone()],
+      ])('is recorded once, as the request that was sent, %s', async (_name, wrapper, config) => {
+        expect(await recordedUrls(wrapper, undefined, config)).toEqual([SENT_URL])
+      })
+
+      it('is recorded once for each of two concurrent requests', async () => {
+        const read = async (): Promise<string> => (await fetch(APP_URL)).text()
+        const run = (): Promise<unknown> => Promise.all([read(), read()])
+        expect(await recordedUrls(() => reactNativeFetch(SENT_URL), run)).toEqual([SENT_URL, SENT_URL])
+      })
+
+      it('leaves the other requests of the wrapper', async () => {
+        const refreshUrl = 'https://api.example.com/refresh'
+        const wrapper = async (): Promise<Response> => {
+          await reactNativeFetch(refreshUrl)
+          return reactNativeFetch(SENT_URL)
+        }
+        expect(await recordedUrls(wrapper)).toEqual([SENT_URL, refreshUrl])
+      })
+
+      it('leaves a fetch that did not use the XMLHttpRequest that ran meanwhile', async () => {
+        const wrapper = async (): Promise<Response> => {
+          sendBlobXhr(SENT_URL)
+          return makeResponse(new Blob(['{"native":true}']))
+        }
+        expect(await recordedUrls(wrapper)).toEqual([APP_URL, SENT_URL])
+      })
+
+      it('leaves a later fetch that the wrapper answers with an earlier response', async () => {
+        let cached: Response | undefined
+        const wrapper = async (): Promise<Response> => (cached ??= await reactNativeFetch(SENT_URL)).clone()
+        const run = async (): Promise<void> => {
+          await (await fetch(APP_URL)).text()
+          await (await fetch(APP_URL)).text()
+        }
+        expect(await recordedUrls(wrapper, run)).toEqual([APP_URL, SENT_URL])
+      })
+
+      it('does not read the response of an XMLHttpRequest that runs without a fetch', async () => {
+        const read = vi.fn(() => new Blob(['{"ok":true}']))
+        const run = async (): Promise<void> => {
+          FakeXMLHttpRequest.nextResponder = ({ xhr }) => {
+            Object.defineProperty(xhr, 'response', { get: read })
+            xhr.status = 200
+            xhr._dispatch('loadend')
+          }
+          sendBlobXhr(SENT_URL)
+        }
+        const urls = await recordedUrls(() => reactNativeFetch(SENT_URL), run, { captureNetworkHeaders: true })
+        expect(urls).toEqual([SENT_URL])
+        expect(read).not.toHaveBeenCalled()
+      })
+
+      it('is still recorded twice when it fails, as nothing links the error to its XMLHttpRequest', async () => {
+        const failUrl = 'https://api.example.com/fail'
+        const run = (): Promise<unknown> => expect(fetch(APP_URL)).rejects.toThrow('Network request failed')
+        expect(await recordedUrls(() => reactNativeFetch(failUrl), run)).toEqual([failUrl, APP_URL])
+      })
     })
 
     it('skips TextEncoder.prototype.encode when text.length exceeds 1,000,000 across XHR request, XHR text, XHR json, and non-streaming fetch', async () => {
