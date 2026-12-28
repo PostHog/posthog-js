@@ -3678,6 +3678,35 @@ describe('React Native JS network headers & bodies capture', () => {
       })
       pushNativeState(ACTIVE_STATE)
 
+      // 0. React Native's Request has no `body`, and Expo SDK 56 sends its _bodyInit.
+      const nodeRequest = globalThis.Request
+      class ReactNativeRequest {
+        method = 'POST'
+        bodyUsed = false
+        headers = new Headers({ 'content-type': 'application/json' })
+        constructor(
+          readonly url: string,
+          readonly _bodyInit?: string,
+          readonly _noBody?: boolean
+        ) {}
+        async text(): Promise<string> {
+          return this._bodyInit ?? ''
+        }
+      }
+      globalThis.Request = ReactNativeRequest as unknown as typeof Request
+      try {
+        for (const [url, bodyInit, noBody] of [
+          ['https://api.example.com/rn-request', '{"a":1}', undefined],
+          ['https://api.example.com/rn-request-without-body', '', true],
+        ] as const) {
+          await (await fetch(new ReactNativeRequest(url, bodyInit, noBody) as unknown as Request)).text()
+        }
+        const withInit = new ReactNativeRequest('https://api.example.com/rn-request-init', '{"a":1}')
+        await (await fetch(withInit as unknown as Request, { body: '{"init":1}' })).text()
+      } finally {
+        globalThis.Request = nodeRequest
+      }
+
       // 1. Real Request with body (ReadableStream) and no init.body -> unknown requestBodySize -> transferSize undefined.
       const realReq = new Request('https://api.example.com/real-request', {
         method: 'POST',
@@ -3700,6 +3729,16 @@ describe('React Native JS network headers & bodies capture', () => {
       await flushMacrotasks()
 
       const byUrl = new Map(pluginMock.captureNetworkEvent.mock.calls.map(([item]) => [item.name, item]))
+      expect(
+        ['rn-request', 'rn-request-without-body', 'rn-request-init'].map((path) => {
+          const item = byUrl.get(`https://api.example.com/${path}`)
+          return [item?.requestBody, item?.transferSize]
+        })
+      ).toEqual([
+        ['{"a":1}', 18],
+        [undefined, 11],
+        ['{"init":1}', 21],
+      ])
       expect(byUrl.get('https://api.example.com/real-request')).toMatchObject({
         method: 'POST',
         responseStatus: 200,

@@ -814,6 +814,30 @@ describe('session replay network response bodies', () => {
       }
     )
 
+    it.each<[string, '' | 'text' | 'blob', string, string, unknown, string | undefined]>([
+      ['no', '', 'readystatechange', 'responseText', 'decrypted', undefined],
+      ['no', 'text', 'load', 'responseText', 'decrypted', undefined],
+      ['no', 'blob', 'load', 'response', new Blob(['decrypted'], { type: 'text/plain' }), undefined],
+      ['the received', '', 'load', 'note', 'decrypted', 'received'],
+    ])(
+      "records %s body when responseType is '%s' and a %s handler sets its own %s",
+      async (_name, responseType, event, member, value, responseBody) => {
+        await createClient()
+        const xhr = startXhr(APP_URL, responseType)
+        xhr.receiveHeaders({ headers: 'content-type: text/plain\r\ncontent-length: 8\r\n' })
+        xhr.addEventListener(event, () => {
+          if (xhr.readyState === 4) {
+            Object.defineProperty(xhr, member, { value, configurable: true })
+          }
+        })
+        xhr.complete(responseType === 'blob' ? new Blob(['received'], { type: 'text/plain' }) : 'received')
+        await drain()
+        expect(recorded().map((item) => [item.responseStatus, item.responseBody, item.transferSize])).toEqual([
+          [200, responseBody, 8],
+        ])
+      }
+    )
+
     it("records no body for a responseType 'json' that was not JSON", async () => {
       await createClient()
       sendXhr(APP_URL, { responseType: 'json', response: null })

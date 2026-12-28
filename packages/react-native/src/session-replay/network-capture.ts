@@ -659,6 +659,12 @@ const isUnreadableRequestBody = (body: unknown): boolean => {
   return !(body instanceof ArrayBuffer || ArrayBuffer.isView(body))
 }
 
+/** React Native's Request has no `body`. Its fetch and expo/fetch send what the constructor kept in `_bodyInit`. */
+const getRequestBody = (request: Request): unknown => {
+  const { _bodyInit, _noBody } = request as { _bodyInit?: unknown; _noBody?: boolean }
+  return request.body ?? (_noBody === true ? undefined : _bodyInit) ?? undefined
+}
+
 /** Can throw, for example when there is no memory for the copy. */
 const captureRequestBody = (
   body: unknown,
@@ -1885,17 +1891,18 @@ export class PostHogReplayNetworkCapture {
     const requestBytes = requestBody?.byteLength ?? 0
     const responseType = xhr.responseType ?? ''
     let body: CapturedResponseBody | undefined
+    // A member that app code replaced can hold what it decrypted, so it is not read.
     try {
       // Never touch xhr.responseText for 'blob', 'arraybuffer' or 'document' (InvalidStateError).
       if (responseType === '' || responseType === 'text') {
-        const text = xhr.responseText
+        const text = isReplacedMember(xhr, 'responseText') ? undefined : xhr.responseText
         if (typeof text === 'string') {
           body = this._copyIfRoom(start, requestBytes, text.length, () => classifyResponseText(text))
         }
       } else if (responseType === 'arraybuffer') {
         state.readResponse?.()
         body = state.responseBuffer
-      } else if (responseType === 'blob') {
+      } else if (responseType === 'blob' && !isReplacedMember(xhr, 'response')) {
         // React Native's whatwg-fetch uses this response type.
         this._readBlob(xhr.response, rawResponseHeaders['content-type'], start, requestBytes, enqueueXhr)
         return
@@ -2089,9 +2096,7 @@ export class PostHogReplayNetworkCapture {
           rawUrl = input.url
           method = input.method || 'GET'
           requestHeaders = normalizeHeaderMap(input.headers)
-          if (input.body != null) {
-            requestBodyRaw = input.body
-          }
+          requestBodyRaw = getRequestBody(input)
         } else if (input && typeof input === 'object' && typeof (input as { url?: unknown }).url === 'string') {
           rawUrl = (input as { url: string }).url
           if (typeof (input as { method?: unknown }).method === 'string') {
