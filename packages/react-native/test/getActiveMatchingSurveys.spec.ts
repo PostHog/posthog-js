@@ -118,7 +118,7 @@ describe('getActiveMatchingSurveys', () => {
         const surveys = [
           createMockSurvey({
             conditions: {
-              deviceTypes: ['Desktop'],
+              deviceTypes: ['Mobile'],
               deviceTypesMatchType: matchType as SurveyMatchType,
             },
           }),

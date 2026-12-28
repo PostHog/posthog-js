@@ -540,7 +540,7 @@ describe('shared property matching contract', () => {
       'returns false for the inherited Object.prototype key %s as an operator',
       (operator) => {
         const malformedFilters = filter(operator as PropertyOperator, ['target'])
-        expect(matchPropertyFilters(malformedFilters, { property: 'other' })).toBe(false)
+        expect(matchPropertyFilters(malformedFilters, { property: 'target' })).toBe(false)
       }
     )
   })

@@ -354,7 +354,12 @@ describe('doesSurveyUrlMatch', () => {
         (matchType) => {
             mockTargetingUrl('https://example.com/path')
             const survey = {
-                conditions: { url: 'nonexistent.com', urlMatchType: matchType as any, events: null, actions: null },
+                conditions: {
+                    url: 'https://example.com/path',
+                    urlMatchType: matchType as any,
+                    events: null,
+                    actions: null,
+                },
             }
             expect(doesSurveyUrlMatch(survey, host)).toBe(false)
         }
