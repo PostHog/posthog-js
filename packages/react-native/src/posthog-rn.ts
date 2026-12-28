@@ -111,15 +111,19 @@ import {
   addTracingHeaders,
   applyLoadedRemoteConfig,
   applyRecordingSwitch,
+  endStopHold,
   getReplayNetworkCapture,
   hasJsNetworkCaptureOptions,
   hasNetworkCaptureBridge,
   joinReplayNetworkCapture,
   leaveReplayNetworkCapture,
   nextRemoteConfigRequest,
+  onAppStart,
+  onAppStop,
   onNativeSession,
   onNativeSetup,
   onNativeStartRecording,
+  onReplayStartBegins,
   syncReplayNetworkState,
 } from './session-replay/shared-network-capture'
 
@@ -3660,7 +3664,7 @@ export class PostHog extends PostHogCoreBase {
     // A call made while opted out does not change what opt-in restores. On macOS it's a no-op.
     if (!this.optedOut && !isMacOS()) {
       this._sessionReplayWanted = true
-      this._replayNetworkCapture?.onExplicitStart(false)
+      onAppStart(this._replayNetworkClient)
     }
     const request: ManualRecordingStartRequest = { pending: false, retryCount: 0, resumeCurrent }
     this._manualRecordingStartRequest = request
@@ -4041,8 +4045,7 @@ export class PostHog extends PostHogCoreBase {
     this._cancelAutomaticStartRetry()
     this._sessionReplayStartedByApp = false
     // Update the synchronous JS network capture mirror before the async bridge call settles.
-    const networkCapture = this._replayNetworkCapture
-    const stopToken = networkCapture?.onExplicitStop(this.optedOut) ?? null
+    const stop = this.isDisabled ? undefined : onAppStop(this._replayNetworkClient)
     // Holds over an opt-in still in flight. A stop made while opted out is ignored on opt-in.
     if (!this.optedOut) {
       this._sessionReplayWanted = false
@@ -4052,24 +4055,24 @@ export class PostHog extends PostHogCoreBase {
       .catch(() => {})
       .then(async () => {
         // Native can ignore the stop, and then never reports the state that would end the hold.
-        const endStopHold = (): void => {
-          if (stopToken !== null) {
-            networkCapture?.clearPendingLocalStop(stopToken)
+        const endHold = (): void => {
+          if (stop) {
+            endStopHold(stop)
           }
         }
         // Native also ignores a stop until an opt-in reaches it, and the evaluation after that stops it again.
         const optIn = this._replayOptIn
-        const stopped = await this._stopSessionRecording(true, optIn ? undefined : endStopHold)
+        const stopped = await this._stopSessionRecording(true, optIn ? undefined : endHold)
         if (optIn) {
           void optIn.then(() => {
-            endStopHold()
+            endHold()
             return this._syncNativeReplayNetworkState()
           })
         } else if (!stopped) {
-          endStopHold()
+          endHold()
           const synced = await this._syncNativeReplayNetworkState()
-          if (!synced && stopToken !== null) {
-            networkCapture?.reconcileAfterFailedStop(stopToken)
+          if (!synced) {
+            stop?.hold?.controller.reconcileAfterFailedStop(stop.hold.token)
           }
         }
         // With replay off the groups only followed the app's recording, which has ended.
@@ -5433,6 +5436,7 @@ export class PostHog extends PostHogCoreBase {
     if (this._isShutDown) {
       return
     }
+    onReplayStartBegins(this._replayNetworkClient)
     // This evaluation supersedes a pending retry; a failed start below schedules the next one.
     clearTimeout(this._automaticStartRetry?.timer)
     if (this._automaticStartRetry) {

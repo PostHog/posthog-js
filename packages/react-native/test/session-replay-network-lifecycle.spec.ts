@@ -1615,6 +1615,278 @@ describe('session replay network capture lifecycle', () => {
         await settleOptIn(leaving)
         expect(await requestKinds()).toEqual(['headers+bodies'])
       })
+
+      describe('and a start that was already running', () => {
+        const deferIsEnabled = (): (() => void) => {
+          let answer!: () => void
+          pluginMock.isEnabled.mockImplementationOnce(
+            () => new Promise<boolean>((resolve) => (answer = () => resolve(false)))
+          )
+          return () => answer()
+        }
+
+        // Starts recording from a client that has not set native up, up to its wait for isEnabled().
+        const startAndWait = async (client: PostHog): Promise<() => Promise<void>> => {
+          const answer = deferIsEnabled()
+          const calls = pluginMock.isEnabled.mock.calls.length
+          const setups = pluginMock.setup.mock.calls.length
+          void client.startSessionRecording()
+          await waitForExpect(2000, () => expect(pluginMock.isEnabled).toHaveBeenCalledTimes(calls + 1))
+          return async () => {
+            answer()
+            await waitForExpect(2000, () => expect(pluginMock.setup).toHaveBeenCalledTimes(setups + 1))
+            await flushMacrotasks()
+          }
+        }
+
+        const startingClients: Array<[string, () => Promise<PostHog>]> = [
+          ['the only client', () => createShared({ config: PAYLOADS, replay: false })],
+          [
+            'another client of the project',
+            async () => {
+              await createShared({ config: PAYLOADS })
+              return createShared({ config: PAYLOADS, replay: false })
+            },
+          ],
+          [
+            'a client of another project',
+            async () => {
+              await shutDown(await createShared({ config: PAYLOADS, token: 'other-project' }))
+              return createShared({ config: PAYLOADS, replay: false })
+            },
+          ],
+        ]
+
+        it.each(startingClients)('holds until native has stopped, for %s', async (_name, create) => {
+          const client = await create()
+          const finishStart = await startAndWait(client)
+          const finishStop = deferStop()
+          const stopping = client.stopSessionRecording()
+          await finishStart()
+          setNative({ replayActive: true, explicitlyStopped: false })
+          expect(await requestKinds()).toEqual([])
+
+          finishStop()
+          await stopping
+          expect(nativeState!.replayActive).toBe(false)
+          expect(await requestKinds()).toEqual([])
+          await client.startSessionRecording()
+          expect(await requestKinds()).toEqual(['headers+bodies'])
+        })
+
+        it.each(startingClients)(
+          'ends when the app starts again before native answers, for %s',
+          async (_name, create) => {
+            const client = await create()
+            const finishStart = await startAndWait(client)
+            void client.stopSessionRecording()
+            const starting = client.startSessionRecording()
+            await finishStart()
+            await starting
+            expect(nativeState!.replayActive).toBe(true)
+            expect(await requestKinds()).toEqual(['headers+bodies'])
+          }
+        )
+
+        it('holds when the app stops while an automatic start sends the minimum duration', async () => {
+          remoteConfig = {
+            ...PAYLOADS_ON,
+            sessionRecording: { ...PAYLOADS_ON.sessionRecording, eventTriggers: ['go'] },
+          }
+          await createShared({ config: PAYLOADS })
+          const client = await createShared({ config: PAYLOADS, push: true })
+          let answer!: (applied: boolean) => void
+          plugin.setSessionReplayMinimumDuration = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)))
+          try {
+            client.capture('go')
+            await waitForExpect(2000, () => expect(plugin.setSessionReplayMinimumDuration).toHaveBeenCalledTimes(1))
+            const finishStop = deferStop()
+            const stopping = client.stopSessionRecording()
+            answer(true)
+            await waitForExpect(2000, () => expect(plugin.startRecording).toHaveBeenCalledTimes(1))
+            await flushMacrotasks()
+            expect(nativeState!.replayActive).toBe(true)
+            expect(await requestKinds()).toEqual([])
+
+            finishStop()
+            await stopping
+            expect(await requestKinds()).toEqual([])
+          } finally {
+            delete plugin.setSessionReplayMinimumDuration
+          }
+        })
+
+        it('holds back the start of another client only until native answers', async () => {
+          const first = await createShared({ config: PAYLOADS })
+          const second = await createShared({ config: HEADERS, replay: false })
+          const finishStart = await startAndWait(second)
+          const finishStop = deferStop()
+          const stopping = first.stopSessionRecording()
+          await finishStart()
+          expect(nativeState!.replayActive).toBe(true)
+          expect(await requestKinds()).toEqual([])
+
+          finishStop()
+          await stopping
+          setNative({ replayActive: true, explicitlyStopped: false, replayActivationGeneration: 9 })
+          expect(await requestKinds()).toEqual(['headers'])
+        })
+      })
+
+      it('holds when its client has not loaded its storage yet', async () => {
+        await createShared({ config: PAYLOADS })
+        let load!: () => void
+        const loaded = new Promise<null>((resolve) => (load = () => resolve(null)))
+        const client = new PostHogClient('shared-project', {
+          host: HOST,
+          customStorage: { getItem: () => loaded, setItem: async () => {} },
+          preloadFeatureFlags: false,
+          captureAppLifecycleEvents: false,
+        })
+        clients.push(client)
+        const stopping = client.stopSessionRecording()
+        expect(await requestKinds()).toEqual([])
+        load()
+        await stopping
+        expect(plugin.stopRecording).toHaveBeenCalledTimes(1)
+        expect(await requestKinds()).toEqual([])
+      })
+
+      it('is not one of a disabled client', async () => {
+        await createShared({ config: PAYLOADS })
+        const disabled = new PostHogClient('shared-project', { host: HOST, persistence: 'memory', disabled: true })
+        clients.push(disabled)
+        const respond = startRequest()
+        await disabled.stopSessionRecording()
+        await respond()
+        expect(appRecords()).toHaveLength(1)
+      })
+
+      it('does not hold back a client that brings the first network options and starts after it', async () => {
+        const first = await createShared()
+        const finishStop = deferStop()
+        const stopping = first.stopSessionRecording()
+        await createShared({ config: PAYLOADS })
+        expect(await requestKinds()).toEqual(['headers+bodies'])
+        finishStop()
+        await stopping
+      })
+    })
+
+    describe('globals that cannot be patched', () => {
+      const restores: Array<() => void> = []
+      const WARNING = 'Session replay network capture failed to start'
+
+      const lockFetch = (): void => {
+        const unlocked = globalThis.fetch
+        const define = (writable: boolean): void => {
+          Object.defineProperty(globalThis, 'fetch', {
+            value: unlocked,
+            writable,
+            configurable: true,
+            enumerable: true,
+          })
+        }
+        define(false)
+        restores.push(() => define(true))
+      }
+      const lockXhr = (lock: (proto: XMLHttpRequest) => void): void => {
+        class LockedXMLHttpRequest extends CompletingXMLHttpRequest {}
+        lock(LockedXMLHttpRequest.prototype as unknown as XMLHttpRequest)
+        globalThis.XMLHttpRequest = LockedXMLHttpRequest as unknown as typeof XMLHttpRequest
+      }
+      const locks: Array<[string, () => void]> = [
+        ['a read-only fetch', lockFetch],
+        ['a frozen XMLHttpRequest prototype', () => lockXhr((proto) => Object.freeze(proto))],
+        [
+          'a read-only XMLHttpRequest send()',
+          () => lockXhr((proto) => Object.defineProperty(proto, 'send', { value: proto.send, writable: false })),
+        ],
+        // Takes the new methods, but not the marker that says whose they are.
+        [
+          'a sealed XMLHttpRequest prototype',
+          () =>
+            lockXhr((proto) => {
+              for (const method of ['open', 'setRequestHeader', 'send', 'abort'] as const) {
+                Object.defineProperty(proto, method, { value: proto[method], writable: true, configurable: true })
+              }
+              Object.seal(proto)
+            }),
+        ],
+      ]
+
+      let warn: ReturnType<typeof vi.spyOn>
+      const warnings = (): unknown[] => warn.mock.calls.filter((args) => args.join(' ').includes(WARNING))
+
+      beforeEach(() => {
+        warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      })
+
+      afterEach(() => {
+        restores.splice(0).forEach((restore) => restore())
+        warn.mockRestore()
+      })
+
+      it.each(locks)('do not stop the client or native setup(): %s', async (_name, lock) => {
+        lock()
+        const { fetch: appFetch } = globalThis
+        const { open, setRequestHeader, send, abort } = XMLHttpRequest.prototype
+        await createShared({ config: PAYLOADS })
+        expect(sentNetworkTelemetry()).toEqual([false])
+        expect(warnings()).toHaveLength(1)
+        expect(stateListeners.size).toBe(0)
+        expect(globalThis.fetch).toBe(appFetch)
+        const proto = XMLHttpRequest.prototype
+        expect([proto.open, proto.setRequestHeader, proto.send, proto.abort]).toEqual([
+          open,
+          setRequestHeader,
+          send,
+          abort,
+        ])
+        expect(await requestKinds()).toEqual([])
+
+        await createShared({ config: HEADERS })
+        expect(sentNetworkTelemetry()).toEqual([false, false])
+        expect(warnings()).toHaveLength(1)
+      })
+
+      it('do not stop native setup() when capture starts with it', async () => {
+        await shutDown(await createShared())
+        lockFetch()
+        await createShared({ config: HEADERS, token: 'other-project' })
+        expect(sentNetworkTelemetry()).toEqual([true, false])
+        expect(warnings()).toHaveLength(1)
+        expect(stateListeners.size).toBe(0)
+      })
+
+      it('do not stop the client or a later native setup() when the app locks them after capture started', async () => {
+        await createShared({ config: PAYLOADS })
+        await shutDown(await createShared({ config: PAYLOADS }))
+        lockFetch()
+        await createShared({ config: PAYLOADS, token: 'other-project' })
+        expect(sentNetworkTelemetry()).toEqual([false, false, false])
+        expect(warnings()).toHaveLength(1)
+        expect(await requestKinds()).toEqual([])
+      })
+
+      it('do not make shutdown() fail when the app locks them after capture started', async () => {
+        const client = await createShared({ config: PAYLOADS })
+        lockFetch()
+        await shutDown(client)
+        expect(stateListeners.size).toBe(0)
+        expect(await requestKinds()).toEqual([])
+      })
+
+      it('keep native network recording off while a live client has a mask callback', async () => {
+        lockFetch()
+        const masking = await createShared({ config: MASK })
+        await createShared()
+        expect(sentNetworkTelemetry()).toEqual([false, false])
+
+        await shutDown(masking)
+        await createShared()
+        expect(sentNetworkTelemetry()).toEqual([false, false, true])
+      })
     })
 
     describe('a client of another project', () => {
