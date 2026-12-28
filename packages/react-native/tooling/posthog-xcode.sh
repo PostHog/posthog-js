@@ -12,7 +12,7 @@ set -x -e
 # (Xcode runs build phases with a minimal PATH)
 export PATH="/usr/bin:/usr/local/bin:/opt/homebrew/bin:$HOME/.cargo/bin:$HOME/.local/bin:$HOME/.posthog:$PATH"
 # The npm launchers of hog and posthog-cli need node, which a version manager can leave off that PATH.
-if [[ "${NODE_BINARY:-}" == /* ]] && [ -x "$NODE_BINARY" ]; then
+if [[ "${NODE_BINARY:-}" == /* ]] && [ -f "$NODE_BINARY" ] && [ -x "$NODE_BINARY" ]; then
   export PATH="$PATH:$(dirname "$NODE_BINARY")"
 fi
 
@@ -183,7 +183,7 @@ find_posthog_tool() {
     return
   fi
   # The app's own install, found without npm. Its launcher cannot start without node.
-  if [ -n "${PROJECT_DIR:-}" ] && [ -x "$PROJECT_DIR/../node_modules/.bin/$name" ] && command -v node >/dev/null; then
+  if [ -n "${PROJECT_DIR:-}" ] && [ -f "$PROJECT_DIR/../node_modules/.bin/$name" ] && [ -x "$PROJECT_DIR/../node_modules/.bin/$name" ] && command -v node >/dev/null; then
     echo "$PROJECT_DIR/../node_modules/.bin/$name"
     return
   fi

@@ -26,6 +26,7 @@ const ISOLATED_SCRIPT_PATH = path.join(ISOLATION_DIR, 'posthog-xcode.sh')
 const ISOLATED_BIN = path.join(ISOLATION_DIR, 'bin')
 // The wrapper adds NODE_BINARY's directory to PATH, so node gets a directory without the runner's CLIs.
 const ISOLATED_NODE = path.join(ISOLATED_BIN, 'node')
+const ISOLATED_NODE_DIR = path.join(ISOLATED_BIN, 'dir')
 
 const writeIsolatedScript = (): void => {
   const contents = fs.readFileSync(SCRIPT_PATH, 'utf8')
@@ -36,6 +37,7 @@ const writeIsolatedScript = (): void => {
 
   fs.writeFileSync(ISOLATED_SCRIPT_PATH, contents.replace(pathLine, 'export PATH="$PATH"'), { mode: 0o755 })
   fs.mkdirSync(ISOLATED_BIN)
+  fs.mkdirSync(ISOLATED_NODE_DIR)
   fs.writeFileSync(path.join(ISOLATED_BIN, 'npm'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
   fs.symlinkSync(process.execPath, ISOLATED_NODE)
 }
@@ -374,6 +376,7 @@ describe('posthog-xcode.sh release version resolution', () => {
           HOME: homeDir,
           INFOPLIST_FILE: 'ExampleApp/Info.plist',
           MARKETING_VERSION: '1.0',
+          NODE_BINARY: ISOLATED_NODE,
           POSTHOG_PLIST_BUDDY: plistBuddyPath,
           PRODUCT_BUNDLE_IDENTIFIER: 'com.example.app',
           SRCROOT: sourceRoot,
@@ -915,6 +918,7 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
       ['unset', ''],
       ['a bare command name', 'node'],
       ['a missing file', '/nonexistent/bin/node'],
+      ['a directory', ISOLATED_NODE_DIR],
     ])('keeps using a native hog on PATH when NODE_BINARY is %s', (_case, nodeBinary) => {
       fs.writeFileSync(path.join(systemBin, 'hog'), HOG, { mode: 0o755 })
 
