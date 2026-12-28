@@ -32,6 +32,11 @@ RCT_EXTERN_METHOD(captureNetworkEvent:(NSDictionary)request
 RCT_EXTERN_METHOD(getSessionReplayNetworkState:(RCTPromiseResolveBlock)resolve
                  reject:(RCTPromiseRejectBlock)reject)
 
+RCT_EXTERN_METHOD(turnOffNetworkRecording:(NSString)projectToken
+                 host:(NSString)host
+                 resolve:(RCTPromiseResolveBlock)resolve
+                 reject:(RCTPromiseRejectBlock)reject)
+
 RCT_EXTERN_METHOD(endSession:(RCTPromiseResolveBlock)resolve
                  reject:(RCTPromiseRejectBlock)reject)
 

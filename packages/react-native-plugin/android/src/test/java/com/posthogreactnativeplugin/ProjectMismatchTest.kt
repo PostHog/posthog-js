@@ -160,6 +160,38 @@ class ProjectMismatchTest {
     assertFalse(PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry)
   }
 
+  private fun turnOffNetworkRecording(
+    projectToken: String,
+    host: String = "http://localhost:1",
+  ): Any? = FakePromise().also { module.turnOffNetworkRecordingOnUiThread(projectToken, host, it) }.value
+
+  @Test
+  fun `turnOffNetworkRecording turns network capture off for the running project only`() {
+    val forwarder = PosthogReactNativePlugin.networkForwarder
+    forwarder.captureNetworkTelemetry = true
+
+    assertEquals(false, turnOffNetworkRecording("phc_running"))
+    assertTrue(forwarder.captureNetworkTelemetry)
+
+    PosthogReactNativePlugin.bridgesIdentity = true
+    assertEquals(false, turnOffNetworkRecording("phc_other"))
+    assertTrue(forwarder.captureNetworkTelemetry)
+
+    assertEquals(true, turnOffNetworkRecording("phc_running"))
+    assertFalse(forwarder.captureNetworkTelemetry)
+    assertEquals(true, turnOffNetworkRecording("phc_running"))
+  }
+
+  @Test
+  fun `turnOffNetworkRecording leaves network capture on before setup`() {
+    PosthogReactNativePlugin.bridgesIdentity = true
+    PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry = true
+    PostHog.close()
+
+    assertEquals(false, turnOffNetworkRecording("phc_running"))
+    assertTrue(PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry)
+  }
+
   @Test
   fun `leaves network capture on when sdkReplayConfig is null on project mismatch`() {
     PosthogReactNativePlugin.bridgesIdentity = true

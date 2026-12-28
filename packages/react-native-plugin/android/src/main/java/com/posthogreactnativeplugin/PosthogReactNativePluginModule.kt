@@ -439,6 +439,41 @@ class PosthogReactNativePluginModule(
     }
   }
 
+  /**
+   * Turns native network recording off for a JS client whose mask callback has to see every request. Changes only that
+   * setting, never the recorder. Runs on the UI thread like `setup()`, so a `setup()` that JS sent before can't turn
+   * it on again afterwards.
+   */
+  @ReactMethod
+  override fun turnOffNetworkRecording(
+    projectToken: String,
+    host: String,
+    promise: Promise,
+  ) {
+    UiThreadUtil.runOnUiThread { turnOffNetworkRecordingOnUiThread(projectToken, host, promise) }
+  }
+
+  // Unlike on iOS, an app-owned instance of the project counts too: the interceptor is the plugin's own.
+  internal fun turnOffNetworkRecordingOnUiThread(
+    projectToken: String,
+    host: String,
+    promise: Promise,
+  ) {
+    try {
+      val runsProject =
+        isSharedInstanceSetUp() &&
+          PosthogReactNativePlugin.bridgesIdentity &&
+          isSameProjectAsRunning(PostHog.getConfig(), PosthogReactNativePlugin.ownConfig, projectToken, host)
+      if (runsProject) {
+        PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry = false
+      }
+      promise.resolve(runsProject)
+    } catch (e: Throwable) {
+      logError("turnOffNetworkRecording", e)
+      promise.resolve(false)
+    }
+  }
+
   @ReactMethod
   override fun captureNetworkEvent(
     request: ReadableMap,

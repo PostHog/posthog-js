@@ -44,7 +44,7 @@ internal class PostHogNetworkForwardingInterceptor private constructor(
 
   internal constructor(delegate: Interceptor) : this(customDelegate = delegate, postHog = null)
 
-  /** What JS `setup()` last asked for. Until it runs, the value stored by the last launch applies. */
+  /** What JS last asked for. Until its `setup()` runs, the value stored by the last launch applies. */
   internal var captureNetworkTelemetry: Boolean
     get() = jsCaptureNetworkTelemetry ?: readNetworkCaptureMirror()
     set(value) {

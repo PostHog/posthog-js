@@ -25,6 +25,7 @@ vi.mock('../src/optional/OptionalPlugin', () => ({
     isReplayNetworkCaptureSupported: vi.fn(() => true),
     captureNetworkEvent: vi.fn(async () => true),
     getSessionReplayNetworkState: vi.fn(async () => mockState.current),
+    turnOffNetworkRecording: vi.fn(async () => true),
     addSessionReplayNetworkStateListener: vi.fn((listener: (state: PostHogSessionReplayNetworkState) => void) => {
       stateListeners.add(listener)
       return () => {
@@ -44,6 +45,7 @@ type MutablePluginMock = {
   isReplayNetworkCaptureSupported?: ReturnType<typeof vi.fn>
   captureNetworkEvent?: ReturnType<typeof vi.fn>
   getSessionReplayNetworkState?: ReturnType<typeof vi.fn>
+  turnOffNetworkRecording?: ReturnType<typeof vi.fn>
   addSessionReplayNetworkStateListener?: ReturnType<typeof vi.fn>
 }
 
@@ -52,6 +54,7 @@ const pluginMock = OptionalReactNativePlugin as unknown as MutablePluginMock
 const defaultIsReplayNetworkCaptureSupported = pluginMock.isReplayNetworkCaptureSupported!
 const defaultCaptureNetworkEvent = pluginMock.captureNetworkEvent!
 const defaultGetSessionReplayNetworkState = pluginMock.getSessionReplayNetworkState!
+const defaultTurnOffNetworkRecording = pluginMock.turnOffNetworkRecording!
 const defaultAddSessionReplayNetworkStateListener = pluginMock.addSessionReplayNetworkStateListener!
 
 const TOKEN = 'test-token'
@@ -172,9 +175,11 @@ describe('React Native JS network capture session activity and native bridge gua
     pluginMock.isReplayNetworkCaptureSupported = defaultIsReplayNetworkCaptureSupported
     pluginMock.captureNetworkEvent = defaultCaptureNetworkEvent
     pluginMock.getSessionReplayNetworkState = defaultGetSessionReplayNetworkState
+    pluginMock.turnOffNetworkRecording = defaultTurnOffNetworkRecording
     pluginMock.addSessionReplayNetworkStateListener = defaultAddSessionReplayNetworkStateListener
     defaultIsReplayNetworkCaptureSupported.mockReturnValue(true)
     defaultGetSessionReplayNetworkState.mockImplementation(async () => mockState.current)
+    defaultTurnOffNetworkRecording.mockImplementation(async () => true)
     pluginMock.stopRecording.mockImplementation(async () => {})
     pluginMock.startRecording.mockImplementation(async () => {})
     pluginMock.isEnabled.mockImplementation(async () => true)
@@ -266,6 +271,7 @@ describe('React Native JS network capture session activity and native bridge gua
     it('warns once, keeps native captureNetworkTelemetry: true, and does not patch fetch when old plugin lacks captureNetworkEvent without a mask callback', async () => {
       delete pluginMock.captureNetworkEvent
       delete pluginMock.getSessionReplayNetworkState
+      delete pluginMock.turnOffNetworkRecording
       delete pluginMock.isReplayNetworkCaptureSupported
       delete pluginMock.addSessionReplayNetworkStateListener
 
@@ -287,6 +293,7 @@ describe('React Native JS network capture session activity and native bridge gua
     it('warns once, keeps captureNetworkTelemetry: false, and does not patch fetch when old plugin lacks captureNetworkEvent with maskCapturedNetworkRequest', async () => {
       delete pluginMock.captureNetworkEvent
       delete pluginMock.getSessionReplayNetworkState
+      delete pluginMock.turnOffNetworkRecording
       delete pluginMock.isReplayNetworkCaptureSupported
       delete pluginMock.addSessionReplayNetworkStateListener
 
@@ -346,6 +353,7 @@ describe('React Native JS network capture session activity and native bridge gua
     it('respects explicit captureNetworkTelemetry: false and warns once on an old plugin', async () => {
       delete pluginMock.captureNetworkEvent
       delete pluginMock.getSessionReplayNetworkState
+      delete pluginMock.turnOffNetworkRecording
       delete pluginMock.isReplayNetworkCaptureSupported
       delete pluginMock.addSessionReplayNetworkStateListener
 
@@ -543,9 +551,11 @@ describe('React Native JS network capture session activity and native bridge gua
       captureNetworkHeaders = true,
       enableSessionReplay = true,
       storedConfig = DEFAULT_REMOTE_CONFIG,
+      sessionReplayConfig = { captureNetworkHeaders },
     }: {
       token?: string
       captureNetworkHeaders?: boolean
+      sessionReplayConfig?: PostHogSessionReplayConfig
       enableSessionReplay?: boolean
       storedConfig?: object
     } = {}): Promise<PostHog> => {
@@ -559,7 +569,7 @@ describe('React Native JS network capture session activity and native bridge gua
         capturePushNotificationSubscriptions: false,
         capturePushNotificationOpened: false,
         errorTracking: { autocapture: false },
-        sessionReplayConfig: { captureNetworkHeaders },
+        sessionReplayConfig,
       })
       clients.push(client)
       await client.ready()
@@ -679,6 +689,192 @@ describe('React Native JS network capture session activity and native bridge gua
 
       pushNativeState(ACTIVE_STATE)
       await expectCapturedBy(client)
+    })
+
+    describe('with a mask callback, next to native network recording', () => {
+      const MASKED_URL = 'https://api.example.com/masked'
+      const MASK: PostHogSessionReplayConfig = {
+        maskCapturedNetworkRequest: (item) => (item.url === MASKED_URL ? null : { ...item, url: `${item.url}?masked` }),
+      }
+
+      const startNativeRecording = async (): Promise<PostHog> => {
+        const { client } = await createClient()
+        await settle()
+        expect(pluginMock.setup.mock.calls[0][2].sessionReplay.sdkReplayConfig.captureNetworkTelemetry).toBe(true)
+        expect(stateListeners.size).toBe(0)
+        return client
+      }
+      const addMaskClient = (enableSessionReplay = false): Promise<PostHog> =>
+        addClient({ enableSessionReplay, sessionReplayConfig: MASK })
+      const recordedNames = async (): Promise<string[]> => (await recordItems()).map(({ item }) => item.name)
+      const expectOnlyNetworkSettingChanged = (): void => {
+        expect(pluginMock.setup).toHaveBeenCalledTimes(1)
+        expect(pluginMock.startRecording).not.toHaveBeenCalled()
+        expect(pluginMock.stopRecording).not.toHaveBeenCalled()
+      }
+
+      it('turns that off and lets the callback see every request', async () => {
+        await startNativeRecording()
+        await addMaskClient()
+
+        expect(defaultTurnOffNetworkRecording.mock.calls).toEqual([[TOKEN, HOST]])
+        expect(await recordedNames()).toEqual([`${ITEM_URL}?masked`])
+        defaultCaptureNetworkEvent.mockClear()
+        await (await fetch(MASKED_URL)).text()
+        await settle()
+        expect(defaultCaptureNetworkEvent).not.toHaveBeenCalled()
+        expectOnlyNetworkSettingChanged()
+      })
+
+      it('does not record before native has turned that off, and asks once per client', async () => {
+        let answer!: (isOff: boolean) => void
+        defaultTurnOffNetworkRecording.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+        await startNativeRecording()
+        await addMaskClient()
+        await expectNoCapture()
+
+        answer(true)
+        await settle()
+        expect(await recordedNames()).toEqual([`${ITEM_URL}?masked`])
+        await addMaskClient()
+        expect(defaultTurnOffNetworkRecording).toHaveBeenCalledTimes(1)
+        expect(await recordedNames()).toEqual([`${ITEM_URL}?masked`])
+      })
+
+      it('keeps the settings of the client that records when the new one waits to record', async () => {
+        const first = await startNativeRecording()
+        pluginMock.isEnabled.mockImplementation(() => new Promise(() => {}))
+        const second = await addClient({ sessionReplayConfig: { ...MASK, captureNetworkHeaders: true } })
+        expect((await recordItems()).map(({ item }) => [item.name, item.requestHeaders])).toEqual([
+          [`${ITEM_URL}?masked`, undefined],
+        ])
+        expectOnlyNetworkSettingChanged()
+
+        await shutDown(second)
+        expect(await recordedNames()).toEqual([ITEM_URL])
+        await shutDown(first)
+      })
+
+      it('turns that off when the client that had it on is gone', async () => {
+        await shutDown(await startNativeRecording())
+        pluginMock.stopRecording.mockClear()
+        await addMaskClient()
+        expect(defaultTurnOffNetworkRecording).toHaveBeenCalledTimes(1)
+        expect(await recordedNames()).toEqual([])
+        expectOnlyNetworkSettingChanged()
+      })
+
+      it('records once when two clients with a callback wait for native', async () => {
+        const answers: Array<(isOff: boolean) => void> = []
+        defaultTurnOffNetworkRecording.mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
+        await startNativeRecording()
+        await addMaskClient()
+        await addMaskClient()
+        expect(answers).toHaveLength(2)
+        for (const answer of answers) {
+          answer(true)
+          await settle()
+        }
+        expect(stateListeners.size).toBe(1)
+        expect(await recordedNames()).toEqual([`${ITEM_URL}?masked`])
+      })
+
+      it('lets the callback see the requests of a recording that the first client starts again', async () => {
+        const first = await startNativeRecording()
+        await first.stopSessionRecording()
+        await addMaskClient()
+        mockState.current = { ...ACTIVE_STATE, replayActivationGeneration: 2, stopGeneration: 1 }
+        await first.startSessionRecording()
+        expect(pluginMock.setup).toHaveBeenCalledTimes(1)
+        expect(await recordedNames()).toEqual([`${ITEM_URL}?masked`])
+      })
+
+      it('keeps recording for the first client when the new one shuts down before native answers', async () => {
+        let answer!: (isOff: boolean) => void
+        defaultTurnOffNetworkRecording.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+        await startNativeRecording()
+        await shutDown(await addMaskClient())
+        answer(true)
+        await settle()
+        expect(await recordedNames()).toEqual([ITEM_URL])
+      })
+
+      it('ignores an answer from before a later setup() that turned native recording on again', async () => {
+        let answer!: (isOff: boolean) => void
+        defaultTurnOffNetworkRecording.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+        await startNativeRecording()
+        await shutDown(await addMaskClient())
+        await addClient({ sessionReplayConfig: {} })
+        expect(pluginMock.setup.mock.calls[1][2].sessionReplay.sdkReplayConfig.captureNetworkTelemetry).toBe(true)
+
+        answer(true)
+        await settle()
+        await expectNoCapture()
+      })
+
+      it.each<[string, () => void]>([
+        ['the plugin lacks the method', () => delete pluginMock.turnOffNetworkRecording],
+        ['native refuses', () => defaultTurnOffNetworkRecording.mockImplementation(async () => false)],
+        [
+          'the call rejects',
+          () => defaultTurnOffNetworkRecording.mockImplementation(() => Promise.reject(new Error('bridge'))),
+        ],
+        [
+          'the call throws',
+          () =>
+            defaultTurnOffNetworkRecording.mockImplementation(() => {
+              throw new Error('bridge')
+            }),
+        ],
+      ])('leaves native recording and warns once when %s', async (_name, breakNative) => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        try {
+          breakNative()
+          await startNativeRecording()
+          await addMaskClient()
+          expect(warnSpy.mock.calls).toEqual([[expect.stringContaining("maskCapturedNetworkRequest doesn't apply")]])
+          await expectNoCapture()
+          expectOnlyNetworkSettingChanged()
+        } finally {
+          warnSpy.mockRestore()
+        }
+      })
+
+      it.each<[string, boolean, number]>([
+        ['warns that the callback does not apply to a client with replay off', false, 1],
+        ['leaves it to setup() of a client with replay on', true, 0],
+      ])('%s when the plugin lacks the JS bridge', async (_name, enableSessionReplay, warnings) => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        try {
+          delete pluginMock.captureNetworkEvent
+          delete pluginMock.getSessionReplayNetworkState
+          delete pluginMock.turnOffNetworkRecording
+          delete pluginMock.isReplayNetworkCaptureSupported
+          delete pluginMock.addSessionReplayNetworkStateListener
+          await startNativeRecording()
+          await addMaskClient(enableSessionReplay)
+          expect(warnSpy.mock.calls.filter(([message]) => String(message).includes("doesn't apply"))).toHaveLength(
+            warnings
+          )
+          expect(
+            pluginMock.setup.mock.calls.map(
+              ([, , config]) => config.sessionReplay.sdkReplayConfig.captureNetworkTelemetry
+            )
+          ).toEqual(enableSessionReplay ? [true, false] : [true])
+        } finally {
+          warnSpy.mockRestore()
+        }
+      })
+
+      it.each<[string, Parameters<typeof addClient>[0]]>([
+        ['has other network options', { enableSessionReplay: false }],
+        ['belongs to another project', { token: OTHER_TOKEN, enableSessionReplay: false, sessionReplayConfig: MASK }],
+      ])('leaves native recording on for a client that %s', async (_name, options) => {
+        await startNativeRecording()
+        await addClient(options)
+        expect(defaultTurnOffNetworkRecording).not.toHaveBeenCalled()
+        await expectNoCapture()
+      })
     })
   })
 

@@ -295,6 +295,24 @@ export async function getSessionReplayNetworkState(): Promise<PostHogSessionRepl
   }
 }
 
+/**
+ * Turns native session replay network recording off when native runs for `projectToken` and `host`, without starting or
+ * stopping the recording. Resolves `true` when it is off. Resolves `false` when native runs for another project or is
+ * not set up, on iOS when app code set PostHog up, when the build predates this method, and when unlinked.
+ *
+ * @internal Used by `posthog-react-native`'s JS network capture. Not part of the public API.
+ */
+export async function turnOffNetworkRecording(projectToken: string, host: string): Promise<boolean> {
+  try {
+    if (typeof PosthogReactNativePlugin.turnOffNetworkRecording !== 'function') {
+      return false
+    }
+    return (await PosthogReactNativePlugin.turnOffNetworkRecording(projectToken, host)) === true
+  } catch {
+    return false
+  }
+}
+
 const REPLAY_NETWORK_STATE_EVENT = 'PostHogSessionReplayNetworkStateChanged'
 
 /**
@@ -489,6 +507,8 @@ export interface PostHogReactNativePluginModule {
 
   getSessionReplayNetworkState: () => Promise<PostHogSessionReplayNetworkState | null>
 
+  turnOffNetworkRecording: (projectToken: string, host: string) => Promise<boolean>
+
   addSessionReplayNetworkStateListener: (listener: (state: PostHogSessionReplayNetworkState) => void) => () => void
 
   setAppLanguage: (language: string | null) => Promise<void>
@@ -525,6 +545,7 @@ const PostHogReactNativePlugin: PostHogReactNativePluginModule = {
   isReplayNetworkCaptureSupported,
   captureNetworkEvent,
   getSessionReplayNetworkState,
+  turnOffNetworkRecording,
   addSessionReplayNetworkStateListener,
   setAppLanguage,
   gzip,
