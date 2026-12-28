@@ -727,8 +727,49 @@ describe('replay/network-privacy', () => {
       ['unescaped non-breaking spaces', JSON.stringify({ card: '4111\u00a01111\u00a01111\u00a01111' })],
       ['JSON-escaped plus signs', '{"data":"card=4242\\u002B4242\\u002b4242\\u002B4242"}'],
       ['JSON-escaped plus signs in a form body', 'data=card%3D4242%5Cu002B4242%5Cu002B4242%5Cu002B4242'],
+      ['a card number after an encoded percent sign', 'note=100%254242+4242+4242+4242'],
+      ['a card number with encoded spaces after an encoded percent sign', 'note=100%254242%204242%204242%204242'],
+      ['an SSN after an encoded percent sign', 'ssn=%25123-45-6789'],
+      ['an SSN that starts with 25 after an encoded percent sign', 'ssn=%25252-53-1234'],
     ])('redacts %s', (_name, body) => {
       expect(scrubPayload(body, 'Request')).toBe('[SessionRecording] Request body redacted')
+    })
+
+    const encodeTimes = (text: string, times: number): string =>
+      Array.from({ length: times }).reduce<string>((encoded) => encodeURIComponent(encoded), text)
+
+    it.each([
+      '4242 4242 4242 4242',
+      '4000 0000 0000 0002',
+      '2223 0031 2200 3222',
+      '5555 5555 5555 4444',
+      '6011 1111 1111 1117',
+      '3782 822463 10005',
+      '123-45-6789',
+      '123456789',
+    ])('redacts %s after a percent sign that is encoded one to four times', (value) => {
+      for (const times of [1, 2, 3, 4]) {
+        const body = `note=${encodeTimes(`100%${value}`, times)}`
+        expect(scrubPayload(body, 'Request'), body).toBe('[SessionRecording] Request body redacted')
+      }
+    })
+
+    // The two hex digits of the escape and the number after it have the digits of an SSN or a card number.
+    it.each([
+      '"1234567"',
+      ' 1234567',
+      '#1234567',
+      '@1234567',
+      '\t1234567',
+      '\u20001234567',
+      '"1-12-2026"',
+      '`1234567',
+      '#12 1700000015838',
+    ])('returns %j as it is when it is encoded two or three times', (value) => {
+      for (const times of [2, 3]) {
+        const body = `note=${encodeTimes(value, times)}`
+        expect(scrubPayload(body, 'Request')).toBe(body)
+      }
     })
 
     it.each([

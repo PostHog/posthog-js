@@ -736,7 +736,10 @@ export function stripUrlCredentialsAndFragment(url: string): string {
 const ENCODED_TEXT_REGEX = /[+%\\\u00a0]/
 // `25` repeats when text was encoded more than once. `C2` starts the UTF-8 form of U+0080 to U+00BF, such as the
 // non-breaking space. Other non-ASCII bytes only have to stop looking like hex digits next to a number.
-const FORM_ESCAPE_REGEX = /[+\u00a0]|%(?:25){0,3}(?:C2%(?:25){0,3})?([0-9A-F]{2})/gi
+// Group 1 is an escape that encoders write. Group 2 stands for a letter, a digit, a control character or "%", so it can
+// also be a percent sign with a number after it. So can 22 to 27, 40 and 60, if a group of a card number follows.
+const FORM_ESCAPE_REGEX =
+  /[+\u00a0]|%(?:25){0,3}(?:C2%(?:25){0,3})?(?:([2-7][A-F]|[89A-F][0-9A-F]|0[9A-F]|2[0189]|(?:2[2-467]|[46]0)(?![0-9]{2}(?:[ +\-\u00a0]|%(?:25){0,3}(?:2[0BD]|C2%(?:25){0,3}A0))[0-9]{4}(?![0-9])))|([0-9A-F]{2}))/gi
 // Several backslashes are JSON inside a JSON string.
 const JSON_ESCAPE_REGEX = /\\+(?:u([0-9A-F]{4})|[bfnrt])?/gi
 
@@ -750,9 +753,11 @@ function decodeCharacter(hex: string | undefined, fallback: string): string {
  * Replaces form and JSON escapes, so that the content checks see the text that they stand for. Never throws on
  * malformed input. Only for the checks: the result is not a valid form or JSON body.
  */
-function decodeForContentChecks(payload: string): string {
+function decodeForContentChecks(payload: string, keepUnusualEscapes?: boolean): string {
   return payload
-    .replace(FORM_ESCAPE_REGEX, (_escape, hex?: string) => decodeCharacter(hex, ' '))
+    .replace(FORM_ESCAPE_REGEX, (escape, hex?: string, unusualHex?: string) =>
+      keepUnusualEscapes && unusualHex ? escape : decodeCharacter(hex || unusualHex, ' ')
+    )
     .replace(JSON_ESCAPE_REGEX, (_escape, hex?: string) => decodeCharacter(hex, '\n'))
 }
 
@@ -786,7 +791,15 @@ export function scrubPayload(
     return payload
   }
 
-  const texts = ENCODED_TEXT_REGEX.test(payload) ? [payload, decodeForContentChecks(payload)] : [payload]
+  const texts = [payload]
+  if (ENCODED_TEXT_REGEX.test(payload)) {
+    texts.push(decodeForContentChecks(payload))
+    // With one to three levels of encoding less, a percent sign before a number is no longer part of an escape.
+    for (let text = payload, i = 0; i < 3 && text.includes('%25'); i++) {
+      text = text.replace(/%25/g, '%')
+      texts.push(decodeForContentChecks(text, true))
+    }
+  }
 
   if (texts.some((text) => containsCreditCardNumberInText(text) || containsSSNInText(text))) {
     return `${SESSION_RECORDING_PREFIX} ${label} body ${REDACTED_HEADER_VALUE}`
