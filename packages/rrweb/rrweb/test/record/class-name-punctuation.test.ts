@@ -65,4 +65,13 @@ describe('privacy class names with CSS punctuation', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(JSON.stringify(events)).not.toContain('secret');
   });
+
+  it('does not call closest() with an invalid selector on non-matching punctuated classes', async () => {
+    const closest = vi.spyOn(Element.prototype, 'closest');
+    start('<div><p></p></div>', { maskTextClass: 'sm:private' });
+    document.querySelector('p')!.append(document.createTextNode('public'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(closest).not.toHaveBeenCalledWith('.sm:private');
+    expect(JSON.stringify(events)).toContain('public');
+  });
 });

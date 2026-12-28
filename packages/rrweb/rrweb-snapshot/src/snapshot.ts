@@ -367,14 +367,13 @@ function isBlockedIncludingAncestors(
 
 // Whether the element or an ancestor in the same tree has the class.
 export function isInsideClass(element: Element, className: string): boolean {
-  // `.sm:private` is not a valid selector, so match a name with CSS punctuation as a string.
-  if (
-    /[^\w-]|^-?(\d|$)/.test(className) &&
-    element.closest(`[class~=${JSON.stringify(className)}]`)
-  )
-    return true;
+  if (/[^\w-]|^-?(\d|$)/.test(className)) {
+    for (let cur: Element | null = element; cur; cur = dom.parentElement(cur)) {
+      if (cur.classList.contains(className)) return true;
+    }
+    if (!/[.,\s[>+~]/.test(className)) return false;
+  }
   try {
-    // This also keeps an option working that holds a selector list, such as `private, .other`.
     return !!element.closest(`.${className}`);
   } catch {
     return false;
