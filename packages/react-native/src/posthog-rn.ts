@@ -118,12 +118,13 @@ import {
   joinReplayNetworkCapture,
   leaveReplayNetworkCapture,
   nextRemoteConfigRequest,
+  nextReplayStart,
   onAppStart,
   onAppStop,
   onNativeSession,
   onNativeSetup,
   onNativeStartRecording,
-  onReplayStartBegins,
+  onStopFailed,
   syncReplayNetworkState,
 } from './session-replay/shared-network-capture'
 
@@ -269,6 +270,8 @@ const EMPTY_SESSION_REPLAY_DEBUG_PROPERTIES: { [key: string]: JsonType | undefin
 }
 
 type ManualRecordingStartRequest = {
+  // From nextReplayStart(), of the start that made the request. Retries keep it.
+  startOrder: number
   pending: boolean
   retryCount: number
   // False until the request has moved into the new session it asked for.
@@ -2311,6 +2314,7 @@ export class PostHog extends PostHogCoreBase {
     ])
     if (heldStart) {
       this._manualRecordingStartRequest = {
+        startOrder: request.startOrder,
         pending: true,
         retryCount: 0,
         resumeCurrent: true,
@@ -2319,6 +2323,7 @@ export class PostHog extends PostHogCoreBase {
       }
     } else if (waitingStart) {
       this._manualRecordingStartRequest = {
+        startOrder: request.startOrder,
         pending: true,
         retryCount: 0,
         resumeCurrent: true,
@@ -3661,12 +3666,13 @@ export class PostHog extends PostHogCoreBase {
    */
   async startSessionRecording(resumeCurrent: boolean = true): Promise<void> {
     this._cancelManualRecordingStart()
+    const startOrder = nextReplayStart()
     // A call made while opted out does not change what opt-in restores. On macOS it's a no-op.
     if (!this.optedOut && !isMacOS()) {
       this._sessionReplayWanted = true
-      onAppStart(this._replayNetworkClient)
+      onAppStart(this._replayNetworkClient, startOrder)
     }
-    const request: ManualRecordingStartRequest = { pending: false, retryCount: 0, resumeCurrent }
+    const request: ManualRecordingStartRequest = { startOrder, pending: false, retryCount: 0, resumeCurrent }
     this._manualRecordingStartRequest = request
     // Chained here, not in _startSessionRecording (which _evaluateAndStartSessionReplayInternal
     // also calls from inside this chain — re-chaining there deadlocks), so two callers can't
@@ -3769,7 +3775,7 @@ export class PostHog extends PostHogCoreBase {
     request.heldByGroups = false
 
     const sessionIdBeforeStart = this.getPersistedProperty(PostHogPersistedProperty.SessionId)
-    const started = await this._startSessionRecording(request.resumeCurrent)
+    const started = await this._startSessionRecording(request.resumeCurrent, request.startOrder)
     // A retry resumes the session this attempt rotated into. A start native refused before the
     // rotation still owes the app its new session.
     if (this.getPersistedProperty(PostHogPersistedProperty.SessionId) !== sessionIdBeforeStart) {
@@ -3857,12 +3863,13 @@ export class PostHog extends PostHogCoreBase {
   // The project switch also ends a recording the app started, as in posthog-js. A stop that held parks
   // the start like one made while replay is off for the project, so turning it back on resumes it. A
   // failed stop leaves the recording the app's, so the next config or flags load retries the stop.
-  private async _stopProjectDisabledAppRecording(): Promise<boolean> {
+  private async _stopProjectDisabledAppRecording(startOrder: number): Promise<boolean> {
     const stopped = await this._stopSessionRecording()
     // stopSessionRecording() and optOut() during the native stop both clear the app's start.
     if (stopped && this._sessionReplayStartedByApp) {
       this._sessionReplayStartedByApp = false
       this._manualRecordingStartRequest ??= {
+        startOrder,
         pending: true,
         retryCount: 0,
         resumeCurrent: true,
@@ -3971,7 +3978,11 @@ export class PostHog extends PostHogCoreBase {
 
   // Shared start path. Also called by the flags-driven evaluation, which runs inside
   // _sessionReplayEvalChain and so must not re-enter it.
-  private async _startSessionRecording(resumeCurrent: boolean, automatic = false): Promise<boolean> {
+  private async _startSessionRecording(
+    resumeCurrent: boolean,
+    startOrder: number,
+    automatic = false
+  ): Promise<boolean> {
     await this._initPromise
 
     if (this.isDisabled) {
@@ -3988,7 +3999,13 @@ export class PostHog extends PostHogCoreBase {
       // rather than re-initializing.
       if (!this._sessionReplayNativeInitialized) {
         this._logger.info('Native session replay SDK not initialized, initializing now...')
-        const initialized = await this.initializeNativePlugin(this._sessionReplayOptions, undefined, true)
+        const initialized = await this.initializeNativePlugin(
+          this._sessionReplayOptions,
+          undefined,
+          true,
+          false,
+          startOrder
+        )
         if (!initialized) {
           this._logger.error('Failed to initialize native session replay SDK.')
           return false
@@ -4007,7 +4024,7 @@ export class PostHog extends PostHogCoreBase {
         return false
       }
 
-      onNativeStartRecording(this._replayNetworkClient)
+      onNativeStartRecording(this._replayNetworkClient, startOrder)
       await OptionalReactNativePlugin.startRecording(resumeCurrent)
       await this._syncNativeReplayNetworkState()
 
@@ -4054,7 +4071,6 @@ export class PostHog extends PostHogCoreBase {
     this._sessionReplayEvalChain = this._sessionReplayEvalChain
       .catch(() => {})
       .then(async () => {
-        // Native can ignore the stop, and then never reports the state that would end the hold.
         const endHold = (): void => {
           if (stop) {
             endStopHold(stop)
@@ -4071,8 +4087,8 @@ export class PostHog extends PostHogCoreBase {
         } else if (!stopped) {
           endHold()
           const synced = await this._syncNativeReplayNetworkState()
-          if (!synced) {
-            stop?.hold?.controller.reconcileAfterFailedStop(stop.hold.token)
+          if (stop && !synced) {
+            onStopFailed(stop)
           }
         }
         // With replay off the groups only followed the app's recording, which has ended.
@@ -4093,7 +4109,8 @@ export class PostHog extends PostHogCoreBase {
   // (stopSessionRecording(), opt-out) may stop a recording its project owns from any client,
   // but a client's own flags only stop its own recording.
   private async _stopSessionRecording(byApp: boolean = false, onNativeStopped?: () => void): Promise<boolean> {
-    await this._initPromise
+    // A client that could not start still passes the app's stop on.
+    await this._initPromise.catch(() => {})
 
     if (this.isDisabled) {
       return false
@@ -4113,7 +4130,9 @@ export class PostHog extends PostHogCoreBase {
         return false
       }
 
-      await OptionalReactNativePlugin.stopRecording()
+      await raceWithTimeout(OptionalReactNativePlugin.stopRecording(), NATIVE_CALL_TIMEOUT_MS, () => {
+        throw new Error(`no answer after ${NATIVE_CALL_TIMEOUT_MS}ms`)
+      })
       onNativeStopped?.()
       await this._syncNativeReplayNetworkState()
       this._invalidateNativeSessionReplayDebugProperties({ $recording_status: 'disabled' })
@@ -5010,7 +5029,9 @@ export class PostHog extends PostHogCoreBase {
     options?: PostHogOptions,
     cachedRemoteConfig?: Omit<PostHogRemoteConfig, 'surveys'>,
     enableSessionReplay: boolean = this._isEnableSessionReplay(),
-    forcePush: boolean = false
+    forcePush: boolean = false,
+    // Of the start that needs replay. Without one, setup() lifts no stop.
+    startOrder: number = 0
   ): Promise<boolean> {
     const nativeErrorAutocapture = this._nativeErrorAutocapture(options)
     const enableNativeErrorTracking = nativeErrorAutocapture.nativeCrashes || nativeErrorAutocapture.androidNdkCrashes
@@ -5081,7 +5102,7 @@ export class PostHog extends PostHogCoreBase {
     if (this._isNativePluginInitialized() && enableSessionReplay && !this._sessionReplayNativeInitialized) {
       this._sessionReplayNativeInitialized = true
       try {
-        onNativeStartRecording(this._replayNetworkClient)
+        onNativeStartRecording(this._replayNetworkClient, startOrder)
         await OptionalReactNativePlugin.startRecording(true)
         await this._syncNativeReplayNetworkState()
       } catch (e) {
@@ -5317,7 +5338,7 @@ export class PostHog extends PostHogCoreBase {
       nativeSessionOwner = this
       // Other clients can have joined or left since the config above was built.
       sdkReplayConfig.captureNetworkTelemetry = onNativeSetup(this._replayNetworkClient, {
-        enableSessionReplay,
+        startOrder: enableSessionReplay ? startOrder : undefined,
         captureNetworkTelemetry,
       })
       const pluginConfig = {
@@ -5436,7 +5457,7 @@ export class PostHog extends PostHogCoreBase {
     if (this._isShutDown) {
       return
     }
-    onReplayStartBegins(this._replayNetworkClient)
+    const startOrder = nextReplayStart()
     // This evaluation supersedes a pending retry; a failed start below schedules the next one.
     clearTimeout(this._automaticStartRetry?.timer)
     if (this._automaticStartRetry) {
@@ -5492,6 +5513,7 @@ export class PostHog extends PostHogCoreBase {
           // stops native, and a later activation resumes it. A start the app made since stays.
           this._sessionReplayStartedByApp = false
           this._manualRecordingStartRequest ??= {
+            startOrder,
             pending: true,
             retryCount: 0,
             resumeCurrent: true,
@@ -5504,11 +5526,11 @@ export class PostHog extends PostHogCoreBase {
       }
       if (restoreAppRecording) {
         await this._syncNativeMinimumDuration(null)
-        await this._restoreAppRecording()
+        await this._restoreAppRecording(startOrder)
       } else {
         let stopped: boolean | undefined
         if (!this.optedOut && this._isProjectDisabledAppRecording(remoteConfig)) {
-          stopped = await this._stopProjectDisabledAppRecording()
+          stopped = await this._stopProjectDisabledAppRecording(startOrder)
         } else if (
           // Opt-out ends any recording, including one the app started by hand. Opt-in stops the
           // recorder posthog-ios optIn() restarts when it reinstalls its integrations, unless the
@@ -5653,13 +5675,13 @@ export class PostHog extends PostHogCoreBase {
       // Record the actual outcome; on failure it stays false so the next reload retries.
       // (Already initialized means replay was paused by an earlier flag-off, so resume it.)
       if (this._sessionReplayNativeInitialized) {
-        this._sessionReplayRecordingActive = await this._startSessionRecording(true, true)
+        this._sessionReplayRecordingActive = await this._startSessionRecording(true, startOrder, true)
       } else {
         // setup() leaves native replay off under trigger groups, so start it explicitly.
         const startAfterSetup = this._sessionReplayTriggerGroups !== null && !this._isNativePluginInitialized()
-        const initialized = await this.initializeNativePlugin(options, remoteConfig, true)
+        const initialized = await this.initializeNativePlugin(options, remoteConfig, true, false, startOrder)
         this._sessionReplayRecordingActive =
-          initialized && startAfterSetup ? await this._startSessionRecording(true, true) : initialized
+          initialized && startAfterSetup ? await this._startSessionRecording(true, startOrder, true) : initialized
       }
       this._sessionReplayStartFailed = this._sessionReplayRecordingActive !== true
       if (this._sessionReplayStartFailed) {
@@ -5679,7 +5701,7 @@ export class PostHog extends PostHogCoreBase {
 
       let stopped: boolean | undefined
       if (this._isProjectDisabledAppRecording(remoteConfig)) {
-        stopped = await this._stopProjectDisabledAppRecording()
+        stopped = await this._stopProjectDisabledAppRecording(startOrder)
         this._sessionReplayRecordingActive = wasActive && !stopped
       } else if (wasActive || (startFailed && this._sessionReplayNativeInitialized)) {
         // Linked flag turned off — pause so a gated-off user isn't recorded. If the native stop
@@ -5788,9 +5810,10 @@ export class PostHog extends PostHogCoreBase {
 
   // Runs on _sessionReplayEvalChain. Resumes the current session, which optIn() or reset() already
   // rotated, waits for an event trigger in that session, and retries like a manual start.
-  private _restoreAppRecording(): Promise<boolean> {
+  private _restoreAppRecording(startOrder: number): Promise<boolean> {
     this._cancelManualRecordingStart()
     const request: ManualRecordingStartRequest = {
+      startOrder,
       pending: false,
       retryCount: 0,
       resumeCurrent: true,

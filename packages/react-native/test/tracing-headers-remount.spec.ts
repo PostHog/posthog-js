@@ -150,6 +150,44 @@ describe('tracing headers after shutdown()', () => {
     expect(await sentDistinctId()).toBeNull()
   })
 
+  describe('while the app has locked fetch', () => {
+    const setWritable = (writable: boolean): void => {
+      Object.defineProperty(globalThis, 'fetch', { value: globalThis.fetch, writable, configurable: true })
+    }
+
+    afterEach(() => setWritable(true))
+
+    it.each([
+      ['', false],
+      [' and network capture wraps fetch too', true],
+    ])('shuts every client down and sends no identity%s', async (_label, captureNetworkHeaders) => {
+      const client = createClient({ captureNetworkHeaders })
+      await client.ready()
+      client.identify('user-a')
+      setWritable(false)
+      await client.shutdown()
+      expect(await sentDistinctId()).toBeNull()
+
+      const next = createClient({ tracing: false, captureNetworkHeaders: false })
+      await next.ready()
+      await next.shutdown()
+    })
+
+    it('shuts the newest of two clients with the headers down, then the other one', async () => {
+      const first = createClient()
+      await first.ready()
+      first.identify('user-a')
+      const second = createClient()
+      await second.ready()
+      second.identify('user-b')
+      setWritable(false)
+      await second.shutdown()
+      expect(await sentDistinctId()).toBeNull()
+      await first.shutdown()
+      expect(await sentDistinctId()).toBeNull()
+    })
+  })
+
   it('leaves no fetch layers behind when clients are replaced', async () => {
     for (let i = 0; i < 3; i++) {
       const client = createClient()

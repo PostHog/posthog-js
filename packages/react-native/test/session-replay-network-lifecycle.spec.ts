@@ -1205,6 +1205,12 @@ describe('session replay network capture lifecycle', () => {
       })
 
       it.each<[string, Array<(client: PostHog) => Promise<void>>, string[]]>([
+        [
+          '/config payloads off, /flags payloads on',
+          [config(() => respond(PAYLOADS_OFF)), flags(flagsWith(PAYLOADS_ON.sessionRecording))],
+          ['timing'],
+        ],
+        ['/config payloads on, /flags payloads off', [flags(flagsWith(PAYLOADS_OFF.sessionRecording))], ALL],
         ['/flags off', [flags(flagsWith(false))], []],
         ['/flags off, /flags on', [flags(flagsWith(false)), flags(flagsWith(ON))], ALL],
         ['/flags off, /flags without it', [flags(flagsWith(false)), flags(flagsWith())], []],
@@ -1655,6 +1661,24 @@ describe('session replay network capture lifecycle', () => {
               return createShared({ config: PAYLOADS, replay: false })
             },
           ],
+          [
+            'a client that brings the first network options after another one was stopped',
+            async () => {
+              const stopped = await createShared()
+              await stopped.stopSessionRecording()
+              await shutDown(stopped)
+              expect(nativeState!.explicitlyStopped).toBe(true)
+              // Both platforms report the current state to a new listener.
+              plugin.addSessionReplayNetworkStateListener.mockImplementationOnce(
+                (listener: (state: PostHogSessionReplayNetworkState) => void) => {
+                  stateListeners.add(listener)
+                  listener(nativeState!)
+                  return () => stateListeners.delete(listener)
+                }
+              )
+              return createShared({ config: PAYLOADS, replay: false })
+            },
+          ],
         ]
 
         it.each(startingClients)('holds until native has stopped, for %s', async (_name, create) => {
@@ -1731,6 +1755,95 @@ describe('session replay network capture lifecycle', () => {
           setNative({ replayActive: true, explicitlyStopped: false, replayActivationGeneration: 9 })
           expect(await requestKinds()).toEqual(['headers'])
         })
+
+        it('holds back an earlier start of another client that waits behind an evaluation', async () => {
+          const first = await createShared({ config: PAYLOADS })
+          const second = await createShared({ config: HEADERS })
+          const finishStop = deferStop()
+          let stopping!: Promise<void>
+          // Runs right after the SDK's own listener, which queues an evaluation.
+          second.onFeatureFlags(() => {
+            void second.startSessionRecording()
+            stopping = first.stopSessionRecording()
+          })
+          plugin.startRecording.mockClear()
+          await second.reloadFeatureFlagsAsync()
+          await waitForExpect(2000, () => expect(plugin.startRecording).toHaveBeenCalledTimes(1))
+          await flushMacrotasks()
+          expect(nativeState!.replayActive).toBe(true)
+          expect(await requestKinds()).toEqual([])
+
+          finishStop()
+          await stopping
+          expect(await requestKinds()).toEqual([])
+          await second.startSessionRecording()
+          expect(await requestKinds()).toEqual(['headers'])
+        })
+
+        it.each([
+          ['before', true],
+          ['after', false],
+        ])(
+          'holds when another client was stopped %s it and native answers that one first',
+          async (_name, otherFirst) => {
+            nativeState = { ...IOS_STATE, replayActive: false, replayActivationGeneration: 0 }
+            const client = await createShared({ config: PAYLOADS, replay: false })
+            const other = await createShared({ replay: false })
+            const finishStart = await startAndWait(client)
+            // Native ignores a stop before setup(), which then starts the recorder.
+            plugin.stopRecording.mockImplementationOnce(async () => {})
+            pluginMock.setup.mockImplementationOnce(async () =>
+              setNative({ replayActive: true, replayActivationGeneration: 1, lifecycleGeneration: 1 })
+            )
+            let runStart!: () => void
+            plugin.startRecording.mockImplementationOnce(() => new Promise<void>((resolve) => (runStart = resolve)))
+
+            const stoppingOther = otherFirst ? other.stopSessionRecording() : undefined
+            const stopping = client.stopSessionRecording()
+            await (stoppingOther ?? other.stopSessionRecording())
+            await finishStart()
+            expect(nativeState!.replayActive).toBe(true)
+            expect(await requestKinds()).toEqual([])
+
+            runStart()
+            await stopping
+            expect(await requestKinds()).toEqual([])
+            await client.startSessionRecording()
+            expect(await requestKinds()).toEqual(['headers+bodies'])
+          }
+        )
+      })
+
+      it('ends when native never answers it', async () => {
+        const client = await createShared({ config: PAYLOADS })
+        onNativeStop = () => new Promise(() => {})
+        vi.useFakeTimers()
+        void client.stopSessionRecording()
+        await vi.advanceTimersByTimeAsync(9_000)
+        pluginMock.captureNetworkEvent.mockClear()
+        await (await fetch(APP_URL)).text()
+        await vi.advanceTimersByTimeAsync(900)
+        expect(appRecords()).toEqual([])
+
+        await vi.advanceTimersByTimeAsync(100)
+        vi.useRealTimers()
+        expect(nativeState!.replayActive).toBe(true)
+        expect(await requestKinds()).toEqual(['headers+bodies'])
+      })
+
+      it('lasts until native answers when its client shuts down', async () => {
+        await createShared({ config: PAYLOADS })
+        const leaving = await createShared({ config: HEADERS })
+        let refuse!: () => void
+        onNativeStop = () => new Promise((_resolve, reject) => (refuse = () => reject(new Error('bridge'))))
+        const stopping = leaving.stopSessionRecording()
+        await shutDown(leaving)
+        expect(nativeState!.replayActive).toBe(true)
+        expect(await requestKinds()).toEqual([])
+
+        refuse()
+        await stopping
+        expect(await requestKinds()).toEqual(['headers+bodies'])
       })
 
       it('holds when its client has not loaded its storage yet', async () => {

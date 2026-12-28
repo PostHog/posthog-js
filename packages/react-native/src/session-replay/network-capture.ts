@@ -802,13 +802,10 @@ export class PostHogReplayNetworkCapture {
 
   // Local monotonic epochs guard against bridge races when JS stops/resets/opts out synchronously.
   private _localStopEpoch = 0
-  private _localExplicitStopToken = 0
   private _localLifecycleGeneration = 0
   // Android reports no disable generations, so a payload turned off and on again mid-request is only visible here.
   private _localHeadersDisableEpoch = 0
   private _localBodyDisableEpoch = 0
-  // Set by the app's stop, and ended by its token, by a start, or once native reports that stop.
-  private _pendingLocalStopMinStopGen: number | null = null
   private _pendingLocalLifecycleHold: { token: number; minLifecycleGen: number } | null = null
 
   // Bounded off-path macrotask post-copy queue. The limits are in _hasRoomFor().
@@ -920,7 +917,8 @@ export class PostHogReplayNetworkCapture {
     this._bodyDisableGeneration = typeof state.bodyDisableGeneration === 'number' ? state.bodyDisableGeneration : null
   }
 
-  public applyNativeState(state: PostHogSessionReplayNetworkState): void {
+  /** With `isStopUnanswered`, the state can be from before a stop by the app, so only its remote flags apply. */
+  public applyNativeState(state: PostHogSessionReplayNetworkState, isStopUnanswered = false): void {
     const pendingLifecycle = this._pendingLocalLifecycleHold
     if (pendingLifecycle !== null) {
       if (state.lifecycleGeneration >= pendingLifecycle.minLifecycleGen) {
@@ -931,18 +929,9 @@ export class PostHogReplayNetworkCapture {
       }
     }
 
-    const pendingMin = this._pendingLocalStopMinStopGen
-    if (pendingMin !== null) {
-      // Only a stop sets explicitlyStopped. The generations alone also grow with a reset(), setup() or opt-in that
-      // native handles before the stop. Without a known generation (Infinity) any reported stop counts.
-      const isStopReported =
-        state.explicitlyStopped === true &&
-        (pendingMin === Number.POSITIVE_INFINITY || state.stopGeneration >= pendingMin)
-      if (!isStopReported) {
-        this._applyRemoteFlagsFromState(state)
-        return
-      }
-      this._pendingLocalStopMinStopGen = null
+    if (isStopUnanswered) {
+      this._applyRemoteFlagsFromState(state)
+      return
     }
 
     const wasActive = this._replayActive
@@ -1009,49 +998,24 @@ export class PostHogReplayNetworkCapture {
   }
 
   /** Synchronous mirror update when the app calls `stopSessionRecording()`. */
-  public onExplicitStop(optedOut: boolean): number | null {
-    // Not native's opt-out: it can be older than an opt-in on its way there.
-    if (optedOut) {
-      return null
-    }
+  public onExplicitStop(): void {
     this._replayActive = false
     this._explicitlyStopped = true
     this._mirrorState = 'known-inactive'
     this._localStopEpoch += 1
-    this._localExplicitStopToken += 1
-    this._pendingLocalStopMinStopGen =
-      this._stopGeneration === null ? Number.POSITIVE_INFINITY : this._stopGeneration + 1
     this._clearPendingQueue()
-    return this._localExplicitStopToken
   }
 
   /** Synchronous mirror update when the app calls `startSessionRecording()`. */
-  public onExplicitStart(optedOut: boolean): void {
-    if (optedOut) {
-      return
-    }
+  public onExplicitStart(): void {
     this._explicitlyStopped = false
-    this._pendingLocalStopMinStopGen = null
-  }
-
-  /** Clears the pending local-stop guard when a stop did not execute on native (e.g. before native setup). */
-  public clearPendingLocalStop(stopToken?: number): void {
-    if (stopToken === undefined || this._localExplicitStopToken === stopToken) {
-      this._pendingLocalStopMinStopGen = null
-    }
   }
 
   /** Reconciles the local mirror when a stop failed and native state could not be re-fetched. */
-  public reconcileAfterFailedStop(stopToken: number): void {
-    if (
-      this._localExplicitStopToken !== stopToken ||
-      !this._explicitlyStopped ||
-      this._pendingLocalLifecycleHold !== null ||
-      this._optedOut
-    ) {
+  public reconcileAfterFailedStop(): void {
+    if (!this._explicitlyStopped || this._pendingLocalLifecycleHold !== null || this._optedOut) {
       return
     }
-    this._pendingLocalStopMinStopGen = null
     this._explicitlyStopped = false
     this._replayActive = false
     this._mirrorState = this._recordingOff ? 'known-inactive' : 'unknown'
