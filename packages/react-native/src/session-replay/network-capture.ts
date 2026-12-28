@@ -487,6 +487,11 @@ const isByteStream = (stream: ReadableStream<Uint8Array>): boolean => {
   }
 }
 
+export type NetworkCaptureConfig = PostHogSessionReplayConfig & {
+  /** The mask callback belongs to another client, which can only add redaction to what this one records. */
+  isMaskOfOtherClient?: boolean
+}
+
 export interface NetworkCaptureHost {
   getHost: () => string
   getSnapshotEndpoint: () => string
@@ -495,7 +500,7 @@ export interface NetworkCaptureHost {
   isOptedOut: () => boolean
   isDisabled: () => boolean
   isShutDown: () => boolean
-  getConfig: () => PostHogSessionReplayConfig | undefined
+  getConfig: () => NetworkCaptureConfig | undefined
   /** Settles when native has answered for the record. */
   emitNetworkEvent: (
     item: Record<string, unknown>,
@@ -1409,9 +1414,9 @@ export class PostHogReplayNetworkCapture {
 
   private _getProcessing(record: PendingNetworkRecord): NonNullable<PendingNetworkRecord['processing']> {
     if (!record.processing) {
-      const maskCallback = this._host.getConfig()?.maskCapturedNetworkRequest
-      // Default body scrubber runs ONLY when maskCapturedNetworkRequest is not supplied.
-      const useScrubber = typeof maskCallback !== 'function'
+      const { maskCapturedNetworkRequest: maskCallback, isMaskOfOtherClient } = this._host.getConfig() ?? {}
+      // Only the callback of the client that records replaces the default body scrubber.
+      const useScrubber = typeof maskCallback !== 'function' || isMaskOfOtherClient === true
       record.processing = {
         maskCallback,
         requestCheck: new BodyCheck(record.requestBody, 'Request', useScrubber),

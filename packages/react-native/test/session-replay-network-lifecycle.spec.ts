@@ -505,6 +505,7 @@ describe('session replay network capture lifecycle', () => {
 
   describe('capture shared by the clients of a project', () => {
     const MASKED_URL = 'https://api.example.com/masked'
+    const SECRET_BODY = '{"password":"hunter2"}'
     let PostHogClient: typeof PostHog
     let nativeState: PostHogSessionReplayNetworkState | null
 
@@ -568,11 +569,9 @@ describe('session replay network capture lifecycle', () => {
         .filter(([item]) => item.name.startsWith('https://api.example.com/'))
         .map(([item, , meta]) => ({ item, sessionId: meta.sessionId }))
 
-    const request = async (url: string = APP_URL): Promise<ReturnType<typeof appRecords>> => {
+    const request = async (url = APP_URL, body = '{"a":"b"}'): Promise<ReturnType<typeof appRecords>> => {
       pluginMock.captureNetworkEvent.mockClear()
-      await (
-        await fetch(url, { method: 'POST', headers: { ...JSON_HEADERS, 'x-mark': '1' }, body: '{"a":"b"}' })
-      ).text()
+      await (await fetch(url, { method: 'POST', headers: { ...JSON_HEADERS, 'x-mark': '1' }, body })).text()
       await flushMacrotasks()
       return appRecords()
     }
@@ -833,6 +832,33 @@ describe('session replay network capture lifecycle', () => {
         expect(sentNetworkTelemetry()).toEqual([true, false])
         expect((await request()).map(({ item }) => item.name)).toEqual([`${APP_URL}?masked`])
         expect(await request(MASKED_URL)).toEqual([])
+      })
+
+      it.each([
+        ['gets bodies that are already redacted', true],
+        ['leaves the raw bodies to a callback of the client that records', false],
+      ])('%s', async (_name, isOfOtherClient) => {
+        const seen: any[] = []
+        const mask = {
+          maskCapturedNetworkRequest: (item: any) => {
+            seen.push(item)
+            return { ...item, url: `${item.url}?masked` }
+          },
+        }
+        await createShared({ config: { ...PAYLOADS, ...(isOfOtherClient ? {} : mask) } })
+        await createShared({ config: mask, replay: false })
+        appResponse = () => new Response(SECRET_BODY, { headers: JSON_HEADERS })
+        const [record] = await request(APP_URL, SECRET_BODY)
+        expect(record.item.name).toBe(`${APP_URL}?masked`)
+        for (const { requestBody, responseBody } of [seen[0], record.item]) {
+          const bodies = [requestBody, responseBody]
+          expect(bodies).toEqual(
+            isOfOtherClient
+              ? [expect.stringContaining('redacted'), expect.stringContaining('redacted')]
+              : [SECRET_BODY, SECRET_BODY]
+          )
+          expect(JSON.stringify(bodies).includes('hunter2')).toBe(!isOfOtherClient)
+        }
       })
 
       it('keeps native from recording when the native build cannot take records from JS', async () => {

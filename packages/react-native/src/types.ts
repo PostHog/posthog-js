@@ -335,9 +335,9 @@ export type PostHogSessionReplayConfig = {
    * If a custom `fetch` returns its own kind of response object, the body is recorded as its `text()`, `arrayBuffer()`,
    * `bytes()`, `blob()` or stream gives it, so data that these decrypt is recorded decrypted. Use
    * `maskCapturedNetworkRequest` to redact or drop it.
-   * Without that callback, a body is redacted only if it seems to hold a card number, a US SSN or a keyword from a
-   * fixed list, such as `password`, `secret`, `token` or `auth`. Other credential names, such as `jwt` or
-   * `sessionId`, need the callback.
+   * Unless this client sets that callback, a body is redacted by default only if it seems to hold a card number, a US
+   * SSN or a keyword from a fixed list, such as `password`, `secret`, `token` or `auth`. Other credential names,
+   * such as `jwt` or `sessionId`, need the callback.
    * With `expo/fetch` and other fetches that don't use `XMLHttpRequest`, a request whose response body would be
    * captured is recorded only once your app reads or cancels that body. If it never does, nothing is recorded,
    * not even the URL, status or timing. With them, a body read with `json()` is recorded only if `json()` reads it
@@ -364,6 +364,8 @@ export type PostHogSessionReplayConfig = {
    * Optional callback to sanitize or drop a captured replay network request before it crosses
    * the native bridge. Replaces the default body-content scrubber when supplied. Return `null`
    * or `undefined` to drop the record.
+   * It also applies to requests that another client of the same project records without a callback of its own. Their
+   * bodies go through the default scrubber first.
    * When supplied, JavaScript owns network request capture and native network recording is turned off at setup.
    * Requests that don't go through the global `fetch` or `XMLHttpRequest`, such as native image loads, are then
    * not recorded.

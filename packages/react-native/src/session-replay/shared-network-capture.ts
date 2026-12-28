@@ -3,7 +3,7 @@ import type { PostHogSessionReplayNetworkState } from '@posthog/react-native-plu
 import { OptionalReactNativePlugin } from '../optional/OptionalPlugin'
 import type { PostHogSessionReplayConfig } from '../types'
 import { NATIVE_CALL_TIMEOUT_MS, isMacOS, isWeb } from '../utils'
-import { PostHogReplayNetworkCapture } from './network-capture'
+import { type NetworkCaptureConfig, PostHogReplayNetworkCapture } from './network-capture'
 
 const MAX_NATIVE_STATE_READS = 3
 
@@ -115,11 +115,15 @@ const findNextDriver = (project: string, nativeOwner?: ReplayNetworkClient): Rep
 const findMaskClient = (driver: ReplayNetworkClient): ReplayNetworkClient | undefined =>
   hasMaskCallback(driver) ? driver : newestLiveClient(driver.project, hasMaskCallback)
 
-const getEffectiveConfig = ({ driver, maskClient }: SharedCapture): PostHogSessionReplayConfig | undefined => {
+const getEffectiveConfig = ({ driver, maskClient }: SharedCapture): NetworkCaptureConfig | undefined => {
   const config = driver?.getReplayConfig()
   return !maskClient || maskClient === driver
     ? config
-    : { ...config, maskCapturedNetworkRequest: maskClient.getReplayConfig()?.maskCapturedNetworkRequest }
+    : {
+        ...config,
+        maskCapturedNetworkRequest: maskClient.getReplayConfig()?.maskCapturedNetworkRequest,
+        isMaskOfOtherClient: true,
+      }
 }
 
 /** Call after every change to the live clients, too: it finds the mask callback again. */
