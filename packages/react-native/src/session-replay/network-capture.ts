@@ -135,6 +135,19 @@ const isReadOnly = (own: PropertyDescriptor | undefined): boolean => own?.writab
 const isReplacedMember = (response: object, prop: PropertyKey): boolean =>
   Object.prototype.hasOwnProperty.call(response, prop) && prop in (Object.getPrototypeOf(response) ?? {})
 
+type XhrBodyMember = 'responseText' | 'response'
+
+const findDescriptors = (target: object, prop: PropertyKey): PropertyDescriptor[] => {
+  const found: PropertyDescriptor[] = []
+  for (let owner: object | null = target; owner; owner = Object.getPrototypeOf(owner)) {
+    const descriptor = Object.getOwnPropertyDescriptor(owner, prop)
+    if (descriptor) {
+      found.push(descriptor)
+    }
+  }
+  return found
+}
+
 /**
  * The same for the read methods. Compares functions, so it also finds a Proxy or a subclass of Response, and checks
  * all of them, because one can be built on another. A plain object has no class to compare with.
@@ -853,6 +866,7 @@ export class PostHogReplayNetworkCapture {
   private _originalXhrSetRequestHeader: typeof XMLHttpRequest.prototype.setRequestHeader | undefined
   private _originalXhrSend: typeof XMLHttpRequest.prototype.send | undefined
   private _originalXhrAbort: typeof XMLHttpRequest.prototype.abort | undefined
+  private _originalXhrMembers: Partial<Record<XhrBodyMember, PropertyDescriptor>> = {}
   private _wrappedXhrOpen: typeof XMLHttpRequest.prototype.open | undefined
   private _wrappedXhrSetRequestHeader: typeof XMLHttpRequest.prototype.setRequestHeader | undefined
   private _wrappedXhrSend: typeof XMLHttpRequest.prototype.send | undefined
@@ -1611,6 +1625,10 @@ export class PostHogReplayNetworkCapture {
     this._originalXhrSetRequestHeader = proto.setRequestHeader
     this._originalXhrSend = proto.send
     this._originalXhrAbort = proto.abort
+    this._originalXhrMembers = {
+      responseText: findDescriptors(proto, 'responseText')[0],
+      response: findDescriptors(proto, 'response')[0],
+    }
 
     const self = this
     const origOpen = this._originalXhrOpen
@@ -1761,6 +1779,7 @@ export class PostHogReplayNetworkCapture {
     this._originalXhrSetRequestHeader = undefined
     this._originalXhrSend = undefined
     this._originalXhrAbort = undefined
+    this._originalXhrMembers = {}
     this._wrappedXhrOpen = undefined
     this._wrappedXhrSetRequestHeader = undefined
     this._wrappedXhrSend = undefined
@@ -1896,20 +1915,22 @@ export class PostHogReplayNetworkCapture {
     const requestBytes = requestBody?.byteLength ?? 0
     const responseType = xhr.responseType ?? ''
     let body: CapturedResponseBody | undefined
-    // A member that app code replaced can hold what it decrypted, so it is not read.
     try {
       // Never touch xhr.responseText for 'blob', 'arraybuffer' or 'document' (InvalidStateError).
       if (responseType === '' || responseType === 'text') {
-        const text = isReplacedMember(xhr, 'responseText') ? undefined : xhr.responseText
+        const text = this._readXhrMember(xhr, state, 'responseText')
         if (typeof text === 'string') {
           body = this._copyIfRoom(start, requestBytes, text.length, () => classifyResponseText(text))
         }
       } else if (responseType === 'arraybuffer') {
-        state.readResponse?.()
+        if (!this._isReplacedXhrMember(xhr, state, 'response')) {
+          state.readResponse?.()
+        }
         body = state.responseBuffer
-      } else if (responseType === 'blob' && !isReplacedMember(xhr, 'response')) {
+      } else if (responseType === 'blob') {
         // React Native's whatwg-fetch uses this response type.
-        this._readBlob(xhr.response, rawResponseHeaders['content-type'], start, requestBytes, enqueueXhr)
+        const blob = this._readXhrMember(xhr, state, 'response')
+        this._readBlob(blob, rawResponseHeaders['content-type'], start, requestBytes, enqueueXhr)
         return
       }
       // No body for 'json': its text is not available, and an app handler can already have changed the parsed value.
@@ -1922,11 +1943,30 @@ export class PostHogReplayNetworkCapture {
   }
 
   /**
+   * True when app code put its own member over the one of the platform, on the request, in a subclass or on the
+   * prototype. That one can give decrypted data. The getter of _watchXhrBuffer() does not count.
+   */
+  private _isReplacedXhrMember(xhr: XMLHttpRequest, state: XhrTrackState, member: XhrBodyMember): boolean {
+    const found = findDescriptors(xhr, member).filter(({ get }) => !get || get !== state.readResponse)
+    // A polyfill can keep it as a plain field, with nothing on the prototype.
+    return found.length > 1 || (found.length === 1 && found[0].get !== this._originalXhrMembers[member]?.get)
+  }
+
+  private _readXhrMember(xhr: XMLHttpRequest, state: XhrTrackState, member: XhrBodyMember): unknown {
+    if (this._isReplacedXhrMember(xhr, state, member)) {
+      return undefined
+    }
+    // Not through the request itself, which can be a Proxy.
+    const get = this._originalXhrMembers[member]?.get
+    return get ? get.call(xhr) : xhr[member]
+  }
+
+  /**
    * Copies the buffer when it is first read. React Native gives every reader the same one, and an app handler that runs
    * before 'loadend' can decrypt it in place.
    */
   private _watchXhrBuffer(xhr: XMLHttpRequest, state: XhrTrackState): void {
-    if (Object.prototype.hasOwnProperty.call(xhr, 'response')) {
+    if (Object.prototype.hasOwnProperty.call(xhr, 'response') || this._isReplacedXhrMember(xhr, state, 'response')) {
       return
     }
     const readResponse = (): unknown => {
@@ -1943,10 +1983,14 @@ export class PostHogReplayNetworkCapture {
 
   private _copyXhrBuffer(
     xhr: XMLHttpRequest,
-    { method, urlInfo, start, requestBody }: XhrTrackState,
+    state: XhrTrackState,
     buffer: ArrayBuffer
   ): CapturedResponseBody | undefined {
+    const { method, urlInfo, start, requestBody } = state
     try {
+      if (this._isReplacedXhrMember(xhr, state, 'response')) {
+        return undefined
+      }
       const headers = parseRawResponseHeaders(xhr.getAllResponseHeaders())
       const preCheck = evaluateResponseBodyPreCheck(
         method,

@@ -838,6 +838,187 @@ describe('session replay network response bodies', () => {
       }
     )
 
+    describe('a member that app code replaced', () => {
+      type Member = 'responseText' | 'response'
+      const RECEIVED = 'received'
+      const DECRYPTED = 'readable'
+      const HEADERS = 'content-type: text/plain\r\ncontent-length: 8\r\n'
+      const bufferOf = (text: string): ArrayBuffer => new TextEncoder().encode(text).buffer as ArrayBuffer
+      const platformMember = (member: Member): PropertyDescriptor =>
+        Object.getOwnPropertyDescriptor(FakeXMLHttpRequest.prototype, member)!
+
+      const types: Array<[XMLHttpRequestResponseType, Member, (text: string) => unknown]> = [
+        ['', 'responseText', (text) => text],
+        ['text', 'responseText', (text) => text],
+        ['blob', 'response', (text) => new Blob([text], { type: 'text/plain' })],
+        ['arraybuffer', 'response', bufferOf],
+      ]
+
+      // Decrypts what the platform gives. A buffer is decrypted in place.
+      const decrypting = (member: Member, make: (text: string) => unknown = bufferOf): PropertyDescriptor => {
+        const { get } = platformMember(member)
+        return {
+          configurable: true,
+          get() {
+            const received: unknown = get!.call(this)
+            if (!(received instanceof ArrayBuffer)) {
+              return received ? make(DECRYPTED) : received
+            }
+            new Uint8Array(received).set(new TextEncoder().encode(DECRYPTED))
+            return received
+          },
+        }
+      }
+
+      const withPrototypeMember = async (member: Member, replaced: PropertyDescriptor, run: () => unknown) => {
+        const original = platformMember(member)
+        Object.defineProperty(FakeXMLHttpRequest.prototype, member, replaced)
+        try {
+          await run()
+        } finally {
+          Object.defineProperty(FakeXMLHttpRequest.prototype, member, original)
+        }
+      }
+
+      const useSubclass = (member?: Member, descriptor?: PropertyDescriptor): void => {
+        class SecureXhr extends FakeXMLHttpRequest {}
+        if (member) {
+          Object.defineProperty(SecureXhr.prototype, member, descriptor!)
+        }
+        globalThis.XMLHttpRequest = SecureXhr as unknown as typeof XMLHttpRequest
+      }
+
+      const asText = async (value: unknown): Promise<unknown> =>
+        value instanceof Blob ? value.text() : value instanceof ArrayBuffer ? new TextDecoder().decode(value) : value
+
+      const expectRecorded = async (responseBody: string | undefined): Promise<void> => {
+        FakeFileReader.instances.forEach((reader) => reader.load(responseBody ?? DECRYPTED))
+        await drain()
+        expect(recorded().map((item) => [item.responseStatus, item.responseBody, item.transferSize])).toEqual([
+          [200, responseBody, 8],
+        ])
+      }
+
+      const expectNoBody = async (xhr: FakeXMLHttpRequest, member: Member, response: unknown): Promise<void> => {
+        const seen: unknown[] = []
+        xhr.addEventListener('load', () => seen.push(xhr[member]))
+        xhr.receiveHeaders({ headers: HEADERS })
+        xhr.complete(response)
+        seen.push(xhr[member])
+        expect(await Promise.all(seen.map(asText))).toEqual([DECRYPTED, DECRYPTED])
+        await expectRecorded(undefined)
+      }
+
+      describe.each(types)("with responseType '%s'", (responseType, member, make) => {
+        it('is not recorded from a subclass', async () => {
+          await createClient()
+          useSubclass(member, decrypting(member, make))
+          await expectNoBody(startXhr(APP_URL, responseType), member, make(RECEIVED))
+        })
+
+        it('is not recorded from a subclass that was the global before the SDK started', async () => {
+          useSubclass(member, decrypting(member, make))
+          await createClient()
+          await expectNoBody(startXhr(APP_URL, responseType), member, make(RECEIVED))
+        })
+
+        it('is not recorded from a getter that was put on the prototype later', async () => {
+          await createClient()
+          await withPrototypeMember(member, decrypting(member, make), () =>
+            expectNoBody(startXhr(APP_URL, responseType), member, make(RECEIVED))
+          )
+        })
+
+        it('is recorded from a subclass that replaces nothing', async () => {
+          await createClient()
+          useSubclass()
+          const xhr = startXhr(APP_URL, responseType)
+          xhr.receiveHeaders({ headers: HEADERS })
+          xhr.complete(make(RECEIVED))
+          await expectRecorded(RECEIVED)
+        })
+      })
+
+      it.each([
+        ['before', true],
+        ['after', false],
+      ])("is not recorded from an 'arraybuffer' response set on the request %s send()", async (_name, isBefore) => {
+        await createClient()
+        const xhr = new XMLHttpRequest() as unknown as FakeXMLHttpRequest & XMLHttpRequest
+        const replace = (): unknown => Object.defineProperty(xhr, 'response', decrypting('response'))
+        xhr.responseType = 'arraybuffer'
+        xhr.open('GET', APP_URL)
+        if (isBefore) {
+          replace()
+        }
+        xhr.send()
+        if (!isBefore) {
+          replace()
+        }
+        await expectNoBody(xhr, 'response', bufferOf(RECEIVED))
+      })
+
+      it("keeps an 'arraybuffer' body that was read before the app replaced the member", async () => {
+        await createClient()
+        const xhr = startXhr(APP_URL, 'arraybuffer')
+        xhr.addEventListener('load', () => {
+          void xhr.response
+          Object.defineProperty(xhr, 'response', decrypting('response'))
+          void xhr.response
+        })
+        xhr.receiveHeaders({ headers: HEADERS })
+        xhr.complete(bufferOf(RECEIVED))
+        await expectRecorded(RECEIVED)
+      })
+
+      it("is not recorded from an 'arraybuffer' that the app read while the prototype getter was replaced", async () => {
+        await createClient()
+        const xhr = startXhr(APP_URL, 'arraybuffer')
+        let seen: unknown
+        xhr.addEventListener('load', () => {
+          void withPrototypeMember('response', decrypting('response'), () => (seen = xhr.response))
+        })
+        // The original getter is back at 'loadend', but the buffer stays decrypted.
+        xhr.receiveHeaders({ headers: HEADERS })
+        xhr.complete(bufferOf(RECEIVED))
+        expect(await asText(seen)).toBe(DECRYPTED)
+        await expectRecorded(undefined)
+      })
+
+      it("does not watch an 'arraybuffer' request of a subclass that replaces the member", async () => {
+        await createClient()
+        useSubclass('response', decrypting('response'))
+        const xhr = startXhr(APP_URL, 'arraybuffer')
+        expect(Object.getOwnPropertyDescriptor(xhr, 'response')).toBeUndefined()
+      })
+
+      it("does not run an 'arraybuffer' getter that was put on the prototype after send()", async () => {
+        await createClient()
+        const xhr = startXhr(APP_URL, 'arraybuffer')
+        const get = vi.fn(() => bufferOf(DECRYPTED))
+        await withPrototypeMember('response', { configurable: true, get }, () => {
+          xhr.receiveHeaders({ headers: HEADERS })
+          xhr.complete(bufferOf(RECEIVED))
+        })
+        expect(get).not.toHaveBeenCalled()
+        await expectRecorded(undefined)
+      })
+
+      it('is never what a Proxy around the request decrypted', async () => {
+        await createClient()
+        globalThis.XMLHttpRequest = function () {
+          return new Proxy(new FakeXMLHttpRequest(), {
+            get: (target, prop) => (prop === 'responseText' ? DECRYPTED : Reflect.get(target, prop, target)),
+          })
+        } as unknown as typeof XMLHttpRequest
+        const xhr = startXhr()
+        expect(xhr.responseText).toBe(DECRYPTED)
+        xhr.receiveHeaders({ headers: HEADERS })
+        xhr.complete(RECEIVED)
+        await expectRecorded(RECEIVED)
+      })
+    })
+
     it("records no body for a responseType 'json' that was not JSON", async () => {
       await createClient()
       sendXhr(APP_URL, { responseType: 'json', response: null })
