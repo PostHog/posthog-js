@@ -222,6 +222,19 @@ class FakeFileReader {
   }
 }
 
+// Lets the first matching call inside the SDK fail, as when the runtime cannot allocate the result.
+const withFailingCall = async (target: object, method: string, run: () => Promise<void>): Promise<void> => {
+  const spy = vi.spyOn(target as Record<string, () => unknown>, method).mockImplementationOnce(() => {
+    throw new RangeError('Array buffer allocation failed')
+  })
+  try {
+    await run()
+    expect(spy.mock.results[0]?.type).toBe('throw')
+  } finally {
+    spy.mockRestore()
+  }
+}
+
 Linking.getInitialURL = vi.fn(() => Promise.resolve(null))
 AppState.addEventListener = vi.fn()
 
@@ -1888,6 +1901,57 @@ describe('session replay network response bodies', () => {
       expect(recorded()[0]).not.toHaveProperty('transferSize')
     })
 
+    it.each<[string, 'slice' | 'set', Record<string, string>]>([
+      ['the copy of a chunk', 'slice', {}],
+      ['the copy of a chunk, with a length', 'slice', { 'content-length': String(BODY.length) }],
+      ['the merge', 'set', {}],
+      ['the merge, with a length', 'set', { 'content-length': String(BODY.length) }],
+    ])('reaches the app in full and is recorded without a body when %s fails', async (_name, method, headers) => {
+      await createClient()
+      respondWith(headers)
+      await withFailingCall(Uint8Array.prototype, method, async () => {
+        expect(await readToEnd((await fetch(APP_URL)).body!.getReader())).toEqual(CHUNKS)
+        await wait()
+      })
+      respondWith(headers)
+      await readToEnd((await fetch(APP_URL)).body!.getReader())
+      await wait()
+      expect(recorded()).toMatchObject([
+        { responseStatus: 200, transferSize: BODY.length, duration: expect.any(Number) },
+        { responseBody: BODY, transferSize: BODY.length },
+      ])
+      expect(recorded()[0]).not.toHaveProperty('responseBody')
+    })
+
+    it('is recorded without a body when the merge fails after the app stopped at its length', async () => {
+      await createClient()
+      respondWith({ 'content-length': String(BODY.length) }, { end: 'wait' })
+      await withFailingCall(Uint8Array.prototype, 'set', async () => {
+        const reader = (await fetch(APP_URL)).body!.getReader()
+        expect([await readChunk(reader), await readChunk(reader)]).toEqual(CHUNKS)
+        await wait()
+      })
+      expect(recorded()).toMatchObject([{ responseStatus: 200, transferSize: BODY.length }])
+      expect(recorded()[0]).not.toHaveProperty('responseBody')
+    })
+
+    it.each<[string, 'slice' | 'set', Record<string, string>]>([
+      ['the copy of a chunk', 'slice', {}],
+      ['the merge', 'set', { 'content-length': String(BODY.length) }],
+    ])('gives the app the error of its own read when %s failed too', async (_name, method, headers) => {
+      await createClient()
+      respondWith(headers, { end: 'fail' })
+      await withFailingCall(Uint8Array.prototype, method, async () => {
+        const reader = (await fetch(APP_URL)).body!.getReader()
+        await reader.read()
+        await reader.read()
+        await expect(reader.read()).rejects.toThrow('connection-reset')
+        await wait()
+      })
+      expect(recorded()).toMatchObject([{ responseStatus: 200 }])
+      expect(recorded()[0]).not.toHaveProperty('responseBody')
+    })
+
     describe('and a clone', () => {
       it('is recorded once when the app reads all of the clone, stops, and reads the original later', async () => {
         await createClient()
@@ -2249,6 +2313,190 @@ describe('session replay network response bodies', () => {
       xhr.complete(bufferOf('"second"'))
       await drain()
       expect(recorded().map((item) => item.responseBody)).toEqual(['"first"', '"second"'])
+    })
+  })
+
+  describe('an error in the work of the SDK on a body', () => {
+    const BODY = '{"ok":true}'
+    const REQUEST = '{"sent":1}'
+    // The size of a text comes from here when it cannot be measured.
+    const LENGTH = { 'content-length': String(BODY.length) }
+    const XHR_HEADERS = `content-type: application/json\r\ncontent-length: ${BODY.length}\r\n`
+    const bytesOf = (text: string): Uint8Array => new TextEncoder().encode(text)
+    const blob = new Blob([BODY])
+    const loadBlob = (): void => FakeFileReader.instances[0].load(BODY)
+
+    it.each<[string, object, string, () => Promise<unknown>, unknown]>([
+      [
+        'arrayBuffer()',
+        Uint8Array.prototype,
+        'slice',
+        async () => new TextDecoder().decode(await (await fetch(APP_URL)).arrayBuffer()),
+        BODY,
+      ],
+      ['text()', TextEncoder.prototype, 'encode', async () => (await fetch(APP_URL)).text(), BODY],
+      [
+        'json()',
+        TextEncoder.prototype,
+        'encode',
+        async () => {
+          appResponse = () => expoResponse(BODY, { headers: { 'content-length': String(BODY.length) } })
+          return (await fetch(APP_URL)).json()
+        },
+        { ok: true },
+      ],
+      [
+        'blob()',
+        TextEncoder.prototype,
+        'encode',
+        async () => {
+          const { size } = await (await fetch(APP_URL)).blob()
+          loadBlob()
+          return size
+        },
+        BODY.length,
+      ],
+      [
+        "an XMLHttpRequest with responseType 'arraybuffer'",
+        Uint8Array.prototype,
+        'slice',
+        async () => sendXhr(APP_URL, { responseType: 'arraybuffer', response: bytesOf(BODY).buffer }),
+        undefined,
+      ],
+      [
+        "an XMLHttpRequest with responseType 'text'",
+        TextEncoder.prototype,
+        'encode',
+        async () => sendXhr(APP_URL, { response: BODY, headers: XHR_HEADERS }),
+        undefined,
+      ],
+      [
+        "an XMLHttpRequest with responseType 'blob'",
+        TextEncoder.prototype,
+        'encode',
+        async () => {
+          sendXhr(APP_URL, { responseType: 'blob', response: blob })
+          loadBlob()
+        },
+        undefined,
+      ],
+    ])('omits only the response body of %s', async (_name, target, method, read, seen) => {
+      await createClient()
+      const bytes = bytesOf(BODY)
+      appResponse = () =>
+        new Response(bytes as BodyInit, {
+          headers: { ...JSON_HEADERS, ...(target === TextEncoder.prototype && LENGTH) },
+        })
+      await withFailingCall(target, method, async () => {
+        expect(await read()).toEqual(seen)
+        await drain()
+      })
+      sendXhr(APP_URL, { response: BODY })
+      await drain()
+      expect(recorded()).toMatchObject([
+        { responseStatus: 200, transferSize: BODY.length, duration: expect.any(Number) },
+        { responseBody: BODY },
+      ])
+      expect(recorded()[0]).not.toHaveProperty('responseBody')
+    })
+
+    it('passes on a chunk whose buffer was moved away', async () => {
+      await createClient()
+      const chunk = bytesOf(BODY)
+      structuredClone(chunk.buffer, { transfer: [chunk.buffer as ArrayBuffer] })
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(chunk)
+          controller.close()
+        },
+      })
+      appResponse = () => ({ ok: true, status: 200, headers: new Headers(JSON_HEADERS), body }) as Response
+      const reader = (await fetch(APP_URL)).body!.getReader()
+      expect((await reader.read()).value).toBe(chunk)
+      expect((await reader.read()).done).toBe(true)
+      await drain()
+      expect(recorded()).toMatchObject([{ responseStatus: 200 }])
+      expect(recorded()[0]).not.toHaveProperty('responseBody')
+    })
+
+    it('records a blob() result whose size cannot be read', async () => {
+      await createClient()
+      const closedBlob = Object.defineProperty({}, 'size', {
+        get: () => {
+          throw new Error('Blob has been closed')
+        },
+      })
+      appResponse = () => {
+        const response = expoResponse(BODY)
+        Object.getPrototypeOf(response).blob = async () => closedBlob
+        return response
+      }
+      try {
+        expect(await (await fetch(APP_URL)).blob()).toBe(closedBlob)
+      } finally {
+        delete (ExpoResponse.prototype as { blob?: unknown }).blob
+      }
+      await drain()
+      expect(recorded()).toMatchObject([{ responseStatus: 200 }])
+    })
+
+    const sends: Array<[string, (body: string | Uint8Array) => Promise<unknown>]> = [
+      ['fetch', async (body) => (await fetch(APP_URL, { method: 'POST', body: body as BodyInit })).text()],
+      [
+        'an XMLHttpRequest',
+        async (body) => {
+          const xhr = startXhr(APP_URL, '', body as string)
+          xhr.receiveHeaders()
+          xhr.complete(BODY)
+        },
+      ],
+    ]
+
+    it.each(sends)('omits only the request body of %s', async (_name, send) => {
+      await createClient()
+      await withFailingCall(Uint8Array.prototype, 'slice', () => send(bytesOf(REQUEST)).then(drain))
+      expect(recorded()).toMatchObject([
+        { responseStatus: 200, responseBody: BODY, transferSize: REQUEST.length + BODY.length },
+      ])
+      expect(recorded()[0]).not.toHaveProperty('requestBody')
+    })
+
+    it.each(sends)('omits only the size of %s when the request body cannot be measured', async (_name, send) => {
+      await createClient()
+      const bytes = bytesOf(BODY)
+      appResponse = () => new Response(bytes as BodyInit, { headers: JSON_HEADERS })
+      await withFailingCall(TextEncoder.prototype, 'encode', () => send(REQUEST).then(drain))
+      expect(recorded()).toMatchObject([{ responseStatus: 200, requestBody: REQUEST, responseBody: BODY }])
+      expect(recorded()[0]).not.toHaveProperty('transferSize')
+    })
+
+    it.each(['request', 'response'])('omits only the %s body when its check fails', async (failing) => {
+      await createClient()
+      const bodies = { request: '{"password":"sent"}', response: '{"password":"received"}' }
+      const slice = String.prototype.slice
+      const xhr = startXhr(APP_URL, '', bodies.request)
+      xhr.receiveHeaders()
+      xhr.complete(bodies.response)
+      const spy = vi.spyOn(String.prototype, 'slice').mockImplementation(function (this: string, ...args) {
+        if (String(this) === bodies[failing as keyof typeof bodies]) {
+          throw new RangeError('Out of memory')
+        }
+        return slice.apply(this, args)
+      })
+      try {
+        await drain()
+      } finally {
+        spy.mockRestore()
+      }
+      const redacted = {
+        requestBody: '[SessionRecording] Request body redacted as might contain: password',
+        responseBody: '[SessionRecording] Response body redacted as might contain: password',
+      }
+      const omitted = `${failing}Body` as keyof typeof redacted
+      expect(recorded()).toMatchObject([{ responseStatus: 200, transferSize: 42 }])
+      expect(recorded().map(({ requestBody, responseBody }) => ({ requestBody, responseBody }))).toEqual([
+        { ...redacted, [omitted]: undefined },
+      ])
     })
   })
 

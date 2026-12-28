@@ -153,6 +153,15 @@ const hasReplacedBodyMethod = (response: object): boolean => {
   }
 }
 
+/** For work that capture does on a body: an error omits only the result of that work, and never reaches the app. */
+const orUndefined = <T>(work: () => T): T | undefined => {
+  try {
+    return work()
+  } catch {
+    return undefined
+  }
+}
+
 const setHeaderProperty = (target: Record<string, string>, key: string, value: string): void => {
   if (key === '__proto__') {
     Object.defineProperty(target, key, {
@@ -650,6 +659,7 @@ const isUnreadableRequestBody = (body: unknown): boolean => {
   return !(body instanceof ArrayBuffer || ArrayBuffer.isView(body))
 }
 
+/** Can throw, for example when there is no memory for the copy. */
 const captureRequestBody = (
   body: unknown,
   method: string,
@@ -677,13 +687,8 @@ const captureRequestBody = (
     return undefined
   }
 
-  let content: string | Uint8Array
-  try {
-    content = typeof body === 'string' ? body : (asBytes(body) ?? (body as URLSearchParams).toString())
-  } catch {
-    // The app moved the buffer away, for example with structuredClone().
-    return undefined
-  }
+  // Throws when the app moved the buffer away, for example with structuredClone().
+  const content = typeof body === 'string' ? body : (asBytes(body) ?? (body as URLSearchParams).toString())
   if (content.length === 0) {
     return undefined
   }
@@ -1285,7 +1290,10 @@ export class PostHogReplayNetworkCapture {
     return usedRecords < MAX_PENDING_NETWORK_RECORDS && (bytes === 0 || bytes <= freeBytes)
   }
 
-  /** Runs `copy` only when its result can be kept. `size` is the least number of bytes that the body has. */
+  /**
+   * Runs `copy` only when its result can be kept, and returns undefined when it fails. `size` is the least number of
+   * bytes that the body has.
+   */
   private _copyIfRoom(
     start: StartSnapshot,
     requestBytes: number,
@@ -1296,7 +1304,7 @@ export class PostHogReplayNetworkCapture {
       return undefined
     }
     const copiedBytes = size > MAX_NETWORK_BODY_BYTES ? 0 : size
-    return this._hasPayloadRoom(requestBytes + copiedBytes) ? copy() : NO_ROOM
+    return this._hasPayloadRoom(requestBytes + copiedBytes) ? orUndefined(copy) : NO_ROOM
   }
 
   /**
@@ -1412,8 +1420,17 @@ export class PostHogReplayNetworkCapture {
     if (!this._isStartValidForProcessing(record.start) || !this._resolvedPayloadGates(record.start).bodies) {
       return true
     }
-    const { requestCheck, responseCheck } = this._getProcessing(record)
-    return requestCheck.step() && responseCheck.step()
+    const processing = this._getProcessing(record)
+    const step = (name: 'requestCheck' | 'responseCheck'): boolean => {
+      try {
+        return processing[name].step()
+      } catch {
+        // Its text can still be unscrubbed, so this body is left out.
+        processing[name] = new BodyCheck(undefined, 'Request', false)
+        return true
+      }
+    }
+    return step('requestCheck') && step('responseCheck')
   }
 
   private _processPendingRecord(record: PendingNetworkRecord): void {
@@ -1650,10 +1667,10 @@ export class PostHogReplayNetworkCapture {
               state.urlInfo = urlInfo
               state.start = start
               state.startTime = Date.now()
-              state.requestBodySize = measureRequestBodyBytes(body)
+              state.requestBodySize = orUndefined(() => measureRequestBodyBytes(body))
               if (start.captureBodiesAtStart) {
                 state.requestBody = self._requestBodyCopies.hold(
-                  captureRequestBody(body, state.method, state.requestHeaders, urlInfo.hostname),
+                  orUndefined(() => captureRequestBody(body, state.method, state.requestHeaders, urlInfo.hostname)),
                   body
                 )
                 if (this.responseType === 'arraybuffer') {
@@ -1963,7 +1980,7 @@ export class PostHogReplayNetworkCapture {
     done: (payload: CapturedBodyPayload | undefined, byteLength: number | undefined, readSkipped?: boolean) => void
   ): void {
     // Kept from before the read: React Native clears the size of a blob that the app closes.
-    const size = (blob as { size?: unknown } | null | undefined)?.size
+    const size = orUndefined(() => (blob as { size?: unknown } | null | undefined)?.size)
     if (typeof size !== 'number' || !Number.isFinite(size) || size < 0) {
       done(undefined, undefined)
       return
@@ -2020,7 +2037,11 @@ export class PostHogReplayNetworkCapture {
         const reader = new FileReader()
         reader.onload = () => {
           const text = reader.result
-          finish(typeof text === 'string' && this._canStillCopyBody(start) ? classifyResponseText(text) : undefined)
+          finish(
+            typeof text === 'string' && this._canStillCopyBody(start)
+              ? orUndefined(() => classifyResponseText(text))
+              : undefined
+          )
         }
         reader.onerror = fail
         reader.onabort = () => finish()
@@ -2120,10 +2141,11 @@ export class PostHogReplayNetworkCapture {
         urlInfo = self._shouldCaptureRequestUrl(rawUrl, requestHeaders)
         start = urlInfo ? self._captureStartSnapshot() : null
         if (urlInfo && start) {
-          requestBodySize = measureRequestBodyBytes(requestBodyRaw)
+          requestBodySize = orUndefined(() => measureRequestBodyBytes(requestBodyRaw))
           if (start.captureBodiesAtStart) {
+            const { hostname } = urlInfo
             capturedReqBody = self._requestBodyCopies.hold(
-              captureRequestBody(requestBodyRaw, method, requestHeaders, urlInfo.hostname),
+              orUndefined(() => captureRequestBody(requestBodyRaw, method, requestHeaders, hostname)),
               requestBodyRaw
             )
           }
@@ -2389,7 +2411,7 @@ export class PostHogReplayNetworkCapture {
       if (isReplacedBody) {
         return
       }
-      const bytes = asBytes(value)
+      const bytes = orUndefined(() => asBytes(value))
       if (!bytes) {
         capture.hasOtherChunks = true
         capture.chunks = []
@@ -2412,7 +2434,13 @@ export class PostHogReplayNetworkCapture {
         capture.overflowed = true
         capture.chunks = []
       } else {
-        capture.chunks.push(bytes.slice(bytes.byteLength - unseenBytes))
+        const copy = orUndefined(() => bytes.slice(bytes.byteLength - unseenBytes))
+        if (copy) {
+          capture.chunks.push(copy)
+        } else {
+          capture.copyDisabled = true
+          capture.chunks = []
+        }
       }
     }
 
