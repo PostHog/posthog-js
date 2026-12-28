@@ -1,0 +1,268 @@
+// @vitest-environment jsdom
+import type { Survey } from '../src'
+import { DisplaySurveyType, PostHogSurveys, SurveyType } from '../src/surveys'
+import { SURVEYS, type SurveysConfig, type SurveysExtensionHost, type SurveysManager } from '../src/surveys-config'
+import type { SurveyCallback } from '../src/types/surveys'
+import type { RemoteConfig } from '../src/types/remote-config'
+import { TestClient } from './helpers/test-client'
+
+const definition = {
+    id: 'survey',
+    name: 'Survey',
+    type: SurveyType.Popover,
+    questions: [],
+    start_date: '2026-01-01',
+    end_date: null,
+    conditions: null,
+} as unknown as Survey
+
+const flush = () => vi.advanceTimersByTimeAsync(0)
+
+const create = async ({
+    remote = false,
+    cached = false,
+    bundled = false,
+    config = {},
+}: {
+    remote?: boolean
+    cached?: boolean
+    bundled?: boolean
+    config?: Partial<SurveysConfig>
+} = {}) => {
+    const client = new TestClient({ requestResponse: { statusCode: 200, json: { surveys: [definition] } } })
+    if (cached) {
+        client.kv.set(SURVEYS, [definition])
+    }
+    const settings = {
+        disableSurveys: false,
+        cookielessMode: false,
+        advancedEnableSurveys: false,
+        requestTimeoutMs: 10000,
+        ...config,
+    }
+    const manager: SurveysManager = {
+        getActiveMatchingSurveys: vi.fn((callback: SurveyCallback, forceReload) =>
+            surveys.getSurveys((matching) => callback(matching), forceReload)
+        ),
+        checkSurveyEligibility: vi.fn(() => ({ eligible: true })),
+        checkSurveyRenderability: vi.fn(() => ({ eligible: true })),
+        renderSurvey: vi.fn(),
+        handlePopoverSurvey: vi.fn(),
+        cancelSurvey: vi.fn(),
+    }
+    const generateSurveys = vi.fn(() => manager)
+    let finishLoading: ((error?: unknown) => void) | undefined
+    const extensions: SurveysExtensionHost = {
+        generateSurveys: bundled ? generateSurveys : undefined,
+        loadExternalDependency: vi.fn((callback) => {
+            finishLoading = (error) => {
+                extensions.generateSurveys = error ? undefined : generateSurveys
+                callback(error)
+            }
+        }),
+    }
+    const surveys = new PostHogSurveys({ get: () => settings, getExtensions: () => extensions })
+    const publish = (enabled: boolean) =>
+        surveys.onRemoteConfig({ ok: true, config: { surveys: enabled } as RemoteConfig })
+    await surveys.setup(client)
+    return {
+        client,
+        surveys,
+        manager,
+        generateSurveys,
+        load: extensions.loadExternalDependency,
+        publish,
+        publishRemote: () => publish(remote),
+        finishLoading: async (error?: unknown) => {
+            finishLoading!(error)
+            await flush()
+        },
+    }
+}
+
+describe('surveys renderer when remote config reports no active surveys', () => {
+    beforeEach(() => {
+        vi.useFakeTimers()
+    })
+    afterEach(() => {
+        vi.useRealTimers()
+        document.body.innerHTML = ''
+    })
+
+    it('is not loaded while the application does not use the surveys API', async () => {
+        const { surveys, client, load, publishRemote } = await create()
+        publishRemote()
+        surveys.loadIfEnabled()
+        surveys.reset()
+        surveys.cancelPendingSurvey('survey')
+        surveys.handlePageUnload()
+        await flush()
+
+        expect(load).not.toHaveBeenCalled()
+        expect(client.sentRequests).toEqual([])
+    })
+
+    it.each([
+        ['surveys are enabled', { remote: true }, true],
+        ['surveys are force-enabled', { config: { advancedEnableSurveys: true } }, true],
+        ['definitions are cached from earlier API use', { cached: true }, false],
+    ])('is loaded without an API call when %s', async (_, options, enabled) => {
+        const { load, generateSurveys, publishRemote, finishLoading } = await create(options)
+        publishRemote()
+        expect(load).toHaveBeenCalledOnce()
+        await finishLoading()
+        expect(generateSurveys).toHaveBeenCalledWith(enabled)
+    })
+
+    it('is initialized without an API call when it is bundled', async () => {
+        const { generateSurveys, publishRemote } = await create({ bundled: true })
+        publishRemote()
+        expect(generateSurveys).toHaveBeenCalledWith(false)
+    })
+
+    it('is loaded with automatic display when surveys are enabled later', async () => {
+        const { load, generateSurveys, publish, finishLoading } = await create()
+        publish(false)
+        expect(load).not.toHaveBeenCalled()
+        publish(true)
+        await finishLoading()
+        expect(generateSurveys).toHaveBeenCalledWith(true)
+    })
+
+    const callbackMethods = [
+        ['onSurveysLoaded', [[definition], { isLoaded: true }]],
+        ['getSurveys', [[definition], { isLoaded: true }]],
+        ['getActiveMatchingSurveys', [[definition]]],
+        ['onActiveMatchingSurveysChanged', [[definition], { isLoaded: true }]],
+    ] as const
+
+    it.each(callbackMethods)('%s after remote config loads it and delivers once', async (method, result) => {
+        const { surveys, client, load, generateSurveys, publishRemote, finishLoading } = await create()
+        publishRemote()
+        const callback = vi.fn()
+        surveys[method](callback)
+        await flush()
+
+        expect(load).toHaveBeenCalledOnce()
+        expect(callback).not.toHaveBeenCalled()
+
+        await finishLoading()
+        expect(generateSurveys).toHaveBeenCalledWith(false)
+        expect(callback.mock.calls).toEqual([result])
+        expect(client.sentRequests).toHaveLength(1)
+    })
+
+    it.each(['onSurveysLoaded', 'onActiveMatchingSurveysChanged'] as const)(
+        '%s before remote config loads it as soon as the config arrives',
+        async (method) => {
+            const { surveys, load, publishRemote, finishLoading } = await create()
+            const callback = vi.fn()
+            surveys[method](callback)
+            expect(load).not.toHaveBeenCalled()
+            publishRemote()
+            expect(load).toHaveBeenCalledOnce()
+            await finishLoading()
+            expect(callback).toHaveBeenCalledOnce()
+        }
+    )
+
+    it('can render and check the surveys that a callback receives', async () => {
+        const { surveys, manager, publishRemote, finishLoading } = await create()
+        publishRemote()
+        const reasons: unknown[] = []
+        surveys.getSurveys(([survey]) => {
+            reasons.push(surveys.canRenderSurvey(survey.id))
+            surveys.displaySurvey(survey.id, { displayType: DisplaySurveyType.Popover } as any)
+        })
+        await flush()
+        await finishLoading()
+        expect(reasons).toEqual([{ visible: true, disabledReason: undefined }])
+        expect(manager.handlePopoverSurvey).toHaveBeenCalledOnce()
+    })
+
+    it('canRenderSurvey keeps its synchronous results', async () => {
+        const { surveys, client, publishRemote, finishLoading } = await create()
+        publishRemote()
+        const notFound = { visible: false, disabledReason: 'Survey not found' }
+        expect(surveys.canRenderSurvey('survey')).toEqual(notFound)
+        await flush()
+        expect(surveys.canRenderSurvey('survey')).toEqual(notFound)
+        client.canCapture = false
+        expect(surveys.canRenderSurvey('survey').disabledReason).toMatch(/captur/i)
+        client.canCapture = true
+        await finishLoading()
+        expect(surveys.canRenderSurvey('survey')).toEqual({ visible: true, disabledReason: undefined })
+    })
+
+    it.each([
+        ['survey', { visible: true, disabledReason: undefined }],
+        ['missing', { visible: false, disabledReason: 'Survey not found' }],
+    ])('canRenderSurveyAsync resolves for %s', async (id, expected) => {
+        const { surveys, publishRemote, finishLoading } = await create()
+        publishRemote()
+        const reason = surveys.canRenderSurveyAsync(id, false)
+        await flush()
+        await finishLoading()
+        await expect(reason).resolves.toEqual(expected)
+    })
+
+    it('displays only what already has definitions, in call order', async () => {
+        document.body.innerHTML = '<div id="target"></div>'
+        const { surveys, manager, publishRemote, finishLoading } = await create()
+        publishRemote()
+        const popover = { displayType: DisplaySurveyType.Popover } as any
+        surveys.displaySurvey('survey', { ...popover, properties: { call: 'before definitions' } })
+        await flush()
+        surveys.displaySurvey('survey', { ...popover, properties: { call: 'after definitions' } })
+        surveys.cancelPendingSurvey('survey')
+        surveys.renderSurvey(definition, '#target')
+        expect(manager.handlePopoverSurvey).not.toHaveBeenCalled()
+
+        await finishLoading()
+        expect(manager.handlePopoverSurvey).toHaveBeenCalledOnce()
+        expect(manager.handlePopoverSurvey).toHaveBeenCalledWith(
+            definition,
+            expect.objectContaining({ properties: { call: 'after definitions' } })
+        )
+        expect(manager.cancelSurvey).toHaveBeenCalledWith('survey')
+        expect(vi.mocked(manager.cancelSurvey).mock.invocationCallOrder[0]).toBeGreaterThan(
+            vi.mocked(manager.handlePopoverSurvey).mock.invocationCallOrder[0]
+        )
+        expect(manager.renderSurvey).toHaveBeenCalledOnce()
+    })
+
+    it('reports a failed load and still delivers definitions', async () => {
+        const { surveys, load, publishRemote, finishLoading } = await create()
+        publishRemote()
+        const loaded = vi.fn()
+        const fetched = vi.fn()
+        const matching = vi.fn()
+        surveys.onSurveysLoaded(loaded)
+        surveys.getSurveys(fetched)
+        surveys.getActiveMatchingSurveys(matching)
+        const reason = surveys.canRenderSurveyAsync('survey', false)
+        await flush()
+        await finishLoading(new Error('dropped'))
+
+        const notLoaded = expect.stringContaining('not yet loaded')
+        expect(loaded.mock.calls).toEqual([[[], { isLoaded: false, error: 'Could not load surveys script' }]])
+        expect(fetched.mock.calls).toEqual([[[definition], { isLoaded: true }]])
+        expect(matching).not.toHaveBeenCalled()
+        await expect(reason).resolves.toEqual({ visible: false, disabledReason: notLoaded })
+        expect(surveys.canRenderSurvey('survey')).toEqual({ visible: false, disabledReason: notLoaded })
+        expect(load).toHaveBeenCalledOnce()
+    })
+
+    it('does not withhold definitions for longer than the request timeout while the script stalls', async () => {
+        const { surveys, publishRemote } = await create()
+        publishRemote()
+        const callback = vi.fn()
+        surveys.getSurveys(callback)
+        await vi.advanceTimersByTimeAsync(9999)
+        expect(callback).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(1)
+        expect(callback).toHaveBeenCalledWith([definition], { isLoaded: true })
+        surveys.getSurveys(callback)
+        expect(callback).toHaveBeenCalledTimes(2)
+    })
+})
