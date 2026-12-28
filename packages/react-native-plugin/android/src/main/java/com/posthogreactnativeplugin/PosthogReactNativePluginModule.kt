@@ -50,6 +50,7 @@ class PosthogReactNativePluginModule(
     // ReactActivity forwards onNewIntent to its listeners, so unlike a plain Android host the
     // app needs no code of its own for warm-start taps.
     reactApplicationContext.addActivityEventListener(this)
+    PosthogReactNativePlugin.appContext = reactApplicationContext.applicationContext
     installClientBuilderHookOnce()
   }
 
@@ -189,8 +190,9 @@ class PosthogReactNativePluginModule(
             PostHog.optOut()
           }
           // Like the opt-out above, turning capture off reaches the shared interceptor even on mismatch.
-          if (!getBoolean(sdkReplayConfig, "captureNetworkTelemetry", true)) {
-            PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry = false
+          // Turning it on only replaces a value from an earlier launch.
+          if (!PosthogReactNativePlugin.networkForwarder.isTurnedOffByJs) {
+            applyNetworkCaptureOption(sdkReplayConfig)
           }
           // The JS push identity provider now belongs to another project.
           pushModule = null

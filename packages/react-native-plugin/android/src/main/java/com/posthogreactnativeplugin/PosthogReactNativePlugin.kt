@@ -1,5 +1,7 @@
 package com.posthogreactnativeplugin
 
+import android.annotation.SuppressLint
+import android.content.Context
 import com.posthog.PostHog
 import com.posthog.PostHogBeforeSend
 import com.posthog.PostHogEvent
@@ -10,6 +12,11 @@ import java.util.concurrent.CopyOnWriteArrayList
 /** App-facing native API of the PostHog React Native plugin. */
 object PosthogReactNativePlugin {
   private val appBeforeSend = CopyOnWriteArrayList<PostHogBeforeSend>()
+
+  /** The application context, from app launch, or from the module when the app removed the plugin's initializer. */
+  @SuppressLint("StaticFieldLeak")
+  @Volatile
+  internal var appContext: Context? = null
 
   /** The config the plugin set the shared instance up with, or null when app code set it up. */
   @Volatile

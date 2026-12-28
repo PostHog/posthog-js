@@ -20,14 +20,15 @@ internal class PostHogNetworkForwardingInterceptor private constructor(
 ) : Interceptor {
   private val stateLock = Any()
 
+  // Null until a JS setup() of this process decides.
   @Volatile
-  private var captureNetworkTelemetryEnabled: Boolean = true
+  private var jsCaptureNetworkTelemetry: Boolean? = null
 
   private val captureOffGeneration = AtomicLong(0L)
 
   internal val delegate: Interceptor =
     customDelegate ?: PostHogOkHttpInterceptor(
-      captureNetworkTelemetryProvider = { captureNetworkTelemetryEnabled },
+      captureNetworkTelemetryProvider = { captureNetworkTelemetry },
       captureNetworkTelemetryOffGenerationProvider = { captureOffGeneration.get() },
       postHog = postHog,
     )
@@ -36,16 +37,25 @@ internal class PostHogNetworkForwardingInterceptor private constructor(
 
   internal constructor(delegate: Interceptor) : this(customDelegate = delegate, postHog = null)
 
+  /** What JS `setup()` last asked for. Until it runs, the value stored by the last launch applies. */
   internal var captureNetworkTelemetry: Boolean
-    get() = captureNetworkTelemetryEnabled
+    get() = jsCaptureNetworkTelemetry ?: readNetworkCaptureMirror()
     set(value) {
       synchronized(stateLock) {
-        captureNetworkTelemetryEnabled = value
+        jsCaptureNetworkTelemetry = value
         if (!value) {
           captureOffGeneration.incrementAndGet()
         }
       }
+      writeNetworkCaptureMirror(value)
     }
+
+  internal val isTurnedOffByJs: Boolean
+    get() = jsCaptureNetworkTelemetry == false
+
+  internal fun resetForTesting() {
+    jsCaptureNetworkTelemetry = null
+  }
 
   override fun intercept(chain: Interceptor.Chain): Response {
     val request = chain.request()

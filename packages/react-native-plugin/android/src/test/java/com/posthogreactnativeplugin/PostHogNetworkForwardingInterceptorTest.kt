@@ -1,5 +1,11 @@
 package com.posthogreactnativeplugin
 
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
+import com.facebook.react.bridge.BridgeReactContext
+import com.facebook.react.bridge.JavaOnlyMap
+import com.posthog.PostHog
 import com.posthog.PostHogConfig
 import com.posthog.PostHogEventName
 import com.posthog.PostHogInterface
@@ -15,6 +21,7 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -108,6 +115,144 @@ class PostHogNetworkForwardingInterceptorTest {
   }
 
   private val delegate = CountingInterceptor()
+
+  /** The app's context, whose preferences outlive a launch. */
+  private class AppContext : BridgeReactContext(ContextWrapper(null)) {
+    val preferences = FakeSharedPreferences()
+    var preferencesReads = 0
+
+    override fun getApplicationContext(): Context = this
+
+    override fun getSharedPreferences(
+      name: String?,
+      mode: Int,
+    ): SharedPreferences {
+      preferencesReads++
+      return preferences
+    }
+  }
+
+  private val appContext = AppContext()
+
+  @After
+  fun tearDown() {
+    PosthogReactNativePlugin.appContext = null
+    PosthogReactNativePlugin.bridgesIdentity = true
+    PosthogReactNativePlugin.jsProject = null
+    PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry = true
+    PosthogReactNativePluginModule.clearReplayNetworkStateListener()
+    PostHog.close()
+  }
+
+  private fun setUpFromJs(
+    captureNetworkTelemetry: Boolean?,
+    projectToken: String = "phc_test",
+  ) {
+    if (!isSharedInstanceSetUp()) {
+      PostHog.setup(
+        PostHogConfig("phc_test", "http://localhost:1").apply {
+          preloadFeatureFlags = false
+          cachePreferences = PostHogMemoryPreferences()
+        },
+      )
+    }
+    PosthogReactNativePluginModule(appContext).setupNativeSdkOnUiThread(
+      sessionId = UUID.randomUUID().toString(),
+      sdkOptions = JavaOnlyMap.of("projectToken", projectToken, "host", "http://localhost:1"),
+      sessionReplayEnabled = true,
+      sdkReplayConfig = captureNetworkTelemetry?.let { JavaOnlyMap.of("captureNetworkTelemetry", it) },
+      decideReplayConfig = null,
+      nativeErrorTrackingAutocapture = false,
+      androidNdkCrashes = false,
+      fatalExceptionMarker = false,
+      exceptionStepsConfig = null,
+      pushConfig = null,
+      promise = FakePromise(),
+    )
+  }
+
+  /** The URLs that [forwarder] hands to an app-owned instance that already records. */
+  private fun recordedUrls(forwarder: (PostHogInterface) -> PostHogNetworkForwardingInterceptor = { PostHogNetworkForwardingInterceptor(postHog = it) }): List<String> =
+    RecordedNetworkHarness().use { harness ->
+      okHttpClient(forwarder(harness.postHog)) {}
+        .newCall(Request.Builder().url(STARTUP_URL).build())
+        .execute()
+        .use { it.body?.string() }
+      harness.awaitIdle()
+      harness.capturedUrls.toList()
+    }
+
+  @Test
+  fun `a request before JS setup() follows the JS setup() of the last launch`() {
+    PostHogEarlySetupInitializer().create(appContext)
+    assertEquals(listOf(STARTUP_URL), recordedUrls())
+
+    setUpFromJs(captureNetworkTelemetry = false)
+    assertEquals(emptyList<String>(), recordedUrls())
+
+    // The app removed the options: this launch still starts off, and the one after its JS setup() starts on.
+    setUpFromJs(captureNetworkTelemetry = null)
+    assertEquals(listOf(STARTUP_URL), recordedUrls())
+  }
+
+  @Test
+  fun `a JS setup() of this launch overrides the stored value`() {
+    PostHogEarlySetupInitializer().create(appContext)
+    setUpFromJs(captureNetworkTelemetry = false)
+
+    val urls =
+      recordedUrls {
+        PostHogNetworkForwardingInterceptor(postHog = it).apply {
+          captureNetworkTelemetry = true
+          writeNetworkCaptureMirror(false)
+        }
+      }
+
+    assertEquals(listOf(STARTUP_URL), urls)
+  }
+
+  @Test
+  fun `a project mismatch turns capture on over a stored value, but not over this launch's JS`() {
+    PostHogEarlySetupInitializer().create(appContext)
+    val forwarder = PosthogReactNativePlugin.networkForwarder
+    setUpFromJs(captureNetworkTelemetry = false)
+
+    setUpFromJs(captureNetworkTelemetry = true, projectToken = "phc_other")
+    assertFalse(forwarder.captureNetworkTelemetry)
+    forwarder.resetForTesting()
+    assertFalse(forwarder.captureNetworkTelemetry)
+
+    setUpFromJs(captureNetworkTelemetry = true, projectToken = "phc_other")
+    assertTrue(forwarder.captureNetworkTelemetry)
+    forwarder.resetForTesting()
+    assertTrue(forwarder.captureNetworkTelemetry)
+
+    setUpFromJs(captureNetworkTelemetry = false, projectToken = "phc_other")
+    forwarder.resetForTesting()
+    assertFalse(forwarder.captureNetworkTelemetry)
+  }
+
+  @Test
+  fun `app launch leaves the preferences for the first request to read`() {
+    PostHogEarlySetupInitializer().create(appContext)
+    assertEquals(0, appContext.preferencesReads)
+
+    recordedUrls()
+    assertTrue(appContext.preferencesReads > 0)
+  }
+
+  @Test
+  fun `records when the stored value can't be read`() {
+    PosthogReactNativePlugin.appContext =
+      object : ContextWrapper(null) {
+        override fun getSharedPreferences(
+          name: String?,
+          mode: Int,
+        ): SharedPreferences = throw IllegalStateException("locked until the first unlock")
+      }
+
+    assertEquals(listOf(STARTUP_URL), recordedUrls())
+  }
 
   @Test
   fun `capture is on before any setup`() {
@@ -321,6 +466,8 @@ class PostHogNetworkForwardingInterceptorTest {
       }.build()
 
   private companion object {
+    const val STARTUP_URL = "https://api.example.com/startup?token=abc"
+
     fun response(): Response =
       Response
         .Builder()

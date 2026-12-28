@@ -11,6 +11,8 @@ import com.posthog.PostHog
 import com.posthog.PostHogConfig
 import com.posthog.PostHogIntegration
 import com.posthog.PostHogInterface
+import com.posthog.internal.PostHogDateProvider
+import com.posthog.internal.PostHogDeviceDateProvider
 import com.posthog.internal.PostHogMemoryPreferences
 import com.posthog.internal.PostHogSessionManager
 import com.posthog.internal.replay.PostHogReplayNetworkMirrorState
@@ -690,6 +692,7 @@ class PostHogReplayNetworkBridgeTest {
 
   private class ActiveReplay : PostHogIntegration, PostHogSessionReplayHandler {
     val recordSessionIds = mutableListOf<String?>()
+    val records = mutableListOf<RREvent>()
 
     override fun install(postHog: PostHogInterface) {}
 
@@ -711,7 +714,10 @@ class PostHogReplayNetworkBridgeTest {
     override fun captureReplayEvents(
       events: List<RREvent>,
       sessionId: String?,
-    ): Boolean = recordSessionIds.add(sessionId)
+    ): Boolean {
+      records += events
+      return recordSessionIds.add(sessionId)
+    }
   }
 
   /** Runs [block] with a recording app-owned instance that a JS client with [sessionId] has adopted. */
@@ -753,6 +759,27 @@ class PostHogReplayNetworkBridgeTest {
     module: PosthogReactNativePluginModule,
     meta: JavaOnlyMap,
   ): Any? = FakePromise().also { module.captureNetworkEvent(sampleRequestMap(), 1760000000000.0, meta, it) }.value
+
+  @Test
+  fun `a record moves from the device clock onto the native SDK's clock`() {
+    val sessionId = UUID.randomUUID()
+    withRecordingAppInstance(sessionId) { module, replay ->
+      PostHog.getConfig<PostHogConfig>()!!.dateProvider =
+        object : PostHogDateProvider by PostHogDeviceDateProvider() {
+          override fun currentTimeMillis(): Long = System.currentTimeMillis() + 60_000L
+        }
+
+      assertEquals(true, capture(module, recordMeta(sessionId)))
+
+      val event = replay.records.single()
+      val payload = (event.data as Map<*, *>)["payload"] as Map<*, *>
+      val request = (payload["requests"] as List<*>).single() as Map<*, *>
+      // Both clocks are read one after the other, so the offset can be a little under 60 s.
+      val expected = 1760000059000L..1760000060000L
+      assertTrue("event at ${event.timestamp}", event.timestamp in expected)
+      assertTrue("request at ${request["timestamp"]}", request["timestamp"] as Long in expected)
+    }
+  }
 
   @Test
   fun `a record reaches the session native started itself on an app-owned instance`() {

@@ -16,6 +16,7 @@ import com.posthog.android.PostHogAndroidConfig
 private const val META_DATA_PREFIX = "com.posthog.posthog."
 private const val OPT_OUT_PREFERENCES = "posthog-react-native-plugin"
 private const val OPT_OUT_KEY = "optOut"
+private const val NETWORK_CAPTURE_KEY = "captureNetworkTelemetry"
 
 /**
  * Sets PostHog up from AndroidManifest `<meta-data>` keys before `Application.onCreate`, so events
@@ -25,6 +26,7 @@ private const val OPT_OUT_KEY = "optOut"
 internal class PostHogEarlySetupInitializer : Initializer<Unit> {
   override fun create(context: Context) {
     try {
+      PosthogReactNativePlugin.appContext = context.applicationContext
       setupEarlyFromManifest(context.applicationContext)
     } catch (e: Throwable) {
       Log.e(PosthogReactNativePluginModule.POSTHOG_TAG, "Early setup failed: $e")
@@ -71,6 +73,27 @@ internal fun readOptOutMirror(
   val key = optOutMirrorKey(projectToken, host)
   return if (preferences.contains(key)) preferences.getBoolean(key, false) else null
 }
+
+/**
+ * Stores whether JS lets the plugin's interceptor record, so on the next launch requests that finish
+ * before JS `setup()` follow it too. One value for all projects, as they share that interceptor.
+ */
+internal fun writeNetworkCaptureMirror(captureNetworkTelemetry: Boolean) {
+  try {
+    val context = PosthogReactNativePlugin.appContext ?: return
+    context.getSharedPreferences(OPT_OUT_PREFERENCES, Context.MODE_PRIVATE).edit().putBoolean(NETWORK_CAPTURE_KEY, captureNetworkTelemetry).apply()
+  } catch (ignored: Throwable) {
+    // Never let the mirror keep the setting from reaching the interceptor.
+  }
+}
+
+/** The value the last JS `setup()` stored, or `true` without one. Reads from disk, so not for the main thread. */
+internal fun readNetworkCaptureMirror(): Boolean =
+  try {
+    PosthogReactNativePlugin.appContext?.getSharedPreferences(OPT_OUT_PREFERENCES, Context.MODE_PRIVATE)?.getBoolean(NETWORK_CAPTURE_KEY, true) ?: true
+  } catch (ignored: Throwable) {
+    true
+  }
 
 /** The project token and host early setup uses, or null when the manifest has no token. */
 internal fun manifestProject(metaData: Map<String, Any?>): Pair<String, String>? {
