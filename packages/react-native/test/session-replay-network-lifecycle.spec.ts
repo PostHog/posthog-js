@@ -821,6 +821,8 @@ describe('session replay network capture lifecycle', () => {
         >([
           ['no local reason', {}, false],
           ['captureNetworkTelemetry false', { config: OFF }, true],
+          ['captureNetworkTelemetry 0', { config: { captureNetworkTelemetry: 0 as never } }, true],
+          ['captureNetworkTelemetry null', { config: { captureNetworkTelemetry: null as never } }, false],
           ['JS capture', { config: HEADERS }, true],
           ['JS capture that the native build does not support', { config: HEADERS, hasBridge: false }, false],
           ['a mask callback', { config: MASK }, true],

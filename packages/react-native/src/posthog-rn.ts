@@ -5182,7 +5182,7 @@ export class PostHog extends PostHogCoreBase {
     // On Android the native SDK applies the remote value itself.
     const networkTimingAllowed = Platform.OS === 'android' || remoteNetworkTimingEnabled
     const suppressNativeNetworkTelemetry = jsOwnsNetworkCapture || hasMaskNetworkRequestCallback
-    const networkCaptureOffLocally = suppressNativeNetworkTelemetry || localCaptureNetworkTelemetry === false
+    const networkCaptureOffLocally = suppressNativeNetworkTelemetry || !(localCaptureNetworkTelemetry ?? true)
     const captureNetworkTelemetry = !networkCaptureOffLocally && networkTimingAllowed
 
     const localSampleRateValid =
