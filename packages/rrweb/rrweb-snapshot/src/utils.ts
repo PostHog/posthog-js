@@ -944,14 +944,18 @@ export function shouldMaskInputValue(
   type: string | null,
   ignored = false,
 ): boolean {
-  const isCredential =
-    type === 'password' || hasCredentialAutocomplete(element);
+  const remembered = maskedFields.get(element);
+  if (remembered !== undefined && (!ignored || remembered)) return true;
+  let credential: boolean | undefined;
   const masked =
     ignored ||
-    maskedFields.has(element) ||
+    remembered !== undefined ||
     !!maskInputOptions[toLowerCase(tagName) as keyof MaskInputOptions] ||
     !!(type && maskInputOptions[toLowerCase(type) as keyof MaskInputOptions]) ||
-    !!(maskInputOptions.password && isCredential);
+    !!(
+      maskInputOptions.password &&
+      (credential = type === 'password' || hasCredentialAutocomplete(element))
+    );
   if (
     masked &&
     type &&
@@ -959,11 +963,12 @@ export function shouldMaskInputValue(
     !/^(?:radio|checkbox|submit|button|select)/.test(type) &&
     // The page can reuse an empty text field as a button, and its label must stay readable.
     (ignored ||
-      isCredential ||
       (element as HTMLInputElement).value ||
-      element.getAttribute('value'))
+      element.getAttribute('value') ||
+      (credential ??
+        (type === 'password' || hasCredentialAutocomplete(element))))
   ) {
-    maskedFields.set(element, ignored || !!maskedFields.get(element));
+    maskedFields.set(element, ignored || !!remembered);
   }
   return masked;
 }
