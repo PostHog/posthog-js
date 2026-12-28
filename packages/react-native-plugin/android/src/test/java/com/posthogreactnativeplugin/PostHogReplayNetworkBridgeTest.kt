@@ -9,10 +9,14 @@ import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.posthog.PostHog
 import com.posthog.PostHogConfig
+import com.posthog.PostHogIntegration
+import com.posthog.PostHogInterface
 import com.posthog.internal.PostHogMemoryPreferences
 import com.posthog.internal.PostHogSessionManager
 import com.posthog.internal.replay.PostHogReplayNetworkMirrorState
+import com.posthog.internal.replay.PostHogSessionReplayHandler
 import com.posthog.internal.replay.PostHogWrapperNetworkStartState
+import com.posthog.internal.replay.RREvent
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,6 +54,7 @@ class PostHogReplayNetworkBridgeTest {
     PosthogReactNativePluginModule.makeWritableMap = Arguments::makeNativeMap
     PosthogReactNativePluginModule.clearReplayNetworkStateListener()
     PostHog.close()
+    PostHogSessionManager.isReactNative = false
   }
 
   private fun sampleRequestMap(): JavaOnlyMap =
@@ -220,6 +225,7 @@ class PostHogReplayNetworkBridgeTest {
         timestampMs = 1760000000000.0,
         stateMeta = JavaOnlyMap.of("sessionId", "session-old", "startMirrorState", "active"),
         clockOffsetMs = 0L,
+        jsOwnsSessionId = true,
         getActiveSessionId = { "session-new" },
         captureRecord = capture,
       ),
@@ -680,5 +686,131 @@ class PostHogReplayNetworkBridgeTest {
     assertFalse((context.emittedEvents.last().second as ReadableMap).getBoolean("optedOut"))
     assertNotNull(nativeState(module))
     assertTrue(readsRecord(module, sessionId))
+  }
+
+  private class ActiveReplay : PostHogIntegration, PostHogSessionReplayHandler {
+    val recordSessionIds = mutableListOf<String?>()
+
+    override fun install(postHog: PostHogInterface) {}
+
+    override fun start(resumeCurrent: Boolean) {}
+
+    override fun stop() {}
+
+    override fun isActive(): Boolean = true
+
+    override fun debugProperties(): Map<String, Any> = emptyMap()
+
+    override fun onEvent(
+      event: String,
+      properties: Map<String, Any>?,
+    ) {}
+
+    override fun onSessionIdChanged() {}
+
+    override fun captureReplayEvents(
+      events: List<RREvent>,
+      sessionId: String?,
+    ): Boolean = recordSessionIds.add(sessionId)
+  }
+
+  /** Runs [block] with a recording app-owned instance that a JS client with [sessionId] has adopted. */
+  private fun withRecordingAppInstance(
+    sessionId: UUID,
+    block: (PosthogReactNativePluginModule, ActiveReplay) -> Unit,
+  ) {
+    val replay = ActiveReplay()
+    PosthogReactNativePluginModule.makeWritableMap = ::toJavaOnlyMap
+    val module = PosthogReactNativePluginModule(RecordingReactContext())
+    PostHog.setup(
+      PostHogConfig("phc_project_a", "http://localhost:1").apply {
+        preloadFeatureFlags = false
+        cachePreferences = PostHogMemoryPreferences().apply { setValue("capturePerformance", true) }
+        addIntegration(replay)
+      },
+    )
+    setUpFromJs(module, sessionId, "phc_project_a")
+    block(module, replay)
+  }
+
+  private fun recordMeta(sessionId: UUID): JavaOnlyMap {
+    val state = PostHog.getReplayNetworkMirrorState()
+    return JavaOnlyMap.of(
+      "sessionId",
+      sessionId.toString(),
+      "startMirrorState",
+      "active",
+      "startReplayActivationGeneration",
+      state.replayActivationGeneration.toDouble(),
+      "startStopGeneration",
+      state.stopGeneration.toDouble(),
+      "startLifecycleGeneration",
+      state.networkLifecycleGeneration.toDouble(),
+    )
+  }
+
+  private fun capture(
+    module: PosthogReactNativePluginModule,
+    meta: JavaOnlyMap,
+  ): Any? = FakePromise().also { module.captureNetworkEvent(sampleRequestMap(), 1760000000000.0, meta, it) }.value
+
+  @Test
+  fun `a record reaches the session native started itself on an app-owned instance`() {
+    val jsSessionId = UUID.randomUUID()
+    withRecordingAppInstance(jsSessionId) { module, replay ->
+      assertEquals(true, capture(module, recordMeta(jsSessionId)))
+
+      PostHogSessionManager.endSession()
+      PostHogSessionManager.startSession()
+      val rotatedSessionId = PostHogSessionManager.getActiveSessionId()
+      assertEquals(true, capture(module, recordMeta(jsSessionId)))
+
+      PostHog.reset()
+      val resetSessionId = PostHogSessionManager.getActiveSessionId()
+      assertEquals(true, capture(module, recordMeta(jsSessionId)))
+
+      assertEquals(3, setOf(jsSessionId, rotatedSessionId, resetSessionId).size)
+      assertEquals(listOf(jsSessionId, rotatedSessionId, resetSessionId).map { it.toString() }, replay.recordSessionIds)
+    }
+  }
+
+  @Test
+  fun `an app-owned instance takes no record from before a reset, stop or opt-out, or without a session`() {
+    val jsSessionId = UUID.randomUUID()
+    withRecordingAppInstance(jsSessionId) { module, replay ->
+      val beforeReset = recordMeta(jsSessionId)
+      PostHog.reset()
+      assertEquals(false, capture(module, beforeReset))
+
+      val beforeEnd = recordMeta(jsSessionId)
+      PostHogSessionManager.endSession()
+      assertEquals(false, capture(module, beforeEnd))
+      PostHogSessionManager.startSession()
+
+      val beforeOptOut = recordMeta(jsSessionId)
+      PostHog.optOut()
+      assertEquals(false, capture(module, beforeOptOut))
+      PostHog.optIn()
+      assertEquals(false, capture(module, beforeOptOut))
+
+      val beforeStop = recordMeta(jsSessionId)
+      PostHog.stopSessionReplay()
+      assertEquals(false, capture(module, beforeStop))
+
+      assertTrue(replay.recordSessionIds.isEmpty())
+    }
+  }
+
+  @Test
+  fun `a record of another session is dropped while JS owns the session id`() {
+    val jsSessionId = UUID.randomUUID()
+    withRecordingAppInstance(jsSessionId) { module, replay ->
+      // What PostHogAndroid.setup() sets for a config the plugin builds.
+      PostHogSessionManager.isReactNative = true
+
+      assertEquals(false, capture(module, recordMeta(UUID.randomUUID())))
+      assertEquals(true, capture(module, recordMeta(jsSessionId)))
+      assertEquals(listOf(jsSessionId.toString()), replay.recordSessionIds)
+    }
   }
 }

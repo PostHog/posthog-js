@@ -1374,6 +1374,7 @@ internal fun captureWrapperNetworkEvent(
   timestampMs: Double,
   stateMeta: ReadableMap?,
   clockOffsetMs: Long,
+  jsOwnsSessionId: Boolean = PostHogSessionManager.isReactNative,
   getActiveSessionId: () -> String? = { PostHogSessionManager.getActiveSessionId()?.toString() },
   captureRecord: (
     requestItem: Map<String, Any>,
@@ -1389,7 +1390,9 @@ internal fun captureWrapperNetworkEvent(
   }
   val currentSessionId = getActiveSessionId()?.takeIf { it.isNotEmpty() } ?: return false
   val requestedSessionId = getString(stateMeta, "sessionId", "").takeIf { it.isNotEmpty() }
-  if (requestedSessionId != null && !requestedSessionId.equals(currentSessionId, ignoreCase = true)) {
+  // On an app-owned instance native changes the session id itself and JS isn't told, so there the ids can
+  // differ for good. posthog-android records into its own session and drops records from before a reset.
+  if (jsOwnsSessionId && requestedSessionId != null && !requestedSessionId.equals(currentSessionId, ignoreCase = true)) {
     return false
   }
   val item = buildCleanNetworkItem(request, clockOffsetMs)
