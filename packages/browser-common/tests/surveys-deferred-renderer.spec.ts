@@ -20,18 +20,18 @@ const flush = () => vi.advanceTimersByTimeAsync(0)
 
 const create = async ({
     remote = false,
-    cached = false,
+    cached,
     bundled = false,
     config = {},
 }: {
     remote?: boolean
-    cached?: boolean
+    cached?: Survey[]
     bundled?: boolean
     config?: Partial<SurveysConfig>
 } = {}) => {
     const client = new TestClient({ requestResponse: { statusCode: 200, json: { surveys: [definition] } } })
     if (cached) {
-        client.kv.set(SURVEYS, [definition])
+        client.kv.set(SURVEYS, cached)
     }
     const settings = {
         disableSurveys: false,
@@ -105,13 +105,24 @@ describe('surveys renderer when remote config reports no active surveys', () => 
     it.each([
         ['surveys are enabled', { remote: true }, true],
         ['surveys are force-enabled', { config: { advancedEnableSurveys: true } }, true],
-        ['definitions are cached from earlier API use', { cached: true }, false],
+        ['definitions are cached from earlier API use', { cached: [definition] }, false],
     ])('is loaded without an API call when %s', async (_, options, enabled) => {
         const { load, generateSurveys, publishRemote, finishLoading } = await create(options)
         publishRemote()
         expect(load).toHaveBeenCalledOnce()
         await finishLoading()
         expect(generateSurveys).toHaveBeenCalledWith(enabled)
+    })
+
+    it('is not loaded without an API call when the cached definitions are empty', async () => {
+        const { surveys, load, publishRemote, finishLoading } = await create({ cached: [] })
+        publishRemote()
+        expect(load).not.toHaveBeenCalled()
+        expect(surveys.canRenderSurvey('survey').disabledReason).toBe('Survey not found')
+        const callback = vi.fn()
+        surveys.getActiveMatchingSurveys(callback)
+        await finishLoading()
+        expect(callback.mock.calls).toEqual([[[]]])
     })
 
     it('is initialized without an API call when it is bundled', async () => {
@@ -183,10 +194,12 @@ describe('surveys renderer when remote config reports no active surveys', () => 
     it('canRenderSurvey keeps its synchronous results', async () => {
         const { surveys, client, publishRemote, finishLoading } = await create()
         publishRemote()
-        const notFound = { visible: false, disabledReason: 'Survey not found' }
-        expect(surveys.canRenderSurvey('survey')).toEqual(notFound)
+        expect(surveys.canRenderSurvey('survey')).toEqual({ visible: false, disabledReason: 'Survey not found' })
         await flush()
-        expect(surveys.canRenderSurvey('survey')).toEqual(notFound)
+        expect(surveys.canRenderSurvey('survey')).toEqual({
+            visible: false,
+            disabledReason: expect.stringContaining('not yet loaded'),
+        })
         client.canCapture = false
         expect(surveys.canRenderSurvey('survey').disabledReason).toMatch(/captur/i)
         client.canCapture = true
@@ -283,6 +296,35 @@ describe('surveys renderer when remote config reports no active surveys', () => 
         expect(loaded).toHaveBeenLastCalledWith([definition], { isLoaded: true })
     })
 
+    it('delivers cached surveys only once a retried load can render them', async () => {
+        const { surveys, publishRemote, finishLoading } = await create()
+        publishRemote()
+        surveys.getSurveys(() => {})
+        await flush()
+        await finishLoading(new Error('dropped'))
+
+        const reasons: unknown[] = []
+        surveys.getSurveys(([survey]) => reasons.push(surveys.canRenderSurvey(survey.id).visible))
+        await flush()
+        expect(reasons).toEqual([])
+        await finishLoading()
+        expect(reasons).toEqual([true])
+    })
+
+    it('reports a failed retry to a callback that was registered after the first failure', async () => {
+        const { surveys, publishRemote, finishLoading } = await create()
+        publishRemote()
+        const first = vi.fn()
+        const second = vi.fn()
+        surveys.onSurveysLoaded(first)
+        await finishLoading(new Error('dropped'))
+        surveys.onSurveysLoaded(second)
+        await finishLoading(new Error('dropped'))
+        const failure = [[], { isLoaded: false, error: 'Could not load surveys script' }]
+        expect(first.mock.calls).toEqual([failure])
+        expect(second.mock.calls).toEqual([failure])
+    })
+
     it('does not call back when disposed while it is loading', async () => {
         const { surveys, publishRemote, finishLoading } = await create()
         publishRemote()
@@ -321,6 +363,7 @@ describe('surveys renderer when remote config reports no active surveys', () => 
         await vi.advanceTimersByTimeAsync(1)
         expect(callback).toHaveBeenCalledWith([definition], { isLoaded: true })
         surveys.getSurveys(callback)
+        await flush()
         expect(callback).toHaveBeenCalledTimes(2)
     })
 })

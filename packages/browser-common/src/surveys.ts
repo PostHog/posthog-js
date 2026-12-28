@@ -75,10 +75,10 @@ export class PostHogSurveys implements Extension {
     // surveys API. The renderer then loads on the first API call instead of on every page.
     private _isRendererRequested = false
     private _isRendererDeferred = false
-    private _hasRendererLoadFailed = false
     private _rendererReady: Promise<void> | undefined
     private _resolveRendererReady: (() => void) | undefined
     private _surveyCallbacks: SurveyCallback[] = []
+    private _callbacksToldOfFailure = new Set<SurveyCallback>()
     private _activeMatchingSurveyCallbacks: ActiveMatchingSurveySubscription[] = []
     private _activeMatchingSurveyConditionsUnsubscribe: (() => void) | undefined
     // Promise for in-flight survey fetch - allows multiple callers to await the same request
@@ -246,13 +246,13 @@ export class PostHogSurveys implements Extension {
 
         const isSurveysEnabled = this._isSurveysEnabled || config.advancedEnableSurveys
 
-        // Cached definitions mean the API was used before. Synchronous calls such as `canRenderSurvey`
-        // can only answer from them once the renderer is there, so it must not wait for the first call.
+        // Synchronous calls such as `canRenderSurvey` answer from cached definitions, and only once the
+        // renderer is there. So with definitions from an earlier visit it must not wait for the first call.
         if (
             !isSurveysEnabled &&
             !this._isRendererRequested &&
             !phExtensions.generateSurveys &&
-            !this._client.kv.get(SURVEYS)
+            !this._hasCachedSurveys()
         ) {
             this._isRendererDeferred = true
             return
@@ -312,7 +312,8 @@ export class PostHogSurveys implements Extension {
     /**
      * Records that the application uses the surveys API and starts loading a deferred renderer.
      * Returns a promise only while that renderer is loading. It also resolves when loading fails,
-     * for example on a dropped connection, and then the next API call tries again.
+     * for example on a dropped connection, and then the next API call tries again. A stalled script
+     * must not withhold results for longer than a request may take.
      */
     private _requestRenderer(): Promise<void> | undefined {
         this._isRendererRequested = true
@@ -320,7 +321,16 @@ export class PostHogSurveys implements Extension {
             return
         }
         if (!this._rendererReady) {
-            this._rendererReady = new Promise((resolve) => (this._resolveRendererReady = resolve))
+            this._rendererReady = new Promise((resolve) => {
+                const settle = () => {
+                    clearTimeout(timeout)
+                    this._renderTimeouts.delete(timeout)
+                    resolve()
+                }
+                const timeout = setTimeout(settle, this._config.requestTimeoutMs)
+                this._renderTimeouts.add(timeout)
+                this._resolveRendererReady = settle
+            })
             try {
                 this.loadIfEnabled()
             } catch {
@@ -336,9 +346,12 @@ export class PostHogSurveys implements Extension {
         return this._rendererReady
     }
 
+    private _hasCachedSurveys(): boolean {
+        return !!this._client?.kv.get<Survey[]>(SURVEYS)?.length
+    }
+
     private _settleRenderer(): void {
         this._isRendererDeferred = this._isRendererDeferred && !this._surveyManager
-        this._hasRendererLoadFailed = this._isRendererDeferred
         this._rendererReady = undefined
         this._resolveRendererReady?.()
     }
@@ -374,11 +387,7 @@ export class PostHogSurveys implements Extension {
         this._surveyInitializationFailed = true
         logger.error(message, error)
         this._notifyActiveMatchingSurveyCallbacks({ isLoaded: false, error: message })
-        // Only the first failure is reported here. A callback that uses the API when it hears of a
-        // failure would otherwise retry in a loop for as long as the connection is down.
-        if (!this._hasRendererLoadFailed) {
-            this._notifySurveyCallbacks({ isLoaded: false, error: message })
-        }
+        this._notifySurveyCallbacks({ isLoaded: false, error: message })
     }
 
     /**
@@ -414,6 +423,7 @@ export class PostHogSurveys implements Extension {
         // Return unsubscribe function
         return () => {
             this._surveyCallbacks = this._surveyCallbacks.filter((cb: SurveyCallback) => cb !== callback)
+            this._callbacksToldOfFailure.delete(callback)
         }
     }
 
@@ -432,8 +442,13 @@ export class PostHogSurveys implements Extension {
 
         const rendererReady = this._requestRenderer()
         const surveys = client.kv.get<Survey[]>(SURVEYS)
-        if (surveys && !forceReload && !(rendererReady && this._getSurveysInFlightPromise)) {
-            callback(surveys, { isLoaded: true })
+        if (surveys && !forceReload) {
+            if (rendererReady) {
+                // Callbacks render or check the surveys they receive, which needs the renderer.
+                void rendererReady.then(() => !this._disposed && callback(surveys, { isLoaded: true }))
+            } else {
+                callback(surveys, { isLoaded: true })
+            }
             if (this._shouldBackgroundRefreshSurveys()) {
                 this.getSurveys(() => {}, true)
             }
@@ -469,20 +484,7 @@ export class PostHogSurveys implements Extension {
                 },
                 (error) => this._handleSurveyResponse(client, { statusCode: 0, error })
             )
-            .then((result) =>
-                // Callbacks render or check the surveys they receive, so deliver once the renderer can
-                // do that. A stalled script must not withhold the definitions for longer than a request.
-                rendererReady
-                    ? // oxlint-disable-next-line compat/compat
-                      Promise.race([
-                          rendererReady,
-                          // oxlint-disable-next-line compat/compat
-                          new Promise<void>((resolve) => {
-                              this._renderTimeouts.add(setTimeout(resolve, this._config.requestTimeoutMs))
-                          }),
-                      ]).then(() => result)
-                    : result
-            )
+            .then((result) => (rendererReady ? rendererReady.then(() => result) : result))
         this._getSurveysInFlightPromise = request
 
         const clearInFlight = (): void => {
@@ -600,7 +602,12 @@ export class PostHogSurveys implements Extension {
             if (this._disposed) return
             try {
                 if (!context.isLoaded) {
-                    callback([], context)
+                    // A callback that uses the API when it hears of a failure would otherwise retry in a
+                    // loop for as long as the connection is down.
+                    if (!this._isRendererDeferred || !this._callbacksToldOfFailure.has(callback)) {
+                        this._callbacksToldOfFailure.add(callback)
+                        callback([], context)
+                    }
                 } else {
                     this.getSurveys(callback)
                 }
@@ -737,11 +744,12 @@ export class PostHogSurveys implements Extension {
             return { eligible: false, reason: SURVEY_CAPTURING_DISABLED }
         }
         const survey = typeof surveyId === 'string' ? this._getSurveyById(surveyId) : surveyId
+        if (isNullish(this._surveyManager)) {
+            const reason = survey || this._hasCachedSurveys() ? SURVEY_NOT_LOADED : 'Survey not found'
+            return { eligible: false, reason }
+        }
         if (!survey) {
             return { eligible: false, reason: 'Survey not found' }
-        }
-        if (isNullish(this._surveyManager)) {
-            return { eligible: false, reason: SURVEY_NOT_LOADED }
         }
         return this._surveyManager.checkSurveyRenderability(survey)
     }
@@ -790,7 +798,7 @@ export class PostHogSurveys implements Extension {
      */
     private _displayWhenRendererReady(survey: string | Survey, display: () => void): boolean {
         const rendererReady = this._requestRenderer()
-        if (!rendererReady || (typeof survey === 'string' && !this._client?.kv.get(SURVEYS))) {
+        if (!rendererReady || (typeof survey === 'string' && !this._hasCachedSurveys())) {
             return false
         }
         void rendererReady.then(() => this._surveyManager && display())
