@@ -57,6 +57,27 @@ describe('isBlockedUA', () => {
     expect(isBlockedUA(bot.toUpperCase())).toBe(true)
   })
 
+  it.each([
+    // https://support.claude.com/en/articles/8896518 (only the names are documented)
+    'Claude-User',
+    'Claude-SearchBot',
+    // https://docs.perplexity.ai/docs/resources/perplexity-crawlers
+    'Mozilla/5.0 (compatible; Perplexity-User/1.0; +https://perplexity.ai/perplexity-user)',
+    // https://docs.mistral.ai/robots
+    'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; MistralAI-User/1.0; +https://docs.mistral.ai/robots)',
+    'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; MistralAI-Index/1.0; +https://docs.mistral.ai/robots)',
+    'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; MistralAI-Training/1.0; +https://docs.mistral.ai/robots)',
+  ])('blocks the AI crawler or fetcher %s', (ua) => {
+    expect(isBlockedUA(ua)).toBe(true)
+  })
+
+  it('does not block Claude-Agent, a hosted browser acting for a person', () => {
+    // https://support.claude.com/en/articles/18234133
+    const ua =
+      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-Agent/1.0) Chrome/154.0.0.0 Safari/537.36'
+    expect(isBlockedUA(ua)).toBe(false)
+  })
+
   it('accepts customBlockedUserAgents', () => {
     expect(isBlockedUA('custombot', ['custombot'])).toBe(true)
     expect(isBlockedUA('custombot', [])).toBe(false)
