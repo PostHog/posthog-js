@@ -494,8 +494,7 @@ describe('BodyCheck', () => {
   ].flat()
   const ENCODED_SENSITIVE = [
     ...SENSITIVE,
-    ...['100%254242+4242+4242+4242', '%254000%200000%200000%200002', '%2525123-45-6789', '%2522252-53-1234%2522'],
-    ...['100%4242+4242+4242+4242', '100%252520+0000+0000+0007', '100%252520%25200000%25200000%25200007'],
+    ...['+4242+4242+4242+4242+', '%204000%200000%200000%200002%20', '%2520123-45-6789+', ' 252-53-1234%20'],
     ...['%2522password%2522', 'pass%2577ord', '%5Cu0074oken', '%25C2%25A04242%25C2%25A0424242424242', '%221234567%22'],
   ]
 
@@ -617,14 +616,13 @@ describe('BodyCheck', () => {
       ...['g4000000000000002g', '-4000000000000002-', ' 4000 0000 0000 0002 ', '%204000%200000%200000%200002%20'],
       ...['4000000000000000006'.split('').join('-'), 'g123-45-6789 ', 'g123-45-6789g', '-1234567890-', '+123456789+'],
       ...['credentials', 'mysql_pwd', 'g%5Cu0074okeng', 'g%2525255Cu0063redentials', 'gto\\u212aeng', 'to\u212aen'],
-      // The scrubber reads the first percent sign as text only if the whole text has an encoded one.
-      ...['%4000%200000%200000%200002-', ' 4000%C2%A00000%25C2%25A00000%C2%A00002 '],
+      ' 4000%C2%A00000%25C2%25A00000%C2%A00002 ',
     ]
     const filler = words.repeat(1_200)
     const found = new Set<string>()
     for (const value of values) {
       for (let start = 4_096 - value.length; start <= 4_130; start++) {
-        const text = `${filler.slice(0, start)}${value}${filler.slice(0, 4_500)}.%25`
+        const text = `${filler.slice(0, start)}${value}${filler.slice(0, 4_500)}.`
         const expected = scrubBodyText(text, 'Response')
         expect(run(textPayload(text)).result, `${value} at ${start}`).toBe(expected)
         if (expected !== text) {

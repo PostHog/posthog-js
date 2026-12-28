@@ -608,8 +608,6 @@ export class BodyCheck {
   private _state: 'decode' | 'check' | 'done' = 'decode'
   private _position = 0
   private _decodedParts: string[] = []
-  // Makes scrubPayload() read a part at the same encoding levels as the whole text.
-  private _partSuffix = ''
   private _redacted: string | undefined
   // The index of the keyword that `_redacted` names. -1 for a card number or an SSN, which come before any keyword.
   private _redactedRank = PAYLOAD_CONTENT_DENY_LIST.length
@@ -642,7 +640,6 @@ export class BodyCheck {
 
   private _startChecks(text: string): void {
     this.unscrubbed = text
-    this._partSuffix = text.includes('%25') ? '"%25' : ''
     this._position = 0
     this._state = 'check'
   }
@@ -691,9 +688,8 @@ export class BodyCheck {
     }
     if (this._useScrubber && this._redactedRank !== -1) {
       const isWhole = part.length === text.length
-      const checked = isWhole ? part : part + this._partSuffix
-      const scrubbed = isWhole ? scrubBodyText(checked, this._direction) : scrubPayload(checked, this._direction)
-      if (scrubbed !== checked) {
+      const scrubbed = isWhole ? scrubBodyText(part, this._direction) : scrubPayload(part, this._direction)
+      if (scrubbed !== part) {
         this._redact(scrubbed)
       }
     }
