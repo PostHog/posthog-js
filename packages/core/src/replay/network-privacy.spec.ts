@@ -731,6 +731,9 @@ describe('replay/network-privacy', () => {
       ['a card number with encoded spaces after an encoded percent sign', 'note=100%254242%204242%204242%204242'],
       ['an SSN after an encoded percent sign', 'ssn=%25123-45-6789'],
       ['an SSN that starts with 25 after an encoded percent sign', 'ssn=%25252-53-1234'],
+      ['a grouped card number after a bare percent sign', 'note=100%4242+4242+4242+4242'],
+      ['a grouped 15-digit card number after a bare percent sign', 'note=100%3782+822463+10005'],
+      ['an SSN after a bare percent sign', 'ssn=%123-45-6789&note=a+b'],
     ])('redacts %s', (_name, body) => {
       expect(scrubPayload(body, 'Request')).toBe('[SessionRecording] Request body redacted')
     })
@@ -742,6 +745,10 @@ describe('replay/network-privacy', () => {
       '4242 4242 4242 4242',
       '4000 0000 0000 0002',
       '2223 0031 2200 3222',
+      '2520 0000 0000 0007',
+      '2521 0000 0000 0006',
+      '2540 0000 0000 0003',
+      '2560 0000 0000 0008',
       '5555 5555 5555 4444',
       '6011 1111 1111 1117',
       '3782 822463 10005',

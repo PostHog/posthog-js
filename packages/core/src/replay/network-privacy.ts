@@ -740,6 +740,9 @@ const ENCODED_TEXT_REGEX = /[+%\\\u00a0]/
 // also be a percent sign with a number after it. So can 22 to 27, 40 and 60, if a group of a card number follows.
 const FORM_ESCAPE_REGEX =
   /[+\u00a0]|%(?:25){0,3}(?:C2%(?:25){0,3})?(?:([2-7][A-F]|[89A-F][0-9A-F]|0[9A-F]|2[0189]|(?:2[2-467]|[46]0)(?![0-9]{2}(?:[ +\-\u00a0]|%(?:25){0,3}(?:2[0BD]|C2%(?:25){0,3}A0))[0-9]{4}(?![0-9])))|([0-9A-F]{2}))/gi
+// The `25` in here can be the start of the card number, so the percent sign is split off before escapes are read.
+const PERCENT_BEFORE_CARD_REGEX =
+  /%(?:25)*?(?=[0-9]{4}(?:(?:[ +\-\u00a0]|%(?:25){0,3}(?:2[0BD]|C2%(?:25){0,3}A0))[0-9]{4}){3}(?![0-9]))/gi
 // Several backslashes are JSON inside a JSON string.
 const JSON_ESCAPE_REGEX = /\\+(?:u([0-9A-F]{4})|[bfnrt])?/gi
 
@@ -794,6 +797,9 @@ export function scrubPayload(
   const texts = [payload]
   if (ENCODED_TEXT_REGEX.test(payload)) {
     texts.push(decodeForContentChecks(payload))
+    if (payload.includes('%')) {
+      texts.push(decodeForContentChecks(payload.replace(PERCENT_BEFORE_CARD_REGEX, '% '), true))
+    }
     // With one to three levels of encoding less, a percent sign before a number is no longer part of an escape.
     for (let text = payload, i = 0; i < 3 && text.includes('%25'); i++) {
       text = text.replace(/%25/g, '%')
