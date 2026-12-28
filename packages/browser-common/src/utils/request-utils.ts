@@ -1,4 +1,4 @@
-import { isArray, isError, isFile, isUndefined, safeJsonStringify } from '@posthog/core'
+import { isArray, isError, isFile, isSet, isUndefined, safeJsonStringify } from '@posthog/core'
 
 import { each, errorToProperties } from './general-utils'
 import { location } from './globals'
@@ -21,6 +21,10 @@ export const jsonStringify = (data: any, space?: string | number): string => {
                     // Reuse copies so circular Errors reach the existing fallback instead of
                     // creating a fresh object on every visit and overflowing the stack.
                     return errors.get(value)
+                }
+                // A Set has no enumerable members, so JSON.stringify would emit `{}`.
+                if (isSet(value)) {
+                    return Array.from(value)
                 }
                 // Plain JSON.stringify throws on BigInts. See issue #1440.
                 return typeof value === 'bigint' ? value.toString() : value
