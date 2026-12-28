@@ -219,7 +219,7 @@ describe('surveys renderer when remote config reports no active surveys', () => 
         await expect(reason).resolves.toEqual(expected)
     })
 
-    it('displays only what already has definitions, in call order', async () => {
+    it('displays only surveys that already have definitions', async () => {
         document.body.innerHTML = '<div id="target"></div>'
         const { surveys, manager, publishRemote, finishLoading } = await create()
         publishRemote()
@@ -227,7 +227,6 @@ describe('surveys renderer when remote config reports no active surveys', () => 
         surveys.displaySurvey('survey', { ...popover, properties: { call: 'before definitions' } })
         await flush()
         surveys.displaySurvey('survey', { ...popover, properties: { call: 'after definitions' } })
-        surveys.cancelPendingSurvey('survey')
         surveys.renderSurvey(definition, '#target')
         expect(manager.handlePopoverSurvey).not.toHaveBeenCalled()
 
@@ -237,11 +236,30 @@ describe('surveys renderer when remote config reports no active surveys', () => 
             definition,
             expect.objectContaining({ properties: { call: 'after definitions' } })
         )
-        expect(manager.cancelSurvey).toHaveBeenCalledWith('survey')
-        expect(vi.mocked(manager.cancelSurvey).mock.invocationCallOrder[0]).toBeGreaterThan(
-            vi.mocked(manager.handlePopoverSurvey).mock.invocationCallOrder[0]
-        )
         expect(manager.renderSurvey).toHaveBeenCalledOnce()
+    })
+
+    it('does not display a survey that was cancelled while it was loading', async () => {
+        const { surveys, manager, publishRemote, finishLoading } = await create()
+        publishRemote()
+        surveys.getSurveys(() => {})
+        await flush()
+        surveys.displaySurvey('survey', { displayType: DisplaySurveyType.Popover } as any)
+        surveys.cancelPendingSurvey('survey')
+        await finishLoading()
+        expect(manager.handlePopoverSurvey).not.toHaveBeenCalled()
+    })
+
+    it('can cancel while the script stalls for longer than the request timeout', async () => {
+        const { surveys, publishRemote } = await create()
+        publishRemote()
+        surveys.getSurveys(() => {})
+        await vi.advanceTimersByTimeAsync(10000)
+        surveys.cancelPendingSurvey('survey')
+        const nextTask = vi.fn()
+        setTimeout(nextTask, 0)
+        await flush()
+        expect(nextTask).toHaveBeenCalledOnce()
     })
 
     it('reports a failed load and still delivers definitions', async () => {
@@ -323,6 +341,42 @@ describe('surveys renderer when remote config reports no active surveys', () => 
         const failure = [[], { isLoaded: false, error: 'Could not load surveys script' }]
         expect(first.mock.calls).toEqual([failure])
         expect(second.mock.calls).toEqual([failure])
+    })
+
+    it('does not retry by itself while a matching subscription hears of failures', async () => {
+        const { surveys, client, load, publishRemote, finishLoading } = await create()
+        vi.spyOn(client, 'sendRequest').mockResolvedValue({ statusCode: 0 })
+        publishRemote()
+        const callback = vi.fn(() => {
+            setTimeout(() => surveys.canRenderSurvey('survey'), 0)
+        })
+        surveys.onActiveMatchingSurveysChanged(callback)
+        for (let round = 0; round < 5; round++) {
+            await flush()
+            await finishLoading(new Error('dropped'))
+        }
+        expect(callback).toHaveBeenCalledOnce()
+        expect(load).toHaveBeenCalledTimes(2)
+    })
+
+    it('does not retry when definitions arrive for a matching subscription after a failed load', async () => {
+        const { surveys, load, publishRemote, finishLoading } = await create()
+        publishRemote()
+        surveys.onActiveMatchingSurveysChanged(() => {})
+        await flush()
+        await finishLoading(new Error('blocked'))
+        await flush()
+        expect(load).toHaveBeenCalledOnce()
+    })
+
+    it('waits for the script when the request timeout is turned off', async () => {
+        const { surveys, publishRemote, finishLoading } = await create({ config: { requestTimeoutMs: 0 } })
+        publishRemote()
+        const callback = vi.fn()
+        surveys.getActiveMatchingSurveys(callback)
+        await flush()
+        await finishLoading()
+        expect(callback.mock.calls).toEqual([[[definition]]])
     })
 
     it('does not call back when disposed while it is loading', async () => {
