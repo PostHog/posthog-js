@@ -498,14 +498,26 @@ describe('BodyCheck', () => {
     ...['%2522password%2522', 'pass%2577ord', '%5Cu0074oken', '%25C2%25A04242%25C2%25A0424242424242', '%221234567%22'],
   ]
 
-  const randomText = (random: (below: number) => number, filler = FILLER, sensitive = SENSITIVE): string => {
+  const HEX_FILLER = [...'0123456789abcdef']
+  const BASE64URL_FILLER = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_']
+  // No card number starts with these digits.
+  const LIST_FILLER = ['1-', '9-', '99-', '7%20', '19%2B', '9%2520', '0%C2%A0', '7 ', 'ab%20', 'x1+']
+
+  // `pastCut` moves the sensitive text along with cuts that come later than a multiple of the part length.
+  const randomText = (
+    random: (below: number) => number,
+    filler = FILLER,
+    sensitive = SENSITIVE,
+    pastCut = 0,
+    oneIn = 30
+  ): string => {
     const parts: string[] = []
     let length = 0
-    const end = 9_000 + random(20_000)
+    const end = 13_000 + random(16_000)
     while (length < end) {
       // Around each multiple of the part length, where the text is cut.
-      const untilCut = 4_096 - (length % 4_096)
-      const next = untilCut <= 40 && random(30) === 0 ? pick(random, sensitive) : pick(random, filler)
+      const untilCut = 4_096 - ((length + 4_096 - pastCut) % 4_096)
+      const next = untilCut <= 40 + pastCut && random(oneIn) === 0 ? pick(random, sensitive) : pick(random, filler)
       parts.push(next)
       length += next.length
     }
@@ -513,26 +525,32 @@ describe('BodyCheck', () => {
   }
 
   it.each([
-    ['text', 1_500, FILLER, SENSITIVE],
-    ['percent-encoded text', 500, ENCODED_FILLER, ENCODED_SENSITIVE],
-  ])('finds in the parts of a %s what the scrubber finds in the whole text', (_name, rounds, filler, sensitive) => {
-    const random = createRandom(1)
-    const results = new Map<string, number>()
-    for (let i = 0; i < rounds; i++) {
-      const text = randomText(random, filler, sensitive)
-      const expected = scrubBodyText(text, 'Response')
-      const { result, steps } = run(textPayload(text))
-      if (result !== expected) {
-        throw new Error(`Round ${i}: got ${result?.slice(0, 100)}, expected ${expected.slice(0, 100)}`)
+    ['text', 1_500, FILLER, SENSITIVE, 0, 30],
+    ['percent-encoded text', 500, ENCODED_FILLER, ENCODED_SENSITIVE, 0, 30],
+    ['hex text', 600, HEX_FILLER, ENCODED_SENSITIVE, 400, 1_500],
+    ['base64url text', 600, BASE64URL_FILLER, ENCODED_SENSITIVE, 400, 1_500],
+    ['list', 400, LIST_FILLER, ENCODED_SENSITIVE, 400, 500],
+  ])(
+    'finds in the parts of a %s what the scrubber finds in the whole text',
+    (_name, rounds, filler, sensitive, ...cut) => {
+      const random = createRandom(1)
+      const results = new Map<string, number>()
+      for (let i = 0; i < rounds; i++) {
+        const text = randomText(random, filler, sensitive, ...cut)
+        const expected = scrubBodyText(text, 'Response')
+        const { result, steps } = run(textPayload(text))
+        if (result !== expected) {
+          throw new Error(`Round ${i}: got ${result?.slice(0, 100)}, expected ${expected.slice(0, 100)}`)
+        }
+        expect(steps).toBeGreaterThan(1)
+        const kind = expected === text ? 'unchanged' : expected
+        results.set(kind, (results.get(kind) ?? 0) + 1)
       }
-      expect(steps).toBeGreaterThan(1)
-      const kind = expected === text ? 'unchanged' : expected
-      results.set(kind, (results.get(kind) ?? 0) + 1)
+      expect(results.get('unchanged')).toBeGreaterThan(50)
+      expect(results.get('[SessionRecording] Response body redacted')).toBeGreaterThan(50)
+      expect(results.size).toBeGreaterThan(6)
     }
-    expect(results.get('unchanged')).toBeGreaterThan(50)
-    expect(results.get('[SessionRecording] Response body redacted')).toBeGreaterThan(50)
-    expect(results.size).toBeGreaterThan(6)
-  })
+  )
 
   it.each([
     ['a card number after a keyword', ['password', '4242424242424242'], '[SessionRecording] Response body redacted'],
@@ -565,7 +583,56 @@ describe('BodyCheck', () => {
   it('takes one step for a small body and for a text that cannot be cut', () => {
     expect(run(textPayload('{"ok":true}')).steps).toBe(1)
     expect(run(bytesPayload(new TextEncoder().encode('{"ok":true}'))).steps).toBe(1)
-    expect(run(textPayload('a_b-'.repeat(5_000))).steps).toBe(1)
+    expect(run(textPayload('1'.repeat(20_000))).steps).toBe(1)
+  })
+
+  it.each([
+    ['hex', '0a1b2c3d'],
+    ['base64url', 'aZ0_x-9Q'],
+    ['numbers with hyphens', '1-2-3-'],
+    ['numbers with encoded spaces', '1%202%20'],
+    ['numbers with encoded non-breaking spaces', '1%C2%A02%25C2%25A0'],
+    ['numbers with escaped line breaks', '1\\n'],
+    ['numbers with encoded line breaks', '1%0A'],
+    ['words with encoded spaces', 'word%20list%20'],
+    ['encoded text that is not ASCII', '%D0%BF%D1%80'],
+    ['escaped text that is not ASCII', '\\u043f\\u0440'],
+    ['hex with long numbers', `${'7'.repeat(9_000)}${'0a1b2c3d'.repeat(2_625)}`],
+  ])('cuts a body of 900,000 characters of %s', (_name, words) => {
+    const text = `{"data":"${words.repeat(Math.ceil(900_000 / words.length))}"}`
+    const { result, steps } = run(textPayload(text))
+    expect(result === text).toBe(true)
+    // Without long numbers, a part and what it shares with the next one take at most 4,300 characters.
+    expect(steps).toBeGreaterThan(words.length > 100 ? 150 : 209)
+  })
+
+  it.each([
+    ['hex', '0a1b2c3d'],
+    ['base64url', 'aZ0_x-9Q'],
+    ['numbers with hyphens', '1-9-'],
+    ['numbers with encoded spaces', '1%209%20'],
+  ])('finds in the parts of %s what the scrubber finds wherever the cut is', (_name, words) => {
+    const values = [
+      ...['g4000000000000002g', '-4000000000000002-', ' 4000 0000 0000 0002 ', '%204000%200000%200000%200002%20'],
+      ...['4000000000000000006'.split('').join('-'), 'g123-45-6789 ', 'g123-45-6789g', '-1234567890-', '+123456789+'],
+      ...['credentials', 'mysql_pwd', 'g%5Cu0074okeng', 'g%2525255Cu0063redentials', 'gto\\u212aeng', 'to\u212aen'],
+      // The scrubber reads the first percent sign as text only if the whole text has an encoded one.
+      ...['%4000%200000%200000%200002-', ' 4000%C2%A00000%25C2%25A00000%C2%A00002 '],
+    ]
+    const filler = words.repeat(1_200)
+    const found = new Set<string>()
+    for (const value of values) {
+      for (let start = 4_096 - value.length; start <= 4_130; start++) {
+        const text = `${filler.slice(0, start)}${value}${filler.slice(0, 4_500)}.%25`
+        const expected = scrubBodyText(text, 'Response')
+        expect(run(textPayload(text)).result, `${value} at ${start}`).toBe(expected)
+        if (expected !== text) {
+          found.add(value)
+        }
+      }
+    }
+    expect(found.size).toBeGreaterThan(10)
+    expect(found.size).toBeLessThan(values.length)
   })
 
   it.each([1, 2, 3])('cuts JSON without dots that is percent-encoded %i times', (times) => {
@@ -1318,7 +1385,7 @@ describe('React Native JS network headers & bodies capture', () => {
       })
     })
 
-    it('drops in-flight requests on reset() and optOut(), skips non-http(s) and WebSocket upgrades, and ignores /flags payload toggles', async () => {
+    it('drops in-flight requests on reset() and optOut(), and skips non-http(s) and WebSocket upgrades', async () => {
       const client = await createClient({
         sessionReplayConfig: { captureNetworkHeaders: true, captureNetworkBodies: true },
       })
@@ -1574,7 +1641,7 @@ describe('React Native JS network headers & bodies capture', () => {
         largeBody
       )
 
-      await flushMacrotasks()
+      await waitForExpect(5_000, () => expect(pluginMock.captureNetworkEvent).toHaveBeenCalledTimes(3))
 
       const byUrl = new Map(pluginMock.captureNetworkEvent.mock.calls.map(([item]) => [item.name, item]))
 

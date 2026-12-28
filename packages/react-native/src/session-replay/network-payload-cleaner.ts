@@ -555,48 +555,34 @@ const BODY_PART_LENGTH = 4096
 // No card number, SSN, keyword or escape contains any other character, so a text can be cut at one without a change to
 // what the scrubber finds. U+212A (the Kelvin sign) is here because toLowerCase() makes a "k" of it.
 // The same goes for the start of an escape that stands for such a character, also when it is encoded more than once.
-const CUT_REGEX = /[^0-9A-Za-z_ \-+%\\\u00a0\u212a]|%(?:25){0,3}(?:2[1-46-9ACEFacef]|3[A-Fa-f]|[57][BDbd])/g
+const CUT_REGEX =
+  /[^0-9A-Za-z_ \-+%\\\u00a0\u212a]|%(?:25){0,3}(?:0[9ADad]|2[1-46-9ACEFacef]|3[A-Fa-f]|[57][BDbd]|[89BDEFbdef][0-9A-Fa-f]|[Aa][1-9A-Fa-f]|[Cc][013-9A-Fa-f])|\\(?:[bfnrt]|u(?!00|212[Aa])[0-9A-Fa-f]{4})/g
+const SEPARATOR = /(?:[ +\-\u00a0]|%(?:25){0,3}(?:2[0BDbd]|[Cc]2%(?:25){0,3}[Aa]0))/.source
+// What two parts share where a text has no such place for long, so that nothing sensitive is in neither of them:
+// 1. From a letter to a letter. No number has one, and the longest keyword has 11 characters. The 20 characters before
+//    show that no escape reaches the first letter: the longest is a "%", six times "25", and "5Cu" with four digits.
+// 2. From a separator to the next one that has 18 digits in between, one less than the longest card number, or a word
+//    with a letter. No keyword has a separator, and for a number it is the same as the start or the end of the text.
+const OVERLAP_REGEX = new RegExp(
+  `[^%\\\\]{20}([A-Za-z_][^%\\\\]{9,}?[A-Za-z_])|` +
+    `(${SEPARATOR}(?:(?:[0-9]${SEPARATOR}*){17,}?[0-9]|[0-9]*[A-Za-z_][0-9A-Za-z_]*)(?=${SEPARATOR}))`
+)
 
 /** The part goes to the end when what follows would be shorter than a part. */
 const joinShortRest = (end: number, length: number): number => (length - end < BODY_PART_LENGTH ? length : end)
 
-const NUMBER_SEPARATOR_REGEX = /[ +]/
-const MAX_CARD_DIGITS = 19
-
-/**
- * Cuts a long list of numbers, which has no other place to cut and is the slowest text to scan for card numbers. The
- * next part repeats enough digits to hold every card number that the cut splits.
- */
-const findNumberListCut = (text: string, start: number, from: number): { end: number; next: number } | undefined => {
-  const separator = text.slice(from, from + BODY_PART_LENGTH).search(NUMBER_SEPARATOR_REGEX)
-  if (separator === -1) {
-    return undefined
-  }
-  const end = from + separator
-  let digits = 0
-  // Repeating more than half a part would take too many parts.
-  for (let i = end - 1; i > start + BODY_PART_LENGTH / 2; i--) {
-    const char = text[i]
-    if (char >= '0' && char <= '9') {
-      digits += 1
-    } else if (char !== ' ' && char !== '+' && char !== '-') {
-      return undefined
-    } else if (digits >= MAX_CARD_DIGITS - 1 && char !== '-') {
-      return { end, next: i + 1 }
-    }
-  }
-  return undefined
-}
-
 /** Where the part that begins at `start` ends, and where the next one begins. */
 const findTextPart = (text: string, start: number): { end: number; next: number } => {
-  const from = start + BODY_PART_LENGTH
-  // Near `from` first: a scan to the next cut can take the whole text, and only a part that ends there may do that.
-  const nearby = text.slice(from, from + BODY_PART_LENGTH + 1)
-  const isCutFar = nearby.length > BODY_PART_LENGTH && nearby.search(CUT_REGEX) === -1
-  const numberListCut = isCutFar ? findNumberListCut(text, start, from) : undefined
-  if (numberListCut) {
-    return numberListCut
+  let from = start + BODY_PART_LENGTH
+  let nearby = text.slice(from, from + BODY_PART_LENGTH + 1)
+  while (nearby.length > BODY_PART_LENGTH && nearby.search(CUT_REGEX) === -1) {
+    const overlap = OVERLAP_REGEX.exec(nearby)
+    if (overlap) {
+      const end = from + overlap.index + overlap[0].length
+      return { end, next: end - (overlap[1] ?? overlap[2]).length }
+    }
+    from += BODY_PART_LENGTH
+    nearby = text.slice(from, from + BODY_PART_LENGTH + 1)
   }
   CUT_REGEX.lastIndex = from
   const end = joinShortRest(CUT_REGEX.exec(text)?.index ?? text.length, text.length)
@@ -622,6 +608,8 @@ export class BodyCheck {
   private _state: 'decode' | 'check' | 'done' = 'decode'
   private _position = 0
   private _decodedParts: string[] = []
+  // Makes scrubPayload() read a part at the same encoding levels as the whole text.
+  private _partSuffix = ''
   private _redacted: string | undefined
   // The index of the keyword that `_redacted` names. -1 for a card number or an SSN, which come before any keyword.
   private _redactedRank = PAYLOAD_CONTENT_DENY_LIST.length
@@ -654,6 +642,7 @@ export class BodyCheck {
 
   private _startChecks(text: string): void {
     this.unscrubbed = text
+    this._partSuffix = text.includes('%25') ? '"%25' : ''
     this._position = 0
     this._state = 'check'
   }
@@ -701,9 +690,10 @@ export class BodyCheck {
       return
     }
     if (this._useScrubber && this._redactedRank !== -1) {
-      const scrubbed =
-        part.length === text.length ? scrubBodyText(part, this._direction) : scrubPayload(part, this._direction)
-      if (scrubbed !== part) {
+      const isWhole = part.length === text.length
+      const checked = isWhole ? part : part + this._partSuffix
+      const scrubbed = isWhole ? scrubBodyText(checked, this._direction) : scrubPayload(checked, this._direction)
+      if (scrubbed !== checked) {
         this._redact(scrubbed)
       }
     }
