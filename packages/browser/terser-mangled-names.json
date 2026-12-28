@@ -413,6 +413,7 @@
         "_hasProvisionalSample",
         "_hasQueuedRecords",
         "_hasReceivedConfigResponse",
+        "_hasRendererLoadFailed",
         "_hasSomethingToPoll",
         "_hasStableInitialDistinctId",
         "_hasStatusZeroCircuitBreakerTripped",

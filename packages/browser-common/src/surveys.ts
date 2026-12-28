@@ -75,6 +75,7 @@ export class PostHogSurveys implements Extension {
     // surveys API. The renderer then loads on the first API call instead of on every page.
     private _isRendererRequested = false
     private _isRendererDeferred = false
+    private _hasRendererLoadFailed = false
     private _rendererReady: Promise<void> | undefined
     private _resolveRendererReady: (() => void) | undefined
     private _surveyCallbacks: SurveyCallback[] = []
@@ -286,6 +287,11 @@ export class PostHogSurveys implements Extension {
                     }
                     const loadedExtensions = this._configSource.getExtensions()
                     if (err || !loadedExtensions?.generateSurveys) {
+                        if (this._isRendererDeferred) {
+                            // The script loader answers from a failed script tag while it is in the page.
+                            // Remove ours, so that the next API call can load the renderer again.
+                            ;((err as Event | undefined)?.target as Element | undefined)?.remove?.()
+                        }
                         this._handleSurveyLoadError('Could not load surveys script', err)
                     } else {
                         // Need to get the function reference again inside the callback
@@ -305,7 +311,8 @@ export class PostHogSurveys implements Extension {
 
     /**
      * Records that the application uses the surveys API and starts loading a deferred renderer.
-     * Returns a promise only while that renderer is loading. It also resolves when loading fails.
+     * Returns a promise only while that renderer is loading. It also resolves when loading fails,
+     * for example on a dropped connection, and then the next API call tries again.
      */
     private _requestRenderer(): Promise<void> | undefined {
         this._isRendererRequested = true
@@ -330,7 +337,9 @@ export class PostHogSurveys implements Extension {
     }
 
     private _settleRenderer(): void {
-        this._isRendererDeferred = false
+        this._isRendererDeferred = this._isRendererDeferred && !this._surveyManager
+        this._hasRendererLoadFailed = this._isRendererDeferred
+        this._rendererReady = undefined
         this._resolveRendererReady?.()
     }
 
@@ -365,7 +374,11 @@ export class PostHogSurveys implements Extension {
         this._surveyInitializationFailed = true
         logger.error(message, error)
         this._notifyActiveMatchingSurveyCallbacks({ isLoaded: false, error: message })
-        this._notifySurveyCallbacks({ isLoaded: false, error: message })
+        // Only the first failure is reported here. A callback that uses the API when it hears of a
+        // failure would otherwise retry in a loop for as long as the connection is down.
+        if (!this._hasRendererLoadFailed) {
+            this._notifySurveyCallbacks({ isLoaded: false, error: message })
+        }
     }
 
     /**
@@ -600,7 +613,13 @@ export class PostHogSurveys implements Extension {
     getActiveMatchingSurveys(callback: SurveyCallback, forceReload = false): void {
         const rendererReady = this._requestRenderer()
         if (rendererReady) {
-            void rendererReady.then(() => this.getActiveMatchingSurveys(callback, forceReload))
+            void rendererReady.then(() => {
+                if (this._surveyManager) {
+                    this._surveyManager.getActiveMatchingSurveys(callback, forceReload)
+                } else if (!this._disposed) {
+                    callback([], { isLoaded: false, error: SURVEY_NOT_LOADED })
+                }
+            })
             return
         }
         if (isNullish(this._surveyManager)) {
@@ -657,14 +676,13 @@ export class PostHogSurveys implements Extension {
             return
         }
         const revision = ++subscription.revision
-        const deliver: SurveyCallback = (surveys) => {
+        const deliver: SurveyCallback = (surveys, resultContext = context ?? { isLoaded: true }) => {
             // Removing an entry from the registry cannot cancel an already queued callback.
             // Also discard evaluations superseded by a refresh or a re-entrant capture.
             if (this._disposed || !subscription.active || revision !== subscription.revision) {
                 return
             }
             try {
-                const resultContext = context ?? { isLoaded: true }
                 // Compare the matching definitions and load state, not just activation IDs.
                 // A changed URL, flag or definition can change eligibility without re-arming.
                 const result = JSON.stringify([surveys, resultContext])
@@ -775,7 +793,7 @@ export class PostHogSurveys implements Extension {
         if (!rendererReady || (typeof survey === 'string' && !this._client?.kv.get(SURVEYS))) {
             return false
         }
-        void rendererReady.then(display)
+        void rendererReady.then(() => this._surveyManager && display())
         return true
     }
 
