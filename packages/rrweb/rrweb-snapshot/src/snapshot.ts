@@ -366,19 +366,35 @@ function isBlockedIncludingAncestors(
 }
 
 const invalidClassSelectors = new Set<string>();
+const elementClassList =
+  typeof Element !== 'undefined'
+    ? Object.getOwnPropertyDescriptor(Element.prototype, 'classList')?.get
+    : undefined;
 
 // Whether the element or an ancestor in the same tree has the class.
 export function isInsideClass(element: Element, className: string): boolean {
   if (/[^\w-]|^-?(\d|$)/.test(className)) {
-    for (let cur: Element | null = element; cur; cur = dom.parentElement(cur)) {
-      if (cur.classList.contains(className)) return true;
+    try {
+      for (
+        let cur: Element | null = element;
+        cur;
+        cur = dom.parentElement(cur)
+      ) {
+        const list = elementClassList
+          ? elementClassList.call(cur)
+          : cur.classList;
+        if (list?.contains?.(className)) return true;
+      }
+    } catch {
+      // Keep going so callers can still run independent selectors.
     }
     if (invalidClassSelectors.has(className)) return false;
   }
   try {
-    return !!element.closest(`.${className}`);
-  } catch {
-    if (invalidClassSelectors.size < 64) invalidClassSelectors.add(className);
+    return !!Element.prototype.closest.call(element, `.${className}`);
+  } catch (e) {
+    if ((e as Error)?.name === 'SyntaxError' && invalidClassSelectors.size < 64)
+      invalidClassSelectors.add(className);
     return false;
   }
 }

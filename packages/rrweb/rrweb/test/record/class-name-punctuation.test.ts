@@ -89,4 +89,17 @@ describe('privacy class names with CSS punctuation', () => {
     expect(invalidCalls).toHaveLength(1);
     expect(JSON.stringify(events)).toContain('second');
   });
+
+  it('handles forms with controls named classList or closest without poisoning selector checks', async () => {
+    start(
+      '<form class="sm:private"><input name="classList"><input name="closest"><p></p></form><div class="other private"><p id="sel"></p></div>',
+      { maskTextClass: 'sm:private', maskTextSelector: '.other.private' },
+    );
+    document.querySelector('form p')!.append(document.createTextNode('secret1'));
+    document.querySelector('#sel')!.append(document.createTextNode('secret2'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const recorded = JSON.stringify(events);
+    expect(recorded).not.toContain('secret1');
+    expect(recorded).not.toContain('secret2');
+  });
 });
