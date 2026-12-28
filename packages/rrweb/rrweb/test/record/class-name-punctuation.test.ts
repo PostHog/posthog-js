@@ -141,6 +141,22 @@ describe('privacy class names with CSS punctuation', () => {
     },
   );
 
+  it('preserves non-ASCII whitespace characters in class names', () => {
+    const className = 'private\u00a0';
+    const html = `<div class="${className}"><p>secret</p></div><p>public</p>`;
+    for (const options of [
+      { maskTextClass: className },
+      { blockClass: className },
+    ]) {
+      events = [];
+      start(html, options);
+      stop?.();
+      const recorded = JSON.stringify(events);
+      expect(recorded).not.toContain('secret');
+      expect(recorded).toContain('public');
+    }
+  });
+
   it('does not record when a class option holds an invalid selector and names the class option', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     start('<p>secret</p>', { maskTextClass: 'private, ..other' });

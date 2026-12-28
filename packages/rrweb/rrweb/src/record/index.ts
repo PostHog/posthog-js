@@ -317,13 +317,26 @@ export function inlineDeferredStylesheets(
   };
 }
 
-// A class name has no spaces, so a class option with one, such as `private, .other`, can only be a selector.
+const ASCII_WHITESPACE = /[\t\n\f\r ]/;
+const ASCII_EDGE_WHITESPACE = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
+
+// HTML class tokens split only on ASCII whitespace, so non-ASCII spaces like U+00A0 stay part of the class name.
+function trimClassOption<T extends string | RegExp>(option: T): T {
+  return (
+    typeof option === 'string'
+      ? option.replace(ASCII_EDGE_WHITESPACE, '')
+      : option
+  ) as T;
+}
+
+// A class name has no ASCII spaces, so a class option with one, such as `private, .other`, can only be a selector.
 // As part of the selector option it gets the same checks, and it applies to full snapshots too.
 function withClassSelector(
   selector: string | null,
   className: string | RegExp,
 ): string | null {
-  if (typeof className !== 'string' || !/\s/.test(className)) return selector;
+  if (typeof className !== 'string' || !ASCII_WHITESPACE.test(className))
+    return selector;
   const classSelector = className[0] === '.' ? className : `.${className}`;
   return selector ? `${selector}, ${classSelector}` : classSelector;
 }
@@ -403,14 +416,8 @@ function record<T = eventWithTime>(
     ..._dataURLOptions,
   };
 
-  const blockClass =
-    typeof blockClassOption === 'string'
-      ? blockClassOption.trim()
-      : blockClassOption;
-  const maskTextClass =
-    typeof maskTextClassOption === 'string'
-      ? maskTextClassOption.trim()
-      : maskTextClassOption;
+  const blockClass = trimClassOption(blockClassOption);
+  const maskTextClass = trimClassOption(maskTextClassOption);
   const blockSelector = withClassSelector(blockSelectorOption, blockClass);
   const maskTextSelector = withClassSelector(
     maskTextSelectorOption,
