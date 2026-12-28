@@ -294,6 +294,11 @@ export type PostHogSessionReplayConfig = {
    * Enable capturing network request and response headers in session replay.
    * Requires both this local option and the project's remote `networkPayloadCapture.recordHeaders`
    * setting to be `true`, as well as network timing capture and active session replay.
+   * On Android, headers are left out of requests that start before the project's settings have loaded from PostHog
+   * in this app launch. If they can't load, for example offline, no headers are recorded unless a later load succeeds,
+   * such as one from `reloadRemoteConfigAsync()`.
+   * Request headers that the platform adds after JavaScript, such as cookies from the cookie jar, the default
+   * `User-Agent` and `Accept-Encoding`, are not recorded.
    * When enabled, JavaScript owns network request capture and native network recording is turned off at setup.
    * Requests that don't go through the global `fetch` or `XMLHttpRequest`, such as native image loads, are then
    * not recorded.
@@ -312,8 +317,17 @@ export type PostHogSessionReplayConfig = {
    * Enable capturing network request and response bodies in session replay.
    * Requires both this local option and the project's remote `networkPayloadCapture.recordBody`
    * setting to be `true`, as well as network timing capture and active session replay.
+   * On Android, bodies are left out of requests that start before the project's settings have loaded from PostHog
+   * in this app launch. If they can't load, for example offline, no bodies are recorded unless a later load succeeds,
+   * such as one from `reloadRemoteConfigAsync()`.
    * If a custom `fetch` returns its own kind of response object, the body is recorded as your app reads it, so
    * data that the object decrypts is recorded decrypted. Use `maskCapturedNetworkRequest` to redact or drop it.
+   * Without that callback, a body is redacted only if it seems to hold a card number, a US SSN or a keyword from a
+   * fixed list, such as `password`, `secret`, `token` or `auth`. Other credential names, such as `jwt` or
+   * `sessionId`, need the callback.
+   * With `expo/fetch` and other fetches that don't use `XMLHttpRequest`, a request whose response body would be
+   * captured is recorded only once your app reads or cancels that body. If it never does, nothing is recorded,
+   * not even the URL, status or timing.
    * When enabled, JavaScript owns network request capture and native network recording is turned off at setup.
    * Requests that don't go through the global `fetch` or `XMLHttpRequest`, such as native image loads, are then
    * not recorded.

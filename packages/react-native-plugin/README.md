@@ -71,7 +71,7 @@ SDK usage examples and code snippets live in the official documentation so they 
 
 The plugin records network requests in session replay on Android. It adds one OkHttp interceptor to React Native's `NetworkingModule` client automatically, covering `fetch` and `XMLHttpRequest` on bare React Native and Expo SDK 55 or earlier, and `XMLHttpRequest` on Expo SDK 56+. You don't need to set anything up for those requests.
 
-Each request recorded by the native OkHttp interceptor includes the URL (with its query string), HTTP method, status code, duration, and transfer size. The URL fragment and any `user:password@` credentials are removed. The native interceptor does not record headers, or request and response bodies. To record headers or bodies, enable `sessionReplayConfig.captureNetworkHeaders` or `sessionReplayConfig.captureNetworkBodies` in `posthog-react-native`, which hands network capture to JavaScript instead of the native interceptor. These options and `sessionReplayConfig.maskCapturedNetworkRequest` need `@posthog/react-native-plugin` 3.3.0 or later, on both iOS and Android. Because query strings are kept as-is, presigned URLs and URLs carrying tokens in query strings are recorded. To drop or redact them, use `PosthogReactNativePlugin.addBeforeSend`, or set `sessionReplayConfig.captureNetworkTelemetry: false`.
+Each request recorded by the native OkHttp interceptor includes the URL (with its query string), HTTP method, status code, duration, and transfer size. The URL fragment and any `user:password@` credentials are removed. The native interceptor does not record headers, or request and response bodies. To record headers or bodies, enable `sessionReplayConfig.captureNetworkHeaders` or `sessionReplayConfig.captureNetworkBodies` in `posthog-react-native`, which hands network capture to JavaScript instead of the native interceptor. Headers and bodies are recorded only when the matching header or body recording setting is also on in your project's session replay settings. On Android, requests that start before those settings have loaded in this app launch are recorded without headers and bodies. Request headers that the platform adds after JavaScript, such as cookies from the cookie jar, the default `User-Agent` and `Accept-Encoding`, are not recorded. These options and `sessionReplayConfig.maskCapturedNetworkRequest` need `@posthog/react-native-plugin` 3.3.0 or later, on both iOS and Android. Because query strings are kept as-is, presigned URLs and URLs carrying tokens in query strings are recorded. To drop or redact them, use `PosthogReactNativePlugin.addBeforeSend`, or set `sessionReplayConfig.captureNetworkTelemetry: false`.
 
 It does not automatically record `expo/fetch` (Expo SDK 56+'s default `fetch`), image loaders, `HttpURLConnection`, Cronet, or private OkHttp clients inside other native libraries.
 
@@ -85,7 +85,11 @@ These settings don't turn off a `PostHogOkHttpInterceptor` that your app adds it
 
 While `captureNetworkHeaders`, `captureNetworkBodies` or `maskCapturedNetworkRequest` is set, the plugin records only requests made through the global JavaScript `fetch` or `XMLHttpRequest`, on both Android and iOS. Requests from native code, such as native image loads, native modules and your app's own OkHttp clients, are not recorded, even on a client that has `networkInterceptor()`. On iOS this doesn't apply when app code sets up `PostHogSDK.shared` itself: native recording then keeps the app's setting.
 
-`duration` ends when the response body is fully read. A response with no body is recorded when the headers arrive. A body that the app never reads or closes is not recorded.
+Where `duration` ends depends on what records the request:
+
+- Native Android interceptor: when the response body is fully read. A response with no body is recorded when the headers arrive. A body that the app never reads or closes is not recorded.
+- JavaScript, for `XMLHttpRequest` and React Native's own `fetch`: when the response is complete.
+- JavaScript, for `expo/fetch` and other fetches that don't use `XMLHttpRequest`: when the headers arrive. With body capture on, it ends when your app has read or cancelled the body, and a request whose body your app never reads or cancels is not recorded. Responses whose body isn't captured, such as images, still end at the headers.
 
 ### Adding the interceptor by hand
 
