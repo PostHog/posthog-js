@@ -798,6 +798,58 @@ describe('session replay network capture lifecycle', () => {
       })
     })
 
+    describe('setup() tells native why network recording is off', () => {
+      const TIMING_OFF = { ...PAYLOADS_ON, capturePerformance: { network_timing: false } }
+      const OFF = { captureNetworkTelemetry: false }
+
+      describe.each(['ios', 'android'] as const)('on %s', (os) => {
+        beforeEach(async () => {
+          // Resetting the modules gave the client its own Platform.
+          const reactNative = await import('react-native')
+          reactNative.Platform.OS = os
+          vi.spyOn(console, 'warn').mockImplementation(() => {})
+        })
+
+        afterEach(() => vi.mocked(console.warn).mockRestore())
+
+        it.each<
+          [
+            string,
+            { config?: PostHogSessionReplayConfig; other?: PostHogSessionReplayConfig; hasBridge?: boolean },
+            boolean,
+          ]
+        >([
+          ['no local reason', {}, false],
+          ['captureNetworkTelemetry false', { config: OFF }, true],
+          ['JS capture', { config: HEADERS }, true],
+          ['JS capture that the native build does not support', { config: HEADERS, hasBridge: false }, false],
+          ['a mask callback', { config: MASK }, true],
+          ['a mask callback that the native build does not support', { config: MASK, hasBridge: false }, true],
+          ['JS capture of another live client', { other: HEADERS }, true],
+          ['a mask callback of another live client', { other: MASK }, true],
+        ])('with %s', async (_name, { config, other, hasBridge = true }, offLocally) => {
+          pluginMock.isReplayNetworkCaptureSupported.mockImplementation(() => hasBridge)
+          const sent: unknown[] = []
+          for (const cachedConfig of [PAYLOADS_ON, TIMING_OFF]) {
+            remoteConfig = cachedConfig
+            const others = other ? [await createShared({ config: other, cachedConfig })] : []
+            const client = await createShared({ config, cachedConfig })
+            const { captureNetworkTelemetry, networkCaptureOffLocally } =
+              pluginMock.setup.mock.lastCall![2].sessionReplay.sdkReplayConfig
+            sent.push([captureNetworkTelemetry, networkCaptureOffLocally])
+            for (const live of [client, ...others]) {
+              await shutDown(live)
+            }
+          }
+          // The project's setting turns only captureNetworkTelemetry off, and only on iOS: Android applies it natively.
+          expect(sent).toEqual([
+            [!offLocally, offLocally],
+            [!offLocally && os === 'android', offLocally],
+          ])
+        })
+      })
+    })
+
     describe('mask callback of another live client', () => {
       it('applies to a newer client without one, until its client shuts down', async () => {
         const first = await createShared({ config: MASK })
@@ -2106,6 +2158,7 @@ describe('session replay network capture lifecycle', () => {
         const { open, setRequestHeader, send, abort } = XMLHttpRequest.prototype
         await createShared({ config: PAYLOADS })
         expect(sentNetworkTelemetry()).toEqual([false])
+        expect(pluginMock.setup.mock.lastCall![2].sessionReplay.sdkReplayConfig.networkCaptureOffLocally).toBe(true)
         expect(warnings()).toHaveLength(1)
         expect(stateListeners.size).toBe(0)
         expect(globalThis.fetch).toBe(appFetch)

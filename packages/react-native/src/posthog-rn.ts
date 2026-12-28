@@ -5182,9 +5182,8 @@ export class PostHog extends PostHogCoreBase {
     // On Android the native SDK applies the remote value itself.
     const networkTimingAllowed = Platform.OS === 'android' || remoteNetworkTimingEnabled
     const suppressNativeNetworkTelemetry = jsOwnsNetworkCapture || hasMaskNetworkRequestCallback
-    const captureNetworkTelemetry = suppressNativeNetworkTelemetry
-      ? false
-      : localCaptureNetworkTelemetry && networkTimingAllowed
+    const networkCaptureOffLocally = suppressNativeNetworkTelemetry || localCaptureNetworkTelemetry === false
+    const captureNetworkTelemetry = !networkCaptureOffLocally && networkTimingAllowed
 
     const localSampleRateValid =
       localSampleRate === undefined ? undefined : isValidSampleRate(localSampleRate) ? localSampleRate : undefined
@@ -5245,6 +5244,7 @@ export class PostHog extends PostHogCoreBase {
       captureTouches,
       captureLog,
       captureNetworkTelemetry,
+      networkCaptureOffLocally,
       verifyScreenshotMaskAlignment,
       ...(Number.isFinite(screenshotScale) ? { screenshotScale } : {}),
       ...(Number.isFinite(screenshotCompressionQuality) ? { screenshotCompressionQuality } : {}),
@@ -5340,10 +5340,14 @@ export class PostHog extends PostHogCoreBase {
       const nativeAutoStart = enableSessionReplay && this._sessionReplayTriggerGroups === null
       nativeSessionOwner = this
       // Other clients can have joined or left since the config above was built.
-      sdkReplayConfig.captureNetworkTelemetry = onNativeSetup(this._replayNetworkClient, {
-        startOrder: enableSessionReplay ? startOrder : undefined,
-        captureNetworkTelemetry,
-      })
+      Object.assign(
+        sdkReplayConfig,
+        onNativeSetup(this._replayNetworkClient, {
+          startOrder: enableSessionReplay ? startOrder : undefined,
+          captureNetworkTelemetry,
+          networkCaptureOffLocally,
+        })
+      )
       const pluginConfig = {
         sessionReplay: {
           enabled: nativeAutoStart,

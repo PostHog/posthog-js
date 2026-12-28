@@ -603,8 +603,9 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
                 PosthogReactNativePlugin.pushInstance = nil
                 #if os(iOS)
                     PosthogReactNativePlugin.clearReplayNetworkStateSubscription()
-                    // Like the opt-out above, turning capture off reaches the running instance even on mismatch.
-                    if sdkReplayConfig["captureNetworkTelemetry"] as? Bool == false {
+                    // Like the opt-out above, turning capture off in the app reaches the running instance even on
+                    // mismatch. The other project's remote config, which can also turn it off, doesn't.
+                    if sdkReplayConfig["networkCaptureOffLocally"] as? Bool == true {
                         Self.turnOffNetworkTelemetry()
                     }
                 #endif

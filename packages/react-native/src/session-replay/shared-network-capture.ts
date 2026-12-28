@@ -377,15 +377,25 @@ export const leaveReplayNetworkCapture = (
   }
 }
 
+interface NativeNetworkSettings {
+  captureNetworkTelemetry: boolean
+  /** Off for a reason in the app and not in the project's remote config, so it also applies to another project's native. */
+  networkCaptureOffLocally: boolean
+}
+
 /**
  * Call right before native setup(), once the client owns native, with a `startOrder` if that starts recording. Returns
- * the `captureNetworkTelemetry` to send: native must not record next to JS capture, or requests that a live client's
- * mask callback has to see.
+ * the settings to send: native must not record next to JS capture, or requests that a live client's mask callback has
+ * to see.
  */
 export const onNativeSetup = (
   client: ReplayNetworkClient,
-  { startOrder, captureNetworkTelemetry }: { startOrder: number | undefined; captureNetworkTelemetry: boolean }
-): boolean => {
+  {
+    startOrder,
+    captureNetworkTelemetry,
+    networkCaptureOffLocally,
+  }: NativeNetworkSettings & { startOrder: number | undefined }
+): NativeNetworkSettings => {
   if (capture && capture.project !== client.project) {
     removeCapture()
   }
@@ -399,8 +409,12 @@ export const onNativeSetup = (
   } else if (startOrder !== undefined) {
     takeOver(capture, client, startOrder)
   }
-  nativeRecordsNetwork = captureNetworkTelemetry && !capture && !hasMaskClient
-  return nativeRecordsNetwork
+  const isReplacedByJs = capture !== undefined || hasMaskClient
+  nativeRecordsNetwork = captureNetworkTelemetry && !isReplacedByJs
+  return {
+    captureNetworkTelemetry: nativeRecordsNetwork,
+    networkCaptureOffLocally: networkCaptureOffLocally || isReplacedByJs,
+  }
 }
 
 /** Take a number when a start begins, before it waits for anything, and pass it on with that start. */
