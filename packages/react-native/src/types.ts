@@ -305,6 +305,8 @@ export type PostHogSessionReplayConfig = {
    * On iOS this doesn't apply when app code sets up `PostHogSDK.shared` itself: native network recording
    * keeps the app's setting, and headers and bodies aren't captured. To turn native recording off, set
    * `sessionReplayConfig.captureNetworkTelemetry` to `false` in the app's `PostHogConfig`.
+   * On Android, when app code sets PostHog up itself, native network recording follows the last launch's setting
+   * until this SDK starts, so it still records early requests on the first launch with this option.
    * On Android, a `PostHogOkHttpInterceptor` that your app adds itself keeps recording. Its records skip
    * `maskCapturedNetworkRequest`, and requests that JavaScript also records appear twice. Replace it with
    * `PosthogReactNativePlugin.networkInterceptor()`.
@@ -320,20 +322,25 @@ export type PostHogSessionReplayConfig = {
    * On Android, bodies are left out of requests that start before the project's settings have loaded from PostHog
    * in this app launch. If they can't load, for example offline, no bodies are recorded unless a later load succeeds,
    * such as one from `reloadRemoteConfigAsync()`.
-   * If a custom `fetch` returns its own kind of response object, the body is recorded as your app reads it, so
-   * data that the object decrypts is recorded decrypted. Use `maskCapturedNetworkRequest` to redact or drop it.
+   * If a custom `fetch` returns its own kind of response object, the body is recorded as its `text()`, `arrayBuffer()`,
+   * `bytes()`, `blob()` or stream gives it, so data that these decrypt is recorded decrypted. Use
+   * `maskCapturedNetworkRequest` to redact or drop it.
    * Without that callback, a body is redacted only if it seems to hold a card number, a US SSN or a keyword from a
    * fixed list, such as `password`, `secret`, `token` or `auth`. Other credential names, such as `jwt` or
    * `sessionId`, need the callback.
    * With `expo/fetch` and other fetches that don't use `XMLHttpRequest`, a request whose response body would be
    * captured is recorded only once your app reads or cancels that body. If it never does, nothing is recorded,
-   * not even the URL, status or timing.
+   * not even the URL, status or timing. With them, a body read with `json()` is recorded only if `json()` reads it
+   * through the response's own `text()`, as `expo/fetch` does. Response bodies of an `XMLHttpRequest` with
+   * `responseType` `'json'` aren't recorded.
    * When enabled, JavaScript owns network request capture and native network recording is turned off at setup.
    * Requests that don't go through the global `fetch` or `XMLHttpRequest`, such as native image loads, are then
    * not recorded.
    * On iOS this doesn't apply when app code sets up `PostHogSDK.shared` itself: native network recording
    * keeps the app's setting, and headers and bodies aren't captured. To turn native recording off, set
    * `sessionReplayConfig.captureNetworkTelemetry` to `false` in the app's `PostHogConfig`.
+   * On Android, when app code sets PostHog up itself, native network recording follows the last launch's setting
+   * until this SDK starts, so it still records early requests on the first launch with this option.
    * On Android, a `PostHogOkHttpInterceptor` that your app adds itself keeps recording. Its records skip
    * `maskCapturedNetworkRequest`, and requests that JavaScript also records appear twice. Replace it with
    * `PosthogReactNativePlugin.networkInterceptor()`.
@@ -353,6 +360,9 @@ export type PostHogSessionReplayConfig = {
    * keeps the app's setting, so this callback doesn't see those requests, and JavaScript headers and bodies
    * aren't captured. To turn native recording off, set `sessionReplayConfig.captureNetworkTelemetry` to
    * `false` in the app's `PostHogConfig`.
+   * On Android, when app code sets PostHog up itself, native network recording follows the last launch's setting
+   * until this SDK starts, so it still records early requests on the first launch with this option,
+   * and this callback doesn't see them.
    * On Android, a `PostHogOkHttpInterceptor` that your app adds itself keeps recording. Its records skip
    * `maskCapturedNetworkRequest`, and requests that JavaScript also records appear twice. Replace it with
    * `PosthogReactNativePlugin.networkInterceptor()`.
