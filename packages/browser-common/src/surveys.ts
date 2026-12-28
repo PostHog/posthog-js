@@ -923,8 +923,8 @@ export class PostHogSurveys implements Extension {
     }
 
     cancelPendingSurvey(surveyId: string): void {
+        this._pendingDisplays = this._pendingDisplays.filter((pending) => pending.surveyId !== surveyId)
         if (this._isRendererDeferred) {
-            this._pendingDisplays = this._pendingDisplays.filter((pending) => pending.surveyId !== surveyId)
             return
         }
         if (isNullish(this._surveyManager)) {

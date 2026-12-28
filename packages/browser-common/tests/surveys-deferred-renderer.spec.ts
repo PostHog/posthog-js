@@ -250,6 +250,17 @@ describe('surveys renderer when remote config reports no active surveys', () => 
         expect(manager.handlePopoverSurvey).not.toHaveBeenCalled()
     })
 
+    it('does not display a survey that is cancelled when surveys have loaded', async () => {
+        const { surveys, manager, publishRemote, finishLoading } = await create()
+        publishRemote()
+        surveys.getSurveys(() => {})
+        await flush()
+        surveys.displaySurvey('survey', { displayType: DisplaySurveyType.Popover } as any)
+        surveys.onSurveysLoaded(() => surveys.cancelPendingSurvey('survey'))
+        await finishLoading()
+        expect(manager.handlePopoverSurvey).not.toHaveBeenCalled()
+    })
+
     it('can cancel while the script stalls for longer than the request timeout', async () => {
         const { surveys, publishRemote } = await create()
         publishRemote()
