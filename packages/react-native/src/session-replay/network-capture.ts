@@ -772,13 +772,10 @@ export class PostHogReplayNetworkCapture {
   private _hasRemoteConfig = false
   // What the last /config loaded in this process had off. Native loads its own /config and reports no version,
   // so its "on" can be older than this "off". Only a later loaded /config lifts it.
-  private _offInConfig: RemoteFlags & { recording: boolean } = {
-    recording: false,
-    timing: false,
-    headers: false,
-    body: false,
-  }
+  private _offInConfig: RemoteFlags = { timing: false, headers: false, body: false }
   private _hasLoadedConfig = false
+  // Set by setRecordingOff() alone. Native can still report a recording that the SDK is about to stop.
+  private _recordingOff = false
 
   // Local monotonic epochs guard against bridge races when JS stops/resets/opts out synchronously.
   private _localStopEpoch = 0
@@ -930,7 +927,7 @@ export class PostHogReplayNetworkCapture {
     const prevLifecycleGen = this._lifecycleGeneration
 
     this._optedOut = state.optedOut === true
-    this._replayActive = state.replayActive === true && !this._offInConfig.recording
+    this._replayActive = state.replayActive === true && !this._recordingOff
     this._explicitlyStopped = state.explicitlyStopped === true
     this._replayActivationGeneration = state.replayActivationGeneration
     this._stopGeneration = state.stopGeneration
@@ -964,20 +961,19 @@ export class PostHogReplayNetworkCapture {
   /** Updates the remote flags from a `/config` response that was loaded in this process, never from `/flags`. */
   public applyRemoteConfig(remoteConfig: unknown): void {
     const flags = readRemoteFlags(remoteConfig)
-    const recordingOff =
-      typeof remoteConfig === 'object' &&
-      remoteConfig !== null &&
-      (remoteConfig as Record<string, unknown>)['sessionRecording'] === false
     this._offInConfig = {
-      recording: recordingOff,
       timing: !flags.timing,
       headers: !flags.headers,
       body: !flags.body,
     }
     this._hasLoadedConfig = true
     this._setRemoteFlags(flags)
+  }
 
-    if (recordingOff) {
+  /** The project's recording switch. Once it is on again, the next native state decides. */
+  public setRecordingOff(off: boolean): void {
+    this._recordingOff = off
+    if (off) {
       this.onRemoteSessionRecordingDisabled()
     }
   }
@@ -1035,7 +1031,7 @@ export class PostHogReplayNetworkCapture {
     this._pendingLocalStopMinStopGen = null
     this._explicitlyStopped = false
     this._replayActive = false
-    this._mirrorState = 'unknown'
+    this._mirrorState = this._recordingOff ? 'known-inactive' : 'unknown'
   }
 
   public onReset(): number {

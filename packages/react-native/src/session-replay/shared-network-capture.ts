@@ -43,6 +43,9 @@ const liveClients = new Set<ReplayNetworkClient>()
 // The /config that each project loaded in this process, from the last request that got one.
 const loadedRemoteConfigs = new Map<string, { config: unknown; request: number }>()
 let remoteConfigRequests = 0
+// The projects whose recording is off in the last /config or /flags response that the SDK acted on in this process.
+// A cached response never counts, and native does not either, because its own /config can be older.
+const recordingOffProjects = new Set<string>()
 // The session JS last gave native: undefined before the first one, empty after endSession().
 let nativeSessionId: string | undefined
 // The project of the last setup(). Native keeps running for it when its clients shut down.
@@ -161,6 +164,7 @@ const installCapture = (client: ReplayNetworkClient, startsRecording = false): v
   } else if (cached) {
     shared.controller.applyCachedRemoteConfig(cached)
   }
+  shared.controller.setRecordingOff(recordingOffProjects.has(project))
   capture = shared
   shared.unsubscribe = OptionalReactNativePlugin?.addSessionReplayNetworkStateListener?.((state) => {
     shared.stateEvents += 1
@@ -284,6 +288,19 @@ export const applyLoadedRemoteConfig = (client: ReplayNetworkClient, config: unk
   }
   loadedRemoteConfigs.set(client.project, { config, request })
   getReplayNetworkCapture(client)?.applyRemoteConfig(config)
+}
+
+/** Call with the project's recording switch each time the SDK stored it from a `/config` or `/flags` response. */
+export const applyRecordingSwitch = (client: ReplayNetworkClient, recordingOff: boolean): void => {
+  if (!liveClients.has(client) || recordingOffProjects.has(client.project) === recordingOff) {
+    return
+  }
+  if (recordingOff) {
+    recordingOffProjects.add(client.project)
+  } else {
+    recordingOffProjects.delete(client.project)
+  }
+  getReplayNetworkCapture(client)?.setRecordingOff(recordingOff)
 }
 
 /**

@@ -484,6 +484,28 @@ describe('React Native JS network capture session activity and native bridge gua
       expect(await recordedNames('https://api.example.com/latest')).toEqual(['https://api.example.com/latest'])
     })
 
+    it('hands native the state and generations that the request started with', async () => {
+      const { client } = await createClient({ sessionReplayConfig: { captureNetworkHeaders: true } })
+      pushNativeState({
+        ...ACTIVE_STATE,
+        replayActivationGeneration: 4,
+        stopGeneration: 2,
+        lifecycleGeneration: 7,
+        headersDisableGeneration: 1,
+        bodyDisableGeneration: 3,
+      })
+      expect(await recordedNames('https://api.example.com/started')).toEqual(['https://api.example.com/started'])
+      expect(defaultCaptureNetworkEvent.mock.calls[0][2]).toEqual({
+        startMirrorState: 'active',
+        startReplayActivationGeneration: 4,
+        startStopGeneration: 2,
+        startLifecycleGeneration: 7,
+        startHeadersDisableGeneration: 1,
+        startBodyDisableGeneration: 3,
+        sessionId: client.getSessionId(),
+      })
+    })
+
     it('applies a read state when nothing was pushed meanwhile', async () => {
       const { client } = await createClient({ sessionReplayConfig: { captureNetworkHeaders: true } })
       pushNativeState(ACTIVE_STATE)

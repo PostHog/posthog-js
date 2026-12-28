@@ -489,14 +489,14 @@ describe('session replay network capture lifecycle', () => {
       expect(flags(capture)).toEqual([true, true, true])
     })
 
-    it('neither turn recording off for good nor lift what a loaded /config turned off', () => {
+    it('neither turn recording off for good nor lift what a loaded response turned off', () => {
       const recordingOff = { ...PAYLOADS_ON, sessionRecording: false }
       const capture = createCapture()
       capture.applyCachedRemoteConfig(recordingOff)
       capture.applyNativeState(IOS_STATE)
       expect(capture.getMirrorSnapshot().replayActive).toBe(true)
 
-      capture.applyRemoteConfig(recordingOff)
+      capture.setRecordingOff(true)
       capture.applyCachedRemoteConfig(PAYLOADS_ON)
       capture.applyNativeState(IOS_STATE)
       expect(capture.getMirrorSnapshot().replayActive).toBe(false)
@@ -516,6 +516,7 @@ describe('session replay network capture lifecycle', () => {
       defaultOptIn?: boolean
       storedOptOut?: boolean
       cachedConfig?: object
+      preloadFlags?: boolean
     }
 
     const createShared = async ({
@@ -526,6 +527,7 @@ describe('session replay network capture lifecycle', () => {
       defaultOptIn = true,
       storedOptOut = false,
       cachedConfig,
+      preloadFlags = false,
     }: SharedClientOptions = {}): Promise<PostHog> => {
       const client = new PostHogClient(token, {
         host: HOST,
@@ -540,7 +542,7 @@ describe('session replay network capture lifecycle', () => {
           : { persistence: 'memory' }),
         defaultOptIn,
         enableSessionReplay: replay,
-        preloadFeatureFlags: false,
+        preloadFeatureFlags: preloadFlags,
         flushInterval: 0,
         captureAppLifecycleEvents: false,
         capturePushNotificationSubscriptions: push,
@@ -1156,6 +1158,239 @@ describe('session replay network capture lifecycle', () => {
       })
     })
 
+    describe('recording switch in the last /config or /flags response', () => {
+      const plugin = OptionalReactNativePlugin as any
+      const respond = (body: object, status = 200): Response =>
+        new Response(JSON.stringify(body), { status, headers: JSON_HEADERS })
+      const failed = (): Response => respond({}, 400)
+      const configWith = (sessionRecording?: unknown) => (): Response => respond({ ...PAYLOADS_ON, sessionRecording })
+      const flagsWith = (sessionRecording?: unknown) => (): Response =>
+        respond({ featureFlags: {}, flags: {}, sessionRecording })
+      const ON = { endpoint: '/s/' }
+      const ALL = ['headers+bodies']
+
+      let answerConfig: () => Response | Promise<Response>
+      let answerFlags: () => Response | Promise<Response>
+
+      const loadConfig = async (client: PostHog, answer: typeof answerConfig): Promise<void> => {
+        answerConfig = answer
+        await client.reloadRemoteConfigAsync()
+        await flushMacrotasks()
+      }
+      const loadFlags = async (client: PostHog, answer: typeof answerFlags): Promise<void> => {
+        answerFlags = answer
+        await client.reloadFeatureFlagsAsync()
+        await flushMacrotasks()
+      }
+      const config = (answer: typeof answerConfig) => (client: PostHog) => loadConfig(client, answer)
+      const flags = (answer: typeof answerFlags) => (client: PostHog) => loadFlags(client, answer)
+
+      const sdkRecords = (): boolean => {
+        const lastCall = (method: any): number => Math.max(0, ...method.mock.invocationCallOrder)
+        return lastCall(plugin.startRecording) >= lastCall(plugin.stopRecording)
+      }
+
+      beforeEach(() => {
+        answerConfig = () => respond(PAYLOADS_ON)
+        answerFlags = flagsWith()
+        const answerOthers = globalThis.fetch
+        globalThis.fetch = (async (input: any, init: any) => {
+          const url = String(input)
+          return url.includes('/flags')
+            ? answerFlags()
+            : url.includes('/config')
+              ? answerConfig()
+              : answerOthers(input, init)
+        }) as typeof fetch
+      })
+
+      it.each<[string, Array<(client: PostHog) => Promise<void>>, string[]]>([
+        ['/flags off', [flags(flagsWith(false))], []],
+        ['/flags off, /flags on', [flags(flagsWith(false)), flags(flagsWith(ON))], ALL],
+        ['/flags off, /flags without it', [flags(flagsWith(false)), flags(flagsWith())], []],
+        ['/flags off, failed /flags', [flags(flagsWith(false)), flags(failed)], []],
+        ['/flags off, /config on', [flags(flagsWith(false)), config(() => respond(PAYLOADS_ON))], ALL],
+        ['/flags off, /config off', [flags(flagsWith(false)), config(configWith(false))], []],
+        [
+          '/flags off, /config without it, /flags without it',
+          [flags(flagsWith(false)), config(configWith()), flags(flagsWith())],
+          ['timing'],
+        ],
+        ['/flags off, failed /config', [flags(flagsWith(false)), config(failed)], []],
+        ['/config off, /flags on', [config(configWith(false)), flags(flagsWith(ON))], ['timing']],
+        ['/config off, /flags without it', [config(configWith(false)), flags(flagsWith())], []],
+        [
+          '/config off, /flags on, /flags off',
+          [config(configWith(false)), flags(flagsWith(ON)), flags(flagsWith(false))],
+          [],
+        ],
+        [
+          '/config off, /flags on, /config off',
+          [config(configWith(false)), flags(flagsWith(ON)), config(configWith(false))],
+          [],
+        ],
+      ])('decides, as it does for the native recorder: %s', async (_name, loads, expected) => {
+        const client = await createShared({ config: PAYLOADS })
+        expect(await requestKinds()).toEqual(ALL)
+        for (const load of loads) {
+          await load(client)
+        }
+        expect(sdkRecords()).toBe(expected.length > 0)
+        expect(await requestKinds()).toEqual(expected)
+        // Native can still report the recording that the SDK is stopping.
+        pushNativeState(IOS_STATE)
+        expect(await requestKinds()).toEqual(expected)
+      })
+
+      it('turns capture on when the /flags load of the launch starts the recording that /config had off', async () => {
+        answerConfig = configWith(false)
+        answerFlags = flagsWith(ON)
+        await createShared({ config: PAYLOADS, preloadFlags: true })
+        expect(sentNetworkTelemetry()).toEqual([false])
+        expect(await requestKinds()).toEqual(['timing'])
+      })
+
+      it.each<[string, (client: PostHog) => Promise<unknown>]>([
+        ['a flags reload', (client) => client.reloadFeatureFlagsAsync()],
+        ['the /flags load after a /config', (client) => client.reloadRemoteConfigAsync()],
+      ])('holds against a native state that was read during %s', async (_name, load) => {
+        const mask = vi.fn((item: any) => item)
+        const client = await createShared({
+          config: { ...PAYLOADS, maskCapturedNetworkRequest: mask },
+          preloadFlags: true,
+        })
+        expect(await requestKinds()).toEqual(ALL)
+        mask.mockClear()
+        const reads: Array<(state: PostHogSessionReplayNetworkState) => void> = []
+        pluginMock.getSessionReplayNetworkState.mockImplementation(() => new Promise((resolve) => reads.push(resolve)))
+        let finishStop!: () => void
+        plugin.stopRecording.mockImplementationOnce(() => new Promise<void>((resolve) => (finishStop = resolve)))
+        answerFlags = flagsWith(false)
+        await load(client)
+        await flushMacrotasks()
+        expect(reads.length).toBeGreaterThan(0)
+        reads.forEach((answer) => answer(IOS_STATE))
+        await flushMacrotasks()
+        expect(await requestKinds()).toEqual([])
+        expect(mask).not.toHaveBeenCalled()
+
+        pluginMock.getSessionReplayNetworkState.mockImplementation(async () => nativeState)
+        finishStop()
+        await loadFlags(client, flagsWith(ON))
+        expect(await requestKinds()).toEqual(ALL)
+      })
+
+      it('drops a request in flight when /flags turns recording off and on before the response', async () => {
+        const client = await createShared({ config: PAYLOADS })
+        const finishRequest = startRequest()
+        await loadFlags(client, flagsWith(false))
+        await loadFlags(client, flagsWith(ON))
+        await finishRequest()
+        expect(appRecords()).toEqual([])
+      })
+
+      it.each<[string, () => Response, () => Response, string[]]>([
+        ['on after a /config off', flagsWith(ON), configWith(false), ['timing']],
+        ['off after a /config on', flagsWith(false), () => respond(PAYLOADS_ON), []],
+      ])('is the one that arrives last, a /flags %s', async (_name, lateFlags, earlyConfig, expected) => {
+        const client = await createShared({ config: PAYLOADS })
+        let arrive!: () => void
+        const arrived = new Promise<void>((resolve) => (arrive = resolve))
+        answerFlags = async () => {
+          await arrived
+          return lateFlags()
+        }
+        const loadingFlags = client.reloadFeatureFlagsAsync()
+        await flushMacrotasks()
+        await loadConfig(client, earlyConfig)
+        arrive()
+        await loadingFlags
+        await flushMacrotasks()
+        expect(sdkRecords()).toBe(expected.length > 0)
+        expect(await requestKinds()).toEqual(expected)
+      })
+
+      it('is not a cached one', async () => {
+        answerConfig = failed
+        const client = await createShared({
+          config: PAYLOADS,
+          cachedConfig: { ...PAYLOADS_ON, sessionRecording: false },
+        })
+        await loadFlags(client, flagsWith())
+        pushNativeState(IOS_STATE)
+        expect(await requestKinds()).toEqual(ALL)
+      })
+
+      it('is not one that arrives after its client shut down', async () => {
+        const first = await createShared({ config: PAYLOADS })
+        let arrive!: () => void
+        const arrived = new Promise<void>((resolve) => (arrive = resolve))
+        answerFlags = async () => {
+          await arrived
+          return flagsWith(false)()
+        }
+        const loadingFlags = first.reloadFeatureFlagsAsync()
+        await flushMacrotasks()
+        const second = await createShared({ config: PAYLOADS })
+        await shutDown(first)
+        arrive()
+        await loadingFlags
+        expect(await requestKinds()).toEqual(ALL)
+        await shutDown(second)
+        answerConfig = () => new Promise(() => {})
+        await createShared({ config: PAYLOADS })
+        pushNativeState(IOS_STATE)
+        expect(await requestKinds()).toEqual(ALL)
+      })
+
+      it('applies to every client of the project, also to one created later', async () => {
+        const first = await createShared({ config: PAYLOADS })
+        const second = await createShared({ config: PAYLOADS })
+        await loadFlags(first, flagsWith(false))
+        pushNativeState(IOS_STATE)
+        expect(await requestKinds()).toEqual([])
+        await shutDown(first)
+        await shutDown(second)
+
+        answerConfig = () => new Promise(() => {})
+        const third = await createShared({ config: PAYLOADS })
+        pushNativeState(IOS_STATE)
+        expect(await requestKinds()).toEqual([])
+        await loadFlags(third, flagsWith(ON))
+        expect(await requestKinds()).toEqual(ALL)
+      })
+
+      it.each<[string, (client: PostHog) => unknown]>([
+        ['reset()', (client) => client.reset()],
+        [
+          'an opt-out and opt-in',
+          async (client) => {
+            await client.optOut()
+            await client.optIn()
+          },
+        ],
+        [
+          'a stop that native refuses without a state to read',
+          async (client) => {
+            nativeState = null
+            plugin.stopRecording.mockImplementationOnce(async () => {
+              throw new Error('refused')
+            })
+            await client.stopSessionRecording()
+          },
+        ],
+      ])('stays off after %s', async (_name, run) => {
+        const client = await createShared({ config: PAYLOADS })
+        await loadFlags(client, flagsWith(false))
+        answerFlags = flagsWith()
+        await run(client)
+        await flushMacrotasks()
+        expect(await requestKinds()).toEqual([])
+        pushNativeState({ ...IOS_STATE, lifecycleGeneration: 5 })
+        expect(await requestKinds()).toEqual([])
+      })
+    })
+
     describe('a stop that native has not handled yet', () => {
       const plugin = OptionalReactNativePlugin as any
       let onNativeStop: () => void | Promise<void>
@@ -1744,7 +1979,10 @@ describe('session replay network capture lifecycle', () => {
       status: 200,
       headers: new Headers(JSON_HEADERS),
       text: consume,
-      json: async () => JSON.parse(await consume()),
+      // As the json() of expo/fetch does.
+      async json() {
+        return JSON.parse(await this.text())
+      },
       clone: () => bodylessApiResponse(text, error),
     } as unknown as Response
   }
@@ -1843,14 +2081,14 @@ describe('session replay network capture lifecycle', () => {
 
   describe('cloned responses', () => {
     const BODY = '{"a":1}'
-    const readClone = async (response: Response): Promise<unknown> => [await response.clone().json()]
+    const readClone = async (response: Response): Promise<unknown> => [await response.clone().text()]
     const readOriginal = async (response: Response): Promise<unknown> => {
       response.clone()
       return [await response.text()]
     }
     const readBoth = async (response: Response): Promise<unknown> => {
       const clone = response.clone()
-      return Promise.all([clone.text(), response.json()])
+      return Promise.all([clone.text(), response.text()])
     }
     const readCloneOfClone = async (response: Response): Promise<unknown> => [await response.clone().clone().text()]
     const readAllThree = async (response: Response): Promise<unknown> => {
@@ -2049,6 +2287,7 @@ describe('session replay network capture lifecycle', () => {
       ['both', readBoth],
       ['a clone of a clone only', readCloneOfClone],
       ['three branches', readAllThree],
+      ['the clone as JSON', async (response: Response) => [await response.clone().json()]],
     ])('records one request for a response without a body stream when the app reads %s', async (_case, use) => {
       await createClient()
       pushNativeState(IOS_STATE)

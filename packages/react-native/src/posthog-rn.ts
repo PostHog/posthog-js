@@ -110,6 +110,7 @@ import {
   type ReplayNetworkClient,
   addTracingHeaders,
   applyLoadedRemoteConfig,
+  applyRecordingSwitch,
   getReplayNetworkCapture,
   hasJsNetworkCaptureOptions,
   hasNetworkCaptureBridge,
@@ -1221,7 +1222,6 @@ export class PostHog extends PostHogCoreBase {
       this._sessionReplayEventTriggers = []
       this._sessionReplayTriggerGroups = null
       this._unregisterTriggerGroupsDebugProperties()
-      this._replayNetworkCapture?.onRemoteSessionRecordingDisabled()
       if (this._shouldEvaluateSessionReplay()) {
         void this._evaluateAndStartSessionReplay()
       }
@@ -1259,6 +1259,15 @@ export class PostHog extends PostHogCoreBase {
       this._events.emit('surveysReset', undefined)
     } else {
       value !== null ? storage.setItem(key, value) : storage.removeItem(key)
+    }
+    if (key === PostHogPersistedProperty.RemoteConfig || key === PostHogPersistedProperty.SessionReplay) {
+      // Core stores these only from a response, and before it emits the flags that start the evaluation.
+      applyRecordingSwitch(
+        this._replayNetworkClient,
+        this._isReplayDisabledForProject(
+          this.getPersistedProperty<Omit<PostHogRemoteConfig, 'surveys'>>(PostHogPersistedProperty.RemoteConfig)
+        )
+      )
     }
     if (key === PostHogPersistedProperty.PersonProperties) {
       // Notify surveys after the in-memory write, including unsets and resets,
