@@ -20,10 +20,10 @@ import { isBoolean, isNull, isNullish, isNumber, isObject, isString } from './ut
  */
 
 /** A flag's typed value. `null` means the flag has no value. */
-export type FlagRecordValue = boolean | string | number | { [key: string]: JsonType } | null
+type FlagRecordValue = boolean | string | number | { [key: string]: JsonType } | null
 
 /** The stored rendering of a typed flag record: the legacy members plus the typed ones. */
-export type TypedFlagDetail = Omit<FeatureFlagDetail, 'metadata'> & {
+type TypedFlagDetail = Omit<FeatureFlagDetail, 'metadata'> & {
   /** The typed value. `null` for a failed record, whatever it carried. */
   value: FlagRecordValue
   metadata:

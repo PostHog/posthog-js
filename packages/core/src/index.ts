@@ -1,11 +1,4 @@
-export {
-  legacyValueOf,
-  publicFlagDetail,
-  readFlagRecords,
-  typedFlagDetailOf,
-  type FlagRecordValue,
-  type TypedFlagDetail,
-} from './flags-response-v4'
+export { legacyValueOf, publicFlagDetail, readFlagRecords, typedFlagDetailOf } from './flags-response-v4'
 export {
   getFeatureFlagValue,
   getEnabledFromValue,
