@@ -17,8 +17,8 @@ describe('PostHog Core', () => {
       }),
   })
 
-  // Only posthog-node opts in to the v4 /flags response. The shared core, and the React Native
-  // and web SDKs built on it, keep requesting v=2 and reading it with the shared v2 reader.
+  // The shared core requests v=2 and reads it with the shared v2 reader. Each SDK opts in to v=4 itself,
+  // so an older SDK release that resolves a newer core keeps the version it was released with.
   describe('flags response version', () => {
     const respondWith = (body: unknown) => (): Promise<any> =>
       Promise.resolve({ status: 200, text: () => Promise.resolve('ok'), json: () => Promise.resolve(body) })
