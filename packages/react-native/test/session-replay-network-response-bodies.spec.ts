@@ -1513,6 +1513,174 @@ describe('session replay network response bodies', () => {
         expect(records[0].transferSize).toBe(100)
       })
 
+      describe('or given by its class or a Proxy', () => {
+        const UPPER = BODY.toUpperCase()
+        const respond = (): Response => new Response(BODY, { headers: JSON_HEADERS })
+        const proxyOf = (response: object, getStream: (target: any) => unknown): object =>
+          new Proxy(response, {
+            get: (target, prop) => (prop === 'body' ? getStream(target) : Reflect.get(target, prop, target)),
+          })
+        const decryptBody = (target: any): unknown => target.body.pipeThrough(upperCase())
+
+        class DecryptingResponse extends Response {
+          get body(): any {
+            return super.body!.pipeThrough(upperCase())
+          }
+        }
+        class DecryptingExpoResponse extends ExpoLikeResponse {
+          get body(): any {
+            return super.body.pipeThrough(upperCase())
+          }
+        }
+        class PassThroughResponse extends Response {
+          get body(): any {
+            return super.body
+          }
+        }
+        class FrozenResponse {
+          readonly status = 200
+          readonly headers = new Headers(JSON_HEADERS)
+          get body(): any {
+            return streamOf(BODY)
+          }
+        }
+        Object.freeze(FrozenResponse.prototype)
+        class DecryptingFrozenResponse extends FrozenResponse {
+          get body(): any {
+            return super.body.pipeThrough(upperCase())
+          }
+        }
+
+        const readOnce = async (make: () => any): Promise<{ seen: unknown; records: any[] }> => {
+          const result = await expectSame(
+            () => {
+              const response = make()
+              response.headers.set('content-length', '100')
+              return response
+            },
+            async (response) => readText(response.body)
+          )
+          expect(result.records).toHaveLength(1)
+          return result
+        }
+
+        it.each<[string, () => any]>([
+          ['a subclass of Response', () => new DecryptingResponse(BODY, { headers: JSON_HEADERS })],
+          ['a Proxy of a Response', () => proxyOf(respond(), decryptBody)],
+          ['a Proxy that gives the stream of another Response', () => proxyOf(respond(), () => streamOf(UPPER))],
+          ['a subclass of an expo/fetch response', () => new DecryptingExpoResponse(BODY)],
+          ['a Proxy of an expo/fetch response', () => proxyOf(new ExpoLikeResponse(BODY), decryptBody)],
+          ['a subclass of a class that is frozen', () => new DecryptingFrozenResponse()],
+        ])('is not recorded from %s', async (_name, make) => {
+          await createClient()
+          const { seen, records } = await readOnce(make)
+          expect(seen).toBe(UPPER)
+          expect(records[0]).not.toHaveProperty('responseBody')
+          expect(records[0].transferSize).toBe(100)
+        })
+
+        it.each([
+          ['body', (response: Response) => readText(response.body!)],
+          ['text', (response: Response) => response.text()],
+        ] as const)('is not recorded from a %s that was put on Response later', async (member, read) => {
+          await createClient()
+          const original = Object.getOwnPropertyDescriptor(Response.prototype, member)!
+          Object.defineProperty(Response.prototype, member, {
+            configurable: true,
+            ...(member === 'text'
+              ? { value: async () => UPPER }
+              : {
+                  get() {
+                    return original.get!.call(this).pipeThrough(upperCase())
+                  },
+                }),
+          })
+          try {
+            appResponse = respond
+            expect(await read(await fetch(APP_URL))).toBe(UPPER)
+            await drain()
+          } finally {
+            Object.defineProperty(Response.prototype, member, original)
+          }
+          expect(recorded().map((item) => [item.responseStatus, item.responseBody])).toEqual([[200, undefined]])
+        })
+
+        it('is not recorded from a subclass of a Response class without a body', async () => {
+          await createClient()
+          const platformResponse = globalThis.Response
+          class DecryptingBodylessResponse extends BodylessResponse {
+            get body(): unknown {
+              return stream
+            }
+          }
+          const stream = streamOf(UPPER)
+          appResponse = () => new DecryptingBodylessResponse(BODY) as unknown as Response
+          globalThis.Response = BodylessResponse as unknown as typeof Response
+          try {
+            expect(await readText((await fetch(APP_URL)).body!)).toBe(UPPER)
+          } finally {
+            globalThis.Response = platformResponse
+          }
+          await drain()
+          expect(recorded().map((item) => item.responseBody)).toEqual([undefined])
+        })
+
+        it.each<[string, () => any]>([
+          ['a subclass of Response', () => new PassThroughResponse(BODY, { headers: JSON_HEADERS })],
+          ['a Proxy of a Response', () => proxyOf(respond(), (target) => target.body)],
+          ['a Proxy of an expo/fetch response', () => proxyOf(new ExpoLikeResponse(BODY), (target) => target.body)],
+          ['an expo/fetch response', () => new ExpoLikeResponse(BODY)],
+          ['a class that is frozen', () => new FrozenResponse()],
+        ])('is recorded from %s that gives the received stream', async (_name, make) => {
+          await createClient()
+          const { records } = await readOnce(make)
+          expect(records[0].responseBody).toBe(BODY)
+        })
+
+        it.each<[string, () => any]>([
+          ['an expo/fetch response', () => new ExpoLikeResponse(BODY)],
+          ['a subclass of it', () => new DecryptingExpoResponse(BODY)],
+          ['a Proxy of it', () => proxyOf(new ExpoLikeResponse(BODY), decryptBody)],
+        ])('is read once from %s, and only when the app reads it', async (_name, make) => {
+          await createClient()
+          const original = Object.getOwnPropertyDescriptor(ExpoLikeResponse.prototype, 'body')
+          const made = make()
+          const ownKeys = Reflect.ownKeys(made)
+          appResponse = () => made
+          const response = await fetch(APP_URL)
+          expect(ExpoLikeResponse.calls).toEqual([])
+          void response.body
+          expect(ExpoLikeResponse.calls).toEqual(['body'])
+          expect(Object.getOwnPropertyDescriptor(ExpoLikeResponse.prototype, 'body')).toEqual(original)
+          expect(Reflect.ownKeys(made)).toEqual(ownKeys)
+        })
+
+        it.each<[string, any]>([
+          ['Response', Response],
+          ['an expo/fetch response', ExpoLikeResponse],
+        ])('passes on the error of a getter in a subclass of %s', async (_name, PlatformResponse) => {
+          await createClient()
+          const original = Object.getOwnPropertyDescriptor(PlatformResponse.prototype, 'body')
+          const error = new Error('No key')
+          class ThrowingResponse extends PlatformResponse {
+            get body(): unknown {
+              void super.body
+              throw error
+            }
+          }
+          const made = new ThrowingResponse(BODY, { headers: JSON_HEADERS }) as unknown as Response
+          const ownKeys = Reflect.ownKeys(made)
+          appResponse = () => made
+          const response = await fetch(APP_URL)
+          expect(await settle(() => response.body)).toBe('Error: No key')
+          expect(Object.getOwnPropertyDescriptor(PlatformResponse.prototype, 'body')).toEqual(original)
+          expect(Reflect.ownKeys(made)).toEqual(ownKeys)
+          expect(await response.text()).toBe(BODY)
+          await drain()
+          expect(recorded().map((item) => item.responseBody)).toEqual([BODY])
+        })
+      })
+
       it('by an inner fetch wrapper does not mix with the bytes of a clone', async () => {
         await createClient()
         const { records } = await expectSame(
@@ -2277,9 +2445,9 @@ describe('session replay network response bodies', () => {
           ['TypeError', '{"ok":true}'],
         ],
       ])('records the body when the app then reads %s', async (_name, formData, read, seen) => {
-        await createClient()
         const spy = vi.spyOn(Response.prototype, 'formData').mockImplementation(formData)
         try {
+          await createClient()
           const response = await fetch(APP_URL)
           const clone = response.clone()
           await expect(clone.formData()).rejects.toBeInstanceOf(TypeError)

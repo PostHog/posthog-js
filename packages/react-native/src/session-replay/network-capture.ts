@@ -131,35 +131,113 @@ const BODY_METHODS: ReadonlySet<PropertyKey> = new Set(['text', 'json', 'arrayBu
 /** The proxy has to return such a property as it is, so capture cannot see how the app uses it. */
 const isReadOnly = (own: PropertyDescriptor | undefined): boolean => own?.writable === false && !own.configurable
 
-/** True for a member that was put on the response over the one of its class: it may give decrypted or changed data. */
-const isReplacedMember = (response: object, prop: PropertyKey): boolean =>
-  Object.prototype.hasOwnProperty.call(response, prop) && prop in (Object.getPrototypeOf(response) ?? {})
-
 type XhrBodyMember = 'responseText' | 'response'
 
-const findDescriptors = (target: object, prop: PropertyKey): PropertyDescriptor[] => {
-  const found: PropertyDescriptor[] = []
-  for (let owner: object | null = target; owner; owner = Object.getPrototypeOf(owner)) {
+type OwnedDescriptor = PropertyDescriptor & { owner: object }
+
+/** Every definition of `prop` that `target` has, the one that applies first. */
+const findDescriptors = (target: object | null, prop: PropertyKey): OwnedDescriptor[] => {
+  const found: OwnedDescriptor[] = []
+  for (let owner = target; owner; owner = Object.getPrototypeOf(owner)) {
     const descriptor = Object.getOwnPropertyDescriptor(owner, prop)
     if (descriptor) {
-      found.push(descriptor)
+      found.push({ ...descriptor, owner })
     }
   }
   return found
+}
+
+const isPlatformResponse = (response: object): boolean => typeof Response === 'function' && response instanceof Response
+
+/** The body members of the global Response, as they were when capture started. */
+class PlatformResponseMembers {
+  private readonly _prototype = typeof Response === 'function' ? Response.prototype : undefined
+  private readonly _originals = new Map(['body', ...BODY_METHODS].map((prop) => [prop, this._find(prop)]))
+
+  /** True when app code changed the member on the class itself since then: it may give decrypted data. */
+  isChanged(response: object, prop: PropertyKey): boolean {
+    if (!isPlatformResponse(response) || Response.prototype !== this._prototype) {
+      return false
+    }
+    const original = this._originals.get(prop)
+    const current = this._find(prop)
+    return current?.get !== original?.get || current?.value !== original?.value
+  }
+
+  private _find(prop: PropertyKey): PropertyDescriptor | undefined {
+    return findDescriptors(this._prototype ?? null, prop)[0]
+  }
+}
+
+/**
+ * Reads `body` once for the app. It is replaced when it is not the stream that the getter of the response's own class
+ * gave: a subclass, a Proxy or a property of the response can give decrypted data. That getter is watched during the
+ * read, because a second call can give another stream.
+ */
+const readBody = (
+  response: Response,
+  platform: PlatformResponseMembers | undefined
+): { source: unknown; isReplaced: boolean } => {
+  // Goes through a Proxy to its target, so that the getter can tell this response from another one that it gets.
+  const mark = Symbol('posthog')
+  let classBody: unknown
+  const original = orUndefined(() => {
+    const classOfResponse: object | null = isPlatformResponse(response)
+      ? Response.prototype
+      : Object.getPrototypeOf(response)
+    return findDescriptors(classOfResponse, 'body')
+      .filter(({ get }) => get)
+      .pop()
+  })
+  const watchedGet = function (this: object): unknown {
+    const body: unknown = original!.get!.call(this)
+    if (this === response || orUndefined(() => Object.prototype.hasOwnProperty.call(this, mark))) {
+      classBody = body
+    }
+    return body
+  }
+  const redefine = (get: unknown, next: PropertyDescriptor): boolean =>
+    orUndefined(
+      () =>
+        original !== undefined &&
+        Object.getOwnPropertyDescriptor(original.owner, 'body')?.get === get &&
+        Reflect.defineProperty(original.owner, 'body', next)
+    ) === true
+
+  const isWatched = redefine(original?.get, { ...original, get: watchedGet })
+  let source: unknown
+  try {
+    orUndefined(() => isWatched && Reflect.defineProperty(response, mark, { configurable: true }))
+    source = response.body
+  } finally {
+    orUndefined(() => Reflect.deleteProperty(response, mark))
+    if (isWatched) {
+      redefine(watchedGet, original!)
+    }
+  }
+  const isReplaced = orUndefined(
+    () =>
+      platform?.isChanged(response, 'body') ||
+      (isWatched
+        ? source !== classBody
+        : (!original && isPlatformResponse(response)) || findDescriptors(response, 'body').length > 1)
+  )
+  return { source, isReplaced: isReplaced ?? true }
 }
 
 /**
  * The same for the read methods. Compares functions, so it also finds a Proxy or a subclass of Response, and checks
  * all of them, because one can be built on another. A plain object has no class to compare with.
  */
-const hasReplacedBodyMethod = (response: object): boolean => {
+const hasReplacedBodyMethod = (response: object, platform: PlatformResponseMembers | undefined): boolean => {
   try {
-    const isPlatform = typeof Response === 'function' && response instanceof Response
+    const isPlatform = isPlatformResponse(response)
     const base: object = isPlatform ? Response.prototype : (Object.getPrototypeOf(response) ?? {})
     return [...BODY_METHODS].some(
       (method) =>
         (isPlatform || method in base) &&
-        Reflect.get(response, method, response) !== Reflect.get(base, method, response)
+        (Reflect.get(response, method, response) !== Reflect.get(base, method, response) ||
+          platform?.isChanged(response, method))
     )
   } catch {
     return true
@@ -862,6 +940,7 @@ export class PostHogReplayNetworkCapture {
   // Original & wrapped globals for clean, non-clobbering uninstall on _shutdown().
   private _originalFetch: FetchFn | undefined
   private _wrappedFetch: PatchedFetch | undefined
+  private _platformResponse: PlatformResponseMembers | undefined
   private _originalXhrOpen: typeof XMLHttpRequest.prototype.open | undefined
   private _originalXhrSetRequestHeader: typeof XMLHttpRequest.prototype.setRequestHeader | undefined
   private _originalXhrSend: typeof XMLHttpRequest.prototype.send | undefined
@@ -2120,6 +2199,7 @@ export class PostHogReplayNetworkCapture {
     }
 
     this._originalFetch = currentFetch
+    this._platformResponse = orUndefined(() => new PlatformResponseMembers())
     const self = this
 
     const wrappedFetch: PatchedFetch = function (input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -2312,6 +2392,7 @@ export class PostHogReplayNetworkCapture {
     }
     this._wrappedFetch = undefined
     this._originalFetch = undefined
+    this._platformResponse = undefined
   }
 
   private _handleFetchResponse(
@@ -2616,7 +2697,8 @@ export class PostHogReplayNetworkCapture {
       if (isWrapped && !isFixed) {
         return appStream
       }
-      const source = response.body as ReadableStream<Uint8Array> | null | undefined
+      const { source: given, isReplaced } = readBody(response, this._platformResponse)
+      const source = given as ReadableStream<Uint8Array> | null | undefined
       if (isWrapped && !appStream!.locked) {
         // The response was frozen after we wrapped its stream, so the app now reads the stream itself.
         reader?.releaseLock()
@@ -2636,7 +2718,7 @@ export class PostHogReplayNetworkCapture {
       }
       sourceStream = source
       ownBodyAtWrap = getOwnBody()
-      isReplacedBody = isReplacedMember(response, 'body')
+      isReplacedBody = isReplaced
       return (appStream = createAppStream(source))
     }
 
@@ -2725,7 +2807,7 @@ export class PostHogReplayNetworkCapture {
           return value.bind(target)
         }
         // Decided now: by the time the app calls this method, it can have put its own in the same place.
-        const isReplaced = hasReplacedBodyMethod(target)
+        const isReplaced = hasReplacedBodyMethod(target, this._platformResponse)
         if (isReplaced || prop !== 'json') {
           const finish = isReplaced
             ? () => finishResponse(capture)
