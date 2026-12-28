@@ -365,17 +365,20 @@ function isBlockedIncludingAncestors(
   return false;
 }
 
+const invalidClassSelectors = new Set<string>();
+
 // Whether the element or an ancestor in the same tree has the class.
 export function isInsideClass(element: Element, className: string): boolean {
   if (/[^\w-]|^-?(\d|$)/.test(className)) {
     for (let cur: Element | null = element; cur; cur = dom.parentElement(cur)) {
       if (cur.classList.contains(className)) return true;
     }
-    if (!/[.,\s[>+~]/.test(className)) return false;
+    if (invalidClassSelectors.has(className)) return false;
   }
   try {
     return !!element.closest(`.${className}`);
   } catch {
+    if (invalidClassSelectors.size < 64) invalidClassSelectors.add(className);
     return false;
   }
 }

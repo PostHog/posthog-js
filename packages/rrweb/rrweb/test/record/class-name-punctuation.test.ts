@@ -66,12 +66,27 @@ describe('privacy class names with CSS punctuation', () => {
     expect(JSON.stringify(events)).not.toContain('secret');
   });
 
-  it('does not call closest() with an invalid selector on non-matching punctuated classes', async () => {
-    const closest = vi.spyOn(Element.prototype, 'closest');
-    start('<div><p></p></div>', { maskTextClass: 'sm:private' });
-    document.querySelector('p')!.append(document.createTextNode('public'));
+  it('keeps an escaped maskTextClass working', async () => {
+    start('<div class="sm:private"><p></p></div>', {
+      maskTextClass: 'sm\\:private',
+    });
+    document.querySelector('p')!.append(document.createTextNode('secret'));
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(closest).not.toHaveBeenCalledWith('.sm:private');
-    expect(JSON.stringify(events)).toContain('public');
+    expect(JSON.stringify(events)).not.toContain('secret');
+  });
+
+  it('caches invalid punctuated class selectors instead of throwing on every element', async () => {
+    const closest = vi.spyOn(Element.prototype, 'closest');
+    start('<div><p></p><p></p></div>', { maskTextClass: 'sm:not-a-selector' });
+    const [first, second] = Array.from(document.querySelectorAll('p'));
+    first.append(document.createTextNode('first'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    second.append(document.createTextNode('second'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const invalidCalls = closest.mock.calls.filter(
+      ([selector]) => selector === '.sm:not-a-selector',
+    );
+    expect(invalidCalls).toHaveLength(1);
+    expect(JSON.stringify(events)).toContain('second');
   });
 });
