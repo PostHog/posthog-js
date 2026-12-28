@@ -1733,6 +1733,194 @@ describe('session replay network response bodies', () => {
     })
   })
 
+  describe('a stream with a declared length', () => {
+    type Reader = ReadableStreamDefaultReader<Uint8Array>
+    const CHUNKS = ['{"part":1,', '"rest":2}']
+    const BODY = CHUNKS.join('')
+    const FIRST = String(CHUNKS[0].length)
+    let sourceReads: number
+
+    // Gives one chunk for each read, after `delays`, and then ends, fails or waits for ever.
+    const respondWith = (
+      headers: Record<string, string>,
+      { end = 'close', delays = [] }: { end?: 'close' | 'fail' | 'wait'; delays?: number[] } = {}
+    ): void => {
+      sourceReads = 0
+      appResponse = () =>
+        new Response(
+          new ReadableStream<Uint8Array>(
+            {
+              async pull(controller) {
+                const index = sourceReads++
+                if (delays[index]) {
+                  await new Promise((resolve) => setTimeout(resolve, delays[index]))
+                }
+                if (index < CHUNKS.length) {
+                  controller.enqueue(new TextEncoder().encode(CHUNKS[index]))
+                } else if (end === 'close') {
+                  controller.close()
+                } else if (end === 'fail') {
+                  controller.error(new Error('connection-reset'))
+                } else {
+                  await new Promise(() => {})
+                }
+              },
+            },
+            { highWaterMark: 0 }
+          ),
+          { headers: { ...JSON_HEADERS, ...headers } }
+        )
+    }
+    const readChunk = async (reader: Reader): Promise<string | undefined> => {
+      const { done, value } = await reader.read()
+      return done ? undefined : new TextDecoder().decode(value)
+    }
+    const readToEnd = async (reader: Reader): Promise<string[]> => {
+      const seen: string[] = []
+      for (let chunk = await readChunk(reader); chunk !== undefined; chunk = await readChunk(reader)) {
+        seen.push(chunk)
+      }
+      return seen
+    }
+    const wait = async (ms = 1): Promise<void> => {
+      await vi.advanceTimersByTimeAsync(ms)
+      await vi.advanceTimersByTimeAsync(1)
+    }
+
+    it.each<[string, 'wait' | 'fail', number, (reader: Reader, response: Response) => Promise<unknown>]>([
+      ['stops', 'wait', 2, async () => undefined],
+      ['cancels', 'wait', 2, async (reader) => reader.cancel()],
+      [
+        'reads again and cancels while it waits',
+        'wait',
+        3,
+        async (reader) => {
+          void reader.read()
+          await wait(500)
+          expect(recorded()).toHaveLength(0)
+          await reader.cancel()
+        },
+      ],
+      [
+        'reads again and the connection fails',
+        'fail',
+        3,
+        async (reader) => expect(reader.read()).rejects.toThrow('connection-reset'),
+      ],
+      [
+        'lets go and calls text()',
+        'wait',
+        2,
+        async (reader, response) => {
+          reader.releaseLock()
+          await expect(response.text()).rejects.toBeInstanceOf(TypeError)
+        },
+      ],
+    ])('is recorded once the app has all of it and %s', async (_name, end, expectedReads, use) => {
+      await createClient()
+      respondWith({ 'content-length': String(BODY.length) }, { end, delays: [0, 40] })
+      const response = await fetch(APP_URL)
+      const reader = response.body!.getReader()
+      expect(await readChunk(reader)).toBe(CHUNKS[0])
+      const second = readChunk(reader)
+      await vi.advanceTimersByTimeAsync(40)
+      expect(await second).toBe(CHUNKS[1])
+      await use(reader, response)
+      await wait(500)
+      expect(sourceReads).toBe(expectedReads)
+      expect(recorded()).toMatchObject([{ responseBody: BODY, transferSize: BODY.length, duration: 40 }])
+    })
+
+    it('is not recorded when replay stops right after the last byte', async () => {
+      const client = await createClient()
+      respondWith({ 'content-length': String(BODY.length) }, { end: 'wait' })
+      const reader = (await fetch(APP_URL)).body!.getReader()
+      await readChunk(reader)
+      await readChunk(reader)
+      await client.stopSessionRecording()
+      await wait()
+      expect(recorded()).toHaveLength(0)
+    })
+
+    it.each<[string, Record<string, string>]>([
+      ['no Content-Encoding', {}],
+      ['identity', { 'content-encoding': 'identity' }],
+      ['gzip', { 'content-encoding': 'gzip' }],
+    ])('waits for the end when a chunk ends at a length that is too short, with %s', async (_name, encoding) => {
+      await createClient()
+      respondWith({ ...encoding, 'content-length': FIRST }, { delays: [0, 100] })
+      const reading = readToEnd((await fetch(APP_URL)).body!.getReader())
+      await wait(50)
+      expect(recorded()).toHaveLength(0)
+      await wait(50)
+      expect(await reading).toEqual(CHUNKS)
+      await wait()
+      expect(recorded()).toMatchObject([{ responseBody: BODY, transferSize: BODY.length }])
+    })
+
+    it('waits for the end of a compressed response also when the app pauses at its length', async () => {
+      await createClient()
+      respondWith({ 'content-encoding': 'gzip', 'content-length': FIRST })
+      const reader = (await fetch(APP_URL)).body!.getReader()
+      await readChunk(reader)
+      await wait(500)
+      expect(recorded()).toHaveLength(0)
+      expect(await readToEnd(reader)).toEqual([CHUNKS[1]])
+      await wait()
+      expect(recorded()).toMatchObject([{ responseBody: BODY, transferSize: BODY.length }])
+    })
+
+    it.each<[string, number, Record<string, string>]>([
+      ['before its length', 1, { 'content-length': String(BODY.length) }],
+      ['at the length of a compressed response', 1, { 'content-length': FIRST, 'content-encoding': 'gzip' }],
+      ['past its length', 2, { 'content-length': FIRST }],
+      ['without a length', 2, {}],
+    ])('has no body or size when the app cancels %s', async (_name, chunks, headers) => {
+      await createClient()
+      respondWith(headers, { end: 'wait' })
+      const reader = (await fetch(APP_URL)).body!.getReader()
+      const reads = Array.from({ length: chunks }, () => reader.read())
+      await Promise.all(reads)
+      await reader.cancel()
+      await wait()
+      expect(recorded()).toHaveLength(1)
+      expect(recorded()[0]).not.toHaveProperty('responseBody')
+      expect(recorded()[0]).not.toHaveProperty('transferSize')
+    })
+
+    describe('and a clone', () => {
+      it('is recorded once when the app reads all of the clone, stops, and reads the original later', async () => {
+        await createClient()
+        respondWith({ 'content-length': String(BODY.length) })
+        const response = await fetch(APP_URL)
+        const reader = response.clone().body!.getReader()
+        await readChunk(reader)
+        await readChunk(reader)
+        await wait()
+        expect(recorded()).toMatchObject([{ responseBody: BODY, transferSize: BODY.length }])
+        expect(await response.text()).toBe(BODY)
+        await wait()
+        expect(recorded()).toHaveLength(1)
+      })
+
+      it('waits for the end while one of them reads past a length that is too short', async () => {
+        await createClient()
+        respondWith({ 'content-length': FIRST }, { delays: [0, 100] })
+        const response = await fetch(APP_URL)
+        const reading = readToEnd(response.clone().body!.getReader())
+        await wait()
+        // Gets the same first chunk while the clone waits for the second one.
+        expect(await readChunk(response.body!.getReader())).toBe(CHUNKS[0])
+        await wait(50)
+        expect(recorded()).toHaveLength(0)
+        await wait(50)
+        expect(await reading).toEqual(CHUNKS)
+        await wait()
+        expect(recorded()).toMatchObject([{ responseBody: BODY, transferSize: BODY.length }])
+      })
+    })
+  })
+
   describe('a clone read that fails', () => {
     it.each<[string, (response: Response) => Promise<unknown>]>([
       ['formData() of the clone', (response) => response.clone().formData()],

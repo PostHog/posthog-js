@@ -310,6 +310,15 @@ class RequestBodyCopies {
   }
 
   private _dropOldest(limit: number): void {
+    if (this._bytes > limit) {
+      // Copies that are already gone must not cost a request that still runs its body.
+      for (const copy of this._copies) {
+        if (!copy.held.deref()) {
+          this._copies.delete(copy)
+          this._bytes -= copy.bytes
+        }
+      }
+    }
     for (const copy of this._copies) {
       if (this._bytes <= limit) {
         return
@@ -341,6 +350,11 @@ interface ResponseCapture {
   copyDisabled: boolean
   hasOtherChunks: boolean
   hasArrived: boolean
+  // Content-Length, unless it is known to measure compressed bytes.
+  expectedBytes: number | undefined
+  // Set while the app has exactly `expectedBytes`: finishes the record as complete, as of the moment they arrived.
+  finishAtExpectedBytes?: () => void
+  expectedBytesTimer?: ReturnType<typeof setTimeout>
 }
 
 /** Ends the capture. The app can keep its response, which must not keep the copied request body alive through `emit`. */
@@ -354,13 +368,22 @@ const finalizeCapture = (capture: ResponseCapture): EmitResponse => {
   return emit
 }
 
-const finishResponse = (capture: ResponseCapture, body?: CapturedResponseBody, incomplete = false): void => {
+const finishResponse = (
+  capture: ResponseCapture,
+  body?: CapturedResponseBody,
+  incomplete = false,
+  endTime?: number
+): void => {
   if (capture.finalized) {
+    return
+  }
+  if (incomplete && capture.finishAtExpectedBytes) {
+    capture.finishAtExpectedBytes()
     return
   }
   const emit = finalizeCapture(capture)
   if (body !== NO_ROOM) {
-    emit(body?.payload, body?.byteLength, incomplete)
+    emit(body?.payload, body?.byteLength, incomplete, endTime)
   }
 }
 
@@ -2325,6 +2348,9 @@ export class PostHogReplayNetworkCapture {
       copyDisabled: false,
       hasOtherChunks: false,
       hasArrived: false,
+      expectedBytes: isUndecodedContentEncoding(rawResponseHeaders)
+        ? undefined
+        : parseContentLength(rawResponseHeaders),
     })
   }
 
@@ -2426,24 +2452,45 @@ export class PostHogReplayNetworkCapture {
       }
     }
 
-    const finishWithCopiedBytes = (): void => {
+    const finishWithCopiedBytes = (endTime?: number): void => {
       if (capture.finalized) {
         return
       }
       const { chunks, totalBytes } = capture
       if (capture.hasOtherChunks || isReplacedBody) {
-        finishResponse(capture)
+        finishResponse(capture, undefined, false, endTime)
       } else if (capture.copyDisabled) {
-        finishResponse(capture, { byteLength: totalBytes })
+        finishResponse(capture, { byteLength: totalBytes }, false, endTime)
       } else {
         finishResponse(
           capture,
           this._classifyBytes(capture.start, capture.contentType, bodyBytes(capture.requestBody), {
             byteLength: totalBytes,
             slice: () => concatUint8Arrays(chunks, totalBytes),
-          })
+          }),
+          false,
+          endTime
         )
       }
+    }
+
+    // The length can still measure compressed bytes when no header says so. An app that reads on finds out, so only
+    // one that has stopped after the expected bytes ends the record here.
+    const checkExpectedBytes = (): void => {
+      clearTimeout(capture.expectedBytesTimer)
+      capture.finishAtExpectedBytes = undefined
+      if (capture.totalBytes !== capture.expectedBytes) {
+        return
+      }
+      const endTime = Date.now()
+      capture.finishAtExpectedBytes = () => finishWithCopiedBytes(endTime)
+      capture.expectedBytesTimer = setTimeout(() => {
+        try {
+          finishWithCopiedBytes(endTime)
+        } catch {
+          // Nothing of the app is waiting for this.
+        }
+      }, 0)
     }
 
     const createAppStream = (source: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> => {
@@ -2459,6 +2506,9 @@ export class PostHogReplayNetworkCapture {
             branch.release()
             controller.error(err)
             return
+          }
+          if (branchBytes === capture.expectedBytes) {
+            clearTimeout(capture.expectedBytesTimer)
           }
           try {
             const { done, value } = await activeReader.read()
@@ -2477,7 +2527,11 @@ export class PostHogReplayNetworkCapture {
               return
             }
             // Copy before enqueue(): a byte stream detaches the buffer it is given.
+            const seenBytes = capture.totalBytes
             copyUnseenBytes(value)
+            if (capture.totalBytes !== seenBytes) {
+              checkExpectedBytes()
+            }
             controller.enqueue(value as Uint8Array<ArrayBuffer>)
           } catch (err) {
             // Forward the underlying transport error to the app unchanged while dropping partial body.

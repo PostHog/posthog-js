@@ -15,6 +15,7 @@ import {
   isHostOnDenyList,
   isOwnIngestionRequest,
   isSensitiveHeader,
+  parseRemoteNetworkCaptureConfig,
   redactHeaders,
   scrubBodyText,
 } from '../src/session-replay/network-payload-cleaner'
@@ -223,6 +224,32 @@ Linking.getInitialURL = vi.fn(() => Promise.resolve(null))
 AppState.addEventListener = vi.fn()
 
 describe('network-payload-cleaner pure rules', () => {
+  const remoteFlags = (value: unknown) =>
+    parseRemoteNetworkCaptureConfig({
+      capturePerformance: { network_timing: value },
+      sessionRecording: { networkPayloadCapture: { recordHeaders: value, recordBody: value } },
+    })
+
+  it.each([[1], ['true'], ['false'], [{}], [[]], [null], [undefined], [false]])(
+    'keeps remote network capture off for the value %j',
+    (value) => {
+      expect(remoteFlags(value)).toEqual({
+        remoteNetworkTimingEnabled: false,
+        remoteRecordHeaders: false,
+        remoteRecordBody: false,
+      })
+      expect(parseRemoteNetworkCaptureConfig({ capturePerformance: value }).remoteNetworkTimingEnabled).toBe(false)
+    }
+  )
+
+  it('turns remote network capture on for true', () => {
+    expect(remoteFlags(true)).toEqual({
+      remoteNetworkTimingEnabled: true,
+      remoteRecordHeaders: true,
+      remoteRecordBody: true,
+    })
+  })
+
   it('strips user:password@, user@, and #fragment while preserving query strings and rejecting non-http(s)', () => {
     expect(cleanRecordedUrl('https://ada:pw123@api.example.com/books?page=2#frag-secret')?.cleanUrl).toBe(
       'https://api.example.com/books?page=2'
@@ -2076,6 +2103,18 @@ describe('React Native JS network headers & bodies capture', () => {
         expect(await countCopies()).toBeLessThanOrEqual(limit)
         await (await upload('read')).text()
         expect((await recordedItem('read')).requestBody).toHaveLength(LARGE.length)
+      })
+
+      it('of responses that the app dropped unread take no room from an upload that still runs', async () => {
+        const slow = startUpload('slow')
+        for (let i = 0; i < 15; i++) {
+          await upload(`unread-${i}`)
+        }
+        // The upload, and the last one, which can still be on the stack.
+        expect(await countCopies()).toBeLessThanOrEqual(2)
+        await upload('last')
+        finish(slow)
+        expect((await recordedItem('slow')).requestBody).toHaveLength(LARGE.length)
       })
 
       const viaXhr = async (url: string, init?: RequestInit): Promise<unknown> => {
