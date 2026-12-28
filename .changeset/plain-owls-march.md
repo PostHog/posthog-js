@@ -1,5 +1,7 @@
 ---
 '@posthog/core': patch
+'@posthog/browser': patch
+'@posthog/browser-common': patch
 'posthog-js': patch
 ---
 
