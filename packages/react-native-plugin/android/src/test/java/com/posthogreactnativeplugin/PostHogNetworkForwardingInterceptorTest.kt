@@ -196,6 +196,44 @@ class PostHogNetworkForwardingInterceptorTest {
   }
 
   @Test
+  fun `logs once that the stored value keeps capture off, until a JS setup() decides`() {
+    PosthogReactNativePlugin.appContext = appContext
+    val logged = mutableListOf<String>()
+    RecordedNetworkHarness().use { harness ->
+      fun send(forwarder: PostHogNetworkForwardingInterceptor) {
+        okHttpClient(forwarder) {}
+          .newCall(Request.Builder().url(STARTUP_URL).build())
+          .execute()
+          .use { it.body?.string() }
+        harness.awaitIdle()
+      }
+
+      fun forwarder() = PostHogNetworkForwardingInterceptor(harness.postHog) { logged += it }
+
+      send(forwarder())
+      assertEquals(listOf(STARTUP_URL), harness.capturedUrls.toList())
+      assertEquals(emptyList<String>(), logged)
+
+      harness.capturedUrls.clear()
+      writeNetworkCaptureMirror(false)
+      val nativeOnlyLaunch = forwarder()
+      send(nativeOnlyLaunch)
+      send(nativeOnlyLaunch)
+      assertEquals(emptyList<String>(), harness.capturedUrls.toList())
+      assertEquals(1, logged.size)
+      assertTrue(logged[0].contains("until posthog-react-native sets the plugin up"))
+
+      logged.clear()
+      for (captureNetworkTelemetry in listOf(false, true)) {
+        writeNetworkCaptureMirror(false)
+        send(forwarder().also { it.captureNetworkTelemetry = captureNetworkTelemetry })
+      }
+      assertEquals(listOf(STARTUP_URL), harness.capturedUrls.toList())
+      assertEquals(emptyList<String>(), logged)
+    }
+  }
+
+  @Test
   fun `a JS setup() of this launch overrides the stored value`() {
     PostHogEarlySetupInitializer().create(appContext)
     setUpFromJs(captureNetworkTelemetry = false)

@@ -287,6 +287,10 @@ export type PostHogSessionReplayConfig = {
    * Recorded URLs include query strings. URL fragments are removed with `@posthog/react-native-plugin`
    * `3.3.0` or later; older versions can record them.
    *
+   * On Android with `@posthog/react-native-plugin` `3.3.0` or later, native network recording follows the last
+   * launch's setting until this SDK sets the plugin up. After a launch that turned it off, a launch in which this SDK
+   * never does that, such as one that stays on native screens, records no native requests.
+   *
    * @default true
    */
   captureNetworkTelemetry?: boolean
@@ -299,6 +303,10 @@ export type PostHogSessionReplayConfig = {
    * such as one from `reloadRemoteConfigAsync()`.
    * Request headers that the platform adds after JavaScript, such as cookies from the cookie jar, the default
    * `User-Agent` and `Accept-Encoding`, are not recorded.
+   * A header's value is redacted only if its name is on a fixed list or contains a listed word, such as `auth`,
+   * `token`, `secret`, `cookie` or `api-key`. Other headers that carry credentials, such as
+   * `Ocp-Apim-Subscription-Key` or `X-Functions-Key`, are recorded as they are. Redact them with
+   * `maskCapturedNetworkRequest`.
    * When enabled, JavaScript owns network request capture and native network recording is turned off at setup.
    * Requests that don't go through the global `fetch` or `XMLHttpRequest`, such as native image loads, are then
    * not recorded.
@@ -307,6 +315,7 @@ export type PostHogSessionReplayConfig = {
    * `sessionReplayConfig.captureNetworkTelemetry` to `false` in the app's `PostHogConfig`.
    * On Android, when app code sets PostHog up itself, native network recording follows the last launch's setting
    * until this SDK starts, so it still records early requests on the first launch with this option.
+   * After that, a launch in which this SDK never starts records no native requests.
    * On Android, a `PostHogOkHttpInterceptor` that your app adds itself keeps recording. Its records skip
    * `maskCapturedNetworkRequest`, and requests that JavaScript also records appear twice. Replace it with
    * `PosthogReactNativePlugin.networkInterceptor()`.
@@ -341,6 +350,7 @@ export type PostHogSessionReplayConfig = {
    * `sessionReplayConfig.captureNetworkTelemetry` to `false` in the app's `PostHogConfig`.
    * On Android, when app code sets PostHog up itself, native network recording follows the last launch's setting
    * until this SDK starts, so it still records early requests on the first launch with this option.
+   * After that, a launch in which this SDK never starts records no native requests.
    * On Android, a `PostHogOkHttpInterceptor` that your app adds itself keeps recording. Its records skip
    * `maskCapturedNetworkRequest`, and requests that JavaScript also records appear twice. Replace it with
    * `PosthogReactNativePlugin.networkInterceptor()`.
@@ -363,6 +373,7 @@ export type PostHogSessionReplayConfig = {
    * On Android, when app code sets PostHog up itself, native network recording follows the last launch's setting
    * until this SDK starts, so it still records early requests on the first launch with this option,
    * and this callback doesn't see them.
+   * After that, a launch in which this SDK never starts records no native requests.
    * On Android, a `PostHogOkHttpInterceptor` that your app adds itself keeps recording. Its records skip
    * `maskCapturedNetworkRequest`, and requests that JavaScript also records appear twice. Replace it with
    * `PosthogReactNativePlugin.networkInterceptor()`.

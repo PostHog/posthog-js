@@ -1,10 +1,12 @@
 package com.posthogreactnativeplugin
 
+import android.util.Log
 import com.posthog.PostHogInterface
 import com.posthog.PostHogOkHttpInterceptor
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.Response
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -17,6 +19,7 @@ import java.util.concurrent.atomic.AtomicLong
 internal class PostHogNetworkForwardingInterceptor private constructor(
   customDelegate: Interceptor?,
   postHog: PostHogInterface?,
+  private val logInfo: (String) -> Unit = { Log.i(PosthogReactNativePluginModule.POSTHOG_TAG, it) },
 ) : Interceptor {
   private val stateLock = Any()
 
@@ -25,6 +28,7 @@ internal class PostHogNetworkForwardingInterceptor private constructor(
   private var jsCaptureNetworkTelemetry: Boolean? = null
 
   private val captureOffGeneration = AtomicLong(0L)
+  private val hasLoggedStoredOff = AtomicBoolean(false)
 
   internal val delegate: Interceptor =
     customDelegate ?: PostHogOkHttpInterceptor(
@@ -34,6 +38,9 @@ internal class PostHogNetworkForwardingInterceptor private constructor(
     )
 
   internal constructor(postHog: PostHogInterface? = null) : this(customDelegate = null, postHog = postHog)
+
+  internal constructor(postHog: PostHogInterface?, logInfo: (String) -> Unit) :
+    this(customDelegate = null, postHog = postHog, logInfo = logInfo)
 
   internal constructor(delegate: Interceptor) : this(customDelegate = delegate, postHog = null)
 
@@ -62,7 +69,20 @@ internal class PostHogNetworkForwardingInterceptor private constructor(
     if (isExpoLocalFileUrl(request.url)) {
       return chain.proceed(request)
     }
+    logStoredOffOnce()
     return delegate.intercept(chain)
+  }
+
+  private fun logStoredOffOnce() {
+    if (jsCaptureNetworkTelemetry != null || hasLoggedStoredOff.get() || readNetworkCaptureMirror()) {
+      return
+    }
+    if (hasLoggedStoredOff.compareAndSet(false, true)) {
+      logInfo(
+        "Native network recording is off, because the last posthog-react-native setup turned it off. " +
+          "It stays off until posthog-react-native sets the plugin up in this launch.",
+      )
+    }
   }
 
   private companion object {
