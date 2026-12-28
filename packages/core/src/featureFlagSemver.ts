@@ -5,6 +5,18 @@
  * release, and a range matches a pre-release only when the range names one for the same version.
  */
 
+export const SEMVER_OPERATORS = [
+  'semver_eq',
+  'semver_neq',
+  'semver_gt',
+  'semver_gte',
+  'semver_lt',
+  'semver_lte',
+  'semver_tilde',
+  'semver_caret',
+  'semver_wildcard',
+]
+
 const MAX_U64 = '18446744073709551615'
 // What the flags service trims from a version string: the Unicode White_Space characters.
 const WHITESPACE =
@@ -13,11 +25,11 @@ const INTEGER = '(?:0|[1-9][0-9]*)'
 const PRE_RELEASE_PART = `(?:${INTEGER}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)`
 const PRE_RELEASE = `${PRE_RELEASE_PART}(?:\\.${PRE_RELEASE_PART})*`
 const BUILD = '[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*'
-const VERSION_PATTERN = new RegExp(
+const VERSION_PATTERN = /* @__PURE__ */ new RegExp(
   `^(${INTEGER})\\.(${INTEGER})\\.(${INTEGER})(?:-(${PRE_RELEASE}))?(?:\\+(${BUILD}))?$`
 )
 // A version requirement: a version that may end early, or in wildcard components.
-const REQUIREMENT_PATTERN = new RegExp(
+const REQUIREMENT_PATTERN = /* @__PURE__ */ new RegExp(
   `^(?<major>${INTEGER})` +
     `(?:(?<anyMinor>\\.[xX*](?:\\.[xX*])?)` +
     `|\\.(?<minor>${INTEGER})` +
@@ -40,10 +52,10 @@ type VersionKey = { readonly kind: 'version'; readonly key: SortKey }
 /** What a filter compares with: the sort key of one version, or a range. */
 export type SemverOperand = VersionKey | Requirement
 
-/** A version range. `minor` and `patch` are `null` where any number matches. */
+/** A version range. `major`, `minor` and `patch` are `null` where any number matches. */
 type Requirement = {
   readonly kind: 'tilde' | 'caret' | 'wildcard'
-  readonly major: bigint
+  readonly major: bigint | null
   readonly minor: bigint | null
   readonly patch: bigint | null
   readonly pre: string
@@ -68,13 +80,13 @@ function compareKeys(left: SortKey, right: SortKey): number {
   return left.length - right.length
 }
 
-export function isU64(digits: string): boolean {
+function isU64(digits: string): boolean {
   const significant = digits.replace(/^0+/, '')
   // Digit strings of one length sort like their numbers, so loading this module needs no BigInt.
   return significant.length < MAX_U64.length || (significant.length === MAX_U64.length && significant <= MAX_U64)
 }
 
-export function stripWhitespace(text: string): string {
+function stripWhitespace(text: string): string {
   let start = 0
   let end = text.length
   while (start < end && WHITESPACE.includes(text[start])) {
@@ -149,8 +161,11 @@ function versionKey(version: SemverVersion): SortKey {
   return [version.major, version.minor, version.patch, preReleaseKey(version.pre), buildKey(version.build)]
 }
 
-/** Reads the value of a `semver_*` filter, or `null` when the operator cannot use it. */
+/** Reads the value of a `semver_*` filter, or `null` when the operator cannot use it or is not one of them. */
 export function readSemverOperand(operator: string, text: string): SemverOperand | null {
+  if (!SEMVER_OPERATORS.includes(operator)) {
+    return null
+  }
   if (operator === 'semver_wildcard') {
     // The flags service writes "*" as "x", which is a letter inside a pre-release.
     const parts = trimVersion(text).split('.').map(stripLeadingZeros)
@@ -163,6 +178,7 @@ export function readSemverOperand(operator: string, text: string): SemverOperand
   return version && { kind: 'version', key: versionKey(version) }
 }
 
+/** Compares a version with what {@link readSemverOperand} returned for the same operator. */
 export function matchSemverOperand(operator: string, version: SemverVersion, operand: SemverOperand): boolean {
   if (operand.kind !== 'version') {
     return satisfies(version, operand)
@@ -179,12 +195,17 @@ export function matchSemverOperand(operator: string, version: SemverVersion, ope
       return order >= 0
     case 'semver_lt':
       return order < 0
-    default:
+    case 'semver_lte':
       return order <= 0
+    default:
+      return false
   }
 }
 
 function parseRequirement(text: string, kind: Requirement['kind'] | null): Requirement | null {
+  if (kind === null && /^[xX]$/.test(text)) {
+    return { kind: 'wildcard', major: null, minor: null, patch: null, pre: '' }
+  }
   const groups = REQUIREMENT_PATTERN.exec(text)?.groups
   if (groups === undefined) {
     return null
@@ -220,6 +241,9 @@ function satisfies(version: SemverVersion, requirement: Requirement): boolean {
 
 function inRange(version: SemverVersion, requirement: Requirement): boolean {
   const { kind, major, minor, patch, pre } = requirement
+  if (major === null) {
+    return true
+  }
   if (version.major !== major) {
     return false
   }

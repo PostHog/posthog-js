@@ -1,5 +1,5 @@
 ---
-'@posthog/core': patch
+'@posthog/core': minor
 'posthog-node': patch
 ---
 

@@ -30,7 +30,7 @@ export type {
   MatchFeatureFlagPropertyOptions,
   UnresolvedFlagReason,
 } from './featureFlagLocalEvaluation'
-export { isU64, matchSemverOperand, parseSemverVersion, readSemverOperand, stripWhitespace } from './featureFlagSemver'
+export { matchSemverOperand, parseSemverVersion, readSemverOperand } from './featureFlagSemver'
 export type { SemverOperand, SemverVersion } from './featureFlagSemver'
 export {
   gzipCompress,

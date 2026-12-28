@@ -1,4 +1,4 @@
-import { matchSemverOperand, parseSemverVersion, readSemverOperand } from './featureFlagSemver'
+import { matchSemverOperand, parseSemverVersion, readSemverOperand, SEMVER_OPERATORS } from './featureFlagSemver'
 import type { SemverOperand } from './featureFlagSemver'
 import { parsePayload } from './featureFlagUtils'
 import type { FeatureFlagValue, JsonType } from './types'
@@ -55,18 +55,6 @@ const KNOWN_ABSENT_MATCHING_OPERATORS = [
   'not_starts_with',
   'not_ends_with',
   'not_regex',
-]
-
-const SEMVER_OPERATORS = [
-  'semver_eq',
-  'semver_neq',
-  'semver_gt',
-  'semver_gte',
-  'semver_lt',
-  'semver_lte',
-  'semver_tilde',
-  'semver_caret',
-  'semver_wildcard',
 ]
 
 // Operators the local evaluator implements, as handled by assertFeatureFlagFilterSupported.

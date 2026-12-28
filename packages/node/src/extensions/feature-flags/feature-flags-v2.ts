@@ -1,12 +1,10 @@
 import {
   hashSHA1,
   InconclusiveMatchError,
-  isU64,
   matchFeatureFlagProperty,
   matchSemverOperand,
   parseSemverVersion,
   readSemverOperand,
-  stripWhitespace,
 } from '@posthog/core'
 import type { FeatureFlagDetail, FeatureFlagValue, JsonType, SemverOperand, UnresolvedFlagReason } from '@posthog/core'
 
@@ -1230,7 +1228,8 @@ function compareCodePoints(left: string, right: string): number {
 // `@posthog/core` holds the parsing, ordering and range matching, which version 1 flags share. This
 // adds the stricter rule version 2 has for a filter value.
 
-const UNSIGNED_INTEGER_PATTERN = /^\+?([0-9]+)$/
+// Plain numbers up to any pre-release suffix. U+0085 is whitespace to the flags service, but not to `\s`.
+const PLAIN_NUMBERS_PATTERN = /^[\s\x85]*[0-9.]+[\s\x85]*(?:-|$)/
 
 /**
  * Reads a semver filter value, or rejects the document.
@@ -1244,8 +1243,7 @@ const UNSIGNED_INTEGER_PATTERN = /^\+?([0-9]+)$/
  */
 function readSemverFilter(operator: string, text: string): SemverOperand | null {
   const admitted = operator === 'semver_wildcard' ? trimWildcards(text) : text
-  const numbers = admitted.split('-')[0].split('.').slice(0, 3)
-  if (parseSemverVersion(admitted) === null || !numbers.every(isPlainNumber)) {
+  if (parseSemverVersion(admitted) === null || !PLAIN_NUMBERS_PATTERN.test(admitted)) {
     throw malformed('property.value')
   }
   return readSemverOperand(operator, text)
@@ -1258,11 +1256,6 @@ function trimWildcards(text: string): string {
     end--
   }
   return text.slice(0, end)
-}
-
-function isPlainNumber(text: string): boolean {
-  const number = UNSIGNED_INTEGER_PATTERN.exec(stripWhitespace(text))
-  return number !== null && isU64(number[1])
 }
 
 function matchSemver(predicate: Predicate, value: unknown): boolean {

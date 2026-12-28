@@ -1706,6 +1706,29 @@ describe('evaluateFlags', () => {
       expect(flags.unresolvedFlags).toEqual({ checkout: reason })
     })
 
+    it.each(
+      ['not-semver', '1.2.3.4', 'V1.2.3'].flatMap((version) => [
+        [version, 'semver_neq'],
+        [version, 'semver_gt'],
+      ])
+    )('resolves the version %s with %s to false without a /flags request', async (version, operator) => {
+      await setupWithDefinitions([
+        alwaysOn('checkout', {
+          filters: {
+            groups: [
+              { properties: [{ key: 'version', type: 'person', value: '1.2.3', operator }], rollout_percentage: 100 },
+            ],
+          },
+        }),
+      ])
+
+      const flags = await posthog.evaluateFlags('user-123', { personProperties: { version } })
+
+      expect(flags.getFlag('checkout')).toBe(false)
+      expect(flags.unresolvedFlags).toEqual({})
+      expect(mockedFetch).not.toHaveBeenCalled()
+    })
+
     it.each([
       ['no other cause', [], 'missing_context'],
       ['a static cohort', [{ key: 'id', type: 'cohort', value: 999 }], 'unsupported_definition'],
