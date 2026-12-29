@@ -1436,6 +1436,58 @@ describe.each(ENTRIES)('PostHogGemini (%s entry)', (entry) => {
     ])
   })
 
+  test.each([
+    {
+      shape: 'a leading empty text part',
+      systemInstruction: { parts: [{ text: '' }, { text: 'Answer in French.' }] },
+      expectedSystem: 'Answer in French.',
+    },
+    {
+      shape: 'mixed inlineData and text parts',
+      systemInstruction: {
+        parts: [
+          { inlineData: { mimeType: 'image/png', data: 'iVBORw0KGgo=' } },
+          { text: 'First. ' },
+          { text: 'Second.' },
+        ],
+      },
+      expectedSystem: 'First. Second.',
+    },
+  ])('extracts text parts from a systemInstruction with $shape', async ({ systemInstruction, expectedSystem }) => {
+    await client.models.generateContent({
+      model: 'gemini-2.0-flash-001',
+      contents: 'What is the capital of France?',
+      config: { systemInstruction },
+      posthogDistinctId: 'test-system-instruction-boundaries',
+    })
+
+    const [captureArgs] = (mockPostHogClient.capture as vi.Mock).mock.calls
+    expect(captureArgs[0].properties['$ai_input']).toEqual([
+      { role: 'system', content: expectedSystem },
+      { role: 'user', content: 'What is the capital of France?' },
+    ])
+  })
+
+  test.each([
+    { shape: 'empty parts', systemInstruction: { parts: [] } },
+    {
+      shape: 'non-text-only parts',
+      systemInstruction: { parts: [{ inlineData: { mimeType: 'image/png', data: 'iVBORw0KGgo=' } }] },
+    },
+  ])('omits system message when systemInstruction has $shape', async ({ systemInstruction }) => {
+    await client.models.generateContent({
+      model: 'gemini-2.0-flash-001',
+      contents: 'What is the capital of France?',
+      config: { systemInstruction },
+      posthogDistinctId: 'test-system-instruction-empty',
+    })
+
+    const [captureArgs] = (mockPostHogClient.capture as vi.Mock).mock.calls
+    expect(captureArgs[0].properties['$ai_input']).toEqual([
+      { role: 'user', content: 'What is the capital of France?' },
+    ])
+  })
+
   test('streaming with systemInstruction parameter', async () => {
     const stream = streamChunks({
       model: 'gemini-2.0-flash-001',
