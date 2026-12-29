@@ -1,5 +1,15 @@
 # posthog-ai
 
+## 8.26.1
+
+### Patch Changes
+
+- [#6378](https://github.com/PostHog/posthog-js/pull/6378) [`6f9ba72`](https://github.com/PostHog/posthog-js/commit/6f9ba729d84e188b97d3bd97ecbe25808b7e4c94) Thanks [@abhiramshaji-cyber](https://github.com/abhiramshaji-cyber)! - Capture Gemini file, code execution and server-side tool parts instead of dropping them
+  (2026-12-29)
+- Updated dependencies [[`a5ae2dd`](https://github.com/PostHog/posthog-js/commit/a5ae2dd57e75831a21c4661d5404af9c319aa2b7)]:
+  - @posthog/core@1.74.7
+  - posthog-node@6.13.6
+
 ## 8.26.0
 
 ### Minor Changes

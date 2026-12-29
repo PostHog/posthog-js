@@ -1,5 +1,19 @@
 # @posthog/core
 
+## 1.74.7
+
+### Patch Changes
+
+- [#6403](https://github.com/PostHog/posthog-js/pull/6403) [`a5ae2dd`](https://github.com/PostHog/posthog-js/commit/a5ae2dd57e75831a21c4661d5404af9c319aa2b7) Thanks [@bujnovskyf](https://github.com/bujnovskyf)! - Recognize Claude, Perplexity and Mistral crawlers and user-triggered fetchers in bot detection.
+  (2026-12-29)
+
+## 1.74.6
+
+### Patch Changes
+
+- [#6394](https://github.com/PostHog/posthog-js/pull/6394) [`b309b9d`](https://github.com/PostHog/posthog-js/commit/b309b9dc064678a6ef014540fd0e8b5283193bb6) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - fix: treat `Object.prototype` keys such as `constructor` as unknown property filter operators
+  (2026-12-28)
+
 ## 1.74.5
 
 ### Patch Changes

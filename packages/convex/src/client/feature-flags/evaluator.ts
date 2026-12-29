@@ -422,7 +422,8 @@ export class LocalFeatureFlagEvaluator {
         }
         // `matchPropertyGroup` (cohort path) inverts on `negation`; the top-level flag condition
         // path needs to do the same or any negated property on a flag-level filter quietly passes.
-        if (prop.negation) matches = !matches
+        // Cohort conditions are the exception: here `/flags` reads their operator and ignores `negation`.
+        if (prop.negation && prop.type !== 'cohort') matches = !matches
         if (!matches) return false
       }
       if (rolloutPercentage == undefined) return true

@@ -78,7 +78,10 @@ describe('PostHogMCP step-path sessions', () => {
       name: 'a client conversation id over a handle',
       step: {
         args: { conversation_id: HANDLE },
-        options: { headers: { 'user-agent': CHATGPT }, requestMeta: { 'openai/session': 'v1/conv-example-0001' } },
+        options: {
+          headers: { 'user-agent': CHATGPT },
+          requestMeta: { 'openai/session': 'v1/conv-example-0001' },
+        },
       },
       session: CHATGPT_SESSION,
       source: 'client_metadata',

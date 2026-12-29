@@ -1,5 +1,37 @@
 # posthog-js
 
+## 1.467.16
+
+### Patch Changes
+
+- [#6402](https://github.com/PostHog/posthog-js/pull/6402) [`3aef82b`](https://github.com/PostHog/posthog-js/commit/3aef82b089287352049025b64deacecfbae6b712) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Fix scroll depth tracking causing "ResizeObserver loop completed with undelivered notifications" errors on pages where another script changes the page height.
+  (2026-12-29)
+
+- [#6403](https://github.com/PostHog/posthog-js/pull/6403) [`a5ae2dd`](https://github.com/PostHog/posthog-js/commit/a5ae2dd57e75831a21c4661d5404af9c319aa2b7) Thanks [@bujnovskyf](https://github.com/bujnovskyf)! - Recognize Claude, Perplexity and Mistral crawlers and user-triggered fetchers in bot detection.
+  (2026-12-29)
+
+- [#6399](https://github.com/PostHog/posthog-js/pull/6399) [`188ae0b`](https://github.com/PostHog/posthog-js/commit/188ae0b7dba2b1df4d889a773e640baf2a0dc862) Thanks [@sandeep97reddy](https://github.com/sandeep97reddy)! - fix: prevent duplicate site app initialization, duplicate event listeners, and stuck event buffering
+  (2026-12-29)
+- Updated dependencies [[`a5ae2dd`](https://github.com/PostHog/posthog-js/commit/a5ae2dd57e75831a21c4661d5404af9c319aa2b7)]:
+  - @posthog/core@1.74.7
+
+## 1.467.15
+
+### Patch Changes
+
+- [#6298](https://github.com/PostHog/posthog-js/pull/6298) [`41f4965`](https://github.com/PostHog/posthog-js/commit/41f4965b0c5992b3958fde9bf262f45d0c0718f7) Thanks [@clr182](https://github.com/clr182)! - Keep `@media` and `@layer` rules in place in replays when a long `<style>` element was recorded as several text nodes, as iOS Safari does.
+  (2026-12-29)
+
+## 1.467.14
+
+### Patch Changes
+
+- [#6394](https://github.com/PostHog/posthog-js/pull/6394) [`b309b9d`](https://github.com/PostHog/posthog-js/commit/b309b9dc064678a6ef014540fd0e8b5283193bb6) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - fix: treat `Object.prototype` keys such as `constructor` as unknown property filter operators
+  (2026-12-28)
+- Updated dependencies [[`b309b9d`](https://github.com/PostHog/posthog-js/commit/b309b9dc064678a6ef014540fd0e8b5283193bb6)]:
+  - @posthog/core@1.74.6
+  - @posthog/browser-common@0.16.20
+
 ## 1.467.13
 
 ### Patch Changes

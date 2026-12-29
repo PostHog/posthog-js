@@ -65,11 +65,18 @@ export const DEFAULT_BLOCKED_UA_STRS = [
   'siteauditbot',
   'splitsignalbot',
 
-  // AI Crawlers
+  // AI crawlers and user-triggered fetchers
   'gptbot',
   'oai-searchbot',
   'chatgpt-user',
   'perplexitybot',
+  'perplexity-user',
+  'claudebot',
+  'claude-user',
+  'claude-searchbot',
+  'mistralai-user',
+  'mistralai-index',
+  'mistralai-training',
 
   // Uptime-like stuff
   'better uptime bot',

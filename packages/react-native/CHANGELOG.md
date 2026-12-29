@@ -1,5 +1,33 @@
 # posthog-react-native
 
+## 5.6.5
+
+### Patch Changes
+
+- [#6409](https://github.com/PostHog/posthog-js/pull/6409) [`922102f`](https://github.com/PostHog/posthog-js/commit/922102fc403a5f64cbef4e0b5d80028a6f3e9b40) Thanks [@ryanengland](https://github.com/ryanengland)! - Capture `Application Updated` when the app version changes but the build number stays the same.
+  (2026-12-29)
+- Updated dependencies [[`a5ae2dd`](https://github.com/PostHog/posthog-js/commit/a5ae2dd57e75831a21c4661d5404af9c319aa2b7)]:
+  - @posthog/core@1.74.7
+
+## 5.6.4
+
+### Patch Changes
+
+- [#6291](https://github.com/PostHog/posthog-js/pull/6291) [`137a7ae`](https://github.com/PostHog/posthog-js/commit/137a7ae064453b7222d37f117adecb11f419d6a8) Thanks [@msuozzo](https://github.com/msuozzo)! - Omit unused development JSX metadata and build paths from published JavaScript.
+  (2026-12-29)
+
+- [#6387](https://github.com/PostHog/posthog-js/pull/6387) [`a828ee3`](https://github.com/PostHog/posthog-js/commit/a828ee3cbbc925b779280937b859dc79a39718ea) Thanks [@saahilshah178](https://github.com/saahilshah178)! - Find `hog` and `posthog-cli` in the app's `node_modules` during iOS builds when `npm` and `node` are not on Xcode's PATH
+  (2026-12-29)
+
+## 5.6.3
+
+### Patch Changes
+
+- [#6394](https://github.com/PostHog/posthog-js/pull/6394) [`b309b9d`](https://github.com/PostHog/posthog-js/commit/b309b9dc064678a6ef014540fd0e8b5283193bb6) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - fix: treat `Object.prototype` keys such as `constructor` as unknown property filter operators
+  (2026-12-28)
+- Updated dependencies [[`b309b9d`](https://github.com/PostHog/posthog-js/commit/b309b9dc064678a6ef014540fd0e8b5283193bb6)]:
+  - @posthog/core@1.74.6
+
 ## 5.6.2
 
 ### Patch Changes

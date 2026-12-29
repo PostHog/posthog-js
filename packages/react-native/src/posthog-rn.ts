@@ -5927,7 +5927,7 @@ export class PostHog extends PostHogCoreBase {
         if (!prevAppBuild) {
           // new app install
           this.capture('Application Installed', installProperties)
-        } else if (prevAppBuild !== appBuild) {
+        } else if (prevAppBuild !== appBuild || (prevAppVersion && appVersion && prevAppVersion !== appVersion)) {
           // $app_version and $app_build are already added in the common event properties
           // app updated
           this.capture('Application Updated', {
