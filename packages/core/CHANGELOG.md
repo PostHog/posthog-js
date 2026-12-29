@@ -1,5 +1,12 @@
 # @posthog/core
 
+## 1.74.8
+
+### Patch Changes
+
+- [#6391](https://github.com/PostHog/posthog-js/pull/6391) [`617f2ce`](https://github.com/PostHog/posthog-js/commit/617f2ce2773123599bdf1e1a3ab4c82fb888fc2a) Thanks [@Abhist17](https://github.com/Abhist17)! - Keep refilling the exception and session replay rate limits after the system clock moves backward
+  (2026-12-29)
+
 ## 1.74.7
 
 ### Patch Changes

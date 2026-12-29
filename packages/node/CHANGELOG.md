@@ -1,5 +1,22 @@
 # posthog-node
 
+## 6.14.0
+
+### Minor Changes
+
+- [#6356](https://github.com/PostHog/posthog-js/pull/6356) [`d255554`](https://github.com/PostHog/posthog-js/commit/d2555543aa0ed3ae27fc6ced8ea794ff737a72c5) Thanks [@https-shubhamsahu](https://github.com/https-shubhamsahu)! - Add `superProperties` and `superOptions` client options that set default properties and options for every event
+  (2026-12-29)
+
+- [#6404](https://github.com/PostHog/posthog-js/pull/6404) [`9254393`](https://github.com/PostHog/posthog-js/commit/9254393d01acd4f4d0aeac899c96ebaf3c1cab3b) Thanks [@rafaeelaudibert](https://github.com/rafaeelaudibert)! - Load local evaluation flag definitions with workload identity instead of a stored secret key
+  (2026-12-29)
+
+### Patch Changes
+
+- [#6391](https://github.com/PostHog/posthog-js/pull/6391) [`617f2ce`](https://github.com/PostHog/posthog-js/commit/617f2ce2773123599bdf1e1a3ab4c82fb888fc2a) Thanks [@Abhist17](https://github.com/Abhist17)! - Keep refilling the exception and session replay rate limits after the system clock moves backward
+  (2026-12-29)
+- Updated dependencies [[`617f2ce`](https://github.com/PostHog/posthog-js/commit/617f2ce2773123599bdf1e1a3ab4c82fb888fc2a)]:
+  - @posthog/core@1.74.8
+
 ## 6.13.6
 
 ### Patch Changes

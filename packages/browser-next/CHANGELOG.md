@@ -1,5 +1,12 @@
 # @posthog/browser
 
+## 0.8.8
+
+### Patch Changes
+
+- [#6401](https://github.com/PostHog/posthog-js/pull/6401) [`ccc761c`](https://github.com/PostHog/posthog-js/commit/ccc761c06e74d8e846a5e0e1cff4cb295951ec84) Thanks [@Aubaid12](https://github.com/Aubaid12)! - Keep refilling the client rate limit after the system clock moves backward
+  (2026-12-29)
+
 ## 0.8.7
 
 ### Patch Changes

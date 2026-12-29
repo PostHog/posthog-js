@@ -1,5 +1,18 @@
 # posthog-ai
 
+## 8.26.2
+
+### Patch Changes
+
+- [#5865](https://github.com/PostHog/posthog-js/pull/5865) [`de27885`](https://github.com/PostHog/posthog-js/commit/de27885ae752ec0162d37bc5731641b66ca7706d) Thanks [@sarankumar1325](https://github.com/sarankumar1325)! - Stop counting Google Search retrieval tokens as Gemini input tokens, which Google does not bill; tokens from URL context, Code Execution and File Search still count.
+  (2026-12-29)
+
+- [#6376](https://github.com/PostHog/posthog-js/pull/6376) [`e8b1c32`](https://github.com/PostHog/posthog-js/commit/e8b1c328e54f2f45b3a2d1f354939c57d28c66a8) Thanks [@abhiramshaji-cyber](https://github.com/abhiramshaji-cyber)! - Send `$ai_tools` for OpenAI and Azure OpenAI `responses.parse` calls that pass tools
+  (2026-12-29)
+- Updated dependencies [[`d255554`](https://github.com/PostHog/posthog-js/commit/d2555543aa0ed3ae27fc6ced8ea794ff737a72c5), [`9254393`](https://github.com/PostHog/posthog-js/commit/9254393d01acd4f4d0aeac899c96ebaf3c1cab3b), [`617f2ce`](https://github.com/PostHog/posthog-js/commit/617f2ce2773123599bdf1e1a3ab4c82fb888fc2a)]:
+  - posthog-node@6.14.0
+  - @posthog/core@1.74.8
+
 ## 8.26.1
 
 ### Patch Changes
