@@ -2735,6 +2735,10 @@ describe('React Native JS network headers & bodies capture', () => {
             'a response with the members of React Native, for the URL of the app',
             () => afterXhr(() => Object.assign(makeResponse(new Blob(['{}'])), { url: APP_URL })),
           ],
+          [
+            'a response with the members of React Native and no URL',
+            () => afterXhr(() => makeResponse(new Blob(['{}']))),
+          ],
           ['an error', () => afterXhr(fail(new Error('offline')))],
           ['an abort', () => afterXhr(fail(new DOMException('Aborted', 'AbortError')))],
         ])('leaves a fetch that did not use it and ends with %s', async (_name, nativeFetch) => {
@@ -2747,9 +2751,18 @@ describe('React Native JS network headers & bodies capture', () => {
 
         const answer = (): Response => makeResponse(new Blob(['{}']))
         it.each<[string, Outcome | 'none', () => unknown, string[]]>([
-          ['fails', 'error', answer, [APP_URL, LOG_URL]],
-          ['fails too', 'error', fail(new Error('offline')), [APP_URL, LOG_URL]],
-          ['has not ended', 'none', answer, [APP_URL]],
+          [
+            'fails and the fetch is aborted',
+            'error',
+            fail(new DOMException('Aborted', 'AbortError')),
+            [APP_URL, LOG_URL],
+          ],
+          [
+            'is aborted and the fetch fails',
+            'abort',
+            fail(new TypeError('Network request failed')),
+            [APP_URL, LOG_URL],
+          ],
         ])('leaves a fetch that did not use it when it %s', async (_name, outcome, end, expected) => {
           const wrapper = (): Promise<unknown> => {
             sendXhr(LOG_URL, outcome)
@@ -2757,6 +2770,27 @@ describe('React Native JS network headers & bodies capture', () => {
           }
           expect(await recorded(wrapper)).toEqual(expected)
         })
+
+        it.each<[string, Outcome | 'none', () => unknown, string[]]>([
+          ['fails', 'error', answer, [APP_URL, SENT_URL]],
+          ['fails too', 'error', fail(new Error('offline')), [APP_URL, SENT_URL]],
+          ['has not ended', 'none', answer, [APP_URL]],
+          [
+            'loads and the fetch is aborted',
+            'load',
+            fail(new DOMException('Aborted', 'AbortError')),
+            [APP_URL, SENT_URL],
+          ],
+        ])(
+          'leaves a fetch that did not use one with the same path when it %s',
+          async (_name, outcome, end, expected) => {
+            const wrapper = (): Promise<unknown> => {
+              sendXhr(SENT_URL, outcome)
+              return afterXhr(end)
+            }
+            expect(await recorded(wrapper)).toEqual(expected)
+          }
+        )
 
         it('leaves a fetch that did not use it when only the method is another one', async () => {
           const wrapper = (): Promise<unknown> => {
@@ -2808,6 +2842,25 @@ describe('React Native JS network headers & bodies capture', () => {
           ['gets a new response from the wrapper', () => viaXhr(SENT_URL).then(() => makeResponse(new Blob(['{}'])))],
         ])('is recorded once, as the request that was sent, when it %s', async (_name, wrapper) => {
           expect(await recorded(wrapper)).toEqual([SENT_URL])
+        })
+
+        const OTHER_HOST_URL = 'https://eu.example.com/items'
+        const OTHER_PATH_URL = 'https://api.example.com/v2/items'
+        it.each<[string, () => Promise<unknown>, string[]]>([
+          ['once when the host changes and it fails', () => viaXhr(OTHER_HOST_URL, 'error'), [OTHER_HOST_URL]],
+          ['once when the path changes and it succeeds', () => viaXhr(OTHER_PATH_URL), [OTHER_PATH_URL]],
+          [
+            'once when the path changes and the wrapper replaces only the body',
+            () => viaXhr(OTHER_PATH_URL).then(({ url }) => Object.assign(answer(), { url })),
+            [OTHER_PATH_URL],
+          ],
+          [
+            'twice when the path changes and it fails, as only the path links the error to its XMLHttpRequest',
+            () => viaXhr(OTHER_PATH_URL, 'error'),
+            [APP_URL, OTHER_PATH_URL],
+          ],
+        ])('is recorded %s', async (_name, wrapper, expected) => {
+          expect(await recorded(wrapper)).toEqual(expected)
         })
 
         it('is recorded once when the wrapper changes only the method', async () => {

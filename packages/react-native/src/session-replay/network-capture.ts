@@ -367,13 +367,16 @@ interface XhrTrackState {
 /** React Native's fetch adds a `_` parameter for the cache modes 'no-store' and 'no-cache'. */
 const withoutCacheBuster = (url: string): string => url.replace(/[?&]_=[^&]*/, '')
 
-const answersResponse = (xhr: XhrTrackState, response: unknown): boolean => {
+// The app's fetch wrapper can send other requests too, such as logs. One that it changes mostly keeps its path.
+const hasSamePath = (xhr: XhrTrackState, { pathname }: CleanedUrlInfo): boolean => xhr.urlInfo?.pathname === pathname
+
+const answersResponse = (xhr: XhrTrackState, urlInfo: CleanedUrlInfo, response: unknown): boolean => {
   if (!xhr.completed || xhr.abortedOrErrored) {
     return false
   }
   const url = orUndefined(() => (response as { url?: unknown }).url)
   // A response that the app's wrapper made anew has no URL.
-  return !url || url === xhr.responseUrl
+  return url ? url === xhr.responseUrl : hasSamePath(xhr, urlInfo)
 }
 
 type EmitResponse = (
@@ -2342,7 +2345,7 @@ export class PostHogReplayNetworkCapture {
       return fetchPromise.then(
         (response) => {
           const isWhatwg = isWhatwgFetchResponse(response)
-          const isFrameXhr = isWhatwg && frameXhrs.some((xhr) => answersResponse(xhr, response))
+          const isFrameXhr = isWhatwg && frameXhrs.some((xhr) => answersResponse(xhr, capturedUrlInfo, response))
           const claimed = releaseInFlightAndTryClaim(self._pendingXhrLoadedClaims, isWhatwg && !isFrameXhr)
           const isRecordedXhr = self._claimXhrBlob(response)
           if (!self._installed || isFrameXhr || claimed || isRecordedXhr) {
@@ -2367,7 +2370,8 @@ export class PostHogReplayNetworkCapture {
         },
         (error) => {
           const isWhatwg = isWhatwgFetchRejection(error)
-          const isFrameXhr = isWhatwg && frameXhrs.some((xhr) => xhr.abortedOrErrored)
+          const isFrameXhr =
+            isWhatwg && frameXhrs.some((xhr) => xhr.abortedOrErrored && hasSamePath(xhr, capturedUrlInfo))
           const claimed = releaseInFlightAndTryClaim(self._pendingXhrFailedClaims, isWhatwg && !isFrameXhr)
           capturedReqBody?.release()
           if (!self._installed || isFrameXhr || claimed) {
