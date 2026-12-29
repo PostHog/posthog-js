@@ -3,4 +3,4 @@
 'posthog-js': patch
 ---
 
-Keep event properties that reference the same object more than once. Only a real cycle is now replaced with `undefined`.
+Keep event properties that reference the same object more than once while still stripping circular references.

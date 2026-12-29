@@ -111,6 +111,11 @@ export function errorToProperties(error: Error & { cause?: unknown; errors?: unk
     return copy
 }
 
+// Copying a repeated object again is what keeps it in the event, but on shared or cyclic graphs
+// (React fibers on DOM nodes, for example) the number of paths grows exponentially. Past this many
+// repeated copies in one call, a repeated object is dropped, as it was before repeats were kept.
+export const MAX_REPEATED_OBJECT_COPIES = 10_000
+
 /**
  * Deep copies an object.
  * It handles cycles by replacing all references to them with `undefined`
@@ -125,29 +130,41 @@ function deepCircularCopy<T extends Record<string, any> = Record<string, any>>(
     customizer?: <K extends keyof T = keyof T>(value: T[K], key?: K) => T[K]
 ): T | undefined {
     const COPY_IN_PROGRESS_SET = new Set()
+    const COPIED_SET = new Set()
+    let repeatedCopiesLeft = MAX_REPEATED_OBJECT_COPIES
+
+    // An ancestor is a cycle and is never copied. An object that was already copied elsewhere is
+    // copied again, so each reference gets its own copy, until the budget for this call runs out.
+    function shouldSkip(value: unknown): boolean {
+        if (COPY_IN_PROGRESS_SET.has(value)) return true
+        if (COPIED_SET.has(value)) {
+            if (repeatedCopiesLeft <= 0) return true
+            repeatedCopiesLeft--
+        }
+        return false
+    }
 
     function internalDeepCircularCopy(value: T, key?: string): T | undefined {
         if (value !== Object(value)) return customizer ? customizer(value as any, key) : value // primitive value
 
-        if (COPY_IN_PROGRESS_SET.has(value)) return undefined
         COPY_IN_PROGRESS_SET.add(value)
+        COPIED_SET.add(value)
         let result: T
 
         if (isArray(value)) {
             result = [] as any as T
             eachArray(value, (it) => {
-                result.push(internalDeepCircularCopy(it))
+                result.push(shouldSkip(it) ? undefined : internalDeepCircularCopy(it))
             })
         } else {
             const copy: Record<string, any> = {}
             each(isError(value) ? errorToProperties(value) : value, (val, key) => {
-                if (!COPY_IN_PROGRESS_SET.has(val)) {
+                if (!shouldSkip(val)) {
                     copy[key] = internalDeepCircularCopy(val, key)
                 }
             })
             result = copy as T
         }
-        // Only ancestors are cycles; a second reference to the same object is copied again.
         COPY_IN_PROGRESS_SET.delete(value)
         return result
     }

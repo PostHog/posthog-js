@@ -2,6 +2,7 @@ import { runInNewContext } from 'node:vm'
 import {
     _copyAndTruncateStrings,
     extend,
+    MAX_REPEATED_OBJECT_COPIES,
     migrateConfigField,
     stripEmptyProperties,
     trySafe,
@@ -75,6 +76,83 @@ describe('general utils', () => {
                 billing: { city: 'long city' },
                 shipping: { city: 'long city' },
                 list: [{ city: 'long city' }, { city: 'long city' }],
+            })
+        })
+
+        it('gives each reference to a repeated object its own copy', () => {
+            const address = { city: 'Pune' }
+
+            const result = _copyAndTruncateStrings({ billing: address, shipping: address }, 100)
+
+            expect(result.billing).not.toBe(result.shipping)
+            expect(result.billing).not.toBe(address)
+        })
+
+        describe('on graphs where the number of paths grows exponentially', () => {
+            const countContainers = (val: unknown): number => {
+                if (!val || typeof val !== 'object') return 0
+                return 1 + Object.values(val).reduce((sum: number, child) => sum + countContainers(child), 0)
+            }
+
+            it('bounds the copy of a double-buffered React fiber chain', () => {
+                type Fiber = { id: number; return: Fiber | null; alternate: Fiber | null }
+                const depth = 18
+                const current: Fiber[] = Array.from({ length: depth }, (_, i) => ({
+                    id: i,
+                    return: null,
+                    alternate: null,
+                }))
+                const wip: Fiber[] = Array.from({ length: depth }, (_, i) => ({
+                    id: i + 100,
+                    return: null,
+                    alternate: null,
+                }))
+                for (let i = 0; i < depth; i++) {
+                    current[i]!.alternate = wip[i]!
+                    wip[i]!.alternate = current[i]!
+                    if (i > 0) {
+                        current[i]!.return = current[i - 1]!
+                        wip[i]!.return = wip[i - 1]!
+                    }
+                }
+                const inputContainers = 2 * depth + 2
+
+                const copy = _copyAndTruncateStrings({ target: { __reactFiber$test: current[depth - 1] } }, 100)
+
+                expect(countContainers(copy)).toBeLessThanOrEqual(MAX_REPEATED_OBJECT_COPIES + inputContainers)
+            })
+
+            it('bounds the copy of a mutually referencing entity graph', () => {
+                const nodes: Record<string, unknown>[] = Array.from({ length: 9 }, (_, i) => ({ id: i }))
+                nodes.forEach((node) => {
+                    node.peers = nodes.filter((peer) => peer !== node)
+                })
+                const inputContainers = 2 * nodes.length + 1
+
+                const copy = _copyAndTruncateStrings({ root: nodes[0] }, 100)
+
+                expect(countContainers(copy)).toBeLessThanOrEqual(MAX_REPEATED_OBJECT_COPIES + inputContainers)
+            })
+
+            it('bounds the copy of a shared diamond graph', () => {
+                const depth = 18
+                let dag: Record<string, unknown> = { leaf: 'value' }
+                for (let i = 0; i < depth; i++) {
+                    dag = { left: dag, right: dag }
+                }
+                const inputContainers = depth + 2
+
+                const copy = _copyAndTruncateStrings({ dag }, 100)
+
+                expect(countContainers(copy)).toBeLessThanOrEqual(MAX_REPEATED_OBJECT_COPIES + inputContainers)
+            })
+
+            it('still copies every object of a large tree that has no repeats', () => {
+                const rows = Array.from({ length: MAX_REPEATED_OBJECT_COPIES * 2 }, (_, i) => ({ row: { id: i } }))
+
+                const copy = _copyAndTruncateStrings({ rows }, 100)
+
+                expect(copy).toEqual({ rows })
             })
         })
 
