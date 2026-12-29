@@ -246,13 +246,13 @@ class ProjectMismatchTest {
   }
 
   @Test
-  fun `turnOffNetworkRecording leaves network capture on before setup`() {
+  fun `turnOffNetworkRecording turns network capture off before setup, but tells JS that no instance runs`() {
     PosthogReactNativePlugin.bridgesIdentity = true
     PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry = true
     PostHog.close()
 
     assertEquals(false, turnOffNetworkRecording())
-    assertTrue(PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry)
+    assertFalse(PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry)
   }
 
   @Test

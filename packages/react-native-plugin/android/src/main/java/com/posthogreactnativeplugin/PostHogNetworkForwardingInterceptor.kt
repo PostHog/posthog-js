@@ -23,7 +23,7 @@ internal class PostHogNetworkForwardingInterceptor private constructor(
 ) : Interceptor {
   private val stateLock = Any()
 
-  // Null until a JS setup() of this process decides.
+  // Null until JS decides in this process. Another project's setup() that asks for capture decides nothing.
   @Volatile
   private var jsCaptureNetworkTelemetry: Boolean? = null
 
@@ -44,21 +44,32 @@ internal class PostHogNetworkForwardingInterceptor private constructor(
 
   internal constructor(delegate: Interceptor) : this(customDelegate = delegate, postHog = null)
 
-  /** What JS last asked for. Until its `setup()` runs, the value stored by the last launch applies. */
+  /** What the running project's JS last asked for. Until JS decides, the values stored by earlier launches apply. */
   internal var captureNetworkTelemetry: Boolean
     get() = jsCaptureNetworkTelemetry ?: readNetworkCaptureMirror()
     set(value) {
-      synchronized(stateLock) {
-        jsCaptureNetworkTelemetry = value
-        if (!value) {
-          captureOffGeneration.incrementAndGet()
-        }
-      }
+      decide(value)
       writeNetworkCaptureMirror(value)
     }
 
-  internal val isTurnedOffByJs: Boolean
-    get() = jsCaptureNetworkTelemetry == false
+  /** Turning capture on only undoes an off that another project stored in an earlier launch. */
+  internal fun setFromOtherProject(captureNetworkTelemetry: Boolean) {
+    if (!captureNetworkTelemetry) {
+      decide(false)
+    } else if (jsCaptureNetworkTelemetry == false) {
+      return
+    }
+    writeNetworkCaptureMirror(captureNetworkTelemetry, isOtherProject = true)
+  }
+
+  private fun decide(value: Boolean) {
+    synchronized(stateLock) {
+      jsCaptureNetworkTelemetry = value
+      if (!value) {
+        captureOffGeneration.incrementAndGet()
+      }
+    }
+  }
 
   internal fun resetForTesting() {
     jsCaptureNetworkTelemetry = null
@@ -79,8 +90,8 @@ internal class PostHogNetworkForwardingInterceptor private constructor(
     }
     if (hasLoggedStoredOff.compareAndSet(false, true)) {
       logInfo(
-        "Native network recording is off, because the last posthog-react-native setup turned it off. " +
-          "It stays off until posthog-react-native sets the plugin up in this launch.",
+        "Native network recording is off, because posthog-react-native turned it off in an earlier launch. " +
+          "It stays off until posthog-react-native sets the plugin up for the project that runs natively.",
       )
     }
   }

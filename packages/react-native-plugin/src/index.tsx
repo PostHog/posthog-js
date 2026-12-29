@@ -301,8 +301,8 @@ export async function getSessionReplayNetworkState(): Promise<PostHogSessionRepl
 
 /**
  * Turns native session replay network recording off, whichever project native runs, without starting or stopping the
- * recording. Resolves `true` when it is off. Resolves `false` when native is not set up, on iOS when app code set
- * PostHog up, when the build predates this method, and when unlinked.
+ * recording. Resolves `true` when it is off. Resolves `false` when native is not set up (on Android it is then off for a
+ * later setup by app code), on iOS when app code set PostHog up, when the build predates this method, and when unlinked.
  *
  * @internal Used by `posthog-react-native`'s JS network capture. Not part of the public API.
  */

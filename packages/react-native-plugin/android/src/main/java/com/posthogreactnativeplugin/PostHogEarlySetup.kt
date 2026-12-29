@@ -17,6 +17,7 @@ private const val META_DATA_PREFIX = "com.posthog.posthog."
 private const val OPT_OUT_PREFERENCES = "posthog-react-native-plugin"
 private const val OPT_OUT_KEY = "optOut"
 private const val NETWORK_CAPTURE_KEY = "captureNetworkTelemetry"
+private const val OTHER_PROJECT_NETWORK_CAPTURE_KEY = "captureNetworkTelemetryOtherProject"
 
 /**
  * Sets PostHog up from AndroidManifest `<meta-data>` keys before `Application.onCreate`, so events
@@ -76,21 +77,35 @@ internal fun readOptOutMirror(
 
 /**
  * Stores whether JS lets the plugin's interceptor record, so on the next launch requests that finish
- * before JS `setup()` follow it too. One value for all projects, as they share that interceptor.
+ * before JS `setup()` follow it too. The running project's value also replaces the one of other
+ * projects, which is stored apart so that they can't undo an off of the running project.
  */
-internal fun writeNetworkCaptureMirror(captureNetworkTelemetry: Boolean) {
+internal fun writeNetworkCaptureMirror(
+  captureNetworkTelemetry: Boolean,
+  isOtherProject: Boolean = false,
+) {
   try {
     val context = PosthogReactNativePlugin.appContext ?: return
-    context.getSharedPreferences(OPT_OUT_PREFERENCES, Context.MODE_PRIVATE).edit().putBoolean(NETWORK_CAPTURE_KEY, captureNetworkTelemetry).apply()
+    val editor = context.getSharedPreferences(OPT_OUT_PREFERENCES, Context.MODE_PRIVATE).edit()
+    if (isOtherProject) {
+      editor.putBoolean(OTHER_PROJECT_NETWORK_CAPTURE_KEY, captureNetworkTelemetry)
+    } else {
+      editor.putBoolean(NETWORK_CAPTURE_KEY, captureNetworkTelemetry).remove(OTHER_PROJECT_NETWORK_CAPTURE_KEY)
+    }
+    editor.apply()
   } catch (ignored: Throwable) {
     // Never let the mirror keep the setting from reaching the interceptor.
   }
 }
 
-/** The value the last JS `setup()` stored, or `true` without one. Reads from disk, so not for the main thread. */
+/**
+ * `false` when the running or another project stored an off. The first use of the preferences waits for the disk, so
+ * don't make it on the main thread.
+ */
 internal fun readNetworkCaptureMirror(): Boolean =
   try {
-    PosthogReactNativePlugin.appContext?.getSharedPreferences(OPT_OUT_PREFERENCES, Context.MODE_PRIVATE)?.getBoolean(NETWORK_CAPTURE_KEY, true) ?: true
+    val preferences = PosthogReactNativePlugin.appContext?.getSharedPreferences(OPT_OUT_PREFERENCES, Context.MODE_PRIVATE)
+    preferences == null || (preferences.getBoolean(NETWORK_CAPTURE_KEY, true) && preferences.getBoolean(OTHER_PROJECT_NETWORK_CAPTURE_KEY, true))
   } catch (ignored: Throwable) {
     true
   }
