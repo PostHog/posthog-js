@@ -2456,6 +2456,39 @@ version: string;
 
 The library version.
 
+### `obscurePath`
+
+```ts
+function obscurePath(url: URL, options?: object): URL;
+```
+
+Randomize the pathname for a proxy that decodes this format. The host is public,
+so this provides no confidentiality or authentication. The proxy must forward
+the query string separately. Static assets keep their cache keys by default.
+
+Direct calls use fresh nonces. The SDK keeps routes stable per page for batching
+and script deduplication, and across reloads for replay retries. A mounted proxy
+must strip its prefix before decoding. Unsupported runtimes pass through unchanged.
+
+#### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `url` | `URL` |
+| `options?` | \{ `obscureStatic?`: `boolean`; \} |
+| `options.obscureStatic?` | `boolean` |
+
+#### Returns
+
+`URL`
+
+#### Example
+
+```ts
+import { obscurePath } from 'posthog-js/customizations'
+posthog.init(token, { api_host: 'https://proxy.example.com', rewriteRequestPath: obscurePath })
+```
+
 ## Configuration
 
 ### `PostHogConfig`

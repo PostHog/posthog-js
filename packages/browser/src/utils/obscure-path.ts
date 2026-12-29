@@ -1,29 +1,66 @@
 import { hash } from 'fast-sha256'
+import type { RoutedURL } from './request-router'
+
+let pageSeed: Uint8Array | undefined
 
 /**
  * Randomize the pathname for a proxy that decodes this format. The host is public,
  * so this provides no confidentiality or authentication. The proxy must forward
  * the query string separately. Static assets keep their cache keys by default.
  *
- * @example posthog.init(token, { rewriteRequestPath: obscurePath })
+ * Direct calls use fresh nonces. The SDK keeps routes stable per page for batching
+ * and script deduplication, and across reloads for replay retries. A mounted proxy
+ * must strip its prefix before decoding. Unsupported runtimes pass through unchanged.
+ *
+ * @example
+ * import { obscurePath } from 'posthog-js/customizations'
+ * posthog.init(token, { api_host: 'https://proxy.example.com', rewriteRequestPath: obscurePath })
  */
 export function obscurePath(url: URL, options?: { obscureStatic?: boolean }): URL {
     // The opt-in rewriteRequestPath hook already requires a URL instance.
     // oxlint-disable-next-line compat/compat
     const result = new URL(url.href)
-    if (!options?.obscureStatic && (url.pathname === '/static' || url.pathname.indexOf('/static/') === 0)) {
+    const route = (url as RoutedURL).posthogRoute
+    const prefix = route?.prefix || ''
+    const path = url.pathname.slice(prefix.length) || '/'
+    if (!options?.obscureStatic && /^\/static(\/|$)/.test(path)) {
         return result
     }
 
+    try {
+        const encoded = encodePath(path, url, !!route)
+        if (encoded) {
+            result.pathname = prefix + '/' + encoded
+            if (route) {
+                route.obscured = true
+            }
+        }
+    } catch {
+        // Restricted browsers can lack Web APIs or throw when requesting random bytes.
+    }
+    return result
+}
+
+function encodePath(path: string, url: URL, routed: boolean): string | undefined {
     const encoder = new TextEncoder()
-    const plaintext = encoder.encode(url.pathname + '\0\0\0\0')
-    // A one-byte counter addresses 256 SHA-256 blocks. Leave longer paths intact.
+    const plaintext = encoder.encode(path + '\0\0\0\0')
     if (plaintext.length > 256 * 32) {
-        return result
+        return undefined
     }
 
-    const nonce = crypto.getRandomValues(new Uint8Array(8))
     const host = encoder.encode(url.protocol + '//' + url.hostname)
+    let nonce: Uint8Array
+    if (routed) {
+        // Replay handoff compares the destination across reloads. Other routes rotate per page.
+        const seed = path === '/s/' ? new Uint8Array(0) : (pageSeed ||= crypto.getRandomValues(new Uint8Array(16)))
+        const key = encoder.encode(url.origin + url.pathname)
+        const material = new Uint8Array(seed.length + key.length)
+        material.set(seed)
+        material.set(key, seed.length)
+        nonce = hash(material).subarray(0, 8)
+    } else {
+        nonce = crypto.getRandomValues(new Uint8Array(8))
+    }
     const input = new Uint8Array(nonce.length + host.length + 1)
     input.set(nonce)
     input.set(host, nonce.length)
@@ -42,6 +79,5 @@ export function obscurePath(url: URL, options?: { obscureStatic?: boolean }): UR
     for (let i = 0; i < output.length; i++) {
         binary += String.fromCharCode(output[i])
     }
-    result.pathname = '/' + btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-    return result
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }

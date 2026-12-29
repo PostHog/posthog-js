@@ -1,7 +1,57 @@
+import { RequestRouter } from '../../utils/request-router'
 import { webcrypto } from 'node:crypto'
 import { obscurePath } from '../../utils/obscure-path'
 
 describe('obscurePath', () => {
+    it('passes through when randomness is unavailable', () => {
+        const url = new URL('https://proxy.example.com/i/v0/e/')
+        const rng = vi.spyOn(crypto, 'getRandomValues').mockImplementationOnce(() => {
+            throw new Error('OperationError')
+        })
+        try {
+            expect(obscurePath(url).href).toBe(url.href)
+        } finally {
+            rng.mockRestore()
+        }
+    })
+
+    const router = (api_host: string, rewriteRequestPath = obscurePath) =>
+        new RequestRouter({ config: { api_host, rewriteRequestPath } } as any)
+
+    it.each(['/ingest', 'https://proxy.example.com/ingest/'])('preserves the mount point for %s', (host) => {
+        const client = router(host)
+        const endpoint = () => client.endpointFor('api', '/i/v0/e/')
+        const first = endpoint()
+        expect(new URL(first).pathname).toMatch(/^\/ingest\/[\w-]+$/)
+        expect(new Set(Array.from({ length: 500 }, endpoint))).toEqual(new Set([first]))
+        expect(client.endpointFor('assets', '/static/a.js')).toContain('/ingest/static/a.js')
+        const assets = router(host, (url) => obscurePath(url, { obscureStatic: true }))
+        const script = () => assets.endpointFor('assets', '/static/a.js')
+        expect(script()).not.toContain('/static/')
+        expect(script()).toBe(script())
+    })
+
+    it('excludes signed widget URLs across instances and callback changes', () => {
+        const host = 'https://proxy.example.com'
+        const client = router(host)
+        const old = client.endpointFor('api', '/api/conversations/v1/widget/poll?identity_hash=secret')
+        client.instance.config.rewriteRequestPath = (url) => obscurePath(url)
+        client.endpointFor('api', '/i/v0/e/')
+        expect(client.isIngestionEndpoint(old)).toBe(true)
+        expect(router('https://other.example.com').isIngestionEndpoint(old)).toBe(true)
+        expect(client.isIngestionEndpoint(old.replace('proxy.', 'unrelated.'))).toBe(false)
+    })
+
+    it('preserves replay retry destinations across page reloads', async () => {
+        const host = 'https://proxy.example.com'
+        const client = router(host)
+        const replay = client.endpointFor('api', '/s/')
+        vi.resetModules()
+        const fresh = router(host, (await import('../../utils/obscure-path')).obscurePath)
+        expect(fresh.endpointFor('api', '/s/')).toBe(replay)
+        expect(fresh.endpointFor('api', '/i/v0/e/')).not.toBe(client.endpointFor('api', '/i/v0/e/'))
+    })
+
     it.each(['/i/v0/e', '/staticity', '/café/' + 'a'.repeat(80), '/' + 'a'.repeat(8187)])(
         'round trips pathname %# through a Web Crypto proxy',
         async (path) => {

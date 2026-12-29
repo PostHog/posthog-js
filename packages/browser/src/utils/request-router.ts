@@ -24,6 +24,12 @@ const staticAssetPath = /^\/static\//
 // in the replay network config of @posthog/browser-common.
 const replayIgnoredPaths = ['/s/', '/e/', '/i/', '/api/conversations/v1/widget/']
 
+// Keep replay exclusions for buffered requests across router instances and config changes.
+// obscurePath produces one URL per endpoint, independent of the query or capture count.
+let obscuredEndpoints: Set<string> | undefined
+
+export type RoutedURL = URL & { posthogRoute?: { prefix: string; obscured: boolean } }
+
 export class RequestRouter {
     instance: PostHog
     private _regionCache: Record<string, RequestRouterRegion> = {}
@@ -109,11 +115,18 @@ export class RequestRouter {
         }
 
         let rewrittenUrl = url
+        let obscured = false
         const rewriteRequestPath = this.instance.config.rewriteRequestPath
         if (rewriteRequestPath) {
             // `URL` is intentionally exposed by this opt-in hook so callers can inspect and update each component safely.
             const resolvedUrl = convertToURL(url)?.href || url
-            rewrittenUrl = rewriteRequestPath(new URL(resolvedUrl)).toString()
+            const input: RoutedURL = new URL(resolvedUrl)
+            // The customization is bundled separately. Pass the mount point without changing the hook signature.
+            const prefix = convertToURL(url.slice(0, url.length - path.length))?.pathname.replace(/\/$/, '') || ''
+            const route = { prefix, obscured: false }
+            input.posthogRoute = route
+            rewrittenUrl = rewriteRequestPath(input).toString()
+            obscured = route.obscured
         }
 
         if (
@@ -122,7 +135,10 @@ export class RequestRouter {
             replayIgnoredPaths.some((ignoredPath) => path.indexOf(ignoredPath) === 0)
         ) {
             const urlKey = this._urlKey(rewrittenUrl)
-            if (urlKey) {
+            if (urlKey && obscured) {
+                obscuredEndpoints ||= new Set<string>()
+                obscuredEndpoints.add(urlKey)
+            } else if (urlKey) {
                 const apiHost = this.apiHost
                 let ingestionEndpoints = this._ingestionEndpoints
                 if (
@@ -142,6 +158,9 @@ export class RequestRouter {
     isIngestionEndpoint(url: string): boolean {
         const ingestionEndpoints = this._ingestionEndpoints
         const urlKey = this._urlKey(url)
+        if (urlKey && obscuredEndpoints?.has(urlKey)) {
+            return true
+        }
         return (
             ingestionEndpoints?.apiHost === this.apiHost &&
             ingestionEndpoints.rewriteRequestPath === this.instance.config.rewriteRequestPath &&
