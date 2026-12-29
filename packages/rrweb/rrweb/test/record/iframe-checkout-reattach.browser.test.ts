@@ -2,7 +2,7 @@ import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import type { Browser, Page } from 'puppeteer';
 import type { eventWithTime } from '@posthog/rrweb-types';
-import { launchPuppeteer } from '../utils';
+import { launchPuppeteer, waitForCondition } from '../utils';
 
 describe('same-origin iframe content after a checkout', () => {
   let browser: Browser;
@@ -27,6 +27,58 @@ describe('same-origin iframe content after a checkout', () => {
   });
   afterAll(async () => {
     await browser.close();
+  });
+
+  it('releases old documents while recording repeated srcdoc navigations', async () => {
+    const client = await page.target().createCDPSession();
+    const countDocuments = async () => {
+      await client.send('HeapProfiler.collectGarbage');
+      return (await client.send('Memory.getDOMCounters')).documents;
+    };
+    const captured = await page.evaluateHandle(() => {
+      const { record } = (
+        window as unknown as {
+          rrweb: typeof import('../../src');
+        }
+      ).rrweb;
+      const state = { versions: new Set<string>(), edits: 0 };
+      record({
+        emit(event) {
+          if (event.type !== 3 || event.data.source !== 0) return;
+          // The parent srcdoc attribute alone cannot prove the document was recorded.
+          if (event.data.isAttachIframe) {
+            const version = JSON.stringify(event.data.adds).match(
+              /version-\d+/,
+            );
+            if (version) state.versions.add(version[0]);
+          }
+          if (event.data.texts.some((text) => text.value === 'edited'))
+            state.edits++;
+        },
+      });
+      return state;
+    });
+    const baseline = await countDocuments();
+    for (let i = 0; i < 10; i++) {
+      await page.evaluate((version) => {
+        document.querySelector('iframe')!.srcdoc = `<p>version-${version}</p>`;
+      }, i);
+      await waitForCondition(() =>
+        captured.evaluate(
+          ({ versions }, version) => versions.has(`version-${version}`),
+          i,
+        ),
+      );
+    }
+
+    // The latest document must still have a working observer.
+    await page.evaluate(() => {
+      const doc = document.querySelector('iframe')!.contentDocument!;
+      doc.querySelector('p')!.firstChild!.textContent = 'edited';
+    });
+    await waitForCondition(() => captured.evaluate(({ edits }) => edits === 1));
+    // Chromium can keep one document in transit during navigation.
+    expect(await countDocuments()).toBeLessThanOrEqual(baseline + 1);
   });
 
   const streams = [

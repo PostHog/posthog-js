@@ -283,7 +283,7 @@ export class IframeManager {
       return;
     }
     const iframeId = this.trackIframeContent(iframeEl, childSn);
-    // Accumulate every contentDocument across loads (blank → src → blank).
+    // Keep documents for detach cleanup if we miss their pagehide event.
     const iframeDoc = dom.iframeDocument(iframeEl);
     if (iframeDoc) {
       let docs = this.attachedDocuments.get(iframeEl);
@@ -347,10 +347,12 @@ export class IframeManager {
         const doc = dom.iframeDocument(iframeEl);
         if (doc) {
           this.mirror.removeNodeFromMap(doc);
+          this.attachedDocuments.get(iframeEl)?.delete(doc);
         }
-        // The WindowProxy belongs to the iframe's browsing context and survives
-        // document navigations. Keep its mapping until the iframe is detached so
-        // a cross-origin destination can relay its new snapshot to this iframe.
+        // The WindowProxy survives navigation, but its pagehide listener does
+        // not. Let the next document register one without dropping the proxy's
+        // mapping for cross-origin snapshot relays.
+        this.removePageHideListener(iframeEl);
       };
       pageHideWindow.addEventListener('pagehide', handler);
       if (!bucket) {
