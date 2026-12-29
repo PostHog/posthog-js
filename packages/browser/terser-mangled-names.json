@@ -248,6 +248,7 @@
         "_entryFingerprintAndSerialized",
         "_error",
         "_errorPropertiesBuilder",
+        "_eventCapturedListenerRegistered",
         "_eventCollector",
         "_eventEmitter",
         "_eventPropertiesWithFlagValues",
