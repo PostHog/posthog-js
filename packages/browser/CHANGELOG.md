@@ -1,5 +1,12 @@
 # posthog-js
 
+## 1.467.15
+
+### Patch Changes
+
+- [#6298](https://github.com/PostHog/posthog-js/pull/6298) [`41f4965`](https://github.com/PostHog/posthog-js/commit/41f4965b0c5992b3958fde9bf262f45d0c0718f7) Thanks [@clr182](https://github.com/clr182)! - Keep `@media` and `@layer` rules in place in replays when a long `<style>` element was recorded as several text nodes, as iOS Safari does.
+  (2026-12-29)
+
 ## 1.467.14
 
 ### Patch Changes

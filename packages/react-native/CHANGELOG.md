@@ -1,5 +1,15 @@
 # posthog-react-native
 
+## 5.6.4
+
+### Patch Changes
+
+- [#6291](https://github.com/PostHog/posthog-js/pull/6291) [`137a7ae`](https://github.com/PostHog/posthog-js/commit/137a7ae064453b7222d37f117adecb11f419d6a8) Thanks [@msuozzo](https://github.com/msuozzo)! - Omit unused development JSX metadata and build paths from published JavaScript.
+  (2026-12-29)
+
+- [#6387](https://github.com/PostHog/posthog-js/pull/6387) [`a828ee3`](https://github.com/PostHog/posthog-js/commit/a828ee3cbbc925b779280937b859dc79a39718ea) Thanks [@saahilshah178](https://github.com/saahilshah178)! - Find `hog` and `posthog-cli` in the app's `node_modules` during iOS builds when `npm` and `node` are not on Xcode's PATH
+  (2026-12-29)
+
 ## 5.6.3
 
 ### Patch Changes
