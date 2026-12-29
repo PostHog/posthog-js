@@ -401,10 +401,10 @@ export class PostHogSurveys implements Extension {
             return
         }
 
-        if (client.isOptedOut !== this._optedOutAtLastLoad) {
-            this._optedOutAtLastLoad = client.isOptedOut
+        if (this._optedOutAtLastLoad && !client.isOptedOut) {
             this._loadBackoff.reset()
         }
+        this._optedOutAtLastLoad = client.isOptedOut
 
         const request = client
             .sendRequest('/api/surveys/', {
@@ -510,14 +510,14 @@ export class PostHogSurveys implements Extension {
 
     /**
      * Returns the last failure to report instead of loading again, when nothing is cached, no fetch is in flight and
-     * the last load failed too recently. A change in opt-out lets a load go ahead, because the last one may have been
-     * blocked by it.
+     * the last load failed too recently. Opting in lets a load go ahead if the last one ran while opted out, because
+     * it may have been blocked by opt-out.
      */
     private _getRecentSurveyLoadFailure(): SurveyLoadContext | undefined {
         if (
             !this._loadBackoff.isWaiting() ||
             this._getSurveysInFlightPromise ||
-            this._client?.isOptedOut !== this._optedOutAtLastLoad ||
+            (this._optedOutAtLastLoad && !this._client?.isOptedOut) ||
             this._client?.kv.get(SURVEYS)
         ) {
             return undefined

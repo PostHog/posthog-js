@@ -224,13 +224,24 @@ describe('posthog-surveys', () => {
                     expect(requestedAt).toEqual([0, 5, 15, 16, 21])
                 })
 
-                it('does not wait once consent changes, and starts from the shortest wait again', async () => {
+                it('does not wait once the visitor opts in, and starts from the shortest wait again', async () => {
                     const isOptedOut = vi.spyOn(mockPostHog.consent, 'isOptedOut').mockReturnValue(true)
                     await pollFor(16)
                     isOptedOut.mockReturnValue(false)
                     await pollFor(6)
 
                     expect(requestedAt).toEqual([0, 5, 15, 16, 21])
+                })
+
+                it('keeps waiting when the visitor opts out while backing off', async () => {
+                    const isOptedOut = vi.spyOn(mockPostHog.consent, 'isOptedOut').mockReturnValue(false)
+                    await pollFor(16)
+                    isOptedOut.mockReturnValue(true)
+                    await pollFor(20)
+                    isOptedOut.mockReturnValue(false)
+                    await pollFor(6)
+
+                    expect(requestedAt).toEqual([0, 5, 15, 35, 36, 41])
                 })
 
                 it('does not wait for the clock to catch up when it moves back', async () => {
