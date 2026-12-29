@@ -4299,7 +4299,8 @@ providers and older Node SDKs can continue to read the same cache.
 | <a id="property-flags"></a> `flags` | `PostHogFeatureFlag`[] | Array of feature flag definitions |
 | <a id="property-group_type_mapping"></a> `group_type_mapping?` | `Record`\<`string`, `string`\> | Mapping of group type index to group name, using the flag-definitions endpoint's field name. |
 | <a id="property-grouptypemapping"></a> `groupTypeMapping` | `Record`\<`string`, `string`\> | Legacy alias for group_type_mapping, retained for existing providers and cache readers. |
-| <a id="property-minimal_flag_called_events"></a> `minimal_flag_called_events?` | `boolean` | Server-controlled gate for minimal `$feature_flag_called` events, from the top-level `minimal_flag_called_events` field of the flag-definitions payload. If neither this field nor its legacy alias is present, full events are sent. |
+| <a id="property-minimal_flag_called_events"></a> `minimal_flag_called_events?` | `boolean` | Server-controlled gate for minimal `$feature_flag_called` events, from the top-level `minimal_flag_called_events` field of the flag-definitions payload. If this field, its legacy alias and `minimal_flag_called_events_keep` are all absent, full events are sent. |
+| <a id="property-minimal_flag_called_events_keep"></a> `minimal_flag_called_events_keep?` | `string`[] | Event property keys that minimal `$feature_flag_called` events keep when the event has them, from the top-level `minimal_flag_called_events_keep` field of the flag-definitions payload. A non-empty list also turns minimal events on. Absent when the payload had no list. |
 | <a id="property-minimalflagcalledevents"></a> `minimalFlagCalledEvents?` | `boolean` | Legacy alias for minimal_flag_called_events. |
 | <a id="property-property_matching_version"></a> `property_matching_version?` | `number` | Top-level definitions matching version; absent in older caches means legacy matching. |
 | <a id="property-propertymatchingversion"></a> `propertyMatchingVersion?` | `number` | Legacy alias for property_matching_version. |
@@ -5881,7 +5882,8 @@ Supports multiple formats:
 | `featureFlagPayloads` | `object` | - |
 | `featureFlags` | `object` | - |
 | `flags` | `object` | - |
-| `minimalFlagCalledEvents?` | `boolean` | Server-controlled gate for minimal `$feature_flag_called` events. `true` only when the project opted in; omitted otherwise. Absence always means full events. |
+| `minimalFlagCalledEvents?` | `boolean` | Server-controlled gate for minimal `$feature_flag_called` events. `true` only when the project opted in; omitted otherwise. Without this field or a non-empty `minimalFlagCalledEventsKeep`, full events are sent. |
+| `minimalFlagCalledEventsKeep?` | `string`[] | Event property keys that minimal `$feature_flag_called` events keep when the event has them. A non-empty list also turns minimal events on. The server sends it in place of `minimalFlagCalledEvents` when the project's test-account filter reads event properties. |
 | `quotaLimited?` | `string`[] | - |
 | `requestId?` | `string` | - |
 | `sessionRecording?` | `boolean` \| \{\[`key`: `string`\]: `JsonType`; \} | - |

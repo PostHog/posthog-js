@@ -6,6 +6,8 @@ import {
   createFlagsResponseFromFlagsAndPayloads,
   flagDetailsToResults,
   minimizeFlagCalledEventProperties,
+  minimalFlagCalledEventsKeepOf,
+  isMinimalFlagCalledEventsOn,
   MINIMAL_FLAG_CALLED_EVENT_CLIENT_PROPERTIES,
 } from '@/featureFlagUtils'
 import { PostHogFlagsResponse, FeatureFlagDetail, FeatureFlagResult } from '@/types'
@@ -427,11 +429,94 @@ describe('featureFlagUtils', () => {
       })
     })
 
+    // `JSON.parse` makes `__proto__` an own property, which an object literal does not.
+    it.each<[string, string, string[], [string, unknown][]]>([
+      [
+        'an ordinary listed key the event has',
+        '{"environment":"staging"}',
+        ['environment'],
+        [['environment', 'staging']],
+      ],
+      ['an ordinary key that is not listed', '{"environment":"staging"}', [], []],
+      ['a listed key the event lacks', '{}', ['environment'], []],
+      ['a listed key whose value is null', '{"environment":null}', ['environment'], [['environment', null]]],
+      ['a listed inherited member the event lacks', '{}', ['toString', 'constructor'], []],
+      ['a listed own key named like an inherited member', '{"toString":"mine"}', ['toString'], [['toString', 'mine']]],
+      ['a listed __proto__ the event lacks', '{}', ['__proto__'], []],
+      ['a listed own __proto__ holding a string', '{"__proto__":"staging"}', ['__proto__'], [['__proto__', 'staging']]],
+      [
+        'a listed own __proto__ holding an object',
+        '{"__proto__":{"inherited":true}}',
+        ['__proto__'],
+        [['__proto__', { inherited: true }]],
+      ],
+      ['an own __proto__ that is not listed', '{"__proto__":"staging"}', ['environment'], []],
+      [
+        'an own __proto__ listed with other keys',
+        '{"__proto__":{"inherited":true},"environment":"staging"}',
+        ['environment', 'toString', '__proto__'],
+        [
+          ['environment', 'staging'],
+          ['__proto__', { inherited: true }],
+        ],
+      ],
+    ])('keeps %s only as an own property of the event', (_, json, keys, kept) => {
+      const minimal = minimizeFlagCalledEventProperties({ ...flagCall, ...JSON.parse(json) }, keys)
+
+      expect(Object.entries(minimal)).toEqual([...Object.entries(flagCall), ...kept])
+      expect(Object.getPrototypeOf(minimal)).toBe(Object.prototype)
+      expect((minimal as any).inherited).toBeUndefined()
+    })
+
+    it('does not keep a listed key whose value is undefined', () => {
+      const minimal = minimizeFlagCalledEventProperties({ ...flagCall, environment: undefined }, ['environment'])
+
+      expect(Object.keys(minimal)).toEqual(Object.keys(flagCall))
+    })
+
     it('strips the client-only properties from an event marked as a server event', () => {
       expect(minimizeFlagCalledEventProperties({ ...flagCall, ...clientProperties, $is_server: true })).toEqual({
         ...flagCall,
         $is_server: true,
       })
+    })
+  })
+
+  describe('minimalFlagCalledEventsKeepOf', () => {
+    /* eslint-disable no-sparse-arrays */
+    it.each<[string, unknown, string[]]>([
+      ['an absent field', undefined, []],
+      ['null', null, []],
+      ['the boolean true', true, []],
+      ['a string', 'environment', []],
+      ['an object with a length', { 0: 'environment', length: 1 }, []],
+      ['an empty array', [], []],
+      ['an array of strings', ['environment', 'realm'], ['environment', 'realm']],
+      ['an array with a non-string entry', ['environment', 42], []],
+      ['an array with a null entry', ['environment', null], []],
+      ['an array of one empty slot', Array(1), []],
+      ['an array with an empty slot between strings', ['environment', , 'realm'], []],
+      ['an array with a trailing empty slot', Object.assign(['environment'], { length: 2 }), []],
+    ])('reads %s', (_, value, expected) => {
+      const keep = minimalFlagCalledEventsKeepOf(value)
+
+      expect(keep).toEqual(expected)
+      expect(isMinimalFlagCalledEventsOn(undefined, keep)).toBe(expected.length > 0)
+    })
+    /* eslint-enable no-sparse-arrays */
+
+    it.each<[string, (list: unknown[]) => void]>([
+      ['emptied', (list) => (list.length = 0)],
+      ['given another entry', (list) => list.push('plan')],
+      ['given a replaced entry', (list) => (list[0] = 'plan')],
+      ['given a non-string entry', (list) => (list[0] = 42)],
+    ])('keeps the keys it read when the source array is later %s', (_, mutate) => {
+      const source: unknown[] = ['environment', 'realm']
+      const keep = minimalFlagCalledEventsKeepOf(source)
+
+      mutate(source)
+
+      expect(keep).toEqual(['environment', 'realm'])
     })
   })
 })

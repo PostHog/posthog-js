@@ -23,6 +23,7 @@ import {
   isPlainObject,
   isPromise,
   matchFeatureFlagProperty,
+  minimalFlagCalledEventsKeepOf,
   parseFeatureFlagSemver,
   raceWithTimeout,
   relativeDateParseForFeatureFlagMatching,
@@ -97,6 +98,7 @@ function definitionsFingerprint(flagData: FlagDefinitionCacheInput): string {
       cohorts: flagData.cohorts ?? {},
       property_matching_version: flagData.property_matching_version ?? flagData.propertyMatchingVersion,
       minimal_flag_called_events: (flagData.minimal_flag_called_events ?? flagData.minimalFlagCalledEvents) === true,
+      minimal_flag_called_events_keep: minimalFlagCalledEventsKeepOf(flagData.minimal_flag_called_events_keep),
       // Dates without an offset read in it.
       timezone: flagData.timezone,
     },
@@ -209,11 +211,11 @@ type FeatureFlagsPollerOptions = {
   onLoad?: (count: number) => void
   /**
    * Called whenever flag definitions are (re)loaded — from the API, the cache provider, or a
-   * quota reset — with the server gate for minimal `$feature_flag_called` events carried by
-   * that payload. Lets the client keep a single last-writer-wins gate across the local-eval
-   * and remote `/flags` signal sources.
+   * quota reset — with the server gate and keep list for minimal `$feature_flag_called` events
+   * carried by that payload. Lets the client keep a single last-writer-wins setting across the
+   * local-eval and remote `/flags` signal sources.
    */
-  onMinimalFlagCalledEvents?: (enabled: boolean) => void
+  onMinimalFlagCalledEvents?: (gate: boolean, keep: string[]) => void
   customHeaders?: { [key: string]: string }
   cacheProvider?: FlagDefinitionCacheProvider<FlagDefinitionCacheInput>
   strictLocalEvaluation?: boolean
@@ -312,7 +314,7 @@ class FeatureFlagsPoller {
   private failedFirstLoadCount: number = 0
   private strictLocalEvaluation: boolean
   private flagDefinitionsLoadedAt?: number
-  private onMinimalFlagCalledEvents?: (enabled: boolean) => void
+  private onMinimalFlagCalledEvents?: (gate: boolean, keep: string[]) => void
   private evaluationContexts?: readonly string[]
   // Keys present in the definitions payload but dropped by evaluation-context filtering. A kept
   // flag may still depend on one of these; the remote evaluator pre-seeds such flags as false,
@@ -1226,8 +1228,11 @@ class FeatureFlagsPoller {
     this.propertyMatchingVersion = flagData.property_matching_version ?? flagData.propertyMatchingVersion
     this.timeZone = knownTimeZone(flagData.timezone)
     this.loadedSuccessfullyOnce = true
-    // Absence of the field (older cached data, older servers) always means full events.
-    this.onMinimalFlagCalledEvents?.((flagData.minimal_flag_called_events ?? flagData.minimalFlagCalledEvents) === true)
+    // Absence of both fields (older cached data, older servers) always means full events.
+    this.onMinimalFlagCalledEvents?.(
+      (flagData.minimal_flag_called_events ?? flagData.minimalFlagCalledEvents) === true,
+      minimalFlagCalledEventsKeepOf(flagData.minimal_flag_called_events_keep)
+    )
   }
 
   /**
@@ -1647,7 +1652,7 @@ class FeatureFlagsPoller {
           this.cohorts = {}
           this.propertyMatchingVersion = undefined
           this.timeZone = undefined
-          this.onMinimalFlagCalledEvents?.(false)
+          this.onMinimalFlagCalledEvents?.(false, [])
           return
 
         case 403:
@@ -1679,8 +1684,10 @@ class FeatureFlagsPoller {
           this.flagsEtag = res.headers?.get('ETag') ?? undefined
 
           const groupTypeMapping = (responseJson.group_type_mapping as Record<string, string>) || {}
-          // Absence of the field always flips the gate off — fail safe to full events.
+          // Absence of both fields turns minimal events off, so full events are sent.
           const minimalFlagCalledEvents = responseJson.minimal_flag_called_events === true
+          const fetchedKeep = responseJson.minimal_flag_called_events_keep
+          const minimalFlagCalledEventsKeep = minimalFlagCalledEventsKeepOf(fetchedKeep)
           const flags: PostHogFeatureFlag[] = (responseJson.flags as PostHogFeatureFlag[]) ?? []
           const flagData: FlagDefinitionCacheDataWithConfigV2 = {
             flags: flags.filter(isConfigVersion1),
@@ -1695,6 +1702,10 @@ class FeatureFlagsPoller {
           }
           if (typeof responseJson.timezone === 'string') {
             flagData.timezone = responseJson.timezone
+          }
+          // An invalid list reads as empty, so only a valid list has as many keys as the fetched array.
+          if (Array.isArray(fetchedKeep) && minimalFlagCalledEventsKeep.length === fetchedKeep.length) {
+            flagData.minimal_flag_called_events_keep = minimalFlagCalledEventsKeep
           }
           const configV2Flags = flags.filter((flag) => !isConfigVersion1(flag))
           if (configV2Flags.length > 0) {

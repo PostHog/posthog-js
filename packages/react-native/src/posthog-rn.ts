@@ -1804,8 +1804,8 @@ export class PostHog extends PostHogCoreBase {
 
   // The replay debug keys are stamped on every enqueue path, including autocapture, which skips
   // buildPayload. A registered or caller value of the same name wins, except for
-  // `$sdk_debug_pending_queue_size`: the SDK's depth replaces it, and a healthy queue leaves it off. The optional bundle goes only on an event that claimed it. `$snapshot` and a
-  // minimal $feature_flag_called envelope get none.
+  // `$sdk_debug_pending_queue_size`: the SDK's depth replaces it, and a healthy queue leaves it off. The optional bundle goes only on an event that claimed it. `$snapshot` gets
+  // none, and a minimal $feature_flag_called envelope gets only the keys that the project's keep list names.
   private _stampReplayDebugProperties(message: PostHogEventProperties, includeOptionalBundle: boolean): void {
     const properties = (message.properties ?? {}) as { [key: string]: JsonType | undefined }
     // The trigger group keys are registered for the session, so they ride only the event that
@@ -1819,12 +1819,12 @@ export class PostHog extends PostHogCoreBase {
         delete properties[key]
       }
     }
-    if (
-      message.event === '$snapshot' ||
-      (message.event === '$feature_flag_called' &&
-        properties.$feature_flag_has_experiment === false &&
-        this.isMinimalFlagCalledEventsEnabled())
-    ) {
+    const isMinimal =
+      message.event === '$feature_flag_called' &&
+      properties.$feature_flag_has_experiment === false &&
+      this.isMinimalFlagCalledEventsEnabled()
+    const keep = isMinimal ? this.getMinimalFlagCalledEventsKeep() : undefined
+    if (message.event === '$snapshot' || keep?.length === 0) {
       return
     }
     const stamped = { ...properties }
@@ -1835,6 +1835,9 @@ export class PostHog extends PostHogCoreBase {
       debugProperties.$sdk_debug_session_start
     )
     for (const [key, value] of Object.entries(debugProperties)) {
+      if (keep && !keep.includes(key)) {
+        continue
+      }
       if (key === '$sdk_debug_pending_queue_size') {
         stamped[key] = value
       } else if ((includeOptionalBundle || !OPTIONAL_REPLAY_DEBUG_PROPERTIES.has(key)) && stamped[key] == null) {

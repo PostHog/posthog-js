@@ -1119,7 +1119,9 @@ describe('minimal $feature_flag_called events', () => {
         vi.spyOn(window.console, 'error').mockImplementation(() => {})
     })
 
-    const gatedFlagsResponse = (options: { minimalFlagCalledEvents?: boolean; hasExperiment?: boolean } = {}) => ({
+    const gatedFlagsResponse = (
+        options: { minimalFlagCalledEvents?: boolean; keep?: string[]; hasExperiment?: boolean } = {}
+    ) => ({
         flags: {
             'test-flag': {
                 key: 'test-flag',
@@ -1140,6 +1142,7 @@ describe('minimal $feature_flag_called events', () => {
         ...(isUndefined(options.minimalFlagCalledEvents)
             ? {}
             : { minimalFlagCalledEvents: options.minimalFlagCalledEvents }),
+        ...(isUndefined(options.keep) ? {} : { minimalFlagCalledEventsKeep: options.keep }),
     })
 
     const createInstanceWithCapturedEvents = async (config: Record<string, any> = {}, token?: string) => {
@@ -1454,6 +1457,96 @@ describe('minimal $feature_flag_called events', () => {
             $feature_flag: 'test-flag',
             $used_bootstrap_value: true,
             '$feature/test-flag': true,
+        })
+    })
+
+    describe('keep list', () => {
+        it('turns minimal events on and keeps the listed properties the event has', async () => {
+            const { posthog, events } = await createInstanceWithCapturedEvents()
+            posthog.register({ super_prop: 'super_value', environment: 'staging' })
+            posthog.featureFlags.receivedFeatureFlags(
+                gatedFlagsResponse({ keep: ['$screen_height', 'environment', 'not_on_event'], hasExperiment: false })
+            )
+
+            posthog.getFeatureFlag('test-flag')
+
+            const event = findFlagCalledEvent(events)
+            expect(event.properties).toMatchObject({
+                $feature_flag: 'test-flag',
+                $screen_height: expect.any(Number),
+                environment: 'staging',
+            })
+            expect(event.properties).not.toHaveProperty('not_on_event')
+            expect(event.properties).not.toHaveProperty('super_prop')
+            expect(event.properties).not.toHaveProperty('$screen_width')
+            expect(event.properties).not.toHaveProperty('$feature/test-flag')
+        })
+
+        it('never sends the stored list as an event property', async () => {
+            const { posthog, events } = await createInstanceWithCapturedEvents()
+            posthog.featureFlags.receivedFeatureFlags(gatedFlagsResponse({ keep: ['$host'], hasExperiment: false }))
+
+            posthog.capture('custom-event')
+
+            const event = events.find((e) => e.event === 'custom-event')
+            expect(event.properties).not.toHaveProperty('$minimal_flag_called_events')
+        })
+
+        it('sends the full event for an empty list without the gate field', async () => {
+            const { posthog, events } = await createInstanceWithCapturedEvents()
+            posthog.register({ super_prop: 'super_value' })
+            posthog.featureFlags.receivedFeatureFlags(gatedFlagsResponse({ keep: [], hasExperiment: false }))
+
+            posthog.getFeatureFlag('test-flag')
+
+            expect(findFlagCalledEvent(events).properties).toMatchObject({
+                super_prop: 'super_value',
+                '$feature/test-flag': true,
+            })
+        })
+
+        it('sends the full event once a later response has no list', async () => {
+            const { posthog, events } = await createInstanceWithCapturedEvents()
+            posthog.register({ super_prop: 'super_value' })
+            posthog.featureFlags.receivedFeatureFlags(gatedFlagsResponse({ keep: ['$host'], hasExperiment: false }))
+            posthog.featureFlags.receivedFeatureFlags(gatedFlagsResponse({ hasExperiment: false }))
+
+            posthog.getFeatureFlag('test-flag')
+
+            expect(findFlagCalledEvent(events).properties).toMatchObject({ super_prop: 'super_value' })
+        })
+
+        it('sends the full event once an older SDK on the same storage turns the gate off', async () => {
+            const { posthog, events } = await createInstanceWithCapturedEvents()
+            posthog.register({ super_prop: 'super_value' })
+            posthog.featureFlags.receivedFeatureFlags(gatedFlagsResponse({ keep: ['$host'], hasExperiment: false }))
+            // A release that does not know the list writes only the boolean.
+            posthog.persistence!.register({ $minimal_flag_called_events: false })
+
+            posthog.getFeatureFlag('test-flag')
+
+            expect(findFlagCalledEvent(events).properties).toMatchObject({ super_prop: 'super_value' })
+        })
+
+        it('keeps the listed properties after a reload backed by the same persistence', async () => {
+            const persistenceName = `keep-reload-test-${uuidv7()}`
+            const { posthog: firstInstance } = await createInstanceWithCapturedEvents({
+                persistence: 'localStorage',
+                persistence_name: persistenceName,
+            })
+            firstInstance.featureFlags.receivedFeatureFlags(
+                gatedFlagsResponse({ keep: ['$screen_height'], hasExperiment: false })
+            )
+
+            const { posthog: reloadedInstance, events } = await createInstanceWithCapturedEvents({
+                persistence: 'localStorage',
+                persistence_name: persistenceName,
+            })
+            reloadedInstance.getFeatureFlag('test-flag')
+
+            const event = findFlagCalledEvent(events)
+            expect(event.properties.$screen_height).toEqual(expect.any(Number))
+            expect(event.properties).not.toHaveProperty('$screen_width')
         })
     })
 
