@@ -36,6 +36,10 @@
         {
             "name": "scenario",
             "definition": "A GIVEN/WHEN/THEN case under a requirement in a PostHog/sdk-specs capability spec; invariants cite the requirement or scenario they come from."
+        },
+        {
+            "name": "workload identity",
+            "definition": "A way for a server SDK to load local-evaluation flag definitions without a stored key: it exchanges the OIDC token the platform issues to the workload for a short-lived PostHog token."
         }
     ]
 }

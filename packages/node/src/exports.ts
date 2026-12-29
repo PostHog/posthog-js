@@ -12,6 +12,9 @@ export type { CaptureDroppedEvent, CaptureErrorParams } from '@posthog/core/capt
 export type { CaptureEndpoint } from '@posthog/core/capture-v1'
 export { EmailError } from './emails/errors'
 export type { EmailErrorName } from './emails/errors'
+export { WorkloadIdentityError } from './workload-identity/errors'
+export { fileSubjectToken, gcpSubjectToken } from './workload-identity/subject-tokens'
+export type { SubjectTokenSource, WorkloadExchangeEvent, WorkloadIdentity } from './workload-identity/types'
 export { RemoteConfigPayloadError } from './remote-config-errors'
 export type {
   BatchCodeEmailOptions,

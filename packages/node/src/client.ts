@@ -123,6 +123,7 @@ import { getEventContext } from './extensions/context/event-context'
 import { DEFAULT_EMAIL_REQUEST_MAX_RETRIES, DEFAULT_EMAIL_REQUEST_TIMEOUT_MS, EmailSender } from './emails/emails'
 import type { Emails } from './emails/types'
 import { resolveNodeLogsConfig } from './logs-config'
+import { resolveWorkloadIdentity } from './workload-identity/config'
 
 const MINIMUM_POLLING_INTERVAL = 5 * 1000
 // setTimeout fires after 1ms for any delay above this, which would defeat the minimum.
@@ -638,6 +639,20 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
    * })
    * ```
    *
+   * @example
+   * ```ts
+   * // With workload identity for local evaluation: no stored secret key
+   * import { PostHog, fileSubjectToken } from 'posthog-node'
+   *
+   * const client = new PostHog('<ph_project_api_key>', {
+   *   host: 'https://us.i.posthog.com',
+   *   workloadIdentity: {
+   *     projectId: 12345,
+   *     subjectToken: fileSubjectToken('/var/run/secrets/posthog/token'),
+   *   },
+   * })
+   * ```
+   *
    * {@label Initialization}
    *
    * @param apiKey - Your PostHog project API key (`phc_...`)
@@ -645,6 +660,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
    */
   constructor(apiKey: string, options: PostHogOptions = {}) {
     options = resolveRenamedOptions(options)
+    // Before super(), so a rejected configuration starts nothing.
+    const workloadIdentity = resolveWorkloadIdentity(options, normalizeHost(options.host))
     const normalizedApiKey = normalizeApiKey(apiKey)
     const keyProblem = apiKeyProblem(normalizedApiKey)
     const normalizedOptions = {
@@ -696,7 +713,10 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       this.options.waitUntilMaxWaitMs = Math.max(normalizedOptions.waitUntilMaxWaitMs, 0)
     }
 
-    if (!this.disabled && (normalizedOptions.personalApiKey || normalizedOptions.flagDefinitionCacheProvider)) {
+    if (
+      !this.disabled &&
+      (normalizedOptions.personalApiKey || workloadIdentity || normalizedOptions.flagDefinitionCacheProvider)
+    ) {
       if (normalizedOptions.personalApiKey?.includes('phc_')) {
         throw new Error(
           'A project API key ("phc_...") was provided as secretKey or personalApiKey. Pass the project API key as the first constructor argument. For local evaluation, set secretKey (or the deprecated personalApiKey alias) to a server-only Project Secret API Key ("phs_...") or Personal API Key ("phx_...") with feature flag read access.'
@@ -715,6 +735,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
         this.featureFlagsPoller = new FeatureFlagsPoller({
           pollingInterval: this.options.featureFlagsPollingInterval,
           personalApiKey: normalizedOptions.personalApiKey,
+          workloadIdentity,
           projectApiKey: normalizedApiKey,
           timeout: normalizedOptions.requestTimeout ?? 10000, // 10 seconds
           host: this.host,
