@@ -1233,6 +1233,10 @@ function record<T = eventWithTime>(
         if (iframeId !== -1 && isObserved) {
           if (isObserved()) return;
           runAndDetachIframeCleanup?.(iframeId);
+          // A rewrite can bypass the normal mutation batch that releases
+          // nested iframes after their elements leave the mirror.
+          cleanupDetachedIframeObservers?.();
+          iframeManager.cleanupDetachedIframes();
         }
         const stopObserving = observe(doc);
         if (typeof stopObserving === 'function') {

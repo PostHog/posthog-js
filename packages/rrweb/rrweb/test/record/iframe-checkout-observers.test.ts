@@ -76,6 +76,29 @@ describe('same-origin iframe observers across checkouts', () => {
     expect(textEvents).toHaveLength(1);
   });
 
+  it('releases a nested iframe when its parent document is rewritten', async () => {
+    const iframe = await start();
+    const doc = iframe.contentDocument!;
+    const nested = doc.createElement('iframe');
+    doc.body.appendChild(nested);
+    await vi.waitFor(() => expect(mutationBuffers).toHaveLength(3));
+    const nestedId = record.mirror.getId(nested);
+    expect(nestedId).toBeGreaterThan(0);
+    const remove = vi.spyOn(IframeManager.prototype, 'removeIframeById');
+
+    doc.open();
+    doc.write('<p>replacement</p>');
+    doc.close();
+    // Unlike Chrome, jsdom keeps the document listeners. Suppress the
+    // listener probe and fire load before the removal records are delivered.
+    vi.spyOn(doc, 'dispatchEvent').mockReturnValueOnce(true);
+    iframe.dispatchEvent(new Event('load'));
+
+    expect(remove).toHaveBeenCalledWith(nestedId);
+    expect(record.mirror.has(nestedId)).toBe(false);
+    expect(mutationBuffers).toHaveLength(2);
+  });
+
   it('observes a document again after its pagehide cleanup', async () => {
     const iframe = await start();
     iframe.contentWindow!.dispatchEvent(new Event('pagehide'));
