@@ -47,7 +47,7 @@ export class SiteApps implements Extension {
         if (this._instance.config.opt_in_site_apps && !this.isEnabled) {
             logger.critical('opt_in_site_apps is ignored: require_subresource_integrity disables site apps')
         }
-        if (this.isEnabled) {
+        if (this.isEnabled && !this._stopBuffering && !this._eventCapturedListenerRegistered) {
             const stop = this._instance._addCaptureHook(this._eventCollector.bind(this))
             this._stopBuffering = () => {
                 stop()
@@ -321,6 +321,7 @@ export class SiteApps implements Extension {
         }
 
         let hasInitReturned = false
+        let callbackCalled = false
         const onLoaded = (success: boolean) => {
             app.errored = !success
             app.loaded = true
@@ -340,6 +341,10 @@ export class SiteApps implements Extension {
                         posthog: this._instance,
                         callback: (success) => {
                             restore()
+                            if (callbackCalled) {
+                                return
+                            }
+                            callbackCalled = true
                             onLoaded(success)
                         },
                     }),
@@ -350,6 +355,7 @@ export class SiteApps implements Extension {
             }
             hasInitReturned = true
         } catch (e) {
+            callbackCalled = true
             logger.error(APP_INIT_ERROR + loader.id, e)
             onLoaded(false)
         }
