@@ -2,6 +2,7 @@ import './entrypoints/default-extensions'
 import { init_as_module } from './posthog-core'
 
 export { PostHog } from './posthog-core'
+export { obscurePath } from './utils/obscure-path'
 export * from './types'
 export {
     DisplaySurveyType,
