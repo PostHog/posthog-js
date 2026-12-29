@@ -1,7 +1,9 @@
-import { window } from '@posthog/browser-common/utils/globals'
+import { document, window } from '@posthog/browser-common/utils/globals'
 import { PostHog } from './posthog-core'
 import { addEventListener } from '@posthog/browser-common/utils/general-utils'
 import { isArray, trySafe } from '@posthog/core'
+
+const CONTENT_HEIGHT_CHECK_INTERVAL_MS = 250
 
 export interface ScrollContext {
     // scroll is how far down the page the user has scrolled,
@@ -22,8 +24,6 @@ export class ScrollManager {
     // The first sample after a reset can read the previous page, because some routers (e.g. the Next.js Pages Router)
     // call pushState before rendering the new page. The next real measurement replaces it if the content height changed.
     private _hasProvisionalSample = false
-    private _contentResizeObserver: ResizeObserver | undefined
-    private _observedRoot: Element | undefined
 
     constructor(private _instance: PostHog) {}
 
@@ -42,7 +42,6 @@ export class ScrollManager {
 
         // Not _measure: this sample must stay provisional
         setTimeout(this._updateScrollData, 0)
-        trySafe(() => this._observeContentResize())
 
         return ctx
     }
@@ -62,38 +61,21 @@ export class ScrollManager {
         this._updateScrollData()
     }
 
-    private _onContentResize = () => {
-        const el = this.scrollElement()
-        if (!el) {
+    // Leaving an unscrolled long page for a short one fires no scroll event, so check the content height instead
+    private _checkContentHeight = () => {
+        // Reading the height can force a layout that browsers skip in hidden tabs. In a hidden iframe, Firefox reports
+        // that the window and all content have no height.
+        if (document?.hidden || !window?.innerHeight) {
             return
         }
-        if (el !== this._observedRoot) {
-            trySafe(() => this._observeContentResize())
-        }
-        // ResizeObserver also fires once on observe(), possibly before the new page renders
-        if (this._context && el.scrollHeight !== this._context.maxContentHeight && this._instance.is_capturing()) {
+        const el = this.scrollElement()
+        if (
+            el &&
+            this._context &&
+            el.scrollHeight !== this._context.maxContentHeight &&
+            this._instance.is_capturing()
+        ) {
             this._measure()
-        }
-    }
-
-    // Leaving an unscrolled long page for a short one fires no scroll event, so watch the content height instead
-    private _observeContentResize() {
-        const ResizeObserverImpl = window?.ResizeObserver
-        if (this._instance.config.disable_scroll_properties || !ResizeObserverImpl) {
-            return
-        }
-        const el = this.scrollElement()
-        if (!el) {
-            return
-        }
-        this._contentResizeObserver = this._contentResizeObserver ?? new ResizeObserverImpl(this._onContentResize)
-        this._contentResizeObserver.disconnect()
-        this._contentResizeObserver.observe(el)
-        this._observedRoot = el
-        // A fixed-height root (html { height: 100% }) doesn't resize with its content, but an auto-height body does
-        const body = window?.document?.body
-        if (!this._scrollRoot && body) {
-            this._contentResizeObserver.observe(body)
         }
     }
 
@@ -125,6 +107,14 @@ export class ScrollManager {
         addEventListener(window, 'scroll', this._measure, { capture: true })
         addEventListener(window, 'scrollend', this._measure, { capture: true })
         addEventListener(window, 'resize', this._measure)
+
+        if (window) {
+            // A ResizeObserver on the page would make browsers report "ResizeObserver loop" errors whenever another
+            // resize callback changes the page height. zone.js keeps the original timer under this name, and its own
+            // version would run Angular's change detection on every check.
+            const setNativeInterval: typeof setInterval = (window as any).__zone_symbol__setInterval || setInterval
+            setNativeInterval(() => trySafe(this._checkContentHeight), CONTENT_HEIGHT_CHECK_INTERVAL_MS)
+        }
     }
 
     public scrollElement(): Element | undefined {
