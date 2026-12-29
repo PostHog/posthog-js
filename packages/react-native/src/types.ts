@@ -291,6 +291,9 @@ export type PostHogSessionReplayConfig = {
    * launch's setting until this SDK sets the plugin up. After a launch that turned it off, a launch in which this SDK
    * never does that, such as one that stays on native screens, records no native requests.
    *
+   * If the plugin already runs the native SDK for another project in the same app process, `false` also turns off
+   * network recording in that project's replay (on iOS with `@posthog/react-native-plugin` `3.3.0` or later).
+   *
    * @default true
    */
   captureNetworkTelemetry?: boolean
@@ -343,6 +346,8 @@ export type PostHogSessionReplayConfig = {
    * not even the URL, status or timing. With them, a body read with `json()` is recorded only if `json()` reads it
    * through the response's own `text()`, as `expo/fetch` does. Response bodies of an `XMLHttpRequest` with
    * `responseType` `'json'` aren't recorded.
+   * Request bodies are recorded only if they are a string, `URLSearchParams` or a buffer. `FormData`, `Blob`, file
+   * and stream bodies aren't recorded.
    * When enabled, JavaScript owns network request capture and native network recording is turned off at setup.
    * Requests that don't go through the global `fetch` or `XMLHttpRequest`, such as native image loads, are then
    * not recorded.
@@ -369,6 +374,8 @@ export type PostHogSessionReplayConfig = {
    * When supplied, JavaScript owns network request capture and native network recording is turned off at setup.
    * Requests that don't go through the global `fetch` or `XMLHttpRequest`, such as native image loads, are then
    * not recorded.
+   * Native network recording is also turned off when the native SDK runs for another project. That project's replay
+   * then has no network requests, unless one of its own clients sets a network option.
    * On iOS this doesn't apply when app code sets up `PostHogSDK.shared` itself: native network recording
    * keeps the app's setting, so this callback doesn't see those requests, and JavaScript headers and bodies
    * aren't captured. To turn native recording off, set `sessionReplayConfig.captureNetworkTelemetry` to
