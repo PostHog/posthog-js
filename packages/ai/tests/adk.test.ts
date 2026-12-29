@@ -389,29 +389,64 @@ describe('PostHogADKPlugin', () => {
     ])
   })
 
-  it('captures file and code execution parts in both input and output', async () => {
+  it('captures file, code execution and server-side tool parts in both input and output', async () => {
     const ctx = createContext()
-    const fileData = { fileUri: 'https://files.example/abc', mimeType: 'image/png' }
     const executableCode = { language: 'PYTHON', code: 'print(2)' }
+    const codeExecutionResult = { outcome: 'OUTCOME_OK', output: '2\n' }
+    const parts = [
+      { fileData: { fileUri: 'https://files.example/abc', mimeType: 'image/png' } },
+      { fileData: { fileUri: 'https://files.example/def', mimeType: 'audio/mp3' } },
+      { executableCode },
+      { codeExecutionResult },
+      { toolCall: { id: 'tool_1', toolType: 'GOOGLE_SEARCH_WEB', args: { maxResults: 3 } } },
+      { toolResponse: { id: 'tool_1', toolType: 'GOOGLE_SEARCH_WEB', response: { pageTitle: 'PostHog' } } },
+    ]
     const content = [
       { type: 'image', file_data: { file_uri: 'https://files.example/abc', mime_type: 'image/png' } },
+      { type: 'audio', file_data: { file_uri: 'https://files.example/def', mime_type: 'audio/mp3' } },
       { type: 'executable_code', executable_code: executableCode },
+      { type: 'code_execution_result', code_execution_result: codeExecutionResult },
+      { type: 'tool_call', tool_call: { id: 'tool_1', tool_type: 'GOOGLE_SEARCH_WEB', args: { maxResults: 3 } } },
+      {
+        type: 'tool_response',
+        tool_response: { id: 'tool_1', tool_type: 'GOOGLE_SEARCH_WEB', response: { pageTitle: 'PostHog' } },
+      },
     ]
     await plugin.beforeModelCallback({
       callbackContext: ctx,
       llmRequest: createRequest({
-        contents: [{ role: 'user', parts: [{ fileData }, { executableCode }] }],
+        contents: [{ role: 'user', parts }],
         config: {},
       }),
     })
     await plugin.afterModelCallback({
       callbackContext: ctx,
-      llmResponse: createResponse({ content: { role: 'model', parts: [{ fileData }, { executableCode }] } }),
+      llmResponse: createResponse({ content: { role: 'model', parts } }),
     })
 
     const props = capturedEvent(client).properties
     expect(props.$ai_input).toEqual([{ role: 'user', content }])
     expect(props.$ai_output_choices).toEqual([{ role: 'assistant', content }])
+  })
+
+  it.each([false, true])('redacts base64 media in code output unless full capture is on (%s)', async (fullCapture) => {
+    ;(client as any).enableFullAiCapture = fullCapture
+    const ctx = createContext()
+    const dataUrl = `data:image/png;base64,${'A'.repeat(2000)}`
+    const parts = [{ codeExecutionResult: { outcome: 'OUTCOME_OK', output: dataUrl } }]
+    await plugin.beforeModelCallback({
+      callbackContext: ctx,
+      llmRequest: createRequest({ contents: [{ role: 'user', parts }], config: {} }),
+    })
+    await plugin.afterModelCallback({
+      callbackContext: ctx,
+      llmResponse: createResponse({ content: { role: 'model', parts } }),
+    })
+
+    const props = capturedEvent(client).properties
+    const output = fullCapture ? dataUrl : '[base64 image/png redacted]'
+    expect(props.$ai_input[0].content[0].code_execution_result.output).toBe(output)
+    expect(props.$ai_output_choices[0].content[0].code_execution_result.output).toBe(output)
   })
 
   it('correlates multiple sequential model calls within one invocation (FIFO)', async () => {
