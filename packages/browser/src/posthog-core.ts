@@ -4291,6 +4291,7 @@ export class PostHog implements PostHogInterface {
         // independent so a failure cannot leave the remaining subscriptions installed.
         for (const cleanup of [
             () => this.sessionRecording?.dispose(),
+            () => this.scrollManager.dispose(),
             () => this.logs?.flushLogs('sendBeacon'),
             () => this.metrics?.flush('sendBeacon'),
             () => this.metrics?.dispose(),
