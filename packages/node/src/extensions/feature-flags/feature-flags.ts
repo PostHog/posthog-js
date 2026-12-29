@@ -290,6 +290,9 @@ class FeatureFlagsPoller {
   private loadingPromise?: Promise<void>
   // Whether the load in `loadingPromise` waits for a workload token exchange. One that a flag read started doesn't.
   private loadWaitsForExchange = true
+  // Resolves when the load in `loadingPromise` starts to wait for a token exchange that flag reads must not wait for.
+  private readsReleased?: Promise<void>
+  private releaseReads?: () => void
   // Settles when the cache provider call in progress does, including one that timed out.
   private pendingCacheProviderCall?: Promise<void>
   private pendingCacheProviderCallAbandoned = false
@@ -352,6 +355,7 @@ class FeatureFlagsPoller {
         headers: customHeaders,
         timeoutMs: timeout,
         stopSignal: this.pollerStopController.signal,
+        onWaitForLaterExchange: () => this.releaseReads?.(),
       })
     }
     void this.startOrJoinLoad(true)
@@ -1412,19 +1416,14 @@ class FeatureFlagsPoller {
       return
     }
 
-    return this.startOrJoinLoad(forceReload)
+    const load = this.startOrJoinLoad(forceReload)
+    return forceReload || !this.readsReleased ? load : Promise.race([load, this.readsReleased])
   }
 
-  /**
-   * Whether a flag read goes on without a load because of the workload token: joining the load in flight would wait for
-   * a token exchange, or a new load could not send its request.
-   */
+  /** Whether a load that a flag read starts would have no workload token to send its request with. */
   private readSkipsLoad(): boolean {
-    if (!this.workloadTokens) {
+    if (!this.workloadTokens || this.loadingPromise) {
       return false
-    }
-    if (this.loadingPromise) {
-      return this.loadWaitsForExchange && this.workloadTokens.isExchangingAgain()
     }
     // With polling off, only reads look in the provider's cache again, which needs no token. Their backoff limits that.
     const readsPollTheCache = this.cacheProvider !== undefined && this.pollingInterval === null
@@ -1450,6 +1449,9 @@ class FeatureFlagsPoller {
         return
       }
       this.loadWaitsForExchange = waitForExchange
+      if (this.workloadTokens) {
+        this.readsReleased = new Promise((resolve) => (this.releaseReads = resolve))
+      }
       this.loadingPromise = this._loadFeatureFlags(waitForExchange)
         .catch((err) => this.logMsgIfDebug(() => console.debug(`[FEATURE FLAGS] Failed to load feature flags: ${err}`)))
         .finally(() => {

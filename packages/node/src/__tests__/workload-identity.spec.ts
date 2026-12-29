@@ -681,6 +681,24 @@ describe('workload identity', () => {
       expect(await readFlag()).toBe(true)
     })
 
+    it('stops waiting for a poll it joined when that poll starts to wait for an exchange', async () => {
+      posthog.exchangeQueue = [issue('workload-token-1'), { ...issue('workload-token-2'), delayMs: 5 * SECOND }]
+      posthog.definitionsQueue = [{ status: 500 }, { status: 401, delayMs: SECOND }]
+      await start({}, { featureFlagsPollingInterval: 30 * SECOND })
+      await advance(30 * SECOND)
+      expect(posthog.definitions).toHaveLength(2)
+
+      let settled = false
+      const read = client!.getFeatureFlag('beta-ui', 'user').then(() => (settled = true))
+      await advance(500)
+      expect(settled).toBe(false)
+      await advance(SECOND)
+      expect(settled).toBe(true)
+      await read
+      await advance(5 * SECOND)
+      expect(await readFlag()).toBe(true)
+    })
+
     const missingCache = (): FlagDefinitionCacheProvider => ({
       shouldFetchFlagDefinitions: vi.fn(() => true),
       getFlagDefinitions: vi.fn(() => undefined),
@@ -752,6 +770,38 @@ describe('workload identity', () => {
     client!.debug()
     await refresh()
     expect(JSON.stringify([logs, events, errors.map(String)])).not.toMatch(/(subject|workload)-token-secret/)
+  })
+
+  it.each([
+    ['the subject token', 400, { subject_token: 'subject-token-1', form: ['assertion=subject-token-1'] }],
+    ['a workload token', 203, { access_token: 'workload-token-secret', expires_in: 3600 }],
+  ])('removes %s that a refusal echoes, and keeps the other fields', async (_, status, fields) => {
+    posthog.exchangeDefault = {
+      status,
+      body: { error_description: `refused ${Object.values(fields)[0]}`, approval_url: 'https://a.example', ...fields },
+    }
+    await start()
+    const [{ error }] = events as { error: WorkloadIdentityError }[]
+    expect(error.details).toMatchObject({ approval_url: 'https://a.example' })
+    expect(error.message).toBe('refused [redacted]')
+    expect(JSON.stringify([logs, error.details, errors.map(String)])).not.toMatch(
+      /subject-token-1|workload-token-secret/
+    )
+  })
+
+  it('releases a 401 response before it exchanges again', async () => {
+    const cancel = vi.fn(async () => {
+      expect(posthog.exchanges).toHaveLength(1)
+    })
+    const fetch = async (url: string, init: any): Promise<any> => {
+      const response = await posthog.fetch(url, init)
+      return response.status === 401 ? { ...response, body: { cancel } } : response
+    }
+    posthog.definitionsQueue = [{ status: 401 }]
+    await start({}, { fetch })
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(posthog.exchanges).toHaveLength(2)
+    expect(client!.isLocalEvaluationReady()).toBe(true)
   })
 
   it('cancels an exchange at shutdown without reporting it', async () => {

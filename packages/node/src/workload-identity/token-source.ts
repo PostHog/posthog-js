@@ -44,6 +44,8 @@ type WorkloadTokenSourceOptions = {
   timeoutMs?: number
   /** Aborted when the client shuts down, which cancels an exchange in flight without reporting it. */
   stopSignal: AbortSignal
+  /** Called when a load starts to wait for an exchange after the client's first one. */
+  onWaitForLaterExchange: () => void
 }
 
 /**
@@ -100,6 +102,7 @@ export class WorkloadTokenSource {
     const now = Date.now()
     const cached = this.validToken(now)
     if (cached !== undefined && cached !== token) {
+      releaseBody(response)
       return request(cached)
     }
     if (!this.inflight && now - this.unauthorizedExchangeAt < UNAUTHORIZED_EXCHANGE_INTERVAL_MS) {
@@ -107,10 +110,12 @@ export class WorkloadTokenSource {
       return response
     }
     this.issued = undefined
+    if (!this.inflight && now < this.retryAt) {
+      return response
+    }
+    // Before the exchange, which can need the same connection.
+    releaseBody(response)
     if (!this.inflight) {
-      if (now < this.retryAt) {
-        return response
-      }
       this.unauthorizedExchangeAt = now
       this.startExchange()
     }
@@ -118,15 +123,10 @@ export class WorkloadTokenSource {
     return newToken === undefined ? undefined : request(newToken)
   }
 
-  /** Whether an exchange after the client's first one is in flight. Flag reads must not wait for it. */
-  isExchangingAgain(): boolean {
-    return this.hasExchanged && this.inflight !== undefined
-  }
-
   /** Whether a load that doesn't wait would only skip its request: no valid token, and no exchange it could start. */
   hasNoTokenForNow(): boolean {
     const now = Date.now()
-    return this.validToken(now) === undefined && (this.isExchangingAgain() || now < this.retryAt)
+    return this.validToken(now) === undefined && (this.inflight !== undefined || now < this.retryAt)
   }
 
   private validToken(now: number): string | undefined {
@@ -148,7 +148,10 @@ export class WorkloadTokenSource {
 
   /** The valid token once the exchange in flight, if any and if waited for, has completed. */
   private async tokenFromExchange(waitForExchange: boolean): Promise<string | undefined> {
-    if (waitForExchange) {
+    if (waitForExchange && this.inflight) {
+      if (this.hasExchanged) {
+        this.options.onWaitForLaterExchange()
+      }
       await this.inflight
     }
     const token = this.validToken(Date.now())
@@ -318,8 +321,24 @@ export class WorkloadTokenSource {
       signal,
     })
     const fields = replyFields(parseJson(await response.text()))
-    return response.status === 200 ? readIssuedToken(fields, sentAt) : readRefusal(response, fields)
+    return response.status === 200
+      ? readIssuedToken(fields, sentAt)
+      : readRefusal(response, withoutTokens(fields, [subjectToken, text(fields.access_token)]))
   }
+}
+
+/** Lets a response that nobody reads give its connection back. Not awaited: a custom fetch's cancel may never settle. */
+function releaseBody(response: PostHogFetchResponse): void {
+  void Promise.resolve(response.body?.cancel()).catch(() => {})
+}
+
+/** Removes tokens that a refusal echoes, since its fields go to logs, `onExchange` and the client's `error` event. */
+function withoutTokens(fields: Record<string, unknown>, tokens: (string | undefined)[]): Record<string, unknown> {
+  return JSON.parse(JSON.stringify(fields), (_, value) =>
+    typeof value === 'string'
+      ? tokens.reduce<string>((result, token) => (token ? result.split(token).join('[redacted]') : result), value)
+      : value
+  )
 }
 
 function subjectTokenUnavailable(message: string): WorkloadIdentityError {
