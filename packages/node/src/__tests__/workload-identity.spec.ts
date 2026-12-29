@@ -789,7 +789,7 @@ describe('workload identity', () => {
         access_token: 'secret-a',
         refresh_token: 'secret-b',
         data: [{ id_token: 'secret-c' }],
-        note: 'got secret-a',
+        note: 'got secret-a and secret-c',
         expires_in: 3600,
       },
     ],

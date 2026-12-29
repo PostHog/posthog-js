@@ -323,10 +323,7 @@ export class WorkloadTokenSource {
     const fields = replyFields(parseJson(await response.text()))
     return response.status === 200
       ? readIssuedToken(fields, sentAt)
-      : readRefusal(
-          response,
-          replyFields(withoutTokens(fields, [subjectToken, text(fields.access_token) ?? subjectToken]))
-        )
+      : readRefusal(response, withoutTokens(fields, subjectToken))
   }
 }
 
@@ -335,30 +332,40 @@ function releaseBody(response: PostHogFetchResponse): void {
   void Promise.resolve(response.body?.cancel()).catch(() => {})
 }
 
-const REDACTED = '[redacted]'
 const TOKEN_FIELDS = new Set(['access_token', 'refresh_token', 'id_token', 'subject_token'])
 
-/**
- * Removes tokens from a refusal, since its fields go to logs, `onExchange` and the client's `error` event: the given
- * tokens wherever they appear, in object keys too, and the value of every token field.
- */
-function withoutTokens(value: unknown, tokens: string[]): unknown {
-  const redact = (part: string): string => tokens.reduce((result, token) => result.split(token).join(REDACTED), part)
+/** The value of every token field in a response, at any depth. */
+function tokensIn(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.flatMap(tokensIn)
+  }
+  return Object.entries(replyFields(value)).flatMap(([key, item]) => {
+    const token = TOKEN_FIELDS.has(key) ? text(item) : undefined
+    return token === undefined ? tokensIn(item) : [token]
+  })
+}
+
+/** Replaces the tokens wherever they appear in a response, in object keys too. */
+function redactTokens(value: unknown, tokens: string[]): unknown {
+  const redact = (part: string): string =>
+    tokens.reduce((result, token) => result.split(token).join('[redacted]'), part)
   if (typeof value === 'string') {
     return redact(value)
   }
   if (Array.isArray(value)) {
-    return value.map((item) => withoutTokens(item, tokens))
+    return value.map((item) => redactTokens(item, tokens))
   }
   if (!isRecord(value)) {
     return value
   }
-  return Object.fromEntries(
-    Object.entries(value).map(([key, item]) => [
-      redact(key),
-      TOKEN_FIELDS.has(key) ? REDACTED : withoutTokens(item, tokens),
-    ])
-  )
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [redact(key), redactTokens(item, tokens)]))
+}
+
+/** A refusal's fields go to logs, `onExchange` and the client's `error` event, so they must hold no token. */
+function withoutTokens(fields: Record<string, unknown>, subjectToken: string): Record<string, unknown> {
+  // Longest first, so that a token that contains another is replaced whole.
+  const tokens = [subjectToken, ...tokensIn(fields)].sort((a, b) => b.length - a.length)
+  return replyFields(redactTokens(fields, tokens))
 }
 
 function subjectTokenUnavailable(message: string): WorkloadIdentityError {
