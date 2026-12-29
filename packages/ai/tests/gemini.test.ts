@@ -508,6 +508,21 @@ describe.each(ENTRIES)('PostHogGemini (%s entry)', (entry) => {
         block: { type: 'video', file_data: { file_uri: 'https://files.example/abc', mime_type: 'video/mp4' } },
       },
       {
+        name: 'an audio file',
+        part: { fileData: { fileUri: 'https://files.example/abc', mimeType: 'audio/mp3' } },
+        block: { type: 'audio', file_data: { file_uri: 'https://files.example/abc', mime_type: 'audio/mp3' } },
+      },
+      {
+        name: 'an image file with an uppercase MIME type',
+        part: { fileData: { fileUri: 'https://files.example/abc', mimeType: 'IMAGE/PNG' } },
+        block: { type: 'image', file_data: { file_uri: 'https://files.example/abc', mime_type: 'IMAGE/PNG' } },
+      },
+      {
+        name: 'a file with a non-string MIME type',
+        part: { fileData: { fileUri: 'https://files.example/abc', mimeType: 123 } },
+        block: { type: 'file', file_data: { file_uri: 'https://files.example/abc', mime_type: 123 } },
+      },
+      {
         name: 'a named PDF file',
         part: { fileData: { fileUri: 'gs://bucket/report.pdf', mimeType: 'application/pdf', displayName: 'report' } },
         block: {
@@ -552,6 +567,26 @@ describe.each(ENTRIES)('PostHogGemini (%s entry)', (entry) => {
           tool_response: { id: 'tool_1', tool_type: 'GOOGLE_SEARCH_WEB', response: { pageTitle: 'PostHog' } },
         },
       },
+      {
+        name: 'a server-side tool call with only a type',
+        part: { toolCall: { toolType: 'URL_CONTEXT' } },
+        block: { type: 'tool_call', tool_call: { tool_type: 'URL_CONTEXT' } },
+      },
+      {
+        name: 'a server-side tool response with only a type',
+        part: { toolResponse: { toolType: 'URL_CONTEXT' } },
+        block: { type: 'tool_response', tool_response: { tool_type: 'URL_CONTEXT' } },
+      },
+      {
+        name: 'executable code next to undefined part kinds',
+        part: {
+          inlineData: undefined,
+          functionCall: undefined,
+          functionResponse: undefined,
+          executableCode: { language: 'PYTHON', code: 'print(2)' },
+        },
+        block: { type: 'executable_code', executable_code: { language: 'PYTHON', code: 'print(2)' } },
+      },
     ]
 
     const captureParts = async (method: 'generateContent' | 'generateContentStream', parts: any[], options = {}) => {
@@ -579,8 +614,8 @@ describe.each(ENTRIES)('PostHogGemini (%s entry)', (entry) => {
         const original = structuredClone(part)
         const properties = await captureParts(method, [part])
 
-        expect(properties['$ai_input']).toEqual([{ role: 'user', content: [block] }])
-        expect(properties['$ai_output_choices']).toEqual([{ role: 'assistant', content: [block] }])
+        expect(properties['$ai_input']).toStrictEqual([{ role: 'user', content: [block] }])
+        expect(properties['$ai_output_choices']).toStrictEqual([{ role: 'assistant', content: [block] }])
         expect(part).toEqual(original)
       })
 
@@ -605,6 +640,65 @@ describe.each(ENTRIES)('PostHogGemini (%s entry)', (entry) => {
         )
         expect(properties['$ai_input']).toBeNull()
         expect(properties['$ai_output_choices']).toBeNull()
+      })
+    })
+
+    describe('streamed part order', () => {
+      const code = { executableCode: { language: 'PYTHON', code: 'print(2+2)' } }
+      const result = { codeExecutionResult: { outcome: 'OUTCOME_OK', output: '4\n' } }
+      const codeBlock = { type: 'executable_code', executable_code: code.executableCode }
+      const resultBlock = { type: 'code_execution_result', code_execution_result: result.codeExecutionResult }
+
+      test.each([
+        {
+          name: 'text around code execution in separate chunks',
+          chunks: [
+            [{ text: 'Compu' }],
+            [{ text: 'ting...' }],
+            [code],
+            [result],
+            [{ text: 'Answer ' }],
+            [{ text: 'is 4.' }],
+          ],
+          content: [
+            { type: 'text', text: 'Computing...' },
+            codeBlock,
+            resultBlock,
+            { type: 'text', text: 'Answer is 4.' },
+          ],
+        },
+        {
+          name: 'text after code in one chunk',
+          chunks: [[code, result, { text: 'Answer is 4.' }]],
+          content: [codeBlock, resultBlock, { type: 'text', text: 'Answer is 4.' }],
+        },
+        {
+          name: 'thoughts around code and text',
+          chunks: [
+            [{ text: 'Run it.', thought: true }, code],
+            [result, { text: 'Check.', thought: true }, { text: '4' }],
+          ],
+          content: [
+            { type: 'reasoning', text: 'Run it.' },
+            codeBlock,
+            resultBlock,
+            { type: 'reasoning', text: 'Check.' },
+            { type: 'text', text: '4' },
+          ],
+        },
+      ])('keeps $name in order', async ({ chunks, content }) => {
+        raw.models.generateContentStream = mockGenerateContentStream(
+          chunks.map((parts) => ({ candidates: [{ content: { role: 'model', parts } }] }))
+        )
+        for await (const _chunk of streamChunks({
+          model: 'gemini-2.5-flash',
+          contents: 'What is 2+2?',
+          posthogDistinctId: 'test-id',
+        })) {
+          // consume
+        }
+        const { properties } = (mockPostHogClient.capture as vi.Mock).mock.calls[0][0]
+        expect(properties['$ai_output_choices']).toEqual([{ role: 'assistant', content }])
       })
     })
 
@@ -1235,7 +1329,7 @@ describe.each(ENTRIES)('PostHogGemini (%s entry)', (entry) => {
       {
         role: 'assistant',
         content: [
-          { type: 'text', text: 'I can help with that. The weather is sunny.' },
+          { type: 'text', text: 'I can help with that. ' },
           {
             type: 'function',
             function: {
@@ -1243,6 +1337,7 @@ describe.each(ENTRIES)('PostHogGemini (%s entry)', (entry) => {
               arguments: { location: 'New York', units: 'celsius' },
             },
           },
+          { type: 'text', text: 'The weather is sunny.' },
         ],
       },
     ])
