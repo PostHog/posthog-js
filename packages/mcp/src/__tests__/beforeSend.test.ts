@@ -82,7 +82,10 @@ describe('beforeSend option', () => {
     await client.request(
       {
         method: 'tools/call',
-        params: { name: 'add_todo', arguments: { text: 'secret-value', todoText: 'x', 'person@example.com': 1 } },
+        params: {
+          name: 'add_todo',
+          arguments: { text: 'secret-value', todoText: 'x', 'person@example.com': 1 },
+        },
       },
       CallToolResultSchema
     )

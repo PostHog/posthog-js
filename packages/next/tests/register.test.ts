@@ -312,8 +312,7 @@ describe('Next.js registerPostHog', () => {
             await expect(registerPostHog()).resolves.toBeUndefined()
             expect(mockGetOrCreateNodeClient).not.toHaveBeenCalled()
             expect(warnSpy).toHaveBeenCalledWith(
-                '[PostHog Next.js] Failed to initialize PostHog in registerPostHog():',
-                expect.any(TypeError)
+                '[PostHog Next.js] projectToken is required — set NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN or pass projectToken. PostHog will not be initialized'
             )
         } finally {
             vi.unstubAllGlobals()

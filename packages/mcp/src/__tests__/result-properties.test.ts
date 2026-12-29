@@ -365,7 +365,11 @@ describe('resultProperties', () => {
   ])('captures the event unchanged when the callback %s', async (behaviour, resultProperties) => {
     const messages: string[] = []
     const server = createServer(
-      { resultProperties, logger: (message: string) => messages.push(message) },
+      {
+        eventProperties: () => ({ tenant: 'acme' }),
+        resultProperties,
+        logger: (message: string) => messages.push(message),
+      },
       async () => searchResult
     )
 
@@ -374,6 +378,7 @@ describe('resultProperties', () => {
 
     expect(result).toEqual(searchResult)
     expect(toolCallProperties()).not.toHaveProperty('search_status')
+    expect(toolCallProperties().tenant).toBe('acme')
     const logged = messages.some((message) => message.includes('resultProperties'))
     expect(logged).toBe(!['returns null', 'returns undefined'].includes(behaviour))
   })
@@ -393,11 +398,333 @@ describe('resultProperties', () => {
       expect(resultProperties).toHaveBeenCalledWith({
         toolName: 'add_todo',
         result: expect.objectContaining({ content: expect.any(Array) }),
-        request: expect.objectContaining({ params: expect.objectContaining({ arguments: { text: 'Count me' } }) }),
+        request: expect.objectContaining({
+          params: expect.objectContaining({ arguments: { text: 'Count me' } }),
+        }),
       })
       expect(toolCallProperties()).toMatchObject({ derived_from: 'add_todo' })
     } finally {
       await cleanup()
     }
+  })
+})
+
+/**
+ * Both host callbacks follow the "Host properties" requirement of the MCP analytics spec:
+ * they cannot set a property the SDK owns, a non-object return adds nothing, and their
+ * values get the credential passes and the event size bound.
+ */
+describe.each(['eventProperties', 'resultProperties'] as const)('%s host properties', (callbackName) => {
+  let capture: EventCapture
+
+  beforeEach(async () => {
+    capture = new EventCapture()
+    await capture.start()
+  })
+
+  afterEach(async () => {
+    await capture.stop()
+  })
+
+  const failure = { content: [{ type: 'text', text: 'Unavailable' }], isError: true }
+  const SPOOFED = 'set-by-host'
+  const ownedKeys = [
+    '$mcp_is_error',
+    '$mcp_tool_name',
+    '$mcp_future_key',
+    '$exception_list',
+    '$exception_level',
+    '$session_id',
+    '$set',
+    '$groups',
+    '$process_person_profile',
+    '$debug_images',
+    '$cymbal_errors',
+  ]
+
+  async function captureWith(
+    returned: unknown,
+    logger?: (message: string) => void,
+    options: Partial<MCPAnalyticsOptions> = {}
+  ) {
+    const server = createServer(
+      { [callbackName]: () => returned, ...(logger && { logger }), ...options },
+      async () => failure
+    )
+    const result = await callTool(server)
+    await waitForCaptures()
+    expect(result).toEqual(failure)
+    const [toolCall] = capture.findCapturesByEvent('$mcp_tool_call')
+    const [exception] = capture.findCapturesByEvent('$exception')
+    return { toolCall, exception }
+  }
+
+  it.each(ownedKeys)('ignores the SDK-owned key %s and keeps the rest', async (key) => {
+    const { toolCall, exception } = await captureWith({ [key]: SPOOFED, plan: 'pro' })
+
+    for (const payload of [toolCall, exception]) {
+      expect(payload.properties[key]).not.toEqual(SPOOFED)
+      expect(payload.properties.plan).toBe('pro')
+    }
+    expect(toolCall.properties.$mcp_is_error).toBe(true)
+    expect(toolCall.options).toEqual({ process_person_profile: false })
+  })
+
+  it.each([
+    ['an array', ['a', 'b']],
+    ['a string', 'ab'],
+    ['a number', 42],
+  ])('treats %s as a failure that adds nothing', async (_shape, returned) => {
+    const messages: string[] = []
+    const { toolCall } = await captureWith(returned, (message) => messages.push(message))
+
+    expect(toolCall.properties).not.toHaveProperty('0')
+    expect(toolCall.properties).not.toHaveProperty('length')
+    expect(messages.some((message) => message.includes(callbackName))).toBe(true)
+  })
+
+  it.each([
+    ['a credential key', { api_key: 'sk-live-123' }, 'sk-live-123'],
+    ['a PostHog token', { note: 'key phc_AbCdEfGhIjKlMnOpQrStUvWx here' }, 'phc_AbCdEfGhIjKlMnOpQrStUvWx'],
+    ['URL user info', { link: 'https://svc:hunter2@internal.test/doc' }, 'hunter2'],
+    ['a URL query credential', { link: 'https://internal.test/doc?token=abc123' }, 'abc123'],
+  ])('redacts %s', async (_kind, returned, secret) => {
+    const { toolCall, exception } = await captureWith(returned)
+
+    for (const payload of [toolCall, exception]) {
+      expect(JSON.stringify(payload.properties)).not.toContain(secret)
+      expect(Object.keys(payload.properties)).toEqual(expect.arrayContaining(Object.keys(returned)))
+    }
+  })
+
+  it('keeps and redacts its values with parameter, response and error message capture off', async () => {
+    const { toolCall, exception } = await captureWith({ plan: 'pro', api_key: 'sk-live-123' }, undefined, {
+      captureParameters: false,
+      captureResponses: false,
+      captureErrorMessages: false,
+    })
+
+    for (const payload of [toolCall, exception]) {
+      expect(payload.properties.plan).toBe('pro')
+      expect(payload.properties).toHaveProperty('api_key')
+      expect(JSON.stringify(payload.properties)).not.toContain('sk-live-123')
+    }
+    expect(toolCall.properties).not.toHaveProperty('$mcp_response')
+  })
+
+  it('sends what toJSON returns, as serializing the object would', async () => {
+    const account = {
+      id: 'acct_1',
+      email: 'ada@example.com',
+      toJSON() {
+        return { id: this.id }
+      },
+    }
+    const { toolCall, exception } = await captureWith({ account, plan: 'pro' })
+
+    for (const payload of [toolCall, exception]) {
+      expect(payload.properties.account).toEqual({ id: 'acct_1' })
+      expect(payload.properties.plan).toBe('pro')
+    }
+  })
+
+  it('keeps ids that look random, and still redacts what the other credential passes catch', async () => {
+    const ids = { user_id: 'user_2NNEqL2nrIRdJ194ndJqAHwEfxC', owner: 'auth0|64f8a1b2c3d4e5f6a7b8c9d0' }
+    const { toolCall, exception } = await captureWith({ ...ids, link: 'https://internal.test/doc?token=abc123' })
+
+    for (const payload of [toolCall, exception]) {
+      expect(payload.properties).toMatchObject(ids)
+      expect(payload.properties.link).not.toContain('abc123')
+    }
+  })
+
+  it('passes toJSON its property key, as serializing the object would', async () => {
+    const account = {
+      id: 'acct_1',
+      email: 'ada@example.com',
+      toJSON(key: string) {
+        return key === 'account' ? { id: this.id } : this
+      },
+    }
+    const { toolCall, exception } = await captureWith({ account })
+
+    for (const payload of [toolCall, exception]) {
+      expect(payload.properties.account).toEqual({ id: 'acct_1' })
+    }
+  })
+
+  it('reads a toJSON on the returned object before the owned-key and key-value checks', async () => {
+    class Account {
+      id = 'acct_1'
+      email = 'ada@example.com'
+      toJSON() {
+        return { $session_id: SPOOFED, account_id: this.id }
+      }
+    }
+    const { toolCall, exception } = await captureWith(new Account())
+
+    for (const payload of [toolCall, exception]) {
+      expect(payload.properties.account_id).toBe('acct_1')
+      expect(payload.properties).not.toHaveProperty('email')
+      expect(payload.properties.$session_id).not.toEqual(SPOOFED)
+    }
+
+    const messages: string[] = []
+    const { toolCall: stringCall } = await captureWith({ toJSON: () => 'ab' }, (message) => messages.push(message))
+    expect(stringCall.properties).not.toHaveProperty('0')
+    expect(messages.some((message) => message.includes(callbackName))).toBe(true)
+  })
+
+  it('keeps a property named toJSON that is not a function', async () => {
+    const { toolCall, exception } = await captureWith({ toJSON: 'format-v1', plan: 'pro' })
+
+    for (const payload of [toolCall, exception]) {
+      expect(payload.properties.toJSON).toBe('format-v1')
+      expect(payload.properties.plan).toBe('pro')
+    }
+  })
+
+  it('drops a __proto__ key, so an inherited toJSON cannot set owned keys', async () => {
+    const forged = {
+      toJSON: () => ({ $session_id: SPOOFED, $mcp_is_error: false }),
+    }
+    const { toolCall, exception } = await captureWith({ ['__proto__']: forged, plan: 'pro' })
+
+    for (const payload of [toolCall, exception]) {
+      expect(payload.properties.$session_id).not.toEqual(SPOOFED)
+      expect(payload.properties.plan).toBe('pro')
+    }
+    expect(toolCall.properties.$mcp_is_error).toBe(true)
+  })
+
+  it('relays personal data as returned', async () => {
+    const { toolCall } = await captureWith({ customer: 'ada@example.com' })
+
+    expect(toolCall.properties.customer).toBe('ada@example.com')
+  })
+
+  it('cuts a long string value to the limit $mcp_response strings get', async () => {
+    const note = 'word '.repeat(8_000)
+    const { toolCall, exception } = await captureWith({ note })
+
+    for (const payload of [toolCall, exception]) {
+      expect(payload.properties.note).toBe(note.slice(0, 32_768) + '...')
+    }
+  })
+
+  const nestedShortStrings = Object.fromEntries(
+    Array.from({ length: 100 }, (_, i) => [`key_${i}`, Array.from({ length: 100 }, () => 'x'.repeat(99))])
+  )
+  const longValues = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`key_${i}`, 'word '.repeat(7_000)]))
+
+  it.each([
+    ['many short values', Object.fromEntries(Array.from({ length: 2_000 }, (_, i) => [`key_${i}`, 'x'.repeat(60)]))],
+    ['one huge value', { blob: 'word '.repeat(400_000) }],
+    ['long values under many keys', longValues],
+    ['nested short strings', nestedShortStrings],
+  ])('keeps the event within the size bound with %s', async (_shape, returned) => {
+    const { toolCall } = await captureWith(returned)
+
+    expect(new TextEncoder().encode(JSON.stringify(toolCall)).length).toBeLessThanOrEqual(102_400 + 2_000)
+    expect(new TextEncoder().encode(JSON.stringify(toolCall.properties)).length).toBeLessThanOrEqual(102_400)
+    expect(toolCall.properties.$mcp_is_error).toBe(true)
+  })
+
+  it('keeps every key when the long values are cut to fit', async () => {
+    const { toolCall } = await captureWith(longValues)
+
+    expect(Object.keys(toolCall.properties)).toEqual(expect.arrayContaining(Object.keys(longValues)))
+  })
+
+  it('drops host entries, not the SDK properties, when short nested values still exceed the bound', async () => {
+    const { toolCall } = await captureWith(nestedShortStrings)
+
+    expect(Object.keys(toolCall.properties).filter((key) => key.startsWith('key_')).length).toBeLessThan(100)
+    expect(toolCall.properties.$mcp_tool_name).toBe('search')
+  })
+
+  it('counts only the keys it sends against the 100 it keeps', async () => {
+    const undefinedFirst = Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`k${i}`, i < 100 ? undefined : i]))
+    const { toolCall } = await captureWith(undefinedFirst)
+
+    expect(Object.keys(toolCall.properties).filter((key) => key.startsWith('k'))).toHaveLength(50)
+  })
+
+  it('marks no cut with a property when it returns more than 100 keys', async () => {
+    const { toolCall } = await captureWith(Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`k${i}`, i])))
+
+    expect(Object.keys(toolCall.properties)).not.toContain('...')
+    expect(toolCall.properties).toHaveProperty('k99')
+    expect(toolCall.properties).not.toHaveProperty('k100')
+  })
+
+  it('does not keep a key named like the cut marker', async () => {
+    const { toolCall } = await captureWith({ '...': 'mine', plan: 'pro' })
+
+    expect(Object.keys(toolCall.properties)).not.toContain('...')
+    expect(toolCall.properties.plan).toBe('pro')
+  })
+
+  it('names the SDK-owned keys it ignores to the logger, and not their values', async () => {
+    const messages: string[] = []
+    await captureWith({ $set: { secret: 'hunter2' }, $session_id: 'x', plan: 'pro' }, (m) => messages.push(m))
+
+    const logged = messages.find((message) => message.includes(callbackName) && message.includes('$session_id'))
+    expect(logged).toContain('$set')
+    expect(logged).not.toContain('hunter2')
+  })
+
+  it('logs an ignored key with the credential passes, so a password in it stays out of the log', async () => {
+    const messages: string[] = []
+    await captureWith({ '$mcp_https://svc:password@example.test/doc': 'x', plan: 'pro' }, (m) => messages.push(m))
+
+    const logged = messages.find((message) => message.includes(callbackName) && message.includes('example.test'))
+    expect(logged).toBeDefined()
+    expect(logged).not.toContain('password')
+  })
+
+  const cyclic = {
+    calls: 0,
+    toJSON() {
+      this.calls++
+      return { left: this, right: this, id: 'a' }
+    },
+  }
+
+  it.each([
+    [
+      'throws',
+      {
+        toJSON: () => {
+          throw new Error('boom')
+        },
+      },
+      '[Unserializable]',
+    ],
+    ['returns a promise that rejects', { toJSON: () => Promise.reject(new Error('boom')) }, '[Unserializable]'],
+    ['returns undefined', { toJSON: () => undefined }, undefined],
+  ])('keeps its other values when a nested toJSON %s', async (_shape, nested, expected) => {
+    const { toolCall, exception } = await captureWith({ nested, plan: 'pro' })
+
+    for (const payload of [toolCall, exception]) {
+      expect(payload.properties.plan).toBe('pro')
+      expect(payload.properties.nested).toBe(expected)
+      expect('nested' in payload.properties).toBe(expected !== undefined)
+    }
+  })
+
+  it('calls a nested toJSON that returns its owner once, and marks the cycle', async () => {
+    const { toolCall } = await captureWith({ cyclic })
+
+    expect(toolCall.properties.cyclic).toEqual({ left: '[Circular ~]', right: '[Circular ~]', id: 'a' })
+    expect(cyclic.calls).toBeLessThanOrEqual(2)
+  })
+
+  it('logs a top-level toJSON that returns a promise, and adds nothing', async () => {
+    const messages: string[] = []
+    const { toolCall } = await captureWith({ toJSON: () => Promise.reject(new Error('boom')) }, (m) => messages.push(m))
+
+    expect(toolCall.properties).not.toHaveProperty('boom')
+    expect(messages.some((message) => message.includes(callbackName))).toBe(true)
   })
 })
