@@ -353,7 +353,7 @@ function isBlockedIncludingAncestors(
   let node: Node | null = element;
   while (node) {
     if (
-      node.nodeType === node.ELEMENT_NODE &&
+      dom.nodeType(node) === 1 &&
       _isBlockedElement(node as Element, blockClass, blockSelector)
     )
       return true;
@@ -371,7 +371,7 @@ export function classMatchesRegex(
   checkAncestors: boolean,
 ): boolean {
   if (!node || !regex) return false;
-  if (node.nodeType !== node.ELEMENT_NODE) {
+  if (dom.nodeType(node) !== 1) {
     if (!checkAncestors) return false;
     return classMatchesRegex(dom.parentNode(node), regex, checkAncestors);
   }

@@ -348,7 +348,7 @@ export function closestElementOfNode(node: Node | null): HTMLElement | null {
     return null;
   }
   const el: HTMLElement | null =
-    node.nodeType === node.ELEMENT_NODE
+    dom.nodeType(node) === 1
       ? (node as HTMLElement)
       : dom.parentElement(node);
   return el;

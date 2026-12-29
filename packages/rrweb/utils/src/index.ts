@@ -27,6 +27,7 @@ const testableAccessors = {
     'previousSibling',
     'nextSibling',
     'lastChild',
+    'nodeType',
   ] as const,
   ShadowRoot: ['host', 'styleSheets'] as const,
   Element: ['shadowRoot', 'classList'] as const,
@@ -323,16 +324,24 @@ export function iframeDocument(iframe: HTMLIFrameElement): Document | null {
   return iframe.contentDocument;
 }
 
+export function nodeType(n: Node): number {
+  return getUntaintedAccessor('Node', n, 'nodeType');
+}
+
 export function classList(n: Element): DOMTokenList {
   return getUntaintedAccessor('Element', n, 'classList');
 }
 
+let nativeClosest: typeof Element.prototype.closest | undefined;
 export function closest(n: Element, selectors: string): Element | null {
-  return getUntaintedPrototype('Element').closest.call(n, selectors);
+  nativeClosest ??= getUntaintedPrototype('Element').closest;
+  return nativeClosest.call(n, selectors);
 }
 
+let nativeMatches: typeof Element.prototype.matches | undefined;
 export function matches(n: Element, selectors: string): boolean {
-  return getUntaintedPrototype('Element').matches.call(n, selectors);
+  nativeMatches ??= getUntaintedPrototype('Element').matches;
+  return nativeMatches.call(n, selectors);
 }
 
 export function querySelector(n: Element, selectors: string): Element | null {
@@ -474,6 +483,7 @@ export default {
   host,
   styleSheets,
   shadowRoot,
+  nodeType,
   classList,
   closest,
   matches,
@@ -496,6 +506,7 @@ export default {
   host: typeof host;
   styleSheets: typeof styleSheets;
   shadowRoot: typeof shadowRoot;
+  nodeType: typeof nodeType;
   classList: typeof classList;
   closest: typeof closest;
   matches: typeof matches;
