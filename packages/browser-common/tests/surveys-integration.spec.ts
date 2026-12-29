@@ -313,16 +313,23 @@ describe('surveys', () => {
                 lastQuestionIndex: 0,
                 responses: { $survey_response: 'typed, then left the page' },
             })
+        const abandonedCalls = () =>
+            vi.mocked(host.capture).mock.calls.filter(([event]) => event === 'survey abandoned')
 
-        startAnswering()
-        sendSurveyAbandonedEvent(survey, host)
-        surveys.reset()
-        startAnswering()
-        sendSurveyAbandonedEvent(survey, host)
+        try {
+            startAnswering()
+            sendSurveyAbandonedEvent(survey, host)
+            sendSurveyAbandonedEvent(survey, host)
+            expect(abandonedCalls()).toHaveLength(1)
 
-        const abandoned = vi.mocked(host.capture).mock.calls.filter(([event]) => event === 'survey abandoned')
-        expect(abandoned).toHaveLength(2)
-        surveys.reset()
+            surveys.reset()
+
+            startAnswering()
+            sendSurveyAbandonedEvent(survey, host)
+            expect(abandonedCalls()).toHaveLength(2)
+        } finally {
+            surveys.reset()
+        }
     })
 
     it('getSurveys registers the survey event receiver if a survey has events', async () => {
