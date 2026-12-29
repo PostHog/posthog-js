@@ -34,7 +34,7 @@ export class WorkloadIdentityError extends Error {
   readonly terminal: boolean
   /** The HTTP status of the exchange response, when there was one. */
   readonly statusCode?: number
-  /** The other fields of PostHog's error response as sent, such as the link that approves a pending request. */
+  /** The other fields of PostHog's error response, such as the link that approves a pending request. Any token in them is redacted. */
   readonly details: Record<string, unknown>
 
   constructor(params: WorkloadIdentityErrorParams) {

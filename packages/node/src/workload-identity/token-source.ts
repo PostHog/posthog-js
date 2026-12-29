@@ -1,7 +1,7 @@
 import { isPromise, parseRetryAfterMs, raceWithTimeout } from '@posthog/core'
 import type { PostHogFetchOptions, PostHogFetchResponse } from '@posthog/core'
 
-import { parseJson, replyFields, text } from '../json-reply'
+import { isRecord, parseJson, replyFields, text } from '../json-reply'
 import type { ResolvedWorkloadIdentity } from './config'
 import { WorkloadIdentityError } from './errors'
 import { SubjectTokenUnavailableError } from './subject-tokens'
@@ -323,7 +323,10 @@ export class WorkloadTokenSource {
     const fields = replyFields(parseJson(await response.text()))
     return response.status === 200
       ? readIssuedToken(fields, sentAt)
-      : readRefusal(response, withoutTokens(fields, [subjectToken, text(fields.access_token)]))
+      : readRefusal(
+          response,
+          replyFields(withoutTokens(fields, [subjectToken, text(fields.access_token) ?? subjectToken]))
+        )
   }
 }
 
@@ -332,12 +335,29 @@ function releaseBody(response: PostHogFetchResponse): void {
   void Promise.resolve(response.body?.cancel()).catch(() => {})
 }
 
-/** Removes tokens that a refusal echoes, since its fields go to logs, `onExchange` and the client's `error` event. */
-function withoutTokens(fields: Record<string, unknown>, tokens: (string | undefined)[]): Record<string, unknown> {
-  return JSON.parse(JSON.stringify(fields), (_, value) =>
-    typeof value === 'string'
-      ? tokens.reduce<string>((result, token) => (token ? result.split(token).join('[redacted]') : result), value)
-      : value
+const REDACTED = '[redacted]'
+const TOKEN_FIELDS = new Set(['access_token', 'refresh_token', 'id_token', 'subject_token'])
+
+/**
+ * Removes tokens from a refusal, since its fields go to logs, `onExchange` and the client's `error` event: the given
+ * tokens wherever they appear, in object keys too, and the value of every token field.
+ */
+function withoutTokens(value: unknown, tokens: string[]): unknown {
+  const redact = (part: string): string => tokens.reduce((result, token) => result.split(token).join(REDACTED), part)
+  if (typeof value === 'string') {
+    return redact(value)
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => withoutTokens(item, tokens))
+  }
+  if (!isRecord(value)) {
+    return value
+  }
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [
+      redact(key),
+      TOKEN_FIELDS.has(key) ? REDACTED : withoutTokens(item, tokens),
+    ])
   )
 }
 

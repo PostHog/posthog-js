@@ -290,7 +290,8 @@ class FeatureFlagsPoller {
   private loadingPromise?: Promise<void>
   // Whether the load in `loadingPromise` waits for a workload token exchange. One that a flag read started doesn't.
   private loadWaitsForExchange = true
-  // Resolves when the load in `loadingPromise` starts to wait for a token exchange that flag reads must not wait for.
+  // Resolves when the load in `loadingPromise` starts to wait for a token exchange that flag reads must not wait for,
+  // or ends.
   private readsReleased?: Promise<void>
   private releaseReads?: () => void
   // Settles when the cache provider call in progress does, including one that timed out.
@@ -1456,6 +1457,8 @@ class FeatureFlagsPoller {
         .catch((err) => this.logMsgIfDebug(() => console.debug(`[FEATURE FLAGS] Failed to load feature flags: ${err}`)))
         .finally(() => {
           this.loadingPromise = undefined
+          // Otherwise the promise would keep every read that joined this load, and its async context, in memory.
+          this.releaseReads?.()
           // Cache-only readers send no definitions request, so they keep retrying the provider on every read.
           if (this.pollingInterval === null && !this.loadedSuccessfullyOnce && this.hasPrivilegedAuth()) {
             this.failedFirstLoadRetryAllowedAt =

@@ -43,7 +43,9 @@ export interface WorkloadIdentity {
    * The PostHog app host that exchanges tokens, such as `https://posthog.example.com`. The token source gets a
    * token for this audience. Defaults to the client's `appHost`, or to the app host of a PostHog Cloud `host`.
    * Set one of the two when `host` is not PostHog Cloud, such as an ingestion proxy, which must not receive the
-   * platform's token. It must be an origin without credentials, a path, a query or a fragment.
+   * platform's token. Flag definitions requests still go to `host`, with the short-lived PostHog token, so use an
+   * `https` `host` that you trust with it. `exchangeHost` must be an origin without credentials, a path, a query or
+   * a fragment.
    */
   exchangeHost?: string
   /**
@@ -53,7 +55,7 @@ export interface WorkloadIdentity {
   onExchange?: (event: WorkloadExchangeEvent) => void
   /**
    * Allows an `http` exchange host, such as `http://localhost:8010` during local development. The platform's
-   * token then travels unencrypted.
+   * token then travels unencrypted. It doesn't cover the client's `host`, whose scheme isn't checked.
    *
    * @default false
    */

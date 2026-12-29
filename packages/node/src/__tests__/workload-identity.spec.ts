@@ -773,20 +773,36 @@ describe('workload identity', () => {
   })
 
   it.each([
-    ['the subject token', 400, { subject_token: 'subject-token-1', form: ['assertion=subject-token-1'] }],
-    ['a workload token', 203, { access_token: 'workload-token-secret', expires_in: 3600 }],
+    [
+      'the subject token',
+      400,
+      {
+        subject_token: 'subject-token-1',
+        form: ['assertion=subject-token-1'],
+        invalid: { 'subject-token-1': 'expired' },
+      },
+    ],
+    [
+      'workload tokens',
+      203,
+      {
+        access_token: 'secret-a',
+        refresh_token: 'secret-b',
+        data: [{ id_token: 'secret-c' }],
+        note: 'got secret-a',
+        expires_in: 3600,
+      },
+    ],
   ])('removes %s that a refusal echoes, and keeps the other fields', async (_, status, fields) => {
     posthog.exchangeDefault = {
       status,
-      body: { error_description: `refused ${Object.values(fields)[0]}`, approval_url: 'https://a.example', ...fields },
+      body: { error_description: 'refused subject-token-1', approval_url: 'https://a.example', count: 2, ...fields },
     }
     await start()
     const [{ error }] = events as { error: WorkloadIdentityError }[]
-    expect(error.details).toMatchObject({ approval_url: 'https://a.example' })
+    expect(error.details).toMatchObject({ approval_url: 'https://a.example', count: 2 })
     expect(error.message).toBe('refused [redacted]')
-    expect(JSON.stringify([logs, error.details, errors.map(String)])).not.toMatch(
-      /subject-token-1|workload-token-secret/
-    )
+    expect(JSON.stringify([logs, error.details, errors.map(String)])).not.toMatch(/subject-token-1|secret-/)
   })
 
   it('releases a 401 response before it exchanges again', async () => {
