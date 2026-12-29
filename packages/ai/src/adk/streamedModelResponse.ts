@@ -58,7 +58,7 @@ export function expectsClosingResponse(streamed: StreamedModelResponse, llmRespo
     (!streamed.finish || (!!streamed.finish.partial && hasStreamedParts)) &&
     !!llmResponse.finishReason &&
     !llmResponse.turnComplete &&
-    (parts.length > 0 || !!llmResponse.errorCode) &&
+    (parts.length > 0 || (!!llmResponse.errorCode && llmResponse.partial === undefined)) &&
     !parts.some((part) => part.text)
   )
 }

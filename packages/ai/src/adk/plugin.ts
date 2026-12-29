@@ -197,9 +197,7 @@ export class PostHogADKPlugin extends BasePlugin {
   override async afterRunCallback({ invocationContext }: { invocationContext: InvocationContext }): Promise<void> {
     try {
       const trace = this._traces.get(invocationContext.invocationId)
-      const cleared = this._clearPendingInvocation(invocationContext.invocationId)
-      this._traces.delete(invocationContext.invocationId)
-      await cleared
+      await this._clearPendingInvocation(invocationContext.invocationId)
       if (!trace) {
         return
       }
@@ -212,6 +210,20 @@ export class PostHogADKPlugin extends BasePlugin {
         $ai_latency: (Date.now() - trace.startTime) / 1000,
         ...(trace.sessionId ? { $ai_session_id: trace.sessionId } : {}),
       })
+    } catch (error) {
+      this._handleError(error)
+    }
+  }
+
+  // ADK 2.5.0 and later call this instead of afterRunCallback when a run fails; earlier versions have no such hook.
+  async onRunErrorCallback({
+    invocationContext,
+  }: {
+    invocationContext: InvocationContext
+    error: Error
+  }): Promise<void> {
+    try {
+      await this._clearPendingInvocation(invocationContext.invocationId)
     } catch (error) {
       this._handleError(error)
     }
@@ -335,6 +347,7 @@ export class PostHogADKPlugin extends BasePlugin {
       }
 
       if (pending && expectsClosingResponse(streamed, llmResponse)) {
+        this._markFirstToken(pending, llmResponse)
         this._holdFinishedCall(pending, llmResponse)
         return undefined
       }
@@ -361,7 +374,7 @@ export class PostHogADKPlugin extends BasePlugin {
   }): Promise<LlmResponse | undefined> {
     try {
       const interrupted = this._peekPending(callbackContext)
-      if (interrupted?.streamed.finish?.partial) {
+      if (interrupted?.streamed.finish) {
         this._releaseFinish(interrupted)
       }
       await this._flushFinishedCalls(this._pendingKey(callbackContext))
@@ -372,7 +385,7 @@ export class PostHogADKPlugin extends BasePlugin {
         pending: pending ?? this._createPendingCall(callbackContext, llmRequest),
         output: [],
         model: llmRequest.model,
-        usage: undefined,
+        usage: pending?.streamed.usage,
         error,
       })
     } catch (captureError) {
@@ -787,6 +800,7 @@ export class PostHogADKPlugin extends BasePlugin {
         this._pendingTools.delete(key)
       }
     }
+    this._traces.delete(invocationId)
     await discarded
   }
 

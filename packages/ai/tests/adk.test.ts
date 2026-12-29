@@ -876,6 +876,10 @@ describe('PostHogADKPlugin', () => {
         ],
         ['the end of the agent', (ctx) => plugin.afterAgentCallback({ agent, callbackContext: ctx })],
         ['the end of the run', () => plugin.afterRunCallback({ invocationContext })],
+        [
+          'the failure of the run',
+          () => plugin.onRunErrorCallback({ invocationContext, error: new Error('session store failed') }),
+        ],
       ]
 
       it.each(boundaries)('captures the finished call once at %s', async (_name, reach) => {
@@ -896,6 +900,21 @@ describe('PostHogADKPlugin', () => {
         expect(generations[0].properties?.$ai_output_choices).toEqual(functionOutput)
         expect(generations[0].properties?.$ai_input_tokens).toBe(12)
         expect(generations[0].properties?.$ai_parent_id).not.toBe('inv_123')
+      })
+
+      it('leaves no timer or run state behind when the run fails', async () => {
+        vi.useFakeTimers()
+        try {
+          await plugin.beforeRunCallback({ invocationContext })
+          await stream([finished(functionCall)])
+          await plugin.onRunErrorCallback({ invocationContext, error: new Error('session store failed') })
+          expect(vi.getTimerCount()).toBe(0)
+        } finally {
+          vi.useRealTimers()
+        }
+
+        expect(client.capture).toHaveBeenCalledTimes(1)
+        expect((plugin as any)._traces.size).toBe(0)
       })
 
       it('captures the finished call after a while when no callback follows', async () => {
@@ -1080,34 +1099,44 @@ describe('PostHogADKPlugin', () => {
       })
       await plugin.afterModelCallback({ callbackContext: ctx, llmResponse: createResponse() })
 
-      expect(client.capture).toHaveBeenCalledTimes(3)
+      const isError = capturedEvents(client).map(({ properties }) => properties?.$ai_is_error)
+      expect(isError).toEqual([true, undefined])
     })
 
-    it('captures one error with its original timing when a stream fails after a partial finish', async () => {
-      vi.useFakeTimers({ now: 1_000_000 })
-      try {
-        const ctx = createContext()
-        const llmRequest = createRequest()
-        await plugin.beforeModelCallback({ callbackContext: ctx, llmRequest })
-        vi.advanceTimersByTime(1_000)
-        await plugin.afterModelCallback({
-          callbackContext: ctx,
-          llmResponse: createResponse({ partial: true, content: model(text) }),
-        })
-        vi.advanceTimersByTime(2_000)
-        await plugin.onModelErrorCallback({ callbackContext: ctx, llmRequest, error: new Error('ECONNRESET') })
-        expect(vi.getTimerCount()).toBe(0)
-      } finally {
-        vi.useRealTimers()
+    it.each([
+      ['a partial finish', [{ ...partial(text), finishReason: 'STOP' }]],
+      ['an empty finish', [partial(text), emptyFinish('MAX_TOKENS')]],
+      ['an image', [partial(text), finished(image)]],
+      ['executable code', [partial(text), finished(code)]],
+      ['a function call', [partial(text), finished(functionCall)]],
+    ])(
+      'captures one error with its original timing and tokens when a stream fails after %s',
+      async (_name, responses) => {
+        vi.useFakeTimers({ now: 1_000_000 })
+        try {
+          const ctx = createContext()
+          const llmRequest = createRequest()
+          await plugin.beforeModelCallback({ callbackContext: ctx, llmRequest })
+          vi.advanceTimersByTime(1_000)
+          for (const llmResponse of responses) {
+            await plugin.afterModelCallback({ callbackContext: ctx, llmResponse: llmResponse as any })
+          }
+          vi.advanceTimersByTime(2_000)
+          await plugin.onModelErrorCallback({ callbackContext: ctx, llmRequest, error: new Error('ECONNRESET') })
+          expect(vi.getTimerCount()).toBe(0)
+        } finally {
+          vi.useRealTimers()
+        }
+
+        const events = capturedEvents(client)
+        expect(events).toHaveLength(1)
+        expect(events[0].properties?.$ai_is_error).toBe(true)
+        expect(events[0].properties?.$ai_input_tokens).toBe(12)
+        expect(events[0].properties?.$ai_latency).toBe(3)
+        expect(events[0].properties?.$ai_time_to_first_token).toBe(1)
+        expect(events[0]).not.toHaveProperty('timestamp')
       }
-
-      const events = capturedEvents(client)
-      expect(events).toHaveLength(1)
-      expect(events[0].properties?.$ai_is_error).toBe(true)
-      expect(events[0].properties?.$ai_latency).toBe(3)
-      expect(events[0].properties?.$ai_time_to_first_token).toBe(1)
-      expect(events[0]).not.toHaveProperty('timestamp')
-    })
+    )
 
     it('captures an earlier finished call when the next call fails after a partial finish', async () => {
       const next = createContext()
@@ -1160,12 +1189,35 @@ describe('PostHogADKPlugin', () => {
     })
 
     it.each([
-      ['a safety block', { text: '' }, closed('SAFETY')],
-      ['a function call', functionCall, closed('STOP', functionCall)],
-    ])('captures close() at once when %s was already streamed as a partial finish', async (_name, part, closing) => {
-      await stream([{ ...partial(part), finishReason: closing.finishReason }, closing])
+      ['a safety block', [], { text: '' }, closed('SAFETY')],
+      ['a safety block after an image', [flushed(image)], { text: '' }, closed('SAFETY')],
+      ['a function call', [], functionCall, closed('STOP', functionCall)],
+    ])(
+      'captures close() at once when %s was already streamed as a partial finish',
+      async (_name, before, part, closing) => {
+        await stream([...before, { ...partial(part), finishReason: closing.finishReason }, closing])
 
-      expect(client.capture).toHaveBeenCalledTimes(1)
+        expect(client.capture).toHaveBeenCalledTimes(1)
+      }
+    )
+
+    it.each([
+      ['an image', image],
+      ['a function call', functionCall],
+    ])('starts the time to first token at %s that carries the finish reason', async (_name, part) => {
+      vi.useFakeTimers({ now: 1_000_000 })
+      try {
+        const ctx = createContext()
+        await plugin.beforeModelCallback({ callbackContext: ctx, llmRequest: createRequest() })
+        vi.advanceTimersByTime(400)
+        await plugin.afterModelCallback({ callbackContext: ctx, llmResponse: finished(part) })
+        vi.advanceTimersByTime(500)
+        await plugin.afterModelCallback({ callbackContext: ctx, llmResponse: closed('STOP', text) })
+      } finally {
+        vi.useRealTimers()
+      }
+
+      expect(capturedEvent(client).properties.$ai_time_to_first_token).toBe(0.4)
     })
 
     it('captures a finished call that is evicted for its age and stops its timer', async () => {
