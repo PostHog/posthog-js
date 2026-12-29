@@ -817,19 +817,21 @@ describe('session replay network capture lifecycle', () => {
             string,
             { config?: PostHogSessionReplayConfig; other?: PostHogSessionReplayConfig; hasBridge?: boolean },
             boolean,
+            boolean,
           ]
         >([
-          ['no local reason', {}, false],
-          ['captureNetworkTelemetry false', { config: OFF }, true],
-          ['captureNetworkTelemetry 0', { config: { captureNetworkTelemetry: 0 as never } }, true],
-          ['captureNetworkTelemetry null', { config: { captureNetworkTelemetry: null as never } }, false],
-          ['JS capture', { config: HEADERS }, true],
-          ['JS capture that the native build does not support', { config: HEADERS, hasBridge: false }, false],
-          ['a mask callback', { config: MASK }, true],
-          ['a mask callback that the native build does not support', { config: MASK, hasBridge: false }, true],
-          ['JS capture of another live client', { other: HEADERS }, true],
-          ['a mask callback of another live client', { other: MASK }, true],
-        ])('with %s', async (_name, { config, other, hasBridge = true }, offLocally) => {
+          ['no local reason', {}, false, false],
+          ['captureNetworkTelemetry false', { config: OFF }, true, true],
+          ['captureNetworkTelemetry 0', { config: { captureNetworkTelemetry: 0 as never } }, true, true],
+          ['captureNetworkTelemetry null', { config: { captureNetworkTelemetry: null as never } }, false, false],
+          ['JS capture', { config: HEADERS }, true, false],
+          ['JS capture and captureNetworkTelemetry false', { config: { ...HEADERS, ...OFF } }, true, true],
+          ['JS capture that the native build does not support', { config: HEADERS, hasBridge: false }, false, false],
+          ['a mask callback', { config: MASK }, true, true],
+          ['a mask callback that the native build does not support', { config: MASK, hasBridge: false }, true, true],
+          ['JS capture of another live client', { other: HEADERS }, true, false],
+          ['a mask callback of another live client', { other: MASK }, true, true],
+        ])('with %s', async (_name, { config, other, hasBridge = true }, isOff, isOffForOtherProjects) => {
           pluginMock.isReplayNetworkCaptureSupported.mockImplementation(() => hasBridge)
           const sent: unknown[] = []
           for (const cachedConfig of [PAYLOADS_ON, TIMING_OFF]) {
@@ -845,8 +847,8 @@ describe('session replay network capture lifecycle', () => {
           }
           // The project's setting turns only captureNetworkTelemetry off, and only on iOS: Android applies it natively.
           expect(sent).toEqual([
-            [!offLocally, offLocally],
-            [!offLocally && os === 'android', offLocally],
+            [!isOff, isOffForOtherProjects],
+            [!isOff && os === 'android', isOffForOtherProjects],
           ])
         })
       })
@@ -2160,7 +2162,7 @@ describe('session replay network capture lifecycle', () => {
         const { open, setRequestHeader, send, abort } = XMLHttpRequest.prototype
         await createShared({ config: PAYLOADS })
         expect(sentNetworkTelemetry()).toEqual([false])
-        expect(pluginMock.setup.mock.lastCall![2].sessionReplay.sdkReplayConfig.networkCaptureOffLocally).toBe(true)
+        expect(pluginMock.setup.mock.lastCall![2].sessionReplay.sdkReplayConfig.networkCaptureOffLocally).toBe(false)
         expect(warnings()).toHaveLength(1)
         expect(stateListeners.size).toBe(0)
         expect(globalThis.fetch).toBe(appFetch)
@@ -2298,7 +2300,7 @@ describe('session replay network capture lifecycle', () => {
       const addMaskClient = (token: string): Promise<PostHog> => createShared({ config: MASK, replay: false, token })
       const warnings = (): string[] => vi.mocked(console.warn).mock.calls.map(([message]) => String(message))
       const notApplied = [expect.stringContaining("maskCapturedNetworkRequest doesn't apply")]
-      const nothingRecorded = [expect.stringContaining('client of another project in this app')]
+      const nothingRecorded = [expect.stringContaining('Native network recording is off')]
 
       beforeEach(() => {
         native = { recordsNetwork: false }
@@ -2444,7 +2446,159 @@ describe('session replay network capture lifecycle', () => {
         expect(stateListeners.size).toBe(0)
       })
 
+      it.each<[string, PostHogSessionReplayConfig, boolean]>([
+        ['captureNetworkHeaders', HEADERS, true],
+        ['captureNetworkBodies', { captureNetworkBodies: true }, true],
+        ['captureNetworkTelemetry false', { captureNetworkTelemetry: false }, false],
+        ['a mask callback', MASK, false],
+      ])('is a reason to turn it off, a headers or bodies option is not: %s', async (_name, config, recordsNetwork) => {
+        const baseFetch = globalThis.fetch
+        await shutDown(await createShared({ token: FIRST }))
+        await createShared({ token: OTHER, config })
+        expect(native).toEqual({ project: FIRST, recordsNetwork })
+        expect(sentNetworkTelemetry()).toEqual([true, false])
+        // Native refuses the records of JS capture then.
+        expect(stateListeners.size).toBe(0)
+        expect(globalThis.fetch).toBe(baseFetch)
+      })
+
+      it('lets JS capture start again once its project runs', async () => {
+        const other = await switchProject()
+        await shutDown(other)
+        await shutDown(await createShared({ token: OTHER, config: HEADERS }))
+        await createShared({ token: FIRST, config: HEADERS })
+        expect(stateListeners.size).toBe(1)
+        expect(await requestKinds()).toEqual(['headers'])
+      })
+
+      describe('that app code set up on iOS', () => {
+        const optionsNotApplied = [expect.stringContaining("don't apply, because app code set up PostHogSDK.shared")]
+
+        beforeEach(() => {
+          turnOff.mockImplementation(async () => false)
+          pluginMock.setup.mockImplementation(async () => ({ networkCaptureApplied: false }))
+        })
+
+        it.each([
+          ['another project', OTHER],
+          ['the same project', FIRST],
+        ])('warns for a live client of %s, once', async (_name, token) => {
+          await addMaskClient(token)
+          await createShared({ token: FIRST })
+          expect(warnings()).toEqual(notApplied)
+          expect(stateListeners.size).toBe(0)
+
+          await createShared({ token: FIRST })
+          expect(pluginMock.setup).toHaveBeenCalledTimes(2)
+          expect(warnings()).toEqual(notApplied)
+        })
+
+        it.each([
+          ['captureNetworkTelemetry off', { captureNetworkTelemetry: false }, []],
+          ['JS network options', HEADERS, optionsNotApplied],
+        ])('warns for a client that joins after a setup() with %s', async (_name, config, before) => {
+          await createShared({ token: FIRST, config })
+          expect(warnings()).toEqual(before)
+          expect(stateListeners.size).toBe(0)
+          await addMaskClient(OTHER)
+          expect(turnOff).toHaveBeenCalledTimes(1)
+          expect(warnings()).toEqual([...before, ...notApplied])
+        })
+
+        it('warns once for a client that joins while setup() is still running', async () => {
+          let answer!: (result: object) => void
+          pluginMock.setup.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+          let refuse!: (isOff: boolean) => void
+          turnOff.mockImplementation(() => new Promise((resolve) => (refuse = resolve)))
+          await createShared({ token: FIRST })
+          await addMaskClient(OTHER)
+          answer({ networkCaptureApplied: false })
+          await flushMacrotasks()
+          refuse(false)
+          await flushMacrotasks()
+          expect(warnings()).toEqual(notApplied)
+        })
+
+        it('never says that recording is off, also after an earlier setup() that the plugin owned', async () => {
+          pluginMock.setup.mockImplementationOnce(async () => null)
+          await addMaskClient(OTHER)
+          await createShared({ token: FIRST, replay: false, push: true })
+          const second = await createShared({ token: FIRST, replay: false, push: true })
+          expect(warnings()).toEqual(notApplied)
+          await second.startSessionRecording()
+          expect(pluginMock.setup).toHaveBeenCalledTimes(2)
+          expect(warnings()).toEqual(notApplied)
+        })
+
+        it('warns once for a client that calls setup() itself, also when another one follows', async () => {
+          const first = await createShared({ token: FIRST, config: MASK })
+          expect(warnings()).toEqual(optionsNotApplied)
+          await createShared({ token: FIRST })
+          expect(warnings()).toEqual(optionsNotApplied)
+          expect(first).toBeDefined()
+        })
+
+        it('warns once for a client that native refused before its own setup()', async () => {
+          await shutDown(await createShared({ token: FIRST }))
+          let enable!: (isEnabled: boolean) => void
+          pluginMock.isEnabled.mockImplementationOnce(() => new Promise((resolve) => (enable = resolve)))
+          await createShared({ token: FIRST, config: MASK })
+          expect(warnings()).toEqual(notApplied)
+          enable(true)
+          await flushMacrotasks()
+          expect(pluginMock.setup).toHaveBeenCalledTimes(2)
+          expect(warnings()).toEqual(notApplied)
+        })
+      })
+
+      it.each([
+        ['after the other project got it off', true],
+        ['while both wait for native', false],
+      ])('starts JS capture for a client of the recorded project, %s', async (_name, isLater) => {
+        const answers: Array<() => void> = []
+        turnOff.mockImplementation(() => new Promise((resolve) => answers.push(() => resolve(true))))
+        await createShared({ token: FIRST })
+        await addMaskClient(OTHER)
+        if (isLater) {
+          answers[0]()
+          await flushMacrotasks()
+        }
+        await addMaskClient(FIRST)
+        answers.forEach((answer) => answer())
+        await flushMacrotasks()
+        expect(stateListeners.size).toBe(1)
+        expect((await request()).map(({ item }) => item.name)).toEqual([`${APP_URL}?masked`])
+      })
+
+      it('starts no JS capture for it when the client that records has network recording off', async () => {
+        await createShared({ token: FIRST, config: { captureNetworkTelemetry: false } })
+        await addMaskClient(OTHER)
+        await addMaskClient(FIRST)
+        expect(stateListeners.size).toBe(0)
+      })
+
       describe('that leaves a replay without network requests', () => {
+        it('is told again once native recorded in between', async () => {
+          await shutDown(await createShared({ token: FIRST }))
+          await shutDown(await addMaskClient(OTHER))
+          expect(warnings()).toEqual(nothingRecorded)
+
+          await createShared({ token: FIRST })
+          expect(native.recordsNetwork).toBe(true)
+          await addMaskClient(OTHER)
+          expect(warnings()).toEqual([...nothingRecorded, ...nothingRecorded])
+        })
+
+        it('is told after the client with the callback shut down', async () => {
+          let answer!: (isOff: boolean) => void
+          turnOff.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+          await shutDown(await createShared({ token: FIRST }))
+          await shutDown(await addMaskClient(FIRST))
+          answer(true)
+          await flushMacrotasks()
+          expect(warnings()).toEqual(nothingRecorded)
+        })
+
         it.each([
           ['joins first', true],
           ['joins later', false],
@@ -2500,7 +2654,7 @@ describe('session replay network capture lifecycle', () => {
           await addMaskClient(FIRST)
           await createShared({ token: FIRST })
           expect(native.recordsNetwork).toBe(false)
-          expect(warnings().filter((message) => message.includes('of another project'))).toEqual([])
+          expect(warnings().filter((message) => message.includes('Native network recording is off'))).toEqual([])
         })
 
         it.each([

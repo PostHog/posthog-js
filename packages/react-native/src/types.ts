@@ -291,8 +291,9 @@ export type PostHogSessionReplayConfig = {
    * launch's setting until this SDK sets the plugin up. After a launch that turned it off, a launch in which this SDK
    * never does that, such as one that stays on native screens, records no native requests.
    *
-   * If the plugin already runs the native SDK for another project in the same app process, `false` also turns off
-   * network recording in that project's replay (on iOS with `@posthog/react-native-plugin` `3.3.0` or later).
+   * If the native SDK still runs for another project when this client sets it up, `false` also turns off network
+   * recording in that project's replay (on iOS with `@posthog/react-native-plugin` `3.3.0` or later). A client only
+   * sets the native SDK up once the client that did so before has shut down, or after a JavaScript reload.
    *
    * @default true
    */
@@ -374,8 +375,10 @@ export type PostHogSessionReplayConfig = {
    * When supplied, JavaScript owns network request capture and native network recording is turned off at setup.
    * Requests that don't go through the global `fetch` or `XMLHttpRequest`, such as native image loads, are then
    * not recorded.
-   * Native network recording is also turned off when the native SDK runs for another project. That project's replay
-   * then has no network requests, unless one of its own clients sets a network option.
+   * Native network recording is also turned off when the native SDK runs for another project, and stays off after this
+   * client shuts down, until a new client of that project sets the native SDK up. While a client with this callback is
+   * live, that new client must also set this option, `captureNetworkHeaders` or `captureNetworkBodies` for its replay to
+   * have network requests.
    * On iOS this doesn't apply when app code sets up `PostHogSDK.shared` itself: native network recording
    * keeps the app's setting, so this callback doesn't see those requests, and JavaScript headers and bodies
    * aren't captured. To turn native recording off, set `sessionReplayConfig.captureNetworkTelemetry` to

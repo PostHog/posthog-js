@@ -639,7 +639,6 @@ export class PostHog extends PostHogCoreBase {
   // The number of the /config request in flight. Core gives every call made meanwhile the response of that request.
   private _remoteConfigRequest?: number
   private _replayNetworkBridgeUnsupportedWarned = false
-  private _replayNetworkNotAppliedWarned = false
   // Settles after the evaluation that follows the last opt-in. Unset while none is on its way to native.
   private _replayOptIn?: Promise<void>
   // True when the last evaluation wanted to record but the native start failed, so the next
@@ -4948,27 +4947,6 @@ export class PostHog extends PostHogCoreBase {
     }
   }
 
-  // Only an explicit false warns: Android, a project mismatch and older plugin builds leave it out.
-  private _warnIfReplayNetworkCaptureNotApplied(setupResult: unknown): void {
-    if (
-      this._replayNetworkNotAppliedWarned ||
-      (setupResult as { networkCaptureApplied?: unknown } | null | undefined)?.networkCaptureApplied !== false ||
-      !hasJsNetworkCaptureOptions(this._sessionReplayOptions?.sessionReplayConfig)
-    ) {
-      return
-    }
-    this._replayNetworkNotAppliedWarned = true
-    try {
-      console.warn(
-        "[PostHog] Session replay network capture options (captureNetworkHeaders, captureNetworkBodies, maskCapturedNetworkRequest) don't apply, because app code set up PostHogSDK.shared on iOS. " +
-          "Headers and bodies aren't captured, and maskCapturedNetworkRequest doesn't see the requests that native network recording captures. " +
-          "To turn native network recording off, set sessionReplayConfig.captureNetworkTelemetry = false in the app's PostHogConfig."
-      )
-    } catch {
-      // A throwing console must not stop setup from finishing.
-    }
-  }
-
   private _getSessionReplaySnapshotEndpoint(): string {
     const cached = this.getPersistedProperty<Omit<PostHogRemoteConfig, 'surveys'>>(
       PostHogPersistedProperty.RemoteConfig
@@ -5182,8 +5160,8 @@ export class PostHog extends PostHogCoreBase {
     // On Android the native SDK applies the remote value itself.
     const networkTimingAllowed = Platform.OS === 'android' || remoteNetworkTimingEnabled
     const suppressNativeNetworkTelemetry = jsOwnsNetworkCapture || hasMaskNetworkRequestCallback
-    const networkCaptureOffLocally = suppressNativeNetworkTelemetry || !(localCaptureNetworkTelemetry ?? true)
-    const captureNetworkTelemetry = !networkCaptureOffLocally && networkTimingAllowed
+    const networkCaptureOffLocally = hasMaskNetworkRequestCallback || !(localCaptureNetworkTelemetry ?? true)
+    const captureNetworkTelemetry = !jsOwnsNetworkCapture && !networkCaptureOffLocally && networkTimingAllowed
 
     const localSampleRateValid =
       localSampleRate === undefined ? undefined : isValidSampleRate(localSampleRate) ? localSampleRate : undefined
@@ -5371,7 +5349,6 @@ export class PostHog extends PostHogCoreBase {
       onNativeSession(String(sessionId))
       const setupResult: unknown = await OptionalReactNativePlugin.setup(String(sessionId), sdkOptions, pluginConfig)
       nativeNetwork.onAnswer(setupResult)
-      this._warnIfReplayNetworkCaptureNotApplied(setupResult)
       // Native resolves its own persisted opt-out over the config value passed above, so an
       // earlier optIn() keeps winning and sdkOptions.optOut alone can't opt a user back out.
       // Only an explicit optOut()/optIn() overwrites it, so re-assert JS consent every setup.

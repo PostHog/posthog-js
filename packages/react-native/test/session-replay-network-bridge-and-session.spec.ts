@@ -777,7 +777,7 @@ describe('React Native JS network capture session activity and native bridge gua
           expect(defaultTurnOffNetworkRecording).toHaveBeenCalledTimes(1)
           expect(await recordedNames()).toEqual(enableSessionReplay ? [`${ITEM_URL}?masked`] : [])
           expect(
-            warnSpy.mock.calls.filter(([message]) => String(message).includes('has session replay on'))
+            warnSpy.mock.calls.filter(([message]) => String(message).includes('Native network recording is off'))
           ).toHaveLength(warnings)
           expectOnlyNetworkSettingChanged()
         } finally {
@@ -900,7 +900,7 @@ describe('React Native JS network capture session activity and native bridge gua
           await startNativeRecording()
           await addClient({ token: OTHER_TOKEN, enableSessionReplay: false, sessionReplayConfig: MASK })
           expect(defaultTurnOffNetworkRecording).toHaveBeenCalledTimes(1)
-          expect(warnSpy.mock.calls).toEqual([[expect.stringContaining('client of another project in this app')]])
+          expect(warnSpy.mock.calls).toEqual([[expect.stringContaining('Native network recording is off')]])
           await expectNoCapture()
           expectOnlyNetworkSettingChanged()
         } finally {

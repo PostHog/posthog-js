@@ -70,9 +70,11 @@ let nativeProject: string | undefined
 // Whether native can record network requests, for any project. Undefined until a setup() of this JS runtime tells: after a
 // JS reload native still runs.
 let nativeRecordsNetwork: boolean | undefined
-// Whether network recording is off only because of the mask callback of a client of another project.
-let isOffForOtherProject = false
-let warnedOfOtherProject = false
+// Set while a replay can lack network requests, because native recording is off for a mask callback and JS capture does
+// not replace it.
+let missingRequests: 'unreported' | 'reported' | undefined
+// The clients that were told that their network options have no effect.
+const toldNotApplied = new WeakSet<ReplayNetworkClient>()
 // Counts the setup() calls, so that an answer from before the last one is not applied.
 let nativeSetups = 0
 // Live clients that add tracing headers, in creation order. Only the patch of the newest one is active.
@@ -253,13 +255,17 @@ const MASK_CALLBACK_NOT_APPLIED =
   "Native network recording could not be turned off, so maskCapturedNetworkRequest doesn't apply to the requests that it records. " +
   'Upgrade @posthog/react-native-plugin and rebuild your app. If app code sets up PostHogSDK.shared on iOS, ' +
   "set sessionReplayConfig.captureNetworkTelemetry = false in the app's PostHogConfig."
+// From setup() on iOS.
+const NETWORK_OPTIONS_NOT_APPLIED =
+  "Session replay network capture options (captureNetworkHeaders, captureNetworkBodies, maskCapturedNetworkRequest) don't apply, because app code set up PostHogSDK.shared on iOS. " +
+  "Headers and bodies aren't captured, and maskCapturedNetworkRequest doesn't see the requests that native network recording captures. " +
+  "To turn native network recording off, set sessionReplayConfig.captureNetworkTelemetry = false in the app's PostHogConfig."
+// Native can run a project that JS doesn't know, and the client with the callback can be gone.
 const NOTHING_RECORDS_NETWORK =
-  'Native network recording was turned off so that maskCapturedNetworkRequest is not bypassed. ' +
-  'No network requests are recorded until a PostHog client of this project has session replay on.'
-const OTHER_PROJECT_HAS_MASK =
-  'Native network recording was turned off, because a PostHog client of another project in this app has ' +
-  'maskCapturedNetworkRequest, which native recording would bypass. Session replay records no network requests. ' +
-  'Set maskCapturedNetworkRequest on the client whose project is recorded, or remove it from the other one.'
+  'Native network recording is off, because it would bypass the maskCapturedNetworkRequest callback of a PostHog client in this app. ' +
+  'It stays off after that client shuts down, so session replay records no network requests now. ' +
+  'To record them, shut down any PostHog clients of other projects, then create a new client of the recorded project with session replay on ' +
+  'and maskCapturedNetworkRequest, captureNetworkHeaders or captureNetworkBodies set.'
 
 /** Not logWarning(): that prints only in debug mode. */
 const warn = (message: string): void => {
@@ -270,16 +276,27 @@ const warn = (message: string): void => {
   }
 }
 
+const warnNotApplied = (client: ReplayNetworkClient, message: string): void => {
+  if (!toldNotApplied.has(client)) {
+    toldNotApplied.add(client)
+    warn(message)
+  }
+}
+
 /** A start of replay can need this later, when native was set up for something else. */
-const warnIfOffForOtherProject = (startingClient?: ReplayNetworkClient): void => {
-  if (!isOffForOtherProject || warnedOfOtherProject) {
+const warnIfRequestsMissing = (startingClient?: ReplayNetworkClient): void => {
+  if (missingRequests !== 'unreported' || capture?.driver) {
     return
   }
   const clients = [...liveClients].filter((client) => client.project === nativeProject)
   // Without a live client native can still record.
-  if (clients.length === 0 || clients.some((client) => client === startingClient || client.wantsReplay())) {
-    warnedOfOtherProject = true
-    warn(OTHER_PROJECT_HAS_MASK)
+  if (
+    clients.length === 0 ||
+    clients.some((client) => client === startingClient || client.wantsReplay()) ||
+    capture?.controller.getMirrorSnapshot().replayActive
+  ) {
+    missingRequests = 'reported'
+    warn(NOTHING_RECORDS_NETWORK)
   }
 }
 
@@ -297,20 +314,17 @@ const replaceNativeNetworkRecording = async (
   } catch {
     // Handled like a refusal.
   }
-  if (setup !== nativeSetups || nativeRecordsNetwork === false) {
+  if (setup !== nativeSetups) {
     return
   }
   if (!isOff) {
     // A plugin without the JS bridge is warned about already, and a client with replay on turns this off in its setup().
     if (nativeRecordsNetwork && liveClients.has(client) && (hasNetworkCaptureBridge() || !client.wantsReplay())) {
-      warn(MASK_CALLBACK_NOT_APPLIED)
+      warnNotApplied(client, MASK_CALLBACK_NOT_APPLIED)
     }
     return
   }
-  if (nativeRecordsNetwork && nativeProject !== project) {
-    isOffForOtherProject = true
-    warnIfOffForOtherProject()
-  }
+  const wasOn = nativeRecordsNetwork
   nativeRecordsNetwork = false
   // Not always the new client: the settings stay those of the one that records. None while native runs another project,
   // because it refuses the records of this one.
@@ -318,13 +332,17 @@ const replaceNativeNetworkRecording = async (
     capture || nativeProject !== project
       ? undefined
       : (findNextDriver(project, nativeOwner) ?? newestLiveClient(project))
-  if (installer && isCaptureSupported()) {
+  if (installer && !isCaptureSupported()) {
+    return
+  }
+  if (wasOn) {
+    missingRequests = 'unreported'
+  }
+  if (installer) {
     installCapture(installer)
     await syncReplayNetworkState(installer)
-    if (capture && !capture.driver && capture.controller.getMirrorSnapshot().replayActive) {
-      warn(NOTHING_RECORDS_NETWORK)
-    }
   }
+  warnIfRequestsMissing()
 }
 
 /** Call once when the client starts, after its replay options are known. */
@@ -345,7 +363,7 @@ export const joinReplayNetworkCapture = (
   // Next to native network recording every request would be recorded twice. The client's own setup() turns it off.
   // While native runs for another project, records would go into the recording of that one.
   if (
-    (!nativeOwner || nativeOwner === client) &&
+    (!nativeOwner || nativeOwner === client || missingRequests) &&
     (nativeProject === undefined || nativeProject === client.project) &&
     !nativeRecordsNetwork &&
     hasJsNetworkCaptureOptions(client.getReplayConfig()) &&
@@ -410,7 +428,7 @@ export const leaveReplayNetworkCapture = (
 
 interface NativeNetworkSettings {
   captureNetworkTelemetry: boolean
-  /** Off for a reason in the app and not in the project's remote config, so it also applies to another project's native. */
+  /** Off for a reason that also applies to another project's native: the app's own option or a mask callback. */
   networkCaptureOffLocally: boolean
 }
 
@@ -440,31 +458,49 @@ export const onNativeSetup = (
   } else if (startOrder !== undefined) {
     takeOver(capture, client, startOrder)
   }
-  const mustNotRecord = capture !== undefined || [...liveClients].some(hasMaskCallback)
-  const isOn = captureNetworkTelemetry && !mustNotRecord
-  const isOnlyForOtherProject = captureNetworkTelemetry && mustNotRecord && !capture && !hasMaskClient
+  const hasAnyMaskClient = [...liveClients].some(hasMaskCallback)
+  const isOn = captureNetworkTelemetry && !capture && !hasAnyMaskClient
+  const isOnlyOffForOtherProject = captureNetworkTelemetry && !capture && hasAnyMaskClient && !hasMaskClient
   // Until native answers it can still record as before.
   nativeRecordsNetwork = isOn || nativeRecordsNetwork
   return {
     settings: {
       captureNetworkTelemetry: isOn,
-      networkCaptureOffLocally: networkCaptureOffLocally || mustNotRecord,
+      networkCaptureOffLocally: networkCaptureOffLocally || hasAnyMaskClient,
     },
     onAnswer: (result) => {
+      const { networkCaptureApplied, projectMismatch, recordsNetwork } = (result ??
+        {}) as PostHogReactNativePluginSetupResult
+      const isAppOwned = networkCaptureApplied === false
+      if (isAppOwned && hasJsNetworkCaptureOptions(client.getReplayConfig())) {
+        warnNotApplied(client, NETWORK_OPTIONS_NOT_APPLIED)
+      }
       if (setup !== nativeSetups) {
         return
       }
-      const { projectMismatch, recordsNetwork } = (result ?? {}) as PostHogReactNativePluginSetupResult
-      if (projectMismatch === true) {
-        nativeProject = ''
-        const isOff = recordsNetwork === false
-        isOffForOtherProject = isOff && nativeRecordsNetwork === true && [...liveClients].some(hasMaskCallback)
-        nativeRecordsNetwork = !isOff
-      } else {
-        isOffForOtherProject = isOnlyForOtherProject
-        nativeRecordsNetwork = isOn && nativeRecordsNetwork
+      const wasOn = nativeRecordsNetwork
+      if (!isAppOwned && projectMismatch !== true) {
+        nativeRecordsNetwork = isOn && wasOn
+        missingRequests = isOnlyOffForOtherProject ? (missingRequests ?? 'unreported') : undefined
+        warnIfRequestsMissing()
+        return
       }
-      warnIfOffForOtherProject()
+      // Native refuses its records.
+      removeCapture()
+      missingRequests = undefined
+      const maskClients = [...liveClients].filter(hasMaskCallback)
+      if (isAppOwned) {
+        // JS can't read the app's setting.
+        nativeRecordsNetwork = true
+        maskClients.forEach((maskClient) => warnNotApplied(maskClient, MASK_CALLBACK_NOT_APPLIED))
+        return
+      }
+      nativeProject = ''
+      nativeRecordsNetwork = recordsNetwork !== false
+      if (wasOn && !nativeRecordsNetwork && maskClients.length > 0) {
+        missingRequests = 'unreported'
+        warnIfRequestsMissing()
+      }
     },
   }
 }
@@ -509,7 +545,7 @@ export const onNativeStartRecording = (client: ReplayNetworkClient, startOrder: 
   if (capture?.project === client.project && liveClients.has(client)) {
     takeOver(capture, client, startOrder)
   }
-  warnIfOffForOtherProject(client)
+  warnIfRequestsMissing(client)
 }
 
 /** Call with every session that JS gives native, in the same order, and without one for endSession(). */

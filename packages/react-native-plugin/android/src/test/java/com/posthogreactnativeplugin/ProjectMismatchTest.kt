@@ -168,13 +168,17 @@ class ProjectMismatchTest {
   private fun setupResult(
     projectToken: String,
     captureNetworkTelemetry: Boolean,
+    networkCaptureOffLocally: Boolean? = null,
   ): Any? {
     val promise = FakePromise()
     module.setupNativeSdkOnUiThread(
       sessionId = UUID.randomUUID().toString(),
       sdkOptions = JavaOnlyMap.of("projectToken", projectToken, "host", "http://localhost:1"),
       sessionReplayEnabled = true,
-      sdkReplayConfig = JavaOnlyMap.of("captureNetworkTelemetry", captureNetworkTelemetry),
+      sdkReplayConfig =
+        JavaOnlyMap.of("captureNetworkTelemetry", captureNetworkTelemetry).apply {
+          networkCaptureOffLocally?.let { putBoolean("networkCaptureOffLocally", it) }
+        },
       decideReplayConfig = null,
       nativeErrorTrackingAutocapture = false,
       androidNdkCrashes = false,
@@ -197,6 +201,31 @@ class ProjectMismatchTest {
     assertEquals(mismatch(recordsNetwork = false), setupResult("phc_other", captureNetworkTelemetry = false))
     assertEquals(mismatch(recordsNetwork = false), setupResult("phc_other", captureNetworkTelemetry = true))
     assertNull(setupResult("phc_running", captureNetworkTelemetry = true))
+  }
+
+  @Test
+  fun `JS capture of another project leaves network capture on, but still replaces it for its own project`() {
+    val forwarder = PosthogReactNativePlugin.networkForwarder
+    forwarder.captureNetworkTelemetry = true
+
+    assertEquals(
+      mismatch(recordsNetwork = true),
+      setupResult("phc_other", captureNetworkTelemetry = false, networkCaptureOffLocally = false),
+    )
+    assertTrue(forwarder.captureNetworkTelemetry)
+
+    setupResult("phc_running", captureNetworkTelemetry = false, networkCaptureOffLocally = false)
+    assertFalse(forwarder.captureNetworkTelemetry)
+  }
+
+  @Test
+  fun `networkCaptureOffLocally turns network capture off on project mismatch`() {
+    PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry = true
+
+    assertEquals(
+      mismatch(recordsNetwork = false),
+      setupResult("phc_other", captureNetworkTelemetry = false, networkCaptureOffLocally = true),
+    )
   }
 
   private fun turnOffNetworkRecording(): Any? = FakePromise().also { module.turnOffNetworkRecordingOnUiThread(it) }.value
