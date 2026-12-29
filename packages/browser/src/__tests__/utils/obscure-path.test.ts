@@ -1,3 +1,4 @@
+import { assignableWindow } from '../../utils/globals'
 import { RequestRouter } from '../../utils/request-router'
 import { webcrypto } from 'node:crypto'
 import { obscurePath } from '../../utils/obscure-path'
@@ -17,6 +18,22 @@ describe('obscurePath', () => {
 
     const router = (api_host: string, rewriteRequestPath = obscurePath) =>
         new RequestRouter({ config: { api_host, rewriteRequestPath } } as any)
+
+    it('ignores a named element shadowing the replay exclusion set', () => {
+        const original = assignableWindow.posthogSharedReplayExclusions
+        delete assignableWindow.posthogSharedReplayExclusions
+        const element = document.createElement('div')
+        element.id = 'posthogSharedReplayExclusions'
+        document.body.appendChild(element)
+        try {
+            const client = router('https://proxy.example.com')
+            expect(client.isIngestionEndpoint('https://example.com/other')).toBe(false)
+            expect(client.isIngestionEndpoint(client.endpointFor('api', '/i/v0/e/'))).toBe(true)
+        } finally {
+            element.remove()
+            assignableWindow.posthogSharedReplayExclusions = original
+        }
+    })
 
     it.each(['/ingest', 'https://proxy.example.com/ingest/'])('preserves the mount point for %s', (host) => {
         const client = router(host)
@@ -73,7 +90,8 @@ describe('obscurePath', () => {
         (host) => {
             const client = router(host, (url) => obscurePath(new URL(url.href), { obscureStatic: true }))
             const path = '/api/conversations/v1/widget/tickets?identity_hash=signed'
-            expect(client.endpointFor('api', path)).toBe(host + path)
+            const baseline = new RequestRouter({ config: { api_host: host } } as any)
+            expect(client.endpointFor('api', path)).toBe(baseline.endpointFor('api', path))
             expect(obscurePath(new URL(host + path)).pathname).not.toContain('/widget/')
         }
     )

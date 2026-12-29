@@ -141,7 +141,10 @@ export class RequestRouter {
             if (urlKey && shareExclusion) {
                 // Buffered resource entries outlive config changes and are visible to other SDK copies.
                 // Keep only origin and pathname, never signed queries or one entry per capture.
-                assignableWindow.posthogSharedReplayExclusions ||= new Set<string>()
+                // Named HTML elements can also appear as window properties.
+                if (!(assignableWindow.posthogSharedReplayExclusions instanceof Set)) {
+                    assignableWindow.posthogSharedReplayExclusions = new Set<string>()
+                }
                 assignableWindow.posthogSharedReplayExclusions.add(urlKey)
             } else if (urlKey) {
                 const apiHost = this.apiHost
@@ -163,7 +166,8 @@ export class RequestRouter {
     isIngestionEndpoint(url: string): boolean {
         const ingestionEndpoints = this._ingestionEndpoints
         const urlKey = this._urlKey(url)
-        if (urlKey && assignableWindow.posthogSharedReplayExclusions?.has(urlKey)) {
+        const shared = assignableWindow.posthogSharedReplayExclusions
+        if (urlKey && shared && shared instanceof Set && shared.has(urlKey)) {
             return true
         }
         return (
