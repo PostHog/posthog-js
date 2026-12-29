@@ -24,6 +24,7 @@ export class ScrollManager {
     // The first sample after a reset can read the previous page, because some routers (e.g. the Next.js Pages Router)
     // call pushState before rendering the new page. The next real measurement replaces it if the content height changed.
     private _hasProvisionalSample = false
+    private _contentHeightCheck: ReturnType<typeof setInterval> | undefined
 
     constructor(private _instance: PostHog) {}
 
@@ -113,8 +114,15 @@ export class ScrollManager {
             // resize callback changes the page height. zone.js keeps the original timer under this name, and its own
             // version would run Angular's change detection on every check.
             const setNativeInterval: typeof setInterval = (window as any).__zone_symbol__setInterval || setInterval
-            setNativeInterval(() => trySafe(this._checkContentHeight), CONTENT_HEIGHT_CHECK_INTERVAL_MS)
+            this._contentHeightCheck = setNativeInterval(
+                () => trySafe(this._checkContentHeight),
+                CONTENT_HEIGHT_CHECK_INTERVAL_MS
+            )
         }
+    }
+
+    dispose() {
+        clearInterval(this._contentHeightCheck)
     }
 
     public scrollElement(): Element | undefined {

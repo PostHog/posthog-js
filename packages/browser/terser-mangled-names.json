@@ -171,6 +171,7 @@
         "_consoleResolvedConfig",
         "_consoleResolvedFrom",
         "_containerElement",
+        "_contentHeightCheck",
         "_context",
         "_cookieIdentityChangePending",
         "_cookieSyncSuppressed",
