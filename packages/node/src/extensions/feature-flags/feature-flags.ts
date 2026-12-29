@@ -29,6 +29,9 @@ import {
   resolveFeatureFlagPayload,
   safeSetTimeout,
 } from '@posthog/core'
+import type { ResolvedWorkloadIdentity } from '../../workload-identity/config'
+import { WorkloadIdentityError } from '../../workload-identity/errors'
+import { WorkloadTokenSource } from '../../workload-identity/token-source'
 import { FlagDefinitionCacheProvider, FlagDefinitionCacheData, FlagDefinitionCacheInput } from './cache'
 import {
   configV2HasPayloads,
@@ -195,6 +198,8 @@ function preserveRegexUncertainty(error: InconclusiveMatchError, original: unkno
 
 type FeatureFlagsPollerOptions = {
   personalApiKey?: string
+  /** Authenticates definitions requests in place of `personalApiKey`. The client never sets both. */
+  workloadIdentity?: ResolvedWorkloadIdentity
   projectApiKey: string
   host: string
   pollingInterval: number | null
@@ -281,7 +286,10 @@ class FeatureFlagsPoller {
   backOffCount: number = 0
   onLoad?: (count: number) => void
   private cacheProvider?: FlagDefinitionCacheProvider<FlagDefinitionCacheInput>
+  private readonly workloadTokens?: WorkloadTokenSource
   private loadingPromise?: Promise<void>
+  // Whether the load in `loadingPromise` waits for a workload token exchange. One that a flag read started doesn't.
+  private loadWaitsForExchange = true
   // Settles when the cache provider call in progress does, including one that timed out.
   private pendingCacheProviderCall?: Promise<void>
   private pendingCacheProviderCallAbandoned = false
@@ -338,7 +346,15 @@ class FeatureFlagsPoller {
     this.cacheProvider = options.cacheProvider
     this.strictLocalEvaluation = options.strictLocalEvaluation ?? false
     this.evaluationContexts = options.evaluationContexts
-    void this.loadFeatureFlags()
+    if (options.workloadIdentity) {
+      this.workloadTokens = new WorkloadTokenSource(options.workloadIdentity, {
+        fetch: this.fetch,
+        headers: customHeaders,
+        timeoutMs: timeout,
+        stopSignal: this.pollerStopController.signal,
+      })
+    }
+    void this.startOrJoinLoad(true)
   }
 
   debug(enabled: boolean = true): void {
@@ -1391,17 +1407,55 @@ class FeatureFlagsPoller {
       return
     }
 
+    if (!forceReload && this.readSkipsLoad()) {
+      this.logMsgIfDebug(() => console.debug('[FEATURE FLAGS] Skipping fetch, waiting for a workload token'))
+      return
+    }
+
+    return this.startOrJoinLoad(forceReload)
+  }
+
+  /**
+   * Whether a flag read goes on without a load because of the workload token: joining the load in flight would wait for
+   * a token exchange, or a new load could not send its request.
+   */
+  private readSkipsLoad(): boolean {
+    if (!this.workloadTokens) {
+      return false
+    }
+    if (this.loadingPromise) {
+      return this.loadWaitsForExchange && this.workloadTokens.isExchangingAgain()
+    }
+    // With polling off, only reads look in the provider's cache again, which needs no token. Their backoff limits that.
+    const readsPollTheCache = this.cacheProvider !== undefined && this.pollingInterval === null
+    return !readsPollTheCache && this.workloadTokens.hasNoTokenForNow()
+  }
+
+  /** Whether this instance can fetch definitions from PostHog, rather than only read them from a cache provider. */
+  private hasPrivilegedAuth(): boolean {
+    return Boolean(this.personalApiKey) || this.workloadTokens !== undefined
+  }
+
+  private async startOrJoinLoad(waitForExchange: boolean): Promise<void> {
+    if (this.loadingPromise && this.workloadTokens && waitForExchange && !this.loadWaitsForExchange) {
+      // A load for a read can skip its request rather than wait for a token exchange, and a poll or a
+      // manual refresh has to wait for one, so it runs its own load.
+      await this.loadingPromise
+      return this.startOrJoinLoad(true)
+    }
+
     if (!this.loadingPromise) {
       // Once stopped, a read still joins a load in flight but starts none.
       if (this.pollerStopped) {
         return
       }
-      this.loadingPromise = this._loadFeatureFlags()
+      this.loadWaitsForExchange = waitForExchange
+      this.loadingPromise = this._loadFeatureFlags(waitForExchange)
         .catch((err) => this.logMsgIfDebug(() => console.debug(`[FEATURE FLAGS] Failed to load feature flags: ${err}`)))
         .finally(() => {
           this.loadingPromise = undefined
           // Cache-only readers send no definitions request, so they keep retrying the provider on every read.
-          if (this.pollingInterval === null && !this.loadedSuccessfullyOnce && this.personalApiKey) {
+          if (this.pollingInterval === null && !this.loadedSuccessfullyOnce && this.hasPrivilegedAuth()) {
             this.failedFirstLoadRetryAllowedAt =
               Date.now() + Math.min(SIXTY_SECONDS, FAILED_FIRST_LOAD_RETRY_BACKOFF * 2 ** this.failedFirstLoadCount)
             this.failedFirstLoadCount += 1
@@ -1469,14 +1523,14 @@ class FeatureFlagsPoller {
     this.nextFetchAllowedAt = undefined
   }
 
-  async _loadFeatureFlags(): Promise<void> {
+  async _loadFeatureFlags(waitForExchange: boolean = true): Promise<void> {
     if (this.poller) {
       clearTimeout(this.poller)
       this.poller = undefined
     }
 
     try {
-      if (this.cacheProvider && !this.personalApiKey) {
+      if (this.cacheProvider && !this.hasPrivilegedAuth()) {
         // Cache-only readers must not acquire fetch leadership from the provider.
         await this.loadFromCache('Loaded flags from cache (cache-only reader)')
         return
@@ -1529,9 +1583,11 @@ class FeatureFlagsPoller {
       if (this.pollerStopped) {
         return
       }
-      const res = await this._requestFeatureFlagDefinitions()
+      const res = this.workloadTokens
+        ? await this.workloadTokens.send((token) => this._requestFeatureFlagDefinitions(token), waitForExchange)
+        : await this._requestFeatureFlagDefinitions()
 
-      // Handle undefined res case, this shouldn't happen, but it doesn't hurt to handle it anyway
+      // Undefined when there is no valid workload token to send the request with
       if (!res) {
         // Don't override existing flags when something goes wrong
         return
@@ -1559,6 +1615,14 @@ class FeatureFlagsPoller {
           return
 
         case 401:
+          if (this.workloadTokens) {
+            // The poll schedule stays, since a later poll is what exchanges for a new token. Only flag reads
+            // back off, so that before the first load they don't each send the rejected token again.
+            this.nextFetchAllowedAt = Date.now() + Math.min(SIXTY_SECONDS, this.getPollingInterval())
+            throw new ClientError(
+              "PostHog rejected the workload identity token on the flag definitions request. Check the project's trusted workloads."
+            )
+          }
           // Invalid API key
           this.beginBackoff()
           throw new ClientError(
@@ -1585,7 +1649,9 @@ class FeatureFlagsPoller {
           // Permissions issue
           this.beginBackoff()
           throw new ClientError(
-            `Your secret key does not have permission to fetch feature flag definitions for local evaluation. Setting next polling interval to ${this.getPollingInterval()}ms. Are you sure you're using the correct secret and Project API key pair? More information: https://posthog.com/docs/api/overview`
+            this.workloadTokens
+              ? `Your workload identity does not have permission to fetch feature flag definitions for local evaluation. Setting next polling interval to ${this.getPollingInterval()}ms. Check that workloadIdentity.projectId and the Project API key are for the same project.`
+              : `Your secret key does not have permission to fetch feature flag definitions for local evaluation. Setting next polling interval to ${this.getPollingInterval()}ms. Are you sure you're using the correct secret and Project API key pair? More information: https://posthog.com/docs/api/overview`
           )
 
         case 429:
@@ -1668,7 +1734,7 @@ class FeatureFlagsPoller {
           return
       }
     } catch (err) {
-      if (err instanceof ClientError) {
+      if (err instanceof ClientError || err instanceof WorkloadIdentityError) {
         this.onError?.(err)
       }
     } finally {
@@ -1678,14 +1744,15 @@ class FeatureFlagsPoller {
     }
   }
 
-  private getPersonalApiKeyRequestOptions(
+  private getPrivilegedRequestOptions(
+    credential: string,
     method: 'GET' | 'POST' | 'PUT' | 'PATCH' = 'GET',
     etag?: string
   ): PostHogFetchOptions {
     const headers: { [key: string]: string } = {
       ...this.customHeaders,
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${this.personalApiKey}`,
+      Authorization: `Bearer ${credential}`,
     }
 
     if (etag) {
@@ -1698,8 +1765,10 @@ class FeatureFlagsPoller {
     }
   }
 
-  async _requestFeatureFlagDefinitions(): Promise<PostHogFetchResponse> {
-    if (!this.personalApiKey) {
+  async _requestFeatureFlagDefinitions(
+    credential: string | undefined = this.personalApiKey
+  ): Promise<PostHogFetchResponse> {
+    if (!credential) {
       throw new ClientError('A secretKey or personalApiKey is required to fetch feature flag definitions from PostHog.')
     }
 
@@ -1707,7 +1776,7 @@ class FeatureFlagsPoller {
     // a server that ignores v, the body is the same.
     const url = `${this.host}/flags/definitions?token=${this.projectApiKey}&send_cohorts&v=2`
 
-    const options = this.getPersonalApiKeyRequestOptions('GET', this.flagsEtag)
+    const options = this.getPrivilegedRequestOptions(credential, 'GET', this.flagsEtag)
 
     const controller = new AbortController()
     options.signal = controller.signal
