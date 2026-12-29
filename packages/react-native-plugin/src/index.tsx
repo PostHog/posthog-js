@@ -104,6 +104,10 @@ export interface PostHogReactNativePluginConfig {
 export interface PostHogReactNativePluginSetupResult {
   /** `false` on iOS when app code set PostHog up, so the JS network capture options have no effect. */
   networkCaptureApplied?: boolean
+  /** `true` when native keeps running for another project, so it took none of this project's identity and settings. */
+  projectMismatch?: boolean
+  /** With `projectMismatch`, whether network recording is on in the replay of the project that native runs. */
+  recordsNetwork?: boolean
 }
 
 export function setup(
@@ -296,18 +300,18 @@ export async function getSessionReplayNetworkState(): Promise<PostHogSessionRepl
 }
 
 /**
- * Turns native session replay network recording off when native runs for `projectToken` and `host`, without starting or
- * stopping the recording. Resolves `true` when it is off. Resolves `false` when native runs for another project or is
- * not set up, on iOS when app code set PostHog up, when the build predates this method, and when unlinked.
+ * Turns native session replay network recording off, whichever project native runs, without starting or stopping the
+ * recording. Resolves `true` when it is off. Resolves `false` when native is not set up, on iOS when app code set
+ * PostHog up, when the build predates this method, and when unlinked.
  *
  * @internal Used by `posthog-react-native`'s JS network capture. Not part of the public API.
  */
-export async function turnOffNetworkRecording(projectToken: string, host: string): Promise<boolean> {
+export async function turnOffNetworkRecording(): Promise<boolean> {
   try {
     if (typeof PosthogReactNativePlugin.turnOffNetworkRecording !== 'function') {
       return false
     }
-    return (await PosthogReactNativePlugin.turnOffNetworkRecording(projectToken, host)) === true
+    return (await PosthogReactNativePlugin.turnOffNetworkRecording()) === true
   } catch {
     return false
   }
@@ -507,7 +511,7 @@ export interface PostHogReactNativePluginModule {
 
   getSessionReplayNetworkState: () => Promise<PostHogSessionReplayNetworkState | null>
 
-  turnOffNetworkRecording: (projectToken: string, host: string) => Promise<boolean>
+  turnOffNetworkRecording: () => Promise<boolean>
 
   addSessionReplayNetworkStateListener: (listener: (state: PostHogSessionReplayNetworkState) => void) => () => void
 

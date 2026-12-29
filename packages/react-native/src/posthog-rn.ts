@@ -4948,7 +4948,7 @@ export class PostHog extends PostHogCoreBase {
     }
   }
 
-  // Only an explicit false warns: Android and older plugin builds resolve setup() with nothing.
+  // Only an explicit false warns: Android, a project mismatch and older plugin builds leave it out.
   private _warnIfReplayNetworkCaptureNotApplied(setupResult: unknown): void {
     if (
       this._replayNetworkNotAppliedWarned ||
@@ -5340,14 +5340,12 @@ export class PostHog extends PostHogCoreBase {
       const nativeAutoStart = enableSessionReplay && this._sessionReplayTriggerGroups === null
       nativeSessionOwner = this
       // Other clients can have joined or left since the config above was built.
-      Object.assign(
-        sdkReplayConfig,
-        onNativeSetup(this._replayNetworkClient, {
-          startOrder: enableSessionReplay ? startOrder : undefined,
-          captureNetworkTelemetry,
-          networkCaptureOffLocally,
-        })
-      )
+      const nativeNetwork = onNativeSetup(this._replayNetworkClient, {
+        startOrder: enableSessionReplay ? startOrder : undefined,
+        captureNetworkTelemetry,
+        networkCaptureOffLocally,
+      })
+      Object.assign(sdkReplayConfig, nativeNetwork.settings)
       const pluginConfig = {
         sessionReplay: {
           enabled: nativeAutoStart,
@@ -5372,6 +5370,7 @@ export class PostHog extends PostHogCoreBase {
       }
       onNativeSession(String(sessionId))
       const setupResult: unknown = await OptionalReactNativePlugin.setup(String(sessionId), sdkOptions, pluginConfig)
+      nativeNetwork.onAnswer(setupResult)
       this._warnIfReplayNetworkCaptureNotApplied(setupResult)
       // Native resolves its own persisted opt-out over the config value passed above, so an
       // earlier optIn() keeps winning and sdkOptions.optOut alone can't opt a user back out.

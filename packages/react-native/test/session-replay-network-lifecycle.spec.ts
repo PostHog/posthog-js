@@ -2248,21 +2248,323 @@ describe('session replay network capture lifecycle', () => {
         expect(await requestKinds()).toEqual(['headers+bodies'])
       })
 
-      it.each<[string, PostHogSessionReplayConfig, string[], boolean]>([
-        ['with network options', HEADERS, ['headers'], false],
-        ['without network options', {}, [], true],
-      ])('replaces capture once it owns native, %s', async (_name, config, kinds, telemetry) => {
+      it.each<[string, PostHogSessionReplayConfig, string[]]>([
+        ['with network options', HEADERS, ['headers']],
+        ['without network options', {}, []],
+      ])('replaces capture once it owns native, %s', async (_name, config, kinds) => {
         await createShared({ config: MASK })
         const second = await createShared({ config: PAYLOADS })
         await shutDown(second)
         const other = await createShared({ config, token: 'other-project' })
-        expect(sentNetworkTelemetry()).toEqual([false, false, telemetry])
+        expect(sentNetworkTelemetry()).toEqual([false, false, false])
         expect(stateListeners.size).toBe(kinds.length)
 
         const records = await request()
         expect(records.map(({ item }) => item.name)).toEqual(kinds.map(() => APP_URL))
         expect(records.map(({ sessionId }) => sessionId)).toEqual(kinds.map(() => other.getSessionId()))
         expect(await requestKinds()).toEqual(kinds)
+      })
+    })
+
+    describe('a mask callback while native runs for another project', () => {
+      const FIRST = 'shared-project'
+      const OTHER = 'other-project'
+      const TIMING_OFF = { ...PAYLOADS_ON, capturePerformance: { network_timing: false } }
+      const turnOff = vi.fn()
+      // Like the native SDKs, which keep the project of the first setup() until the process ends.
+      let native: { project?: string; recordsNetwork: boolean }
+
+      const applySetup = (projectToken: string, config: any): object | null => {
+        const { captureNetworkTelemetry, networkCaptureOffLocally } = config.sessionReplay.sdkReplayConfig
+        native.project ??= projectToken
+        if (native.project === projectToken) {
+          native.recordsNetwork = captureNetworkTelemetry
+          return null
+        }
+        native.recordsNetwork &&= !networkCaptureOffLocally
+        return { projectMismatch: true, recordsNetwork: native.recordsNetwork }
+      }
+      const answerSetupLater = (): (() => Promise<void>) => {
+        let answer!: () => void
+        pluginMock.setup.mockImplementationOnce((_sessionId, { projectToken }, config) => {
+          const result = applySetup(projectToken, config)
+          return new Promise((resolve) => (answer = () => resolve(result)))
+        })
+        return async () => {
+          answer()
+          await flushMacrotasks()
+        }
+      }
+      const addMaskClient = (token: string): Promise<PostHog> => createShared({ config: MASK, replay: false, token })
+      const warnings = (): string[] => vi.mocked(console.warn).mock.calls.map(([message]) => String(message))
+      const notApplied = [expect.stringContaining("maskCapturedNetworkRequest doesn't apply")]
+      const nothingRecorded = [expect.stringContaining('client of another project in this app')]
+
+      beforeEach(() => {
+        native = { recordsNetwork: false }
+        pluginMock.setup.mockImplementation(async (_sessionId, { projectToken }, config) =>
+          applySetup(projectToken, config)
+        )
+        turnOff.mockReset().mockImplementation(async () => {
+          native.recordsNetwork = false
+          return true
+        })
+        Object.assign(pluginMock, { turnOffNetworkRecording: turnOff })
+        vi.spyOn(console, 'warn').mockImplementation(() => {})
+      })
+
+      afterEach(() => {
+        delete (pluginMock as { turnOffNetworkRecording?: unknown }).turnOffNetworkRecording
+        pluginMock.setup.mockImplementation(async () => {})
+        vi.mocked(console.warn).mockRestore()
+      })
+
+      const switchProject = async (cachedConfig: object = TIMING_OFF): Promise<PostHog> => {
+        await shutDown(await createShared({ token: FIRST }))
+        return createShared({ token: OTHER, cachedConfig })
+      }
+
+      describe.each([
+        ['the project that native runs', FIRST],
+        ['the project that called setup() last', OTHER],
+      ])('of a client of %s', (_project, token) => {
+        it.each([
+          ['off', TIMING_OFF],
+          ['on', PAYLOADS_ON],
+        ])('turns native network recording off when the remote setting is %s', async (_name, cachedConfig) => {
+          await switchProject(cachedConfig)
+          expect(native).toEqual({ project: FIRST, recordsNetwork: true })
+
+          await addMaskClient(token)
+          expect(turnOff).toHaveBeenCalledTimes(1)
+          expect(native.recordsNetwork).toBe(false)
+          expect(stateListeners.size).toBe(0)
+          expect(warnings()).toEqual(nothingRecorded)
+
+          await addMaskClient(token)
+          expect(turnOff).toHaveBeenCalledTimes(1)
+          expect(warnings()).toEqual(nothingRecorded)
+        })
+
+        it('warns when native refuses', async () => {
+          turnOff.mockImplementation(async () => false)
+          await switchProject()
+          await addMaskClient(token)
+          expect(warnings()).toEqual(notApplied)
+          expect(stateListeners.size).toBe(0)
+        })
+
+        it('turns it off when it joins while setup() is still running', async () => {
+          await shutDown(await createShared({ token: FIRST }))
+          const answer = answerSetupLater()
+          // Native answers its calls in order.
+          let answerTurnOff!: (isOff: boolean) => void
+          turnOff.mockImplementation(() => {
+            native.recordsNetwork = false
+            return new Promise((resolve) => (answerTurnOff = resolve))
+          })
+          await createShared({ token: OTHER, cachedConfig: TIMING_OFF })
+          await addMaskClient(token)
+          await answer()
+          answerTurnOff(true)
+          await flushMacrotasks()
+          expect(native.recordsNetwork).toBe(false)
+          expect(stateListeners.size).toBe(0)
+          expect(warnings()).toEqual(nothingRecorded)
+        })
+
+        it('turns it off after a setup() that failed', async () => {
+          await shutDown(await createShared({ token: FIRST }))
+          pluginMock.setup.mockImplementationOnce(() => Promise.reject(new Error('bridge')))
+          await createShared({ token: OTHER, cachedConfig: TIMING_OFF })
+          await addMaskClient(token)
+          expect(native.recordsNetwork).toBe(false)
+        })
+
+        it.each([
+          ['before any setup()', false],
+          ['after a setup() of the other project', true],
+        ])('turns it off after a JS reload, %s', async (_name, setsUp) => {
+          native = { project: FIRST, recordsNetwork: true }
+          if (setsUp) {
+            await createShared({ token: OTHER, cachedConfig: TIMING_OFF })
+          }
+          await addMaskClient(token)
+          expect(native.recordsNetwork).toBe(false)
+          expect(warnings()).toEqual(setsUp ? nothingRecorded : [])
+        })
+      })
+
+      it('warns after a JS reload when native refuses, once setup() has said that native records', async () => {
+        turnOff.mockImplementation(async () => false)
+        native = { project: FIRST, recordsNetwork: true }
+        const early = await addMaskClient(OTHER)
+        expect(warnings()).toEqual([])
+        await shutDown(early)
+
+        await createShared({ token: OTHER, cachedConfig: TIMING_OFF })
+        await addMaskClient(OTHER)
+        expect(warnings()).toEqual(notApplied)
+      })
+
+      it('does not warn for a client that shut down before native refused', async () => {
+        let refuse!: (isOff: boolean) => void
+        turnOff.mockImplementation(() => new Promise((resolve) => (refuse = resolve)))
+        await switchProject()
+        await shutDown(await addMaskClient(OTHER))
+        refuse(false)
+        await flushMacrotasks()
+        expect(warnings()).toEqual([])
+      })
+
+      it('changes nothing when native does not record', async () => {
+        await shutDown(await createShared({ token: FIRST, config: { captureNetworkTelemetry: false } }))
+        await createShared({ token: OTHER })
+        await addMaskClient(FIRST)
+        await addMaskClient(OTHER)
+        expect(turnOff).not.toHaveBeenCalled()
+        expect(warnings()).toEqual([])
+      })
+
+      it('is not affected by the answer to an older setup()', async () => {
+        await shutDown(await createShared({ token: FIRST }))
+        const answer = answerSetupLater()
+        await shutDown(await createShared({ token: OTHER, cachedConfig: TIMING_OFF }))
+        await createShared({ token: FIRST, config: { captureNetworkTelemetry: false } })
+        await answer()
+        await addMaskClient(FIRST)
+        expect(turnOff).not.toHaveBeenCalled()
+      })
+
+      it('keeps native network recording off when setup() of another project follows', async () => {
+        await addMaskClient(OTHER)
+        await createShared({ token: FIRST })
+        expect(native).toEqual({ project: FIRST, recordsNetwork: false })
+        expect(pluginMock.setup.mock.lastCall![2].sessionReplay.sdkReplayConfig.networkCaptureOffLocally).toBe(true)
+        expect(stateListeners.size).toBe(0)
+      })
+
+      describe('that leaves a replay without network requests', () => {
+        it.each([
+          ['joins first', true],
+          ['joins later', false],
+        ])('is told once when it %s', async (_name, isFirst) => {
+          if (isFirst) {
+            await addMaskClient(OTHER)
+          }
+          const recording = await createShared({ token: FIRST })
+          if (!isFirst) {
+            await addMaskClient(OTHER)
+          }
+          expect(warnings()).toEqual(nothingRecorded)
+
+          await shutDown(recording)
+          await createShared({ token: FIRST })
+          expect(native.recordsNetwork).toBe(false)
+          expect(warnings()).toEqual(nothingRecorded)
+        })
+
+        it.each([
+          ['captureNetworkTelemetry is off', { captureNetworkTelemetry: false }, 0],
+          ['JS capture records', HEADERS, 1],
+        ])('is not told when %s', async (_name, config, captures) => {
+          await addMaskClient(OTHER)
+          await createShared({ token: FIRST, config })
+          expect(stateListeners.size).toBe(captures)
+          expect(warnings()).toEqual([])
+        })
+
+        it('is not told when JS capture of an earlier client records', async () => {
+          await createShared({ token: FIRST, config: HEADERS })
+          await addMaskClient(OTHER)
+          await createShared({ token: FIRST })
+          expect(sentNetworkTelemetry()).toEqual([false, false])
+          expect(stateListeners.size).toBe(1)
+          expect(warnings()).toEqual([])
+        })
+
+        it('is not told when native refuses while setup() is still running', async () => {
+          turnOff.mockImplementation(async () => false)
+          await shutDown(await createShared({ token: FIRST }))
+          const answer = answerSetupLater()
+          await createShared({ token: OTHER, cachedConfig: TIMING_OFF })
+          await addMaskClient(OTHER)
+          await answer()
+          expect(native.recordsNetwork).toBe(true)
+          expect(warnings()).toEqual(notApplied)
+        })
+
+        it('is not told when a mask callback of the same project is a reason too', async () => {
+          pluginMock.isReplayNetworkCaptureSupported.mockImplementation(() => false)
+          await addMaskClient(OTHER)
+          await addMaskClient(FIRST)
+          await createShared({ token: FIRST })
+          expect(native.recordsNetwork).toBe(false)
+          expect(warnings().filter((message) => message.includes('of another project'))).toEqual([])
+        })
+
+        it.each([
+          ['joins first', true],
+          ['joins later', false],
+        ])('is told only once the app starts the replay when it %s', async (_name, isFirst) => {
+          if (isFirst) {
+            await addMaskClient(OTHER)
+          }
+          const recording = await createShared({ token: FIRST, replay: false, push: true })
+          if (!isFirst) {
+            await addMaskClient(OTHER)
+          }
+          expect(native).toEqual({ project: FIRST, recordsNetwork: false })
+          expect(warnings()).toEqual([])
+
+          await recording.startSessionRecording()
+          expect(pluginMock.setup).toHaveBeenCalledTimes(1)
+          expect(warnings()).toEqual(nothingRecorded)
+        })
+
+        it.each([
+          ['is told', 'recorded before', false, 1],
+          ['is not told after a JS reload', 'can have recorded before', true, 0],
+        ])('%s when the setup() of its own client turns off what %s', async (_name, _before, reloaded, count) => {
+          if (reloaded) {
+            native = { project: FIRST, recordsNetwork: true }
+          } else {
+            await shutDown(await createShared({ token: FIRST }))
+          }
+          turnOff.mockImplementation(() => new Promise(() => {}))
+          await createShared({ token: OTHER, config: MASK })
+          expect(native).toEqual({ project: FIRST, recordsNetwork: false })
+          expect(warnings()).toEqual(nothingRecorded.slice(0, count))
+        })
+      })
+
+      it('keeps the one JS capture that a client installed before its setup() failed', async () => {
+        await shutDown(await createShared({ token: FIRST }))
+        pluginMock.setup.mockImplementationOnce(() => Promise.reject(new Error('bridge')))
+        await createShared({ token: FIRST, config: HEADERS })
+        await addMaskClient(FIRST)
+        expect(native.recordsNetwork).toBe(false)
+        expect(stateListeners.size).toBe(1)
+        expect((await request()).map(({ item }) => item.name)).toEqual([`${APP_URL}?masked`])
+      })
+
+      it('leaves an older plugin, which does not answer setup(), as it is', async () => {
+        await shutDown(await createShared({ token: FIRST }))
+        pluginMock.setup.mockImplementationOnce(async () => {})
+        await createShared({ token: OTHER, cachedConfig: TIMING_OFF })
+        await addMaskClient(OTHER)
+        expect(turnOff).not.toHaveBeenCalled()
+        expect(warnings()).toEqual([])
+      })
+
+      it('does not start JS capture for a client that never controls native, until its project runs', async () => {
+        await shutDown(await switchProject())
+        await createShared({ token: OTHER, config: HEADERS, replay: false })
+        expect(stateListeners.size).toBe(0)
+        expect(warnings()).toEqual([])
+
+        await createShared({ token: FIRST, config: HEADERS })
+        expect(await requestKinds()).toEqual(['headers'])
       })
     })
 

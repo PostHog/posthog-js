@@ -446,6 +446,11 @@ describe('React Native JS network capture session activity and native bridge gua
     it.each<[string, unknown, PostHogSessionReplayConfig]>([
       ['no network option is set', { networkCaptureApplied: false }, { captureNetworkHeaders: false }],
       ['native applied the options', { networkCaptureApplied: true }, { captureNetworkHeaders: true }],
+      [
+        'native runs for another project',
+        { projectMismatch: true, recordsNetwork: true },
+        { captureNetworkHeaders: true },
+      ],
       ['native resolves null', null, { captureNetworkHeaders: true }],
       ['native resolves undefined', undefined, { captureNetworkHeaders: true }],
     ])('does not warn when %s', async (_name, setupResult, config) => {
@@ -717,7 +722,7 @@ describe('React Native JS network capture session activity and native bridge gua
         await startNativeRecording()
         await addMaskClient()
 
-        expect(defaultTurnOffNetworkRecording.mock.calls).toEqual([[TOKEN, HOST]])
+        expect(defaultTurnOffNetworkRecording).toHaveBeenCalledTimes(1)
         expect(await recordedNames()).toEqual([`${ITEM_URL}?masked`])
         defaultCaptureNetworkEvent.mockClear()
         await (await fetch(MASKED_URL)).text()
@@ -882,14 +887,25 @@ describe('React Native JS network capture session activity and native bridge gua
         }
       })
 
-      it.each<[string, Parameters<typeof addClient>[0]]>([
-        ['has other network options', { enableSessionReplay: false }],
-        ['belongs to another project', { token: OTHER_TOKEN, enableSessionReplay: false, sessionReplayConfig: MASK }],
-      ])('leaves native recording on for a client that %s', async (_name, options) => {
+      it('leaves native recording on for a client that has other network options', async () => {
         await startNativeRecording()
-        await addClient(options)
+        await addClient({ enableSessionReplay: false })
         expect(defaultTurnOffNetworkRecording).not.toHaveBeenCalled()
         await expectNoCapture()
+      })
+
+      it('turns that off without JS capture for a client of another project', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        try {
+          await startNativeRecording()
+          await addClient({ token: OTHER_TOKEN, enableSessionReplay: false, sessionReplayConfig: MASK })
+          expect(defaultTurnOffNetworkRecording).toHaveBeenCalledTimes(1)
+          expect(warnSpy.mock.calls).toEqual([[expect.stringContaining('client of another project in this app')]])
+          await expectNoCapture()
+          expectOnlyNetworkSettingChanged()
+        } finally {
+          warnSpy.mockRestore()
+        }
       })
     })
   })

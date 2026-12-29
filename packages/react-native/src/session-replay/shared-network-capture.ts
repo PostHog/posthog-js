@@ -1,5 +1,8 @@
 import { raceWithTimeout } from '@posthog/core'
-import type { PostHogSessionReplayNetworkState } from '@posthog/react-native-plugin'
+import type {
+  PostHogReactNativePluginSetupResult,
+  PostHogSessionReplayNetworkState,
+} from '@posthog/react-native-plugin'
 import { OptionalReactNativePlugin } from '../optional/OptionalPlugin'
 import type { PostHogSessionReplayConfig } from '../types'
 import { NATIVE_CALL_TIMEOUT_MS, isMacOS, isWeb } from '../utils'
@@ -61,10 +64,15 @@ let replayCommands = 0
 const unansweredStops = new Set<ReplayStop>()
 // The session JS last gave native: undefined before the first one, empty after endSession().
 let nativeSessionId: string | undefined
-// The project of the last setup(). Native keeps running for it when its clients shut down.
+// The project of the last setup(), or empty when native said that it keeps running for another one. Native keeps running
+// for its project when the clients of that shut down.
 let nativeProject: string | undefined
-// Whether native network recording is on, by the last setup() or by turning it off since.
-let nativeRecordsNetwork = false
+// Whether native can record network requests, for any project. Undefined until a setup() of this JS runtime tells: after a
+// JS reload native still runs.
+let nativeRecordsNetwork: boolean | undefined
+// Whether network recording is off only because of the mask callback of a client of another project.
+let isOffForOtherProject = false
+let warnedOfOtherProject = false
 // Counts the setup() calls, so that an answer from before the last one is not applied.
 let nativeSetups = 0
 // Live clients that add tracing headers, in creation order. Only the patch of the newest one is active.
@@ -248,6 +256,10 @@ const MASK_CALLBACK_NOT_APPLIED =
 const NOTHING_RECORDS_NETWORK =
   'Native network recording was turned off so that maskCapturedNetworkRequest is not bypassed. ' +
   'No network requests are recorded until a PostHog client of this project has session replay on.'
+const OTHER_PROJECT_HAS_MASK =
+  'Native network recording was turned off, because a PostHog client of another project in this app has ' +
+  'maskCapturedNetworkRequest, which native recording would bypass. Session replay records no network requests. ' +
+  'Set maskCapturedNetworkRequest on the client whose project is recorded, or remove it from the other one.'
 
 /** Not logWarning(): that prints only in debug mode. */
 const warn = (message: string): void => {
@@ -258,34 +270,54 @@ const warn = (message: string): void => {
   }
 }
 
-/** For a new client whose mask callback has to see the requests that native records. */
+/** A start of replay can need this later, when native was set up for something else. */
+const warnIfOffForOtherProject = (startingClient?: ReplayNetworkClient): void => {
+  if (!isOffForOtherProject || warnedOfOtherProject) {
+    return
+  }
+  const clients = [...liveClients].filter((client) => client.project === nativeProject)
+  // Without a live client native can still record.
+  if (clients.length === 0 || clients.some((client) => client === startingClient || client.wantsReplay())) {
+    warnedOfOtherProject = true
+    warn(OTHER_PROJECT_HAS_MASK)
+  }
+}
+
+/** For a new client whose mask callback has to see the requests that native records, for whichever project it runs. */
 const replaceNativeNetworkRecording = async (
   client: ReplayNetworkClient,
   nativeOwner: ReplayNetworkClient | undefined
 ): Promise<void> => {
-  const { project, host } = client
+  const { project } = client
   const setup = nativeSetups
   let isOff = false
   try {
-    const [projectToken] = project.split('\0')
     // Older plugins lack the method.
-    isOff = (await OptionalReactNativePlugin?.turnOffNetworkRecording?.(projectToken, host)) === true
+    isOff = (await OptionalReactNativePlugin?.turnOffNetworkRecording?.()) === true
   } catch {
     // Handled like a refusal.
   }
-  if (setup !== nativeSetups || !nativeRecordsNetwork) {
+  if (setup !== nativeSetups || nativeRecordsNetwork === false) {
     return
   }
   if (!isOff) {
     // A plugin without the JS bridge is warned about already, and a client with replay on turns this off in its setup().
-    if (liveClients.has(client) && (hasNetworkCaptureBridge() || !client.wantsReplay())) {
+    if (nativeRecordsNetwork && liveClients.has(client) && (hasNetworkCaptureBridge() || !client.wantsReplay())) {
       warn(MASK_CALLBACK_NOT_APPLIED)
     }
     return
   }
+  if (nativeRecordsNetwork && nativeProject !== project) {
+    isOffForOtherProject = true
+    warnIfOffForOtherProject()
+  }
   nativeRecordsNetwork = false
-  // Not always the new client: the settings stay those of the one that records.
-  const installer = findNextDriver(project, nativeOwner) ?? newestLiveClient(project)
+  // Not always the new client: the settings stay those of the one that records. None while native runs another project,
+  // because it refuses the records of this one.
+  const installer =
+    capture || nativeProject !== project
+      ? undefined
+      : (findNextDriver(project, nativeOwner) ?? newestLiveClient(project))
   if (installer && isCaptureSupported()) {
     installCapture(installer)
     await syncReplayNetworkState(installer)
@@ -301,14 +333,13 @@ export const joinReplayNetworkCapture = (
   nativeOwner: ReplayNetworkClient | undefined
 ): void => {
   liveClients.add(client)
+  if (nativeRecordsNetwork !== false && hasMaskCallback(client)) {
+    void replaceNativeNetworkRecording(client, nativeOwner)
+  }
   if (capture) {
     if (capture.project === client.project) {
       setDriver(capture, capture.driver ?? (client.wantsReplay() ? client : undefined))
     }
-    return
-  }
-  if (nativeRecordsNetwork && nativeProject === client.project && hasMaskCallback(client)) {
-    void replaceNativeNetworkRecording(client, nativeOwner)
     return
   }
   // Next to native network recording every request would be recorded twice. The client's own setup() turns it off.
@@ -386,7 +417,7 @@ interface NativeNetworkSettings {
 /**
  * Call right before native setup(), once the client owns native, with a `startOrder` if that starts recording. Returns
  * the settings to send: native must not record next to JS capture, or requests that a live client's mask callback has
- * to see.
+ * to see. Pass what setup() resolves to `onAnswer`.
  */
 export const onNativeSetup = (
   client: ReplayNetworkClient,
@@ -395,12 +426,12 @@ export const onNativeSetup = (
     captureNetworkTelemetry,
     networkCaptureOffLocally,
   }: NativeNetworkSettings & { startOrder: number | undefined }
-): NativeNetworkSettings => {
+): { settings: NativeNetworkSettings; onAnswer: (result: unknown) => void } => {
   if (capture && capture.project !== client.project) {
     removeCapture()
   }
   nativeProject = client.project
-  nativeSetups += 1
+  const setup = ++nativeSetups
   const hasMaskClient = newestLiveClient(client.project, hasMaskCallback) !== undefined
   if (!capture) {
     if ((hasMaskClient || hasJsNetworkCaptureOptions(client.getReplayConfig())) && isCaptureSupported()) {
@@ -409,11 +440,32 @@ export const onNativeSetup = (
   } else if (startOrder !== undefined) {
     takeOver(capture, client, startOrder)
   }
-  const isReplacedByJs = capture !== undefined || hasMaskClient
-  nativeRecordsNetwork = captureNetworkTelemetry && !isReplacedByJs
+  const mustNotRecord = capture !== undefined || [...liveClients].some(hasMaskCallback)
+  const isOn = captureNetworkTelemetry && !mustNotRecord
+  const isOnlyForOtherProject = captureNetworkTelemetry && mustNotRecord && !capture && !hasMaskClient
+  // Until native answers it can still record as before.
+  nativeRecordsNetwork = isOn || nativeRecordsNetwork
   return {
-    captureNetworkTelemetry: nativeRecordsNetwork,
-    networkCaptureOffLocally: networkCaptureOffLocally || isReplacedByJs,
+    settings: {
+      captureNetworkTelemetry: isOn,
+      networkCaptureOffLocally: networkCaptureOffLocally || mustNotRecord,
+    },
+    onAnswer: (result) => {
+      if (setup !== nativeSetups) {
+        return
+      }
+      const { projectMismatch, recordsNetwork } = (result ?? {}) as PostHogReactNativePluginSetupResult
+      if (projectMismatch === true) {
+        nativeProject = ''
+        const isOff = recordsNetwork === false
+        isOffForOtherProject = isOff && nativeRecordsNetwork === true && [...liveClients].some(hasMaskCallback)
+        nativeRecordsNetwork = !isOff
+      } else {
+        isOffForOtherProject = isOnlyForOtherProject
+        nativeRecordsNetwork = isOn && nativeRecordsNetwork
+      }
+      warnIfOffForOtherProject()
+    },
   }
 }
 
@@ -457,6 +509,7 @@ export const onNativeStartRecording = (client: ReplayNetworkClient, startOrder: 
   if (capture?.project === client.project && liveClients.has(client)) {
     takeOver(capture, client, startOrder)
   }
+  warnIfOffForOtherProject(client)
 }
 
 /** Call with every session that JS gives native, in the same order, and without one for endSession(). */

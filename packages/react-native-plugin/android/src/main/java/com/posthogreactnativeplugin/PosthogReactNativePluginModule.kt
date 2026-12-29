@@ -143,6 +143,7 @@ class PosthogReactNativePluginModule(
     pushConfig: ReadableMap?,
     promise: Promise,
   ) {
+    var result: WritableMap? = null
     try {
       val uuid = UUID.fromString(sessionId)
 
@@ -197,6 +198,14 @@ class PosthogReactNativePluginModule(
           // The JS push identity provider now belongs to another project.
           pushModule = null
           clearReplayNetworkStateListener()
+          // JS can't tell on its own, and a client's mask callback has to see what the interceptor records.
+          result =
+            makeWritableMap(
+              mapOf(
+                "projectMismatch" to true,
+                "recordsNetwork" to PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry,
+              ),
+            )
           return
         }
       }
@@ -285,7 +294,7 @@ class PosthogReactNativePluginModule(
     } catch (e: Throwable) {
       logError("setup", e)
     } finally {
-      promise.resolve(null)
+      promise.resolve(result)
     }
   }
 
@@ -445,29 +454,19 @@ class PosthogReactNativePluginModule(
    * it on again afterwards.
    */
   @ReactMethod
-  override fun turnOffNetworkRecording(
-    projectToken: String,
-    host: String,
-    promise: Promise,
-  ) {
-    UiThreadUtil.runOnUiThread { turnOffNetworkRecordingOnUiThread(projectToken, host, promise) }
+  override fun turnOffNetworkRecording(promise: Promise) {
+    UiThreadUtil.runOnUiThread { turnOffNetworkRecordingOnUiThread(promise) }
   }
 
-  // Unlike on iOS, an app-owned instance of the project counts too: the interceptor is the plugin's own.
-  internal fun turnOffNetworkRecordingOnUiThread(
-    projectToken: String,
-    host: String,
-    promise: Promise,
-  ) {
+  // Whichever project runs, like setup() on a project mismatch. Unlike on iOS, an app-owned instance counts too: the
+  // interceptor is the plugin's own.
+  internal fun turnOffNetworkRecordingOnUiThread(promise: Promise) {
     try {
-      val runsProject =
-        isSharedInstanceSetUp() &&
-          PosthogReactNativePlugin.bridgesIdentity &&
-          isSameProjectAsRunning(PostHog.getConfig(), PosthogReactNativePlugin.ownConfig, projectToken, host)
-      if (runsProject) {
+      val isRunning = isSharedInstanceSetUp()
+      if (isRunning) {
         PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry = false
       }
-      promise.resolve(runsProject)
+      promise.resolve(isRunning)
     } catch (e: Throwable) {
       logError("turnOffNetworkRecording", e)
       promise.resolve(false)

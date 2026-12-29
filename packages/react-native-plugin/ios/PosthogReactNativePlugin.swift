@@ -608,8 +608,14 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
                     if sdkReplayConfig["networkCaptureOffLocally"] as? Bool == true {
                         Self.turnOffNetworkTelemetry()
                     }
+                    // JS can't tell on its own, and a client's mask callback has to see what this instance records.
+                    resolve([
+                        "projectMismatch": true,
+                        "recordsNetwork": Self.activeOwnConfig()?.sessionReplayConfig.captureNetworkTelemetry ?? false,
+                    ])
+                #else
+                    resolve(nil)
                 #endif
-                resolve(nil)
                 return
             }
         }
@@ -1187,16 +1193,14 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
 
     /// Turns native network recording off for a JS client whose mask callback has to see every request. Changes only
     /// that setting and never the recorder, which reads it for each request and again before it keeps the record.
-    /// Resolves `false` when the plugin's own instance doesn't run for `projectToken` and `host`: posthog-ios keeps
-    /// an app-owned instance's config private.
-    @objc(turnOffNetworkRecording:host:resolve:reject:)
-    func turnOffNetworkRecording(
-        projectToken: String, host: String, resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock
-    ) {
+    /// Reaches the plugin's own instance whichever project it runs, like `networkCaptureOffLocally` in setup().
+    /// Resolves `false` without one: posthog-ios keeps an app-owned instance's config private.
+    @objc(turnOffNetworkRecording:reject:)
+    func turnOffNetworkRecording(resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock) {
         #if os(iOS)
             Self.setupLock.lock()
             defer { Self.setupLock.unlock() }
-            guard let config = Self.runningConfig(), Self.isSameProjectAsRunning(projectToken: projectToken, host: host) else {
+            guard let config = Self.activeOwnConfig() else {
                 resolve(false)
                 return
             }

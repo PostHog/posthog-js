@@ -118,8 +118,8 @@ describe('session replay network event bridge methods', () => {
   ])('turnOffNetworkRecording resolves native %p to %p', async (native, expected) => {
     const nativeModule = { turnOffNetworkRecording: vi.fn(async () => native) }
     const plugin = await loadPlugin(nativeModule)
-    expect(await plugin.default.turnOffNetworkRecording('phc_test', 'https://us.i.posthog.com')).toBe(expected)
-    expect(nativeModule.turnOffNetworkRecording.mock.calls).toEqual([['phc_test', 'https://us.i.posthog.com']])
+    expect(await plugin.default.turnOffNetworkRecording()).toBe(expected)
+    expect(nativeModule.turnOffNetworkRecording.mock.calls).toEqual([[]])
   })
 
   it.each<[string, typeof mock.nativeModule]>([
@@ -135,7 +135,7 @@ describe('session replay network event bridge methods', () => {
     ['the plugin is not linked', null],
   ])('turnOffNetworkRecording resolves false when %s', async (_name, nativeModule) => {
     const plugin = await loadPlugin(nativeModule)
-    expect(await plugin.turnOffNetworkRecording('phc_test', 'https://us.i.posthog.com')).toBe(false)
+    expect(await plugin.turnOffNetworkRecording()).toBe(false)
   })
 
   it('delivers PostHogSessionReplayNetworkStateChanged events and unsubscribes cleanly', async () => {

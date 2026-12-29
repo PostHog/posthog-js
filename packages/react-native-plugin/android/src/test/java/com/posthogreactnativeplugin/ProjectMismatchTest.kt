@@ -2,6 +2,7 @@ package com.posthogreactnativeplugin
 
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.BridgeReactContext
 import com.facebook.react.bridge.JavaOnlyMap
 import com.posthog.PostHog
@@ -46,10 +47,14 @@ class ProjectMismatchTest {
       },
     )
     PosthogReactNativePlugin.bridgesIdentity = false
+    PosthogReactNativePluginModule.makeWritableMap = { map ->
+      JavaOnlyMap().apply { map.forEach { (key, value) -> putBoolean(key, value as Boolean) } }
+    }
   }
 
   @After
   fun tearDown() {
+    PosthogReactNativePluginModule.makeWritableMap = Arguments::makeNativeMap
     PosthogReactNativePlugin.bridgesIdentity = true
     PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry = true
     PosthogReactNativePluginModule.pushModule = null
@@ -160,26 +165,55 @@ class ProjectMismatchTest {
     assertFalse(PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry)
   }
 
-  private fun turnOffNetworkRecording(
+  private fun setupResult(
     projectToken: String,
-    host: String = "http://localhost:1",
-  ): Any? = FakePromise().also { module.turnOffNetworkRecordingOnUiThread(projectToken, host, it) }.value
+    captureNetworkTelemetry: Boolean,
+  ): Any? {
+    val promise = FakePromise()
+    module.setupNativeSdkOnUiThread(
+      sessionId = UUID.randomUUID().toString(),
+      sdkOptions = JavaOnlyMap.of("projectToken", projectToken, "host", "http://localhost:1"),
+      sessionReplayEnabled = true,
+      sdkReplayConfig = JavaOnlyMap.of("captureNetworkTelemetry", captureNetworkTelemetry),
+      decideReplayConfig = null,
+      nativeErrorTrackingAutocapture = false,
+      androidNdkCrashes = false,
+      fatalExceptionMarker = false,
+      exceptionStepsConfig = null,
+      pushConfig = null,
+      promise = promise,
+    )
+    assertTrue(promise.resolved)
+    return promise.value
+  }
+
+  private fun mismatch(recordsNetwork: Boolean) = JavaOnlyMap.of("projectMismatch", true, "recordsNetwork", recordsNetwork)
 
   @Test
-  fun `turnOffNetworkRecording turns network capture off for the running project only`() {
+  fun `setup tells JS about another project and whether that one records network requests`() {
+    PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry = true
+
+    assertEquals(mismatch(recordsNetwork = true), setupResult("phc_other", captureNetworkTelemetry = true))
+    assertEquals(mismatch(recordsNetwork = false), setupResult("phc_other", captureNetworkTelemetry = false))
+    assertEquals(mismatch(recordsNetwork = false), setupResult("phc_other", captureNetworkTelemetry = true))
+    assertNull(setupResult("phc_running", captureNetworkTelemetry = true))
+  }
+
+  private fun turnOffNetworkRecording(): Any? = FakePromise().also { module.turnOffNetworkRecordingOnUiThread(it) }.value
+
+  @Test
+  fun `turnOffNetworkRecording turns network capture off, also after a mismatch`() {
     val forwarder = PosthogReactNativePlugin.networkForwarder
-    forwarder.captureNetworkTelemetry = true
+    for (projectToken in listOf("phc_running", "phc_other")) {
+      forwarder.captureNetworkTelemetry = true
+      setupResult(projectToken, captureNetworkTelemetry = true)
+      assertEquals(projectToken == "phc_running", PosthogReactNativePlugin.bridgesIdentity)
+      assertTrue(forwarder.captureNetworkTelemetry)
 
-    assertEquals(false, turnOffNetworkRecording("phc_running"))
-    assertTrue(forwarder.captureNetworkTelemetry)
-
-    PosthogReactNativePlugin.bridgesIdentity = true
-    assertEquals(false, turnOffNetworkRecording("phc_other"))
-    assertTrue(forwarder.captureNetworkTelemetry)
-
-    assertEquals(true, turnOffNetworkRecording("phc_running"))
-    assertFalse(forwarder.captureNetworkTelemetry)
-    assertEquals(true, turnOffNetworkRecording("phc_running"))
+      assertEquals(true, turnOffNetworkRecording())
+      assertFalse(forwarder.captureNetworkTelemetry)
+      assertEquals(true, turnOffNetworkRecording())
+    }
   }
 
   @Test
@@ -188,7 +222,7 @@ class ProjectMismatchTest {
     PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry = true
     PostHog.close()
 
-    assertEquals(false, turnOffNetworkRecording("phc_running"))
+    assertEquals(false, turnOffNetworkRecording())
     assertTrue(PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry)
   }
 

@@ -21,7 +21,7 @@ export interface Spec extends TurboModule {
   setSessionReplayMinimumDuration(options: UnsafeObject): Promise<void>
   captureNetworkEvent(request: UnsafeObject, timestampMs: number, stateMeta?: UnsafeObject): Promise<boolean>
   getSessionReplayNetworkState(): Promise<UnsafeObject | null>
-  turnOffNetworkRecording(projectToken: string, host: string): Promise<boolean>
+  turnOffNetworkRecording(): Promise<boolean>
   setAppLanguage(language: string | null): Promise<void>
   gzip(payload: string): Promise<string | null>
   registerPushNotificationToken(deviceToken: string, appId: string | null): Promise<void>

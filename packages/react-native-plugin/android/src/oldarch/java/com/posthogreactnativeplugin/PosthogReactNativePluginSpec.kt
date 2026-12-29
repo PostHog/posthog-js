@@ -79,11 +79,7 @@ abstract class PosthogReactNativePluginSpec(
 
   abstract fun getSessionReplayNetworkState(promise: Promise)
 
-  abstract fun turnOffNetworkRecording(
-    projectToken: String,
-    host: String,
-    promise: Promise,
-  )
+  abstract fun turnOffNetworkRecording(promise: Promise)
 
   abstract fun setAppLanguage(
     language: String?,
