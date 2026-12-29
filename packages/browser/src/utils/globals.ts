@@ -54,7 +54,7 @@ export type AssignableWindow = Window &
         posthog: any
 
         // Shared across separately bundled customizations and SDK instances on this page.
-        posthogActiveRoute?: { destination: string; prefix: string; obscured: boolean }
+        posthogActiveRoute?: { prefix: string; obscured: boolean }
         posthogObscuredEndpoints?: Set<string>
 
         /*

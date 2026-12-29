@@ -121,7 +121,7 @@ export class RequestRouter {
             // The synchronous hook can clone its URL. Scope routing metadata to this call,
             // restoring any outer rewrite if the hook resolves another endpoint.
             const previous = assignableWindow.posthogActiveRoute
-            const route = { destination: input.origin + input.pathname, prefix, obscured: false }
+            const route = { prefix, obscured: false }
             assignableWindow.posthogActiveRoute = route
             try {
                 rewrittenUrl = rewriteRequestPath(input).toString()

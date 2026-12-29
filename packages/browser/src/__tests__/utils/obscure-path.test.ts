@@ -49,6 +49,25 @@ describe('obscurePath', () => {
         }
     })
 
+    it('keeps replay exclusions when a hook edits the host or replaces the mounted path', () => {
+        const client = router('https://shop.example.com/ingest', (url) => {
+            url.host = 'support.example.com'
+            return obscurePath(url)
+        })
+        const path = '/api/conversations/v1/widget/tickets?identity_hash=signed'
+        const mounted = client.endpointFor('api', path)
+        expect(mounted).toMatch(/^https:\/\/support\.example\.com\/ingest\/[\w-]+\?identity_hash=signed$/)
+        client.instance.config.rewriteRequestPath = (url) => {
+            url.pathname = '/ingest-other/tickets'
+            return obscurePath(url)
+        }
+        const replaced = client.endpointFor('api', path)
+        expect(new URL(replaced).pathname).toMatch(/^\/[\w-]+$/)
+        const observer = router('https://other.example.com')
+        expect(observer.isIngestionEndpoint(mounted)).toBe(true)
+        expect(observer.isIngestionEndpoint(replaced)).toBe(true)
+    })
+
     it('excludes signed widget URLs across instances and callback changes', () => {
         const host = 'https://proxy.example.com'
         const client = router(host)

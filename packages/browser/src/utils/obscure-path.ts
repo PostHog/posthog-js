@@ -20,9 +20,10 @@ export function obscurePath(url: URL, options?: { obscureStatic?: boolean }): UR
     // The opt-in rewriteRequestPath hook already requires a URL instance.
     // oxlint-disable-next-line compat/compat
     const result = new URL(url.href)
-    const active = assignableWindow.posthogActiveRoute
-    const route = active?.destination === url.origin + url.pathname ? active : undefined
-    const prefix = route?.prefix || ''
+    const route = assignableWindow.posthogActiveRoute
+    // A hook can change the origin or replace the path before delegating here.
+    const prefix =
+        route && (url.pathname === route.prefix || url.pathname.indexOf(route.prefix + '/') === 0) ? route.prefix : ''
     const path = url.pathname.slice(prefix.length) || '/'
     if (!options?.obscureStatic && /^\/static(\/|$)/.test(path)) {
         return result
