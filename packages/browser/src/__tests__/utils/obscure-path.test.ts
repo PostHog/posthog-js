@@ -36,7 +36,7 @@ describe('obscurePath', () => {
         window.history.replaceState(null, '', '/account/settings')
         try {
             const client = router(host, (url) => obscurePath(new URL(url.href)))
-            const poll = () => client.endpointFor('api', '/api/conversations/v1/widget/tickets?identity_hash=signed')
+            const poll = () => client.endpointFor('api', '/i/v0/e/')
             const first = poll()
             expect(new URL(first).pathname).toMatch(/^\/[\w-]+$/)
             expect(poll()).toBe(first)
@@ -54,9 +54,9 @@ describe('obscurePath', () => {
             url.host = 'support.example.com'
             return obscurePath(url)
         })
-        const path = '/api/conversations/v1/widget/tickets?identity_hash=signed'
+        const path = '/i/v0/e/?v=1'
         const mounted = client.endpointFor('api', path)
-        expect(mounted).toMatch(/^https:\/\/support\.example\.com\/ingest\/[\w-]+\?identity_hash=signed$/)
+        expect(mounted).toMatch(/^https:\/\/support\.example\.com\/ingest\/[\w-]+\?v=1$/)
         client.instance.config.rewriteRequestPath = (url) => {
             url.pathname = '/ingest-other/tickets'
             return obscurePath(url)
@@ -67,6 +67,16 @@ describe('obscurePath', () => {
         expect(observer.isIngestionEndpoint(mounted)).toBe(true)
         expect(observer.isIngestionEndpoint(replaced)).toBe(true)
     })
+
+    it.each(['https://proxy.example.com', 'https://proxy.example.com/ingest'])(
+        'keeps widget requests recognizable to older replay filters at %s',
+        (host) => {
+            const client = router(host, (url) => obscurePath(new URL(url.href), { obscureStatic: true }))
+            const path = '/api/conversations/v1/widget/tickets?identity_hash=signed'
+            expect(client.endpointFor('api', path)).toBe(host + path)
+            expect(obscurePath(new URL(host + path)).pathname).not.toContain('/widget/')
+        }
+    )
 
     it('excludes signed widget URLs across instances and callback changes', () => {
         const host = 'https://proxy.example.com'

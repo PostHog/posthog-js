@@ -9,7 +9,8 @@ let pageSeed: Uint8Array | undefined
  * the query string separately. Static assets keep their cache keys by default.
  *
  * Direct calls use fresh nonces. The SDK keeps routes stable per page for batching
- * and script deduplication, and across reloads for replay retries. A mounted proxy
+ * and script deduplication, and across reloads for replay retries. The SDK leaves
+ * Conversations widget paths visible so older replay filters recognize them. A mounted proxy
  * must strip its prefix before decoding. Unsupported runtimes pass through unchanged.
  *
  * @example
@@ -21,6 +22,11 @@ export function obscurePath(url: URL, options?: { obscureStatic?: boolean }): UR
     // oxlint-disable-next-line compat/compat
     const result = new URL(url.href)
     const route = assignableWindow.posthogActiveRoute
+    // Older SDK copies on the same page can only recognize the original widget path.
+    if (route?.widget) {
+        route.shareExclusion = true
+        return result
+    }
     // A hook can change the origin or replace the path before delegating here.
     const prefix =
         route && (url.pathname === route.prefix || url.pathname.indexOf(route.prefix + '/') === 0) ? route.prefix : ''
@@ -34,7 +40,7 @@ export function obscurePath(url: URL, options?: { obscureStatic?: boolean }): UR
         if (encoded) {
             result.pathname = prefix + '/' + encoded
             if (route) {
-                route.obscured = true
+                route.shareExclusion = true
             }
         }
     } catch {

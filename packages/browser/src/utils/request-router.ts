@@ -23,7 +23,8 @@ const staticAssetPath = /^\/static\//
 // Session replay must not record requests to these paths. Ingestion requests would cause a capture loop, and
 // Conversations widget requests carry the signed identity. Keep this list in sync with POSTHOG_PATHS_TO_IGNORE
 // in the replay network config of @posthog/browser-common.
-const replayIgnoredPaths = ['/s/', '/e/', '/i/', '/api/conversations/v1/widget/']
+const widgetPath = '/api/conversations/v1/widget/'
+const replayIgnoredPaths = ['/s/', '/e/', '/i/', widgetPath]
 
 export class RequestRouter {
     instance: PostHog
@@ -110,7 +111,7 @@ export class RequestRouter {
         }
 
         let rewrittenUrl = url
-        let obscured = false
+        let shareExclusion = false
         const rewriteRequestPath = this.instance.config.rewriteRequestPath
         if (rewriteRequestPath) {
             // `URL` is intentionally exposed by this opt-in hook so callers can inspect and update each component safely.
@@ -121,14 +122,14 @@ export class RequestRouter {
             // The synchronous hook can clone its URL. Scope routing metadata to this call,
             // restoring any outer rewrite if the hook resolves another endpoint.
             const previous = assignableWindow.posthogActiveRoute
-            const route = { prefix, obscured: false }
+            const route = { prefix, widget: path.indexOf(widgetPath) === 0, shareExclusion: false }
             assignableWindow.posthogActiveRoute = route
             try {
                 rewrittenUrl = rewriteRequestPath(input).toString()
             } finally {
                 assignableWindow.posthogActiveRoute = previous
             }
-            obscured = route.obscured
+            shareExclusion = route.shareExclusion
         }
 
         if (
@@ -137,11 +138,11 @@ export class RequestRouter {
             replayIgnoredPaths.some((ignoredPath) => path.indexOf(ignoredPath) === 0)
         ) {
             const urlKey = this._urlKey(rewrittenUrl)
-            if (urlKey && obscured) {
+            if (urlKey && shareExclusion) {
                 // Buffered resource entries outlive config changes and are visible to other SDK copies.
                 // Keep only origin and pathname, never signed queries or one entry per capture.
-                assignableWindow.posthogObscuredEndpoints ||= new Set<string>()
-                assignableWindow.posthogObscuredEndpoints.add(urlKey)
+                assignableWindow.posthogSharedReplayExclusions ||= new Set<string>()
+                assignableWindow.posthogSharedReplayExclusions.add(urlKey)
             } else if (urlKey) {
                 const apiHost = this.apiHost
                 let ingestionEndpoints = this._ingestionEndpoints
@@ -162,7 +163,7 @@ export class RequestRouter {
     isIngestionEndpoint(url: string): boolean {
         const ingestionEndpoints = this._ingestionEndpoints
         const urlKey = this._urlKey(url)
-        if (urlKey && assignableWindow.posthogObscuredEndpoints?.has(urlKey)) {
+        if (urlKey && assignableWindow.posthogSharedReplayExclusions?.has(urlKey)) {
             return true
         }
         return (

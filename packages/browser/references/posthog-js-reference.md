@@ -2467,7 +2467,8 @@ so this provides no confidentiality or authentication. The proxy must forward
 the query string separately. Static assets keep their cache keys by default.
 
 Direct calls use fresh nonces. The SDK keeps routes stable per page for batching
-and script deduplication, and across reloads for replay retries. A mounted proxy
+and script deduplication, and across reloads for replay retries. The SDK leaves
+Conversations widget paths visible so older replay filters recognize them. A mounted proxy
 must strip its prefix before decoding. Unsupported runtimes pass through unchanged.
 
 #### Parameters

@@ -54,8 +54,8 @@ export type AssignableWindow = Window &
         posthog: any
 
         // Shared across separately bundled customizations and SDK instances on this page.
-        posthogActiveRoute?: { prefix: string; obscured: boolean }
-        posthogObscuredEndpoints?: Set<string>
+        posthogActiveRoute?: { prefix: string; widget: boolean; shareExclusion: boolean }
+        posthogSharedReplayExclusions?: Set<string>
 
         /*
          * This is our contract between (potentially) lazily loaded extensions and the SDK
