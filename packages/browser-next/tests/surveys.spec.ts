@@ -125,7 +125,7 @@ describe('surveys', () => {
         }
     )
 
-    it('clears persisted survey progress and seen state on client reset', async () => {
+    it('clears persisted survey progress, seen and abandoned state on client reset', async () => {
         const client = await create({
             extensions: [createSurveys({ automaticDisplay: false }, async () => ({ generateSurveys }))],
             fetch: async () => new Response(JSON.stringify({ surveys: [definition] })),
@@ -147,7 +147,7 @@ describe('surveys', () => {
         expect(localStorage.getItem('inProgressSurvey_survey-test')).toBeNull()
         expect(localStorage.getItem('seenSurvey_survey-test')).toBeNull()
         expect(localStorage.getItem('lastSeenSurveyDate')).toBeNull()
-        expect(localStorage.getItem('abandonedSurvey_survey-test')).toBe('true')
+        expect(localStorage.getItem('abandonedSurvey_survey-test')).toBeNull()
         expect(localStorage.getItem('unrelated')).toBe('keep')
     })
 
