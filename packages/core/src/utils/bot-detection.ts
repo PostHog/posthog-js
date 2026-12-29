@@ -71,6 +71,7 @@ export const DEFAULT_BLOCKED_UA_STRS = [
   'chatgpt-user',
   'perplexitybot',
   'perplexity-user',
+  'claudebot',
   'claude-user',
   'claude-searchbot',
   'mistralai-user',

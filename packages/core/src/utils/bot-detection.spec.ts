@@ -59,6 +59,7 @@ describe('isBlockedUA', () => {
 
   it.each([
     // https://support.claude.com/en/articles/8896518 (only the names are documented)
+    'ClaudeBot',
     'Claude-User',
     'Claude-SearchBot',
     // https://docs.perplexity.ai/docs/resources/perplexity-crawlers
