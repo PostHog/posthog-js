@@ -2218,6 +2218,19 @@ describe('React Native JS network headers & bodies capture', () => {
             await upload('other')
           },
         ],
+        [
+          'a fetch whose synchronous XMLHttpRequest for another URL is recorded',
+          async () => {
+            respond = (url, init) => {
+              const xhr = new XMLHttpRequest()
+              xhr.open('POST', `${url}?v=2`)
+              xhr.send(init?.body as XMLHttpRequestBodyInit)
+              finish(xhrs[xhrs.length - 1])
+              return Promise.resolve({ ok: true, status: 200, headers: new Headers(), _bodyInit: '' })
+            }
+            await upload('other')
+          },
+        ],
       ])(
         'make room again after %s',
         async (_name, endAnother) => {
@@ -2530,7 +2543,7 @@ describe('React Native JS network headers & bodies capture', () => {
       expect(countByUrl('https://api.example.com/expo-direct')).toBe(2)
     })
 
-    describe('an app fetch wrapper that awaits and then changes the URL', () => {
+    describe('an app fetch wrapper that sends an XMLHttpRequest for another URL', () => {
       const APP_URL = 'https://api.example.com/items'
       const SENT_URL = 'https://api.example.com/items?v=2'
 
@@ -2565,7 +2578,8 @@ describe('React Native JS network headers & bodies capture', () => {
       const recordedUrls = async (
         wrapper: (url: string) => Promise<Response>,
         run: () => Promise<unknown> = async () => (await fetch(APP_URL)).text(),
-        sessionReplayConfig: PostHogSessionReplayConfig = { captureNetworkBodies: true }
+        sessionReplayConfig: PostHogSessionReplayConfig = { captureNetworkBodies: true },
+        isSync = false
       ): Promise<string[]> => {
         const configFetch = async (): Promise<Response> =>
           new Response(
@@ -2577,9 +2591,10 @@ describe('React Native JS network headers & bodies capture', () => {
           )
         await createClient({
           sessionReplayConfig,
-          baseFetch: (async (input: RequestInfo | URL) => {
-            await Promise.resolve()
-            return String(input).includes('/config') ? configFetch() : wrapper(String(input))
+          baseFetch: ((input: RequestInfo | URL) => {
+            const respond = (): Promise<Response> =>
+              String(input).includes('/config') ? configFetch() : wrapper(String(input))
+            return isSync ? respond() : Promise.resolve().then(respond)
           }) as typeof fetch,
         })
         pushNativeState(ACTIVE_STATE)
@@ -2656,6 +2671,183 @@ describe('React Native JS network headers & bodies capture', () => {
         const failUrl = 'https://api.example.com/fail'
         const run = (): Promise<unknown> => expect(fetch(APP_URL)).rejects.toThrow('Network request failed')
         expect(await recordedUrls(() => reactNativeFetch(failUrl), run)).toEqual([failUrl, APP_URL])
+      })
+
+      describe('before it awaits anything', () => {
+        const LOG_URL = 'https://telemetry.example.com/log'
+        const settle = (): Promise<unknown> =>
+          fetch(APP_URL).then(
+            (response) => response.text?.(),
+            () => undefined
+          )
+        const recorded = (wrapper: () => Promise<unknown>, run: () => Promise<unknown> = settle): Promise<string[]> =>
+          recordedUrls(wrapper as () => Promise<Response>, run, undefined, true)
+
+        type Outcome = 'load' | 'error' | 'abort'
+        const sendXhr = (url: string, outcome: Outcome | 'none' = 'load', status = 200, method = 'GET') => {
+          FakeXMLHttpRequest.nextResponder = ({ xhr }) => {
+            const respond = (): void => {
+              xhr.status = outcome === 'load' ? status : 0
+              xhr.response = outcome === 'load' ? new Blob(['{"ok":true}']) : ''
+              Object.assign(xhr, { responseURL: url })
+              xhr._dispatch(outcome)
+              xhr._dispatch('loadend')
+            }
+            if (outcome !== 'none') {
+              setTimeout(respond, 0)
+            }
+          }
+          const xhr = new XMLHttpRequest()
+          xhr.open(method, url)
+          xhr.responseType = 'blob'
+          xhr.send()
+          return xhr
+        }
+        // Settles in a later task than the XMLHttpRequest, as React Native's fetch does.
+        const viaXhr = (url: string, outcome: Outcome = 'load', status = 200, method = 'GET'): Promise<Response> =>
+          new Promise((resolve, reject) => {
+            const xhr = sendXhr(url, outcome, status, method)
+            const later = (work: () => void) => () => void setTimeout(work, 0)
+            xhr.addEventListener(
+              'load',
+              later(() => resolve(Object.assign(makeResponse(xhr.response, xhr.status), { url: xhr.responseURL })))
+            )
+            xhr.addEventListener(
+              'error',
+              later(() => reject(new TypeError('Network request failed')))
+            )
+            xhr.addEventListener(
+              'abort',
+              later(() => reject(new DOMException('Aborted', 'AbortError')))
+            )
+          })
+        const afterXhr = async <T>(work: () => T): Promise<T> => {
+          await new Promise((resolve) => setTimeout(resolve, 0))
+          return work()
+        }
+        const fail = (error: unknown) => (): never => {
+          throw error
+        }
+
+        it.each<[string, () => Promise<unknown>]>([
+          ['a response', () => afterXhr(() => new Response('{"native":true}'))],
+          [
+            'a response with the members of React Native, for the URL of the app',
+            () => afterXhr(() => Object.assign(makeResponse(new Blob(['{}'])), { url: APP_URL })),
+          ],
+          ['an error', () => afterXhr(fail(new Error('offline')))],
+          ['an abort', () => afterXhr(fail(new DOMException('Aborted', 'AbortError')))],
+        ])('leaves a fetch that did not use it and ends with %s', async (_name, nativeFetch) => {
+          const wrapper = (): Promise<unknown> => {
+            sendXhr(LOG_URL)
+            return nativeFetch()
+          }
+          expect(await recorded(wrapper)).toEqual([APP_URL, LOG_URL])
+        })
+
+        const answer = (): Response => makeResponse(new Blob(['{}']))
+        it.each<[string, Outcome | 'none', () => unknown, string[]]>([
+          ['fails', 'error', answer, [APP_URL, LOG_URL]],
+          ['fails too', 'error', fail(new Error('offline')), [APP_URL, LOG_URL]],
+          ['has not ended', 'none', answer, [APP_URL]],
+        ])('leaves a fetch that did not use it when it %s', async (_name, outcome, end, expected) => {
+          const wrapper = (): Promise<unknown> => {
+            sendXhr(LOG_URL, outcome)
+            return afterXhr(end)
+          }
+          expect(await recorded(wrapper)).toEqual(expected)
+        })
+
+        it('leaves a fetch that did not use it when only the method is another one', async () => {
+          const wrapper = (): Promise<unknown> => {
+            sendXhr(APP_URL, 'load', 200, 'HEAD')
+            return afterXhr(() => new Response('{}'))
+          }
+          expect(await recorded(wrapper)).toEqual([APP_URL, APP_URL])
+          const methods = pluginMock.captureNetworkEvent.mock.calls.map(([item]) => item.method)
+          expect(methods.sort()).toEqual(['GET', 'HEAD'])
+        })
+
+        it('leaves a fetch when the XMLHttpRequest for its URL is opened and never sent', async () => {
+          const wrapper = (): Promise<unknown> => {
+            new XMLHttpRequest().open('GET', APP_URL)
+            return afterXhr(() => new Response('{}'))
+          }
+          expect(await recorded(wrapper)).toEqual([APP_URL])
+        })
+
+        it('records headers and bodies of the fetch that did not use it, redacted', async () => {
+          const wrapper = (): Promise<unknown> => {
+            sendXhr(LOG_URL)
+            return afterXhr(() => new Response('{"native":true}', { headers: { 'content-type': 'application/json' } }))
+          }
+          const run = async (): Promise<unknown> =>
+            (
+              await fetch(APP_URL.replace('//', '//user:secret@'), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: 'Bearer abc' },
+                body: '{"id":1}',
+              })
+            ).text()
+          expect(await recorded(wrapper, run)).toEqual([APP_URL, LOG_URL])
+          const item = pluginMock.captureNetworkEvent.mock.calls.map(([call]) => call).find((c) => c.name === APP_URL)
+          expect(item).toMatchObject({
+            method: 'POST',
+            responseStatus: 200,
+            requestBody: '{"id":1}',
+            responseBody: '{"native":true}',
+          })
+          expect(JSON.stringify(item)).not.toMatch(/Bearer abc|secret/)
+        })
+
+        it.each<[string, () => Promise<unknown>]>([
+          ['succeeds', () => viaXhr(SENT_URL)],
+          ['gets an HTTP error', () => viaXhr(SENT_URL, 'load', 500)],
+          ['fails', () => viaXhr(SENT_URL, 'error')],
+          ['is aborted', () => viaXhr(SENT_URL, 'abort')],
+          ['gets a new response from the wrapper', () => viaXhr(SENT_URL).then(() => makeResponse(new Blob(['{}'])))],
+        ])('is recorded once, as the request that was sent, when it %s', async (_name, wrapper) => {
+          expect(await recorded(wrapper)).toEqual([SENT_URL])
+        })
+
+        it('is recorded once when the wrapper changes only the method', async () => {
+          expect(await recorded(() => viaXhr(APP_URL, 'error', 0, 'PUT'))).toEqual([APP_URL])
+        })
+
+        it('is recorded once next to the other requests of the wrapper', async () => {
+          const wrapper = (): Promise<unknown> => {
+            sendXhr(LOG_URL)
+            return viaXhr(SENT_URL)
+          }
+          expect(await recorded(wrapper)).toEqual([SENT_URL, LOG_URL])
+        })
+
+        // React Native's fetch adds the parameter for the cache mode 'no-store'.
+        it.each([APP_URL, `${APP_URL}?_=1700000000000`])(
+          'is recorded once for %s when the wrapper gives another error',
+          async (url) => {
+            const wrapper = (): Promise<unknown> => {
+              sendXhr(LOG_URL)
+              return viaXhr(url, 'error').catch(fail(new Error('mapped')))
+            }
+            expect(await recorded(wrapper)).toEqual([url, LOG_URL])
+          }
+        )
+
+        it.each<Outcome>(['load', 'error'])(
+          'leaves the link of a concurrent fetch to its own, on %s',
+          async (outcome) => {
+            let calls = 0
+            const wrapper = (): Promise<unknown> =>
+              calls++ === 0
+                ? Promise.resolve()
+                    .then(() => viaXhr(APP_URL, outcome))
+                    .then(() => makeResponse(new Blob(['{}'])))
+                : viaXhr(SENT_URL, outcome)
+            const run = (): Promise<unknown> => Promise.all([settle(), settle()])
+            expect(await recorded(wrapper, run)).toEqual([APP_URL, SENT_URL])
+          }
+        )
       })
     })
 

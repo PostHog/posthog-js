@@ -361,6 +361,19 @@ interface XhrTrackState {
   completed?: boolean
   claimedSyncFetch?: boolean
   fetchClaimKey?: string
+  responseUrl?: string
+}
+
+/** React Native's fetch adds a `_` parameter for the cache modes 'no-store' and 'no-cache'. */
+const withoutCacheBuster = (url: string): string => url.replace(/[?&]_=[^&]*/, '')
+
+const answersResponse = (xhr: XhrTrackState, response: unknown): boolean => {
+  if (!xhr.completed || xhr.abortedOrErrored) {
+    return false
+  }
+  const url = orUndefined(() => (response as { url?: unknown }).url)
+  // A response that the app's wrapper made anew has no URL.
+  return !url || url === xhr.responseUrl
 }
 
 type EmitResponse = (
@@ -926,9 +939,9 @@ export class PostHogReplayNetworkCapture {
   private _hasLoggedMaskFailure = false
   private readonly _requestBodyCopies = new RequestBodyCopies()
 
-  // Active fetch call stack used to detect synchronous XHR spawning by `whatwg-fetch`,
+  // Active fetch call stack with the XHRs that each fetch opened synchronously, as `whatwg-fetch` does,
   // plus per-(method, cleanUrl) counters used to deduplicate async pre-wrapped `whatwg-fetch` calls.
-  private _activeFetchFrames: Array<{ spawnedXhr: boolean }> = []
+  private _activeFetchFrames: XhrTrackState[][] = []
   private _inFlightFetchCounts = new Map<string, number>()
   private _pendingXhrLoadedClaims = new Map<string, number>()
   private _pendingXhrFailedClaims = new Map<string, number>()
@@ -1719,19 +1732,16 @@ export class PostHogReplayNetworkCapture {
       if (self._installed && captureBypassDepth === 0) {
         try {
           // If called synchronously inside globalThis.fetch (e.g. React Native's whatwg-fetch),
-          // claim ownership here so the fetch wrapper does not record a duplicate.
+          // link it to that fetch so the fetch wrapper does not record a duplicate.
           const currentFetch = self._activeFetchFrames[self._activeFetchFrames.length - 1]
-          let claimedSyncFetch = false
-          if (currentFetch) {
-            currentFetch.spawnedXhr = true
-            claimedSyncFetch = true
-          }
-          self._xhrStates.set(this, {
+          const state: XhrTrackState = {
             method: String(method || 'GET').toUpperCase(),
             rawUrl: String(url),
             requestHeaders: {},
-            claimedSyncFetch,
-          })
+            claimedSyncFetch: currentFetch !== undefined,
+          }
+          self._xhrStates.set(this, state)
+          currentFetch?.push(state)
         } catch {
           // Never interfere with the app's XHR.open call.
         }
@@ -1919,6 +1929,7 @@ export class PostHogReplayNetworkCapture {
 
     const liveStatus = typeof xhr.status === 'number' && xhr.status > 0 ? xhr.status : undefined
     const incomplete = state.abortedOrErrored === true || liveStatus === undefined
+    state.responseUrl = xhr.responseURL
     const beforeAbort = liveStatus === undefined ? state.responseBeforeAbort : undefined
     const statusCode = liveStatus ?? beforeAbort?.status
 
@@ -2207,8 +2218,8 @@ export class PostHogReplayNetworkCapture {
         return currentFetch.call(globalThis, input, init)
       }
 
-      const fetchFrame = { spawnedXhr: false }
-      self._activeFetchFrames.push(fetchFrame)
+      const frameXhrs: XhrTrackState[] = []
+      self._activeFetchFrames.push(frameXhrs)
 
       const startTime = Date.now()
       let rawUrl = ''
@@ -2261,13 +2272,6 @@ export class PostHogReplayNetworkCapture {
         self._activeFetchFrames.pop()
       }
 
-      // If the underlying fetch implementation synchronously spawned an XMLHttpRequest
-      // (React Native's `whatwg-fetch`), XHR already captured this request — return untouched.
-      if (fetchFrame.spawnedXhr) {
-        return fetchPromise
-      }
-
-      // Non-XHR fetch (e.g. `expo/fetch`, custom fetch): capture here.
       let urlInfo: CleanedUrlInfo | null = null
       let start: StartSnapshot | null = null
       let capturedReqBody: HeldRequestBody | undefined
@@ -2275,6 +2279,18 @@ export class PostHogReplayNetworkCapture {
 
       try {
         urlInfo = self._shouldCaptureRequestUrl(rawUrl, requestHeaders)
+        const sentUrl = urlInfo && withoutCacheBuster(urlInfo.cleanUrl)
+        // If the underlying fetch implementation synchronously sent this request as an XMLHttpRequest
+        // (React Native's `whatwg-fetch`), XHR already captured it — return untouched.
+        if (
+          frameXhrs.some(
+            (xhr) => xhr.start && xhr.method === method && withoutCacheBuster(xhr.urlInfo!.cleanUrl) === sentUrl
+          )
+        ) {
+          return fetchPromise
+        }
+
+        // Non-XHR fetch (e.g. `expo/fetch`, custom fetch): capture here.
         start = urlInfo ? self._captureStartSnapshot() : null
         if (urlInfo && start) {
           requestBodySize = orUndefined(() => measureRequestBodyBytes(requestBodyRaw))
@@ -2325,9 +2341,11 @@ export class PostHogReplayNetworkCapture {
 
       return fetchPromise.then(
         (response) => {
-          const claimed = releaseInFlightAndTryClaim(self._pendingXhrLoadedClaims, isWhatwgFetchResponse(response))
+          const isWhatwg = isWhatwgFetchResponse(response)
+          const isFrameXhr = isWhatwg && frameXhrs.some((xhr) => answersResponse(xhr, response))
+          const claimed = releaseInFlightAndTryClaim(self._pendingXhrLoadedClaims, isWhatwg && !isFrameXhr)
           const isRecordedXhr = self._claimXhrBlob(response)
-          if (!self._installed || claimed || isRecordedXhr) {
+          if (!self._installed || isFrameXhr || claimed || isRecordedXhr) {
             capturedReqBody?.release()
             return response
           }
@@ -2348,9 +2366,11 @@ export class PostHogReplayNetworkCapture {
           }
         },
         (error) => {
-          const claimed = releaseInFlightAndTryClaim(self._pendingXhrFailedClaims, isWhatwgFetchRejection(error))
+          const isWhatwg = isWhatwgFetchRejection(error)
+          const isFrameXhr = isWhatwg && frameXhrs.some((xhr) => xhr.abortedOrErrored)
+          const claimed = releaseInFlightAndTryClaim(self._pendingXhrFailedClaims, isWhatwg && !isFrameXhr)
           capturedReqBody?.release()
-          if (!self._installed || claimed) {
+          if (!self._installed || isFrameXhr || claimed) {
             throw error
           }
           try {
