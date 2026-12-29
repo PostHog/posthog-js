@@ -1176,6 +1176,7 @@ describe('session replay network capture lifecycle', () => {
         expect(await requestKinds()).toEqual(['headers+bodies'])
 
         third.reset()
+        third.getSessionId()
         setNative({ replayActivationGeneration: 2, lifecycleGeneration: 1 })
         expect(await requestKinds()).toEqual(['headers+bodies'])
         await answerConfig()
@@ -1577,6 +1578,7 @@ describe('session replay network capture lifecycle', () => {
         finishStop()
         await stopping
         await client.startSessionRecording()
+        client.getSessionId()
         expect(await requestKinds()).toEqual(['headers+bodies'])
       })
 
@@ -1654,6 +1656,7 @@ describe('session replay network capture lifecycle', () => {
         expect(nativeState!.replayActive).toBe(false)
         expect(await requestKinds()).toEqual([])
         await client.startSessionRecording()
+        client.getSessionId()
         expect(await requestKinds()).toEqual(['headers+bodies'])
       })
 
@@ -1663,6 +1666,7 @@ describe('session replay network capture lifecycle', () => {
           run(optedOut)
         })
         await settleOptIn(client)
+        client.getSessionId()
         expect(nativeState!.replayActive).toBe(true)
         expect(await requestKinds()).toEqual(['headers+bodies'])
       })
@@ -2878,10 +2882,10 @@ describe('session replay network capture lifecycle', () => {
         expect((await request())[0].sessionId).toBe(second.getSessionId())
       })
 
-      it('is missing after native ended it, until the next one starts', async () => {
+      it('has no record after resetSessionId(), until the next one starts', async () => {
         const client = await createShared({ config: PAYLOADS })
         client.resetSessionId()
-        expect((await request())[0].sessionId).toBeNull()
+        expect(await requestKinds()).toEqual([])
         const next = client.getSessionId()
         expect((await request())[0].sessionId).toBe(next)
       })

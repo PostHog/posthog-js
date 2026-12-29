@@ -1411,6 +1411,8 @@ describe('React Native JS network headers & bodies capture', () => {
         lifecycleGeneration: 2,
       })
 
+      client.getSessionId()
+
       // Request after reset succeeds with headers and body.
       const afterResetRes = await fetch('https://api.example.com/after-reset', {
         headers: { Accept: 'application/json' },

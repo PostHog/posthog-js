@@ -602,8 +602,11 @@ export type NetworkCaptureConfig = PostHogSessionReplayConfig & {
 export interface NetworkCaptureHost {
   getHost: () => string
   getSnapshotEndpoint: () => string
-  /** Passive read of the current session ID; must not touch session activity or rotate the session. */
-  getSessionId: () => string
+  /**
+   * Passive read of the current session ID; must not touch session activity or rotate the session. Undefined while no
+   * request may start being recorded, because native is still in a session that ended.
+   */
+  getSessionId: () => string | undefined
   isOptedOut: () => boolean
   isDisabled: () => boolean
   isShutDown: () => boolean
@@ -1253,6 +1256,10 @@ export class PostHogReplayNetworkCapture {
     if (this._explicitlyStopped) {
       return null
     }
+    const sessionId = this._host.getSessionId()
+    if (sessionId === undefined) {
+      return null
+    }
 
     const mirrorState = this._mirrorState
     // Only capture headers/bodies when mirror is confirmed active AND timing + respective flag are true.
@@ -1276,7 +1283,7 @@ export class PostHogReplayNetworkCapture {
       localLifecycleGeneration: this._localLifecycleGeneration,
       localHeadersDisableEpoch: this._localHeadersDisableEpoch,
       localBodyDisableEpoch: this._localBodyDisableEpoch,
-      sessionId: this._host.getSessionId(),
+      sessionId,
       captureHeadersAtStart,
       captureBodiesAtStart,
     }

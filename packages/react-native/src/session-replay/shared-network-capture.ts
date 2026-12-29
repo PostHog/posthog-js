@@ -64,6 +64,9 @@ let replayCommands = 0
 const unansweredStops = new Set<ReplayStop>()
 // The session JS last gave native: undefined before the first one, empty after endSession().
 let nativeSessionId: string | undefined
+// Sessions that a client ended while native can still be in them: no request starts being recorded there. The empty id is
+// one as well then, because native puts a record without an id into the session it is in.
+const endedSessions = new Set<string | undefined>()
 // The project of the last setup(), or empty when native said that it keeps running for another one. Native keeps running
 // for its project when the clients of that shut down.
 let nativeProject: string | undefined
@@ -199,7 +202,10 @@ const installCapture = (client: ReplayNetworkClient, startOrder?: number): void 
     controller: new PostHogReplayNetworkCapture({
       getHost: () => host,
       getSnapshotEndpoint: () => shared.driver?.getSnapshotEndpoint() ?? '/s/',
-      getSessionId: () => nativeSessionId ?? shared.driver?.getPersistedSessionId() ?? '',
+      getSessionId: () => {
+        const sessionId = nativeSessionId ?? shared.driver?.getPersistedSessionId() ?? ''
+        return endedSessions.has(sessionId) ? undefined : sessionId
+      },
       isOptedOut: () => shared.driver?.isOptedOut() ?? false,
       isDisabled: () => shared.driver === undefined,
       isShutDown: () => capture !== shared,
@@ -551,6 +557,22 @@ export const onNativeStartRecording = (client: ReplayNetworkClient, startOrder: 
 /** Call with every session that JS gives native, in the same order, and without one for endSession(). */
 export const onNativeSession = (sessionId: string = ''): void => {
   nativeSessionId = sessionId
+}
+
+/**
+ * Call when a client that can move native to another session has dropped its own, with the id from before. Native stays
+ * where it is until the next onNativeSession().
+ */
+export const onSessionEnded = (client: ReplayNetworkClient, previousSessionId: string | undefined): void => {
+  const sessionId = client.getPersistedSessionId()
+  if (sessionId && sessionId === previousSessionId) {
+    return
+  }
+  const nativeSession = nativeProject === client.project ? nativeSessionId : undefined
+  // A listener can have started the next session already, and moved native to it.
+  ;['', previousSessionId, nativeSession]
+    .filter((ended) => ended !== sessionId)
+    .forEach((ended) => endedSessions.add(ended))
 }
 
 /** Take a number before each `/config` request, so that a slow older response cannot replace a newer one. */

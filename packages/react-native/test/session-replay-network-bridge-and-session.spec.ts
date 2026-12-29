@@ -1,6 +1,6 @@
 import { AppState, Linking, Platform } from 'react-native'
 import type { PostHogSessionReplayNetworkState } from '@posthog/react-native-plugin'
-import { PostHog, PostHogCustomStorage, PostHogSessionReplayConfig } from '../src'
+import { PostHog, PostHogCustomStorage, PostHogPersistedProperty, PostHogSessionReplayConfig } from '../src'
 import { OptionalReactNativePlugin } from '../src/optional/OptionalPlugin'
 import { waitForExpect } from './test-utils'
 
@@ -37,6 +37,7 @@ vi.mock('../src/optional/OptionalPlugin', () => ({
 
 type MutablePluginMock = {
   setup: ReturnType<typeof vi.fn>
+  startSession: ReturnType<typeof vi.fn>
   isEnabled: ReturnType<typeof vi.fn>
   startRecording: ReturnType<typeof vi.fn>
   stopRecording: ReturnType<typeof vi.fn>
@@ -136,11 +137,13 @@ describe('React Native JS network capture session activity and native bridge gua
     platform = 'ios',
     sessionReplayConfig,
     remoteConfig = DEFAULT_REMOTE_CONFIG,
+    disableRemoteFeatureFlags,
     useFakeTimers = false,
   }: {
     platform?: 'ios' | 'android'
     sessionReplayConfig?: PostHogSessionReplayConfig
     remoteConfig?: object
+    disableRemoteFeatureFlags?: boolean
     useFakeTimers?: boolean
   } = {}): Promise<{ client: PostHog; baseFetch: ReturnType<typeof vi.fn> }> => {
     Platform.OS = platform
@@ -150,6 +153,7 @@ describe('React Native JS network capture session activity and native bridge gua
       customStorage: seedStorage(remoteConfig),
       enableSessionReplay: true,
       preloadFeatureFlags: false,
+      disableRemoteFeatureFlags,
       flushInterval: 0,
       captureAppLifecycleEvents: false,
       capturePushNotificationSubscriptions: false,
@@ -1061,6 +1065,7 @@ describe('React Native JS network capture session activity and native bridge gua
       // Allow the resolved getSessionReplayNetworkState() promise to applyNativeState().
       await new Promise((r) => setTimeout(r, 10))
 
+      client.getSessionId()
       await fetch('https://api.example.com/after-reset-synced', {
         headers: { 'Content-Type': 'application/json' },
       })
@@ -1276,6 +1281,7 @@ describe('React Native JS network capture session activity and native bridge gua
         lifecycleGeneration: 1,
       })
 
+      client2.getSessionId()
       await fetch('https://api.example.com/after-failed-stop-with-reset', {
         headers: { 'Content-Type': 'application/json' },
       })
@@ -1505,6 +1511,337 @@ describe('React Native JS network capture session activity and native bridge gua
         name: 'https://api.example.com/after-shutdown-is-enabled-resolves',
         requestHeaders: { 'content-type': 'application/json' },
       })
+    })
+  })
+
+  describe('the session after reset()', () => {
+    const REQUEST = 'https://api.example.com/after-reset'
+    const SESSION_PROPERTIES = [
+      PostHogPersistedProperty.SessionId,
+      PostHogPersistedProperty.SessionLastTimestamp,
+      PostHogPersistedProperty.SessionStartTimestamp,
+    ]
+    const setupSession = (): string => pluginMock.setup.mock.calls[0][0]
+    const nativeSessions = (): string[] => pluginMock.startSession.mock.calls.map(([sessionId]) => sessionId)
+    const drain = () => vi.advanceTimersByTimeAsync(0)
+    const recordedSessions = (): string[] =>
+      defaultCaptureNetworkEvent.mock.calls
+        .filter(([item]) => item.name === REQUEST)
+        .map(([, , meta]) => meta.sessionId)
+    const request = async (): Promise<void> => {
+      await fetch(REQUEST, { headers: { 'x-mark': '1' } })
+      await drain()
+    }
+
+    const sessionEnds: Array<[string, (client: PostHog) => void]> = [
+      ['reset()', (client) => client.reset()],
+      ['resetSessionId()', (client) => client.resetSessionId()],
+    ]
+
+    // Leaves /flags unanswered, so that nothing but the test evaluates replay again after reset().
+    const createRecordingClient = async (
+      options: Parameters<typeof createClient>[0] = {}
+    ): Promise<{ client: PostHog; baseFetch: ReturnType<typeof vi.fn> }> => {
+      const { client, baseFetch } = await createClient({
+        sessionReplayConfig: { captureNetworkHeaders: true },
+        useFakeTimers: true,
+        ...options,
+      })
+      const answer = baseFetch.getMockImplementation()!
+      baseFetch.mockImplementation((input: unknown) =>
+        String(input).includes('/flags') ? new Promise(() => {}) : answer(input)
+      )
+      await drain()
+      pushNativeState(ACTIVE_STATE)
+      pluginMock.startSession.mockClear()
+      return { client, baseFetch }
+    }
+
+    const createSecondClient = async (token: string, enableSessionReplay = true): Promise<PostHog> => {
+      const client = new PostHog(token, {
+        host: HOST,
+        customStorage: seedStorage(DEFAULT_REMOTE_CONFIG, token),
+        enableSessionReplay,
+        preloadFeatureFlags: false,
+        flushInterval: 0,
+        captureAppLifecycleEvents: false,
+        capturePushNotificationSubscriptions: false,
+        capturePushNotificationOpened: false,
+        errorTracking: { autocapture: false },
+      })
+      clients.push(client)
+      await client.ready()
+      await drain()
+      return client
+    }
+
+    const createClientWithNewerOwner = async (): Promise<{ client: PostHog; owner: PostHog; ownerSession: string }> => {
+      const { client } = await createRecordingClient()
+      const owner = await createSecondClient(TOKEN)
+      const ownerSession = owner.getSessionId()
+      expect(pluginMock.setup).toHaveBeenCalledTimes(2)
+      expect(pluginMock.setup.mock.calls[1][0]).toBe(ownerSession)
+      expect(ownerSession).not.toBe(setupSession())
+      pluginMock.startSession.mockClear()
+      return { client, owner, ownerSession }
+    }
+
+    const expectRecordedAfterNextEvent = async (client: PostHog): Promise<void> => {
+      client.capture('next event')
+      await drain()
+      await request()
+
+      const sessionId = client.getSessionId()
+      expect(sessionId).not.toBe(setupSession())
+      expect(nativeSessions()).toEqual([sessionId])
+      expect(recordedSessions()).toEqual([sessionId])
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+      pluginMock.reset.mockImplementation(async () => {
+        mockState.current = { ...ACTIVE_STATE, lifecycleGeneration: (mockState.current?.lifecycleGeneration ?? 0) + 1 }
+      })
+    })
+
+    it.each(['ios', 'android'] as const)(
+      'records requests again once an event moved native to it on %s',
+      async (platform) => {
+        const { client, baseFetch } = await createRecordingClient({ platform })
+
+        client.reset()
+        await drain()
+        expect(pluginMock.reset).toHaveBeenCalledTimes(1)
+        await request()
+        let answerSlowRequest!: (response: Response) => void
+        baseFetch.mockImplementationOnce(() => new Promise<Response>((resolve) => (answerSlowRequest = resolve)))
+        const slowRequest = fetch(REQUEST)
+
+        expect(recordedSessions()).toEqual([])
+        expect(nativeSessions()).toEqual([])
+
+        client.capture('next event')
+        answerSlowRequest(new Response('{}'))
+        await slowRequest
+        await drain()
+        expect(recordedSessions()).toEqual([])
+
+        await expectRecordedAfterNextEvent(client)
+      }
+    )
+
+    it('waits for an event after resetSessionId(), too', async () => {
+      const { client } = await createRecordingClient()
+
+      client.resetSessionId()
+      await drain()
+      await request()
+      expect(recordedSessions()).toEqual([])
+
+      await expectRecordedAfterNextEvent(client)
+    })
+
+    it('keeps recording when the caller keeps the session', async () => {
+      const { client } = await createRecordingClient()
+
+      client.reset(SESSION_PROPERTIES)
+      await drain()
+      await request()
+
+      expect(nativeSessions()).toEqual([])
+      expect(recordedSessions()).toEqual([setupSession()])
+      expect(client.getSessionId()).toBe(setupSession())
+    })
+
+    it('records requests right away when reset() ends an opt-out and restarts replay', async () => {
+      const { client } = await createRecordingClient()
+      await client.optOut()
+
+      client.reset()
+      await drain()
+      expect(client.optedOut).toBe(false)
+      expect(nativeSessions()).toHaveLength(1)
+      await request()
+
+      expect(recordedSessions()).toEqual(nativeSessions())
+      expect(recordedSessions()).toEqual([client.getSessionId()])
+      expect(recordedSessions()).not.toContain(setupSession())
+    })
+
+    it('waits for an event when reset() ends an opt-out and the app starts replay after it', async () => {
+      const { client } = await createRecordingClient()
+      await client.stopSessionRecording()
+      await client.optOut()
+
+      client.reset()
+      await client.startSessionRecording(true)
+      await drain()
+      await request()
+      expect(client.optedOut).toBe(false)
+      expect(recordedSessions()).toEqual([])
+      expect(nativeSessions()).toEqual([])
+
+      await expectRecordedAfterNextEvent(client)
+    })
+
+    it('waits for an event after two resets and an identify() in the same tick', async () => {
+      const { client } = await createRecordingClient()
+
+      client.reset()
+      client.reset()
+      await drain()
+      await request()
+      expect(recordedSessions()).toEqual([])
+
+      client.identify('next-user')
+      await expectRecordedAfterNextEvent(client)
+    })
+
+    it('waits for an event when the evaluation of the next flags starts the session', async () => {
+      const { client, baseFetch } = await createRecordingClient()
+      baseFetch.mockImplementation(async () => new Response('{"flags":{}}'))
+
+      client.reset()
+      await vi.advanceTimersByTimeAsync(1000)
+      const sessionId = client.getPersistedProperty(PostHogPersistedProperty.SessionId)
+      expect(sessionId).toBeTruthy()
+      expect(sessionId).not.toBe(setupSession())
+      await request()
+      client.reset()
+      await vi.advanceTimersByTimeAsync(1000)
+      await request()
+      expect(recordedSessions()).toEqual([])
+      expect(nativeSessions()).toEqual([])
+
+      await expectRecordedAfterNextEvent(client)
+    })
+
+    it('records requests right away when a flags listener captures an event during reset()', async () => {
+      const { client } = await createRecordingClient({ disableRemoteFeatureFlags: true })
+      const unsubscribe = client.onFeatureFlags(() => client.capture('flags changed'))
+      pluginMock.startSession.mockClear()
+
+      client.reset()
+      unsubscribe()
+      expect(nativeSessions()).toEqual([client.getSessionId()])
+      await drain()
+      await request()
+
+      expect(recordedSessions()).toEqual([client.getSessionId()])
+      expect(recordedSessions()).not.toContain(setupSession())
+    })
+
+    it('keeps recording for the owner of native when a client of another project resets', async () => {
+      const { client } = await createRecordingClient()
+      const other = await createSecondClient('other-project-token')
+      expect(pluginMock.setup).toHaveBeenCalledTimes(1)
+
+      other.reset()
+      await drain()
+      await request()
+
+      expect(nativeSessions()).toEqual([])
+      expect(recordedSessions()).toEqual([setupSession()])
+      expect(client.getSessionId()).toBe(setupSession())
+    })
+
+    it.each(sessionEnds)(
+      'keeps recording for the owner of native when another client of its project calls %s',
+      async (_, end) => {
+        const { client, owner, ownerSession } = await createClientWithNewerOwner()
+
+        end(client)
+        await drain()
+        client.capture('next event')
+        await request()
+
+        expect(nativeSessions()).toEqual([])
+        expect(recordedSessions()).toEqual([ownerSession])
+        expect(owner.getSessionId()).toBe(ownerSession)
+      }
+    )
+
+    it('keeps recording after the owner of native shut down when a client of another project resets', async () => {
+      const { owner, ownerSession } = await createClientWithNewerOwner()
+      const other = await createSecondClient('other-project-token', false)
+      await owner.shutdown()
+
+      other.reset()
+      await drain()
+      await request()
+
+      expect(recordedSessions()).toEqual([ownerSession])
+    })
+
+    it('keeps recording after the owner of native shut down when another client keeps its own session', async () => {
+      const { client, owner, ownerSession } = await createClientWithNewerOwner()
+      await owner.shutdown()
+
+      client.reset(SESSION_PROPERTIES)
+      await drain()
+      await request()
+
+      expect(recordedSessions()).toEqual([ownerSession])
+    })
+
+    it('waits for an event when the session is of a client that took native over and shut down', async () => {
+      const { client, owner, ownerSession } = await createClientWithNewerOwner()
+      client.reset()
+      await owner.shutdown()
+
+      client.reset()
+      await drain()
+      await request()
+      expect(recordedSessions()).toEqual([])
+
+      await expectRecordedAfterNextEvent(client)
+      expect(recordedSessions()).not.toContain(ownerSession)
+    })
+
+    it.each(sessionEnds)('gets no request while setup() gives native a session that %s ended', async (_, end) => {
+      let previous: string | undefined
+      pluginMock.isEnabled.mockImplementationOnce(async () => {
+        previous = clients[0].getSessionId()
+        end(clients[0])
+        clients[0].getSessionId()
+        end(clients[0])
+        void fetch(REQUEST)
+        return false
+      })
+      let finishSetup!: () => void
+      pluginMock.setup.mockImplementationOnce(() => new Promise<void>((resolve) => (finishSetup = resolve)))
+      const { client } = await createRecordingClient()
+      expect(previous).toBeTruthy()
+      expect(setupSession()).toBe(previous)
+
+      await request()
+      expect(recordedSessions()).toEqual([])
+
+      finishSetup()
+      await drain()
+      pluginMock.startSession.mockClear()
+      await request()
+      expect(recordedSessions()).toEqual([client.getSessionId()])
+      expect(recordedSessions()).not.toContain(setupSession())
+    })
+
+    it('records requests again once a setup() that was pending during reset() has ended', async () => {
+      let finishSetup!: () => void
+      pluginMock.setup.mockImplementationOnce(() => new Promise<void>((resolve) => (finishSetup = resolve)))
+      const { client } = await createRecordingClient()
+
+      client.reset()
+      client.capture('during setup')
+      await drain()
+      await request()
+      expect(recordedSessions()).toEqual([])
+
+      finishSetup()
+      await drain()
+      expect(nativeSessions().pop()).toBe(client.getSessionId())
+      await request()
+      expect(recordedSessions()).toEqual([client.getSessionId()])
+      expect(recordedSessions()).not.toContain(setupSession())
     })
   })
 })

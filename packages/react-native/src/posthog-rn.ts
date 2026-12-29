@@ -124,6 +124,7 @@ import {
   onNativeSession,
   onNativeSetup,
   onNativeStartRecording,
+  onSessionEnded,
   onStopFailed,
   syncReplayNetworkState,
 } from './session-replay/shared-network-capture'
@@ -2298,6 +2299,7 @@ export class PostHog extends PostHogCoreBase {
     // or a session id kept via propertiesToKeep would carry one user's activated groups forward.
     this._triggerGroupsEvaluator.clearActivation()
     const wasOptedOut = this.optedOut
+    const previousSessionId = this._replayNetworkClient.getPersistedSessionId()
 
     // RemoteConfig, SessionReplay, and Surveys are project-level config, not user data:
     // always preserve them so replay can re-arm against the new user's flags. The
@@ -2314,6 +2316,9 @@ export class PostHog extends PostHogCoreBase {
       PostHogPersistedProperty.PushRegistered,
       ...effectivePropertiesToKeep,
     ])
+    if (this._isNativeSessionOwner()) {
+      onSessionEnded(this._replayNetworkClient, previousSessionId)
+    }
     if (heldStart) {
       this._manualRecordingStartRequest = {
         startOrder: request.startOrder,
@@ -3613,7 +3618,11 @@ export class PostHog extends PostHogCoreBase {
   }
 
   resetSessionId(): void {
+    const previousSessionId = this._replayNetworkClient.getPersistedSessionId()
     super.resetSessionId()
+    if (this._isNativeSessionOwner()) {
+      onSessionEnded(this._replayNetworkClient, previousSessionId)
+    }
     if (
       (this._isEnableSessionReplay() || this._isNativePluginInitialized()) &&
       OptionalReactNativePlugin &&
