@@ -100,7 +100,9 @@ describe('error capture on the tool-call path', () => {
       'an error wrapping a failed fetch',
       () =>
         new Error('invoice lookup failed', {
-          cause: Object.assign(new Error('503 from upstream'), { response: new Response(null, { status: 503 }) }),
+          cause: Object.assign(new Error('503 from upstream'), {
+            response: new Response(null, { status: 503 }),
+          }),
         }),
       'Error',
     ],

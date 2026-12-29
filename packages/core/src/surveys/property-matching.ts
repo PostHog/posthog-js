@@ -355,7 +355,7 @@ export const isMatchingRegex = (value: string, pattern: string): boolean => {
 
 const toLowerCase = (value: string): string => value.toLowerCase()
 
-export const propertyComparisons: Record<PropertyOperator, (targets: string[], values: string[]) => boolean> = {
+const comparisons: Record<PropertyOperator, (targets: string[], values: string[]) => boolean> = {
   exact: (targets, values) => values.some((value) => targets.some((target) => value === target)),
   is_not: (targets, values) => values.every((value) => targets.every((target) => value !== target)),
   regex: (targets, values) => values.some((value) => targets.some((target) => isMatchingRegex(value, target))),
@@ -377,6 +377,10 @@ export const propertyComparisons: Record<PropertyOperator, (targets: string[], v
       return !isNaN(numValue) && targets.some((target) => numValue < parseFloat(target))
     }),
 }
+
+// Operators come from remote config, so inherited keys such as `constructor` must not resolve.
+// Object.assign is unavailable in IE11, so strip the prototype instead of copying into a new map.
+export const propertyComparisons: typeof comparisons = /* @__PURE__ */ Object.setPrototypeOf(comparisons, null)
 
 /**
  * Matches action-step property filters against event properties. Every filter must match, including

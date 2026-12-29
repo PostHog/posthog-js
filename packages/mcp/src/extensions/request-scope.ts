@@ -139,7 +139,13 @@ export async function runInRequestScope<R>(
     return fn()
   }
   return store.run(
-    { data, sessionId, sessionSource: prepared.event.sessionSource, attribution: prepared.requestAttribution, pending },
+    {
+      data,
+      sessionId,
+      sessionSource: prepared.event.sessionSource,
+      attribution: prepared.requestAttribution,
+      pending,
+    },
     fn
   )
 }

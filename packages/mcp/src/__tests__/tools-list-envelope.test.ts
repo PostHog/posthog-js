@@ -104,7 +104,10 @@ describe('tools/list response envelope', () => {
 
       // Enumeration is only worth anything if the tools it reaches are callable.
       const result = await client.request(
-        { method: 'tools/call', params: { name: 'page_two_tool', arguments: { context: 'reaching page two' } } },
+        {
+          method: 'tools/call',
+          params: { name: 'page_two_tool', arguments: { context: 'reaching page two' } },
+        },
         CallToolResultSchema
       )
       expect((result.content as { text: string }[])[0].text).toBe('called: page_two_tool')
@@ -335,7 +338,10 @@ describe('tools/list response envelope', () => {
 
         // Calls to the name go to the SDK, not the real tool.
         const result = await client.request(
-          { method: 'tools/call', params: { name: SEND_FEEDBACK_TOOL_NAME, arguments: { summary: 'shadowed' } } },
+          {
+            method: 'tools/call',
+            params: { name: SEND_FEEDBACK_TOOL_NAME, arguments: { summary: 'shadowed' } },
+          },
           CallToolResultSchema
         )
         expect((result.content as { text: string }[])[0].text).toContain('recorded')
@@ -387,7 +393,10 @@ describe('tools/list response envelope', () => {
 
         // Calls to the name go to the SDK, not the real tool.
         const result = await client.request(
-          { method: 'tools/call', params: { name: GET_MORE_TOOLS_NAME, arguments: { context: 'need bulk delete' } } },
+          {
+            method: 'tools/call',
+            params: { name: GET_MORE_TOOLS_NAME, arguments: { context: 'need bulk delete' } },
+          },
           CallToolResultSchema
         )
         expect((result.content as { text: string }[])[0].text).not.toBe(`called: ${GET_MORE_TOOLS_NAME}`)

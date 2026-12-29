@@ -379,7 +379,12 @@ describe('sanitizeEvent - parameter scanning', () => {
 
     const result = sanitizeEvent(event)
 
-    expect(result.parameters).toEqual({ dataUrlWithoutBase64, invalidBase64DataUrl, malformedDataUrl, ordinaryText })
+    expect(result.parameters).toEqual({
+      dataUrlWithoutBase64,
+      invalidBase64DataUrl,
+      malformedDataUrl,
+      ordinaryText,
+    })
   })
 
   it('should leave large non-base64 strings unchanged', () => {

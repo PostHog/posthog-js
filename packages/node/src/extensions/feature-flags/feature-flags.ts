@@ -1841,6 +1841,29 @@ export function isUsableGroupKey(groupKey: unknown): groupKey is string | number
   )
 }
 
+/**
+ * The group key as the /flags request carries it under `name`. The request is JSON, so an object such as a
+ * MongoDB `ObjectId` counts as its JSON value. A `BigInt`, which JSON refuses, counts as its text.
+ */
+function groupKeyInRequest(name: string, groupKey: unknown): unknown {
+  if (typeof groupKey === 'bigint') {
+    return String(groupKey)
+  }
+  if (typeof groupKey !== 'object') {
+    return groupKey
+  }
+  try {
+    return JSON.parse(JSON.stringify({ [name]: groupKey }))[name]
+  } catch {
+    return groupKey
+  }
+}
+
+/** The groups as the /flags request carries them. A flag read resolves them once, so that all its parts use the same key. */
+export function groupsInRequest(groups: Record<string, any> | undefined): Record<string, any> | undefined {
+  return groups && Object.fromEntries(Object.entries(groups).map(([name, key]) => [name, groupKeyInRequest(name, key)]))
+}
+
 /** The key of the group type, or undefined when it is omitted or unusable and so counts as no group key. */
 function usableGroupKey(groups: Record<string, unknown>, groupName: string): string | undefined {
   const groupKey = groups[groupName]
@@ -2041,7 +2064,7 @@ function hasGroupContext(
           value !== undefined &&
           typeof value !== 'function' &&
           typeof value !== 'symbol' &&
-          (key !== '$group_key' || isUsableGroupKey(value))
+          (key !== '$group_key' || isUsableGroupKey(groupKeyInRequest(key, value)))
       )
     )
   )

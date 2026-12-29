@@ -31,4 +31,20 @@ describe('nodeStackLineParser', () => {
       platform: 'node:javascript',
     })
   })
+
+  it.each([
+    ['at handler (/srv/app/100%/handler.js:10:5)', '/srv/app/100%/handler.js'],
+    ['at handler (/srv/app/50%off/handler.js:10:5)', '/srv/app/50%off/handler.js'],
+    ['at handler (file:///srv/my%20app/handler.js:10:5)', '/srv/my app/handler.js'],
+  ])('keeps the frame when the path has a percent sign in %s', (line, filename) => {
+    expect(nodeStackLineParser(line, 'node:javascript')).toEqual({
+      filename,
+      module: undefined,
+      function: 'handler',
+      lineno: 10,
+      colno: 5,
+      in_app: true,
+      platform: 'node:javascript',
+    })
+  })
 })

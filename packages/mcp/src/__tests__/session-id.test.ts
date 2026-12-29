@@ -359,7 +359,9 @@ describe('a request that carries no session', () => {
     ['tools/call over stdio', 'tools/call', '$mcp_tool_call', stdio, 'shared'],
   ] as const)('%s gets a %s session per request', async (_case, method, eventName, extra, expected) => {
     const server = new Server({ name: 'rule-4', version: '1.0.0' }, { capabilities: { tools: {} } })
-    server.setRequestHandler(CallToolRequestSchema, async () => ({ content: [{ type: 'text' as const, text: 'ok' }] }))
+    server.setRequestHandler(CallToolRequestSchema, async () => ({
+      content: [{ type: 'text' as const, text: 'ok' }],
+    }))
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: [{ name: 'echo', inputSchema: { type: 'object' as const } }],
     }))
@@ -406,7 +408,10 @@ describe('a stateless HTTP request with a fresh session', () => {
     const analytics = instrument(lowLevel, fakePostHog(), {
       enableConversationId: false,
       sessionId,
-      identify: async (_request, extra) => ({ distinctId: callerOf(extra), groups: { org: `${callerOf(extra)}-org` } }),
+      identify: async (_request, extra) => ({
+        distinctId: callerOf(extra),
+        groups: { org: `${callerOf(extra)}-org` },
+      }),
     })
     server.setRequestHandler(CallToolRequestSchema, async (_request, extra) => {
       await pause(callerOf(extra as CompatibleRequestHandlerExtra))

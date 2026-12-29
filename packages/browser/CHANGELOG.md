@@ -1,5 +1,74 @@
 # posthog-js
 
+## 1.467.14
+
+### Patch Changes
+
+- [#6394](https://github.com/PostHog/posthog-js/pull/6394) [`b309b9d`](https://github.com/PostHog/posthog-js/commit/b309b9dc064678a6ef014540fd0e8b5283193bb6) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - fix: treat `Object.prototype` keys such as `constructor` as unknown property filter operators
+  (2026-12-28)
+- Updated dependencies [[`b309b9d`](https://github.com/PostHog/posthog-js/commit/b309b9dc064678a6ef014540fd0e8b5283193bb6)]:
+  - @posthog/core@1.74.6
+  - @posthog/browser-common@0.16.20
+
+## 1.467.13
+
+### Patch Changes
+
+- [#6355](https://github.com/PostHog/posthog-js/pull/6355) [`e7fe6dd`](https://github.com/PostHog/posthog-js/commit/e7fe6dd5eef8093a7ab85c7220f1b62f6d0299af) Thanks [@ioannisj](https://github.com/ioannisj)! - Extend credit card redaction to Mastercard 2-series prefixes (2221-2720) and 19-digit Visa PANs, and require Luhn validation for whole-value autocapture card matches so Luhn-invalid IDs are preserved
+  (2026-12-24)
+- Updated dependencies [[`e7fe6dd`](https://github.com/PostHog/posthog-js/commit/e7fe6dd5eef8093a7ab85c7220f1b62f6d0299af)]:
+  - @posthog/core@1.74.5
+  - @posthog/browser-common@0.16.19
+
+## 1.467.12
+
+### Patch Changes
+
+- [#6332](https://github.com/PostHog/posthog-js/pull/6332) [`0bb7d5a`](https://github.com/PostHog/posthog-js/commit/0bb7d5a490c08afbe44a47d73f65447612f3405c) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Respect the page's referrer policy, such as `no-referrer`, on Fetch requests while still omitting page paths and query strings from referrers. On `no-referrer` pages using a same-origin reverse proxy, session replay turns off if authorized domains are set, and the Support widget turns off if its Allowed domains are set, unless the proxy adds an `Origin` header with the site's origin.
+  (2026-12-23)
+
+## 1.467.11
+
+### Patch Changes
+
+- [#6309](https://github.com/PostHog/posthog-js/pull/6309) [`76bee03`](https://github.com/PostHog/posthog-js/commit/76bee030d05a9760126bec6551cf20175775ec17) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - perf: reduce per-capture sessionStorage and serialization overhead
+  (2026-12-23)
+
+## 1.467.10
+
+### Patch Changes
+
+- [#6307](https://github.com/PostHog/posthog-js/pull/6307) [`64e315f`](https://github.com/PostHog/posthog-js/commit/64e315f6acc2a0319c8a98b07cb76d18043ba46d) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - perf: reduce redundant cookie and storage I/O during persistence writes and event capture
+  (2026-12-23)
+- Updated dependencies [[`64e315f`](https://github.com/PostHog/posthog-js/commit/64e315f6acc2a0319c8a98b07cb76d18043ba46d)]:
+  - @posthog/browser-common@0.16.18
+
+## 1.467.9
+
+### Patch Changes
+
+- [#6285](https://github.com/PostHog/posthog-js/pull/6285) [`7948d7c`](https://github.com/PostHog/posthog-js/commit/7948d7c019189987db35dc90fe53dd0162e3fcca) Thanks [@josunghoon53](https://github.com/josunghoon53)! - Detect Microsoft Edge on iOS and Android from its `EdgiOS/` and `EdgA/` user agent markers: `$browser` now reports `Microsoft Edge` instead of `Mobile Safari` or `Chrome`, so Mobile Safari and Chrome counts drop for that traffic.
+  (2026-12-23)
+- Updated dependencies [[`7948d7c`](https://github.com/PostHog/posthog-js/commit/7948d7c019189987db35dc90fe53dd0162e3fcca)]:
+  - @posthog/core@1.74.4
+
+## 1.467.8
+
+### Patch Changes
+
+- [#6306](https://github.com/PostHog/posthog-js/pull/6306) [`525426c`](https://github.com/PostHog/posthog-js/commit/525426cb6dcc00b2991664be2e6b50c40108a884) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Cache static environment properties (timezone and user-agent/device detection) across event captures to reduce per-capture CPU overhead.
+  (2026-12-23)
+- Updated dependencies [[`525426c`](https://github.com/PostHog/posthog-js/commit/525426cb6dcc00b2991664be2e6b50c40108a884), [`93cdc31`](https://github.com/PostHog/posthog-js/commit/93cdc310d08e714a4494147f751985ed5379bf16)]:
+  - @posthog/browser-common@0.16.17
+  - @posthog/core@1.74.3
+
+## 1.467.7
+
+### Patch Changes
+
+- [#6305](https://github.com/PostHog/posthog-js/pull/6305) [`28c1dfa`](https://github.com/PostHog/posthog-js/commit/28c1dfafeb11013480e25267543162adb45ed7a3) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Skip redundant initial person info computation and cookie truncation on repeated captures
+  (2026-12-22)
+
 ## 1.467.6
 
 ### Patch Changes

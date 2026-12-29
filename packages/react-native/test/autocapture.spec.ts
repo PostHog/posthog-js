@@ -279,19 +279,41 @@ describe('PostHog React Native', () => {
       expect(elements).toEqual([{ tag_name: 'Text', $el_text: expected }])
     })
 
-    it('should drop a whole value shaped like a card number even if it fails Luhn, as the browser does', () => {
+    it('should keep whole card-shaped values that fail Luhn while dropping Luhn-valid cards across any grouping', () => {
       const mockPostHog = { autocapture: vi.fn() } as any
       const targetInst = {
         elementType: { name: 'Text' },
-        memoizedProps: { testID: '4111-1111-1111-1112', 'data-ph-capture-attribute-ref': '4111111111111112' },
-        return: null,
+        memoizedProps: {
+          children: 'Order 4479667352342682673',
+          testID: '4111-1111-1111-1112',
+          accessibilityLabel: '4479667352342682673',
+          'data-ph-capture-attribute-ref': '4111111111111112',
+          'data-ph-capture-attribute-many-groups': '41-11-11-11-11-11-11-11',
+          'data-ph-capture-attribute-valid-19': '4479667352342682672',
+        },
+        return: {
+          elementType: { name: 'Pressable' },
+          memoizedProps: {
+            testID: '41-11-11-11-11-11-11-11',
+            accessibilityLabel: '4479-6673-5234-2682-672',
+          },
+          return: null,
+        },
       }
 
       autocaptureFromTouchEvent({ _targetInst: targetInst, nativeEvent }, mockPostHog)
 
       const [, elements, properties] = mockPostHog.autocapture.mock.calls[0]
-      expect(elements).toEqual([{ tag_name: 'Text' }])
-      expect(properties).toEqual({ $touch_x: 1, $touch_y: 2 })
+      expect(elements).toEqual([
+        {
+          tag_name: 'Text',
+          $el_text: 'Order 4479667352342682673',
+          attr__testID: '4111-1111-1111-1112',
+          attr__accessibilityLabel: '4479667352342682673',
+        },
+        { tag_name: 'Pressable' },
+      ])
+      expect(properties).toEqual({ ref: '4111111111111112', $touch_x: 1, $touch_y: 2 })
     })
 
     it('should drop values too long to check', () => {

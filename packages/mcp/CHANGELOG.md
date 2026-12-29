@@ -1,5 +1,27 @@
 # @posthog/mcp
 
+## 1.17.0
+
+### Minor Changes
+
+- [#5966](https://github.com/PostHog/posthog-js/pull/5966) [`9d94bc9`](https://github.com/PostHog/posthog-js/commit/9d94bc92f14dc26dba1e7c54b82ff8389639a728) Thanks [@lucasheriques](https://github.com/lucasheriques)! - `eventProperties` and `resultProperties` follow one set of rules. Both ignore keys the SDK owns: any starting with `$mcp_` or `$exception_`, and `$session_id`, `$set`, `$groups`, `$process_person_profile`, `$debug_images`, `$cymbal_errors`. This changes what an `eventProperties` caller can set: it could replace `$mcp_*` properties, `$session_id` and `$set`, and its `$process_person_profile` chose person processing. The `logger` names each ignored key. Set person properties and groups through `identify` now, person processing through `eventOptions`, and change the rest in `beforeSend`. A return that is not a key-value object (an array, a string) is logged and adds nothing, where it used to become numbered keys. Values get the size limits and the credential redaction `$mcp_response` gets, except the check for random-looking keys, so ids such as a Clerk `user_…` or an auth0 id are sent as returned. This holds whatever `captureParameters`, `captureResponses` and `captureErrorMessages` say. Every captured payload, `$mcp_parameters`, `$mcp_response` and `identify` properties in `$set` included, now sends what an object's `toJSON` returns, as serializing it would, instead of its own fields.
+  (2026-12-28)
+
+### Patch Changes
+
+- Updated dependencies [[`b309b9d`](https://github.com/PostHog/posthog-js/commit/b309b9dc064678a6ef014540fd0e8b5283193bb6)]:
+  - @posthog/core@1.74.6
+
+## 1.16.3
+
+### Patch Changes
+
+- [#6293](https://github.com/PostHog/posthog-js/pull/6293) [`93cdc31`](https://github.com/PostHog/posthog-js/commit/93cdc310d08e714a4494147f751985ed5379bf16) Thanks [@ayannabansal](https://github.com/ayannabansal)! - Exceptions thrown from a file whose path contains a literal % sign keep their stack trace
+  (2026-12-23)
+- Updated dependencies [[`93cdc31`](https://github.com/PostHog/posthog-js/commit/93cdc310d08e714a4494147f751985ed5379bf16)]:
+  - @posthog/core@1.74.3
+  - posthog-node@6.13.4
+
 ## 1.16.2
 
 ### Patch Changes

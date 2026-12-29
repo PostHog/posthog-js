@@ -9,8 +9,13 @@ import { extendURLParams, isPostHogXHR, request } from '../request'
 import { Compression, RequestWithOptions } from '../types'
 import { logger } from '@posthog/browser-common/utils/logger'
 
+const mockLocation = vi.hoisted(() => ({ override: undefined as Pick<Location, 'origin'> | undefined }))
+
 vi.mock('@posthog/browser-common/utils/globals', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@posthog/browser-common/utils/globals')>()),
+    get location() {
+        return mockLocation.override ?? window.location
+    },
     fetch: vi.fn(),
     XMLHttpRequest: vi.fn(),
     navigator: {
@@ -337,7 +342,7 @@ describe('request', () => {
                     headers: new Headers(),
                     keepalive: false,
                     method: 'GET',
-                    referrerPolicy: 'strict-origin',
+                    referrer: `${window.location.origin}/`,
                 })
             )
         })
@@ -989,10 +994,53 @@ describe('request', () => {
                 expect.objectContaining({
                     cache: 'force-cache',
                     next: { revalidate: 0, tags: ['test'] },
-                    referrerPolicy: 'strict-origin',
+                    referrer: `${window.location.origin}/`,
                 })
             )
         })
+
+        it('sends only the page origin as referrer and leaves the policy to the page', () => {
+            window.history.pushState({}, '', '/private/path?token=secret')
+            try {
+                request(createRequest({}))
+            } finally {
+                window.history.pushState({}, '', '/')
+            }
+
+            const init = mockedFetch.mock.calls[0][1]
+            expect(init.referrer).toBe(`${window.location.origin}/`)
+            expect(init).not.toHaveProperty('referrerPolicy')
+        })
+
+        it('falls back to strict-origin when the document has no usable origin', () => {
+            mockLocation.override = { origin: 'null' }
+            try {
+                request(createRequest({}))
+            } finally {
+                mockLocation.override = undefined
+            }
+
+            const init = mockedFetch.mock.calls[0][1]
+            expect(init.referrerPolicy).toBe('strict-origin')
+            expect(init).not.toHaveProperty('referrer')
+        })
+
+        it.each(['null', 'NYC', 'http://['])(
+            'falls back to strict-origin when window.origin is %s and does not match the location',
+            (windowOrigin) => {
+                const original = Object.getOwnPropertyDescriptor(window, 'origin')!
+                Object.defineProperty(window, 'origin', { configurable: true, value: windowOrigin })
+                try {
+                    request(createRequest({}))
+                } finally {
+                    Object.defineProperty(window, 'origin', original)
+                }
+
+                const init = mockedFetch.mock.calls[0][1]
+                expect(init.referrerPolicy).toBe('strict-origin')
+                expect(init).not.toHaveProperty('referrer')
+            }
+        )
 
         it('preserves runtime fetchOptions precedence over the default referrer policy', () => {
             // Extra runtime fields already pass through, even though referrerPolicy is not a public config option.
@@ -1053,7 +1101,7 @@ describe('request', () => {
                             headers: new Headers(),
                             keepalive: expectedKeepAlive,
                             method,
-                            referrerPolicy: 'strict-origin',
+                            referrer: `${window.location.origin}/`,
                         })
                     )
                 }
@@ -1068,7 +1116,7 @@ describe('request', () => {
                 )
                 expect(mockedFetch).toHaveBeenCalledWith(
                     expect.anything(),
-                    expect.objectContaining({ referrerPolicy: 'strict-origin' })
+                    expect.objectContaining({ referrer: `${window.location.origin}/` })
                 )
             })
         })
@@ -1602,7 +1650,7 @@ describe('request', () => {
                     expect(warnSpy).toHaveBeenCalledTimes(4)
                     for (const call of mockedFetch.mock.calls) {
                         expect(call[1].keepalive).toBe(false)
-                        expect(call[1].referrerPolicy).toBe('strict-origin')
+                        expect(call[1].referrer).toBe(`${window.location.origin}/`)
                         expect(call[0]).toContain('compression=base64')
                         expect((call[1].headers as Headers).get('Content-Type')).toBe('text/plain')
                         expect(JSON.parse(Buffer.from(call[1].body as string, 'base64').toString())).toHaveLength(1)
@@ -1625,7 +1673,7 @@ describe('request', () => {
                     expect(mockedNavigator?.sendBeacon).toHaveBeenCalledTimes(1)
                     expect(mockedFetch).toHaveBeenCalledTimes(1)
                     expect(mockedFetch.mock.calls[0][1].keepalive).toBe(false)
-                    expect(mockedFetch.mock.calls[0][1].referrerPolicy).toBe('strict-origin')
+                    expect(mockedFetch.mock.calls[0][1].referrer).toBe(`${window.location.origin}/`)
                 })
             })
 

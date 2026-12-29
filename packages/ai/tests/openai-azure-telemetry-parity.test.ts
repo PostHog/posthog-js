@@ -1,5 +1,5 @@
 import PostHogOpenAI from '../src/openai'
-import { PostHogAzureOpenAI } from '../src/openai/azure'
+import { PostHogAzureOpenAI } from '../src/openai/legacy'
 
 const binary = 'A'.repeat(80)
 const chatUsage = {

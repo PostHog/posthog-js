@@ -9,6 +9,69 @@ SDK usage examples and code snippets live in the official documentation so they 
 - [AI observability installation docs](https://posthog.com/docs/ai-observability/installation)
 - [AI observability docs](https://posthog.com/docs/ai-observability)
 
+## Wrap your own client
+
+Pass a client you already created to a wrapper function with your PostHog client. It returns your own client, instrumented, and the covered methods accept `posthog*` fields on each request.
+
+```ts
+import OpenAI from 'openai'
+import { wrapOpenAI } from '@posthog/ai/openai'
+
+const openai = wrapOpenAI(new OpenAI({ apiKey }), { posthog })
+await openai.responses.create({ model: 'gpt-5-mini', input: 'Hello', posthogDistinctId: 'user_123' })
+```
+
+`wrapOpenAI` also accepts an `AzureOpenAI` client.
+
+`withOptions()` on a wrapped client, or on the deprecated `PostHogOpenAI`, `PostHogAzureOpenAI` and `PostHogAnthropic` classes below, returns a client that is also instrumented.
+
+```ts
+import Anthropic from '@anthropic-ai/sdk'
+import { wrapAnthropic } from '@posthog/ai/anthropic'
+
+const anthropic = wrapAnthropic(new Anthropic({ apiKey }), { posthog })
+await anthropic.messages.create({ model, max_tokens: 1024, messages, posthogDistinctId: 'user_123' })
+```
+
+```ts
+import { GoogleGenAI } from '@google/genai'
+import { wrapGoogleGenAI } from '@posthog/ai/gemini'
+
+const genai = wrapGoogleGenAI(new GoogleGenAI({ apiKey }), { posthog })
+await genai.models.generateContent({ model, contents, posthogDistinctId: 'user_123' })
+```
+
+Each wrapper captures these methods:
+
+- `wrapOpenAI` with an `OpenAI` client: `chat.completions.create` and the helpers that call it, such as `parse`, `stream` and `runTools`; `responses.create`, `parse` and `stream`; `embeddings.create`; `audio.transcriptions.create`. `responses.retrieve` and `responses.cancel` complete the event for a background response started with `responses.create`, using the `posthog*` fields of that call, and take none of their own.
+- `wrapOpenAI` with an `AzureOpenAI` client: the same methods, except `audio.transcriptions.create`.
+- `wrapAnthropic`: `messages.create`, and `messages.stream` and `messages.parse`, which call it.
+- `wrapGoogleGenAI`: `models.generateContent`, `models.generateContentStream`, `models.embedContent` and `interactions.create`.
+
+Every other method, including Gemini `chats`, goes straight to the SDK and is not captured.
+
+The fields are `posthogDistinctId`, `posthogTraceId`, `posthogProperties`, `posthogPrivacyMode`, `posthogGroups`, `posthogModelOverride`, `posthogProviderOverride`, `posthogCostOverride`, `posthogCaptureImmediate` and `posthogOptions`.
+
+The SDK helpers `chat.completions.parse`, `chat.completions.stream`, `responses.stream` and `messages.stream` accept `posthog*` fields, but their types do not list them, so they are not type-checked or autocompleted.
+
+### Deprecated client classes
+
+These exports are deprecated and are removed in the next major version. They now call the wrappers above, and the client classes log a warning once per process.
+
+| Entry point             | Deprecated export                                                                                                     | Replacement                                                                                                                                 |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@posthog/ai/openai`    | `PostHogOpenAI`, its `OpenAI` alias and the default export                                                            | `wrapOpenAI(new OpenAI(options), { posthog })`                                                                                              |
+| `@posthog/ai/openai`    | `AzureOpenAI`                                                                                                         | `wrapOpenAI(new AzureOpenAI(options), { posthog })`                                                                                         |
+| `@posthog/ai/openai`    | `WrappedChat`, `WrappedCompletions`, `WrappedResponses`, `WrappedEmbeddings`, `WrappedAudio`, `WrappedTranscriptions` | `chat`, `chat.completions`, `responses`, `embeddings`, `audio` and `audio.transcriptions` of `wrapOpenAI(new OpenAI(options), { posthog })` |
+| `@posthog/ai/anthropic` | `PostHogAnthropic`, its `Anthropic` alias and the default export                                                      | `wrapAnthropic(new Anthropic(options), { posthog })`                                                                                        |
+| `@posthog/ai/anthropic` | `WrappedMessages`                                                                                                     | `messages` of `wrapAnthropic(new Anthropic(options), { posthog })`                                                                          |
+| `@posthog/ai/gemini`    | `PostHogGoogleGenAI`, its `Gemini` and `GoogleGenAI` aliases and the default export                                   | `wrapGoogleGenAI(new GoogleGenAI(options), { posthog })`                                                                                    |
+| `@posthog/ai/gemini`    | `WrappedModels`                                                                                                       | `models` of `wrapGoogleGenAI(new GoogleGenAI(options), { posthog })`                                                                        |
+
+- The `Wrapped*` classes still extend the same SDK classes as before, where they did. Built by hand over any client, including an `AzureOpenAI` one, the OpenAI ones report the `openai` provider and capture transcriptions, as before.
+- The deprecated Gemini class still returns the stream generator directly from `models.generateContentStream`. `wrapGoogleGenAI` returns the SDK's `Promise` of it, so `await` the call.
+- Non-streaming Anthropic `messages.create` with `posthog*` fields is now typed as `APIPromise<Message>`, not a union.
+
 ## Privacy mode
 
 Create the client with `new PostHog(key, { privacyMode: true })` to turn on privacy mode for every integration.
@@ -43,9 +106,10 @@ const handler = new LangChainCallbackHandler({ client: posthog, options: { proce
 
 ## Gemini Interactions
 
-`PostHogGoogleGenAI.interactions.create` traces foreground model calls with `@google/genai` 2.18 or later in the 2.x series.
+`wrapGoogleGenAI(...).interactions.create` traces foreground model calls with `@google/genai` 2.18 or later in the 2.x series. The deprecated `PostHogGoogleGenAI` class traces them the same way.
 Existing `models` calls remain compatible with the supported 1.x SDK range.
-Agent and background interactions are rejected because their completion requires separate lifecycle tracking.
+Agent and background interactions go to the SDK unchanged and are not captured, because their completion needs separate lifecycle tracking.
+Responses in the format of SDKs older than 2.18 are returned unchanged, without an event.
 
 Regular and streamed calls capture text, tool-call IDs, media metadata, and reported token usage.
 Interrupted streams retain the usage observed before cancellation or failure; these counts may be incomplete.

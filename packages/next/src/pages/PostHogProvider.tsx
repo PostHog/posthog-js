@@ -2,13 +2,11 @@ import React from 'react'
 import type { PostHogConfig } from 'posthog-js'
 import { ClientPostHogProvider } from '../client/ClientPostHogProvider.js'
 import {
-    NEXTJS_CLIENT_DEFAULTS,
     getProjectTokenOption,
     isSecretClientProjectToken,
     isUsableClientProjectToken,
-    resolveHostOrDefault,
+    resolveClientOptions,
     resolveProjectToken,
-    resolveUiHost,
     type ProjectTokenOptions,
 } from '../shared/config.js'
 
@@ -56,14 +54,7 @@ export function PostHogProvider({ clientOptions, children, ...tokenOptions }: Pa
         return <>{children}</>
     }
 
-    const host = resolveHostOrDefault(clientOptions?.api_host)
-    const uiHost = resolveUiHost(host, clientOptions?.ui_host)
-    const resolvedOptions: Partial<PostHogConfig> = {
-        ...NEXTJS_CLIENT_DEFAULTS,
-        ...clientOptions,
-        ...(host ? { api_host: host } : {}),
-        ...(uiHost ? { ui_host: uiHost } : {}),
-    }
+    const resolvedOptions = resolveClientOptions(clientOptions)
 
     return (
         <ClientPostHogProvider projectToken={projectToken} options={resolvedOptions}>

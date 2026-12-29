@@ -40,6 +40,7 @@ import { addInstructionsToOutputSchemas, mirrorInstructionsIntoStructuredContent
 import { captureEvent } from './capture'
 import { MCPAnalyticsEventType } from './event-types'
 import { classifyToolError } from './error-classifier'
+import { captureHostProperties } from './host-properties'
 import { clientErrorType, httpStatus, setEventError } from './exceptions'
 import {
   INPUT_REQUIRED_ERROR_TYPE,
@@ -87,6 +88,7 @@ import { getFeedbackToolDescriptor, resolveCollectFeedbackOptions, SEND_FEEDBACK
 import { getReportMissingToolDescriptor, resolveMissingCapabilityToolName } from './tools'
 import { applyResolvedMetadata, isToolResultError } from './tracing-helpers'
 import { getToolInputProperties } from './tool-input'
+import { isThenable } from './truncation'
 
 /**
  * Single instrumentation core shared by the low-level (`Server`) and high-level
@@ -412,22 +414,13 @@ function applyResultProperties(
       data.logger('resultProperties returned a promise; it must return synchronously, so its value is ignored')
       return
     }
-    if (properties) {
-      const customProperties: JsonRecord = Object.create(null)
-      for (const key of Object.keys(properties)) {
-        if (!key.startsWith('$mcp_')) {
-          customProperties[key] = properties[key]
-        }
-      }
-      event.properties = { ...event.properties, ...customProperties }
+    const hostProperties = captureHostProperties('resultProperties', properties, data.logger)
+    if (hostProperties) {
+      event.properties = { ...event.properties, ...hostProperties }
     }
   } catch (e) {
     data.logger(`resultProperties callback error: ${e}`)
   }
-}
-
-function isThenable(value: unknown): value is PromiseLike<unknown> {
-  return typeof (value as PromiseLike<unknown> | null)?.then === 'function'
 }
 
 const NO_CONVERSATION: ConversationIdResolution = { minted: false, conversationId: undefined }

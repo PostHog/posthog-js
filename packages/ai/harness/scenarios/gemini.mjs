@@ -11,7 +11,17 @@ const posthog = new PostHog('phc_cassette_test', {
 try {
   const operation = process.env.GEMINI_OPERATION
   if (!geminiOperations.includes(operation)) throw new Error('Unsupported scenario operation')
-  const client = new Gemini({ ...geminiClientOptions(process.env.PROVIDER_URL, 'fake-gemini-key'), posthog })
+  const options = geminiClientOptions(process.env.PROVIDER_URL, 'fake-gemini-key')
+  const wrapped = process.env.ENTRY === 'wrap'
+  const client = wrapped
+    ? await (async () => {
+        const [{ wrapGoogleGenAI }, { GoogleGenAI }] = await Promise.all([
+          import('@posthog/ai/gemini'),
+          import('@google/genai'),
+        ])
+        return wrapGoogleGenAI(new GoogleGenAI(options), { posthog })
+      })()
+    : new Gemini({ ...options, posthog })
   const request = { posthogDistinctId: 'cassette-test', ...JSON.parse(process.env.GEMINI_REQUEST) }
   let result
   if (operation === 'interactions.create') {
@@ -26,7 +36,9 @@ try {
   } else if (operation === 'generateContentStream') {
     const chunks = []
     let text = ''
-    for await (const chunk of client.models.generateContentStream(request)) {
+    for await (const chunk of wrapped
+      ? await client.models.generateContentStream(request)
+      : client.models.generateContentStream(request)) {
       chunks.push(generationResult(chunk))
       if (chunk.text) {
         text += chunk.text
