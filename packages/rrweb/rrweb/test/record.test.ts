@@ -2853,9 +2853,12 @@ describe('record iframes', function (this: ISuite) {
         const { mirror } = (
           window as unknown as { rrweb: typeof import('../src') }
         ).rrweb.record;
-        const oldIds = mirror.getIds().filter(
-          (id) => mirror.getNode(id)?.ownerDocument === doc,
-        );
+        const moved = doc.querySelector('button')!;
+        const movedId = mirror.getId(moved);
+        document.body.append(moved);
+        const oldIds = mirror
+          .getIds()
+          .filter((id) => mirror.getNode(id)?.ownerDocument === doc);
         let pagehides = 0;
         iframe.contentWindow!.addEventListener('pagehide', () => pagehides++);
         const loaded = new Promise<void>((resolve) =>
@@ -2870,12 +2873,14 @@ describe('record iframes', function (this: ISuite) {
         return {
           sameDocument: doc === iframe.contentDocument,
           pagehides,
+          movedButtonKept: mirror.getNode(movedId) === moved,
           oldCount: oldIds.length,
           retainedIds: oldIds.filter((id) => mirror.has(id)),
         };
       });
       expect(result.sameDocument).toBe(true);
       expect(result.pagehides).toBe(0);
+      expect(result.movedButtonKept).toBe(true);
       expect(result.oldCount).toBeGreaterThan(0);
       expect(result.retainedIds).toEqual([]);
       await waitForRAF(ctx.page);

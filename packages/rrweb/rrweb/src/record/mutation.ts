@@ -255,15 +255,13 @@ export default class MutationBuffer {
     // removals for the old tree. Disconnecting discards those records.
     this.takePendingRecords?.().forEach((record) => {
       if (record.type !== 'childList') return;
-      record.removedNodes.forEach((node) => {
-        // A node moved into another live tree must keep its mirror entry.
-        if (!inDom(node)) this.mapRemoves.add(node);
-      });
+      record.removedNodes.forEach((node) => this.mapRemoves.add(node));
     });
     for (const node of this.mapRemoves) {
       // Consume before traversal, as shift() did, including when it throws.
       this.mapRemoves.delete(node);
-      this.mirror.removeNodeFromMap(node);
+      // A queued removal may have been reinserted while recording was paused.
+      if (!inDom(node)) this.mirror.removeNodeFromMap(node);
     }
   }
 

@@ -75,9 +75,10 @@ export class ShadowDomManager {
       },
       shadowRoot,
     );
+    // Drain pending removals before disconnect discards them.
+    observed.handlers.push(() => buffer.destroy());
     observed.handlers.push(() => {
       observer.disconnect();
-      buffer.destroy();
       // Release the canvas directly, not via buffer.reset(), per the recursion-guard unit test.
       buffer.releaseCanvasManager();
       const index = mutationBuffers.indexOf(buffer);

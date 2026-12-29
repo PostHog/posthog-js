@@ -1131,6 +1131,43 @@ describe('memory leak prevention', () => {
       iframeManager.destroy();
     });
 
+    it('releases a child visited before its detached parent in the same sweep', () => {
+      const { iframeManager, mirror } = makeIframeManager();
+      const parent = document.createElement('iframe');
+      document.body.appendChild(parent);
+      const doc = parent.contentDocument!;
+      const child = doc.createElement('iframe');
+      doc.body.appendChild(child);
+
+      for (const [id, frame] of [child, parent].entries()) {
+        mirror.add(frame, {
+          type: 2,
+          tagName: 'iframe',
+          attributes: {},
+          childNodes: [],
+          id: id + 1,
+        });
+        iframeManager.addIframe(frame);
+        iframeManager.attachIframe(frame, {
+          type: 0,
+          childNodes: [],
+          id: id + 3,
+        });
+      }
+
+      // Only releasing the parent's captured document uncovers the child.
+      Object.defineProperty(parent, 'contentDocument', { value: null });
+      mirror.removeNodeFromMap(parent);
+      expect(mirror.has(1)).toBe(true);
+      iframeManager.cleanupDetachedIframes();
+
+      expect(mirror.has(1)).toBe(false);
+      expect(iframeManager.getIframeElementById(1)).toBeNull();
+      expect(iframeManager.getIframeElementById(2)).toBeNull();
+      parent.remove();
+      iframeManager.destroy();
+    });
+
     // Regression for v3 — a single iframe element lives through multiple
     // documents (initial about:blank → loaded src → cleanup about:blank).
     // attachIframe runs once per load event, so we must accumulate every

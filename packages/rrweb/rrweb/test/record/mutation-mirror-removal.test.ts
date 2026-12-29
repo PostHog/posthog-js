@@ -83,21 +83,26 @@ describe('mutation mirror removal queue', () => {
       )!;
       const root = document.getElementById('fixture')!;
       const moved = root.firstElementChild!;
+      const queued = moved.nextElementSibling!;
       const child = root.lastElementChild!;
       const ids = [root, child, child.firstChild!].map((node) =>
         record.mirror.getId(node),
       );
       const movedId = record.mirror.getId(moved);
+      const queuedId = record.mirror.getId(queued);
       expect(ids.every((id) => id > 0)).toBe(true);
 
       buffer[pause]();
-      document.getElementById('destination')!.append(moved);
+      queued.remove();
+      await settle(); // Queue the removal while the buffer is paused.
+      document.getElementById('destination')!.append(queued, moved);
       root.remove();
       // Tear down in the same task, before the observer callback can run.
       buffer.destroy();
 
       for (const id of ids) expect(record.mirror.has(id)).toBe(false);
       expect(record.mirror.getNode(movedId)).toBe(moved);
+      expect(record.mirror.getNode(queuedId)).toBe(queued);
     },
   );
 
