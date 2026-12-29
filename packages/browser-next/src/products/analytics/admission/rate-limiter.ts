@@ -14,7 +14,8 @@ export class ClientRateLimiter {
     constructor(
         private readonly _eventsPerSecond = 10,
         private readonly _burst = 100,
-        private readonly _clock: () => number = Date.now
+        // The system clock can move backward, which would pause refill until it catches up.
+        private readonly _clock: () => number = () => globalThis.performance?.now?.() ?? Date.now()
     ) {
         this._tokens = Math.max(1, _burst)
     }
