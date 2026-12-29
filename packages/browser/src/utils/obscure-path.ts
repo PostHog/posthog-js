@@ -1,5 +1,5 @@
 import { hash } from 'fast-sha256'
-import type { RoutedURL } from './request-router'
+import { assignableWindow } from './globals'
 
 let pageSeed: Uint8Array | undefined
 
@@ -20,7 +20,8 @@ export function obscurePath(url: URL, options?: { obscureStatic?: boolean }): UR
     // The opt-in rewriteRequestPath hook already requires a URL instance.
     // oxlint-disable-next-line compat/compat
     const result = new URL(url.href)
-    const route = (url as RoutedURL).posthogRoute
+    const active = assignableWindow.posthogActiveRoute
+    const route = active?.destination === url.origin + url.pathname ? active : undefined
     const prefix = route?.prefix || ''
     const path = url.pathname.slice(prefix.length) || '/'
     if (!options?.obscureStatic && /^\/static(\/|$)/.test(path)) {

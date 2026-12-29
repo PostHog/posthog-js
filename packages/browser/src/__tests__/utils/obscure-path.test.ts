@@ -31,6 +31,24 @@ describe('obscurePath', () => {
         expect(script()).toBe(script())
     })
 
+    it.each(['/', ''])('keeps root mount "%s" on nested pages across cloned URLs and SDK copies', async (host) => {
+        const previous = window.location.href
+        window.history.replaceState(null, '', '/account/settings')
+        try {
+            const client = router(host, (url) => obscurePath(new URL(url.href)))
+            const poll = () => client.endpointFor('api', '/api/conversations/v1/widget/tickets?identity_hash=signed')
+            const first = poll()
+            expect(new URL(first).pathname).toMatch(/^\/[\w-]+$/)
+            expect(poll()).toBe(first)
+            vi.resetModules()
+            const { RequestRouter: SeparateRouter } = await import('../../utils/request-router')
+            const recorder = new SeparateRouter({ config: { api_host: 'https://other.example.com' } } as any)
+            expect(recorder.isIngestionEndpoint(first)).toBe(true)
+        } finally {
+            window.history.replaceState(null, '', previous)
+        }
+    })
+
     it('excludes signed widget URLs across instances and callback changes', () => {
         const host = 'https://proxy.example.com'
         const client = router(host)

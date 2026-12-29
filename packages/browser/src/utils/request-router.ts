@@ -1,6 +1,7 @@
 import { convertToURL } from '@posthog/browser-common/utils/request-utils'
 
 import { PostHog } from '../posthog-core'
+import { assignableWindow } from './globals'
 
 /**
  * The request router helps simplify the logic to determine which endpoints should be called for which things
@@ -23,12 +24,6 @@ const staticAssetPath = /^\/static\//
 // Conversations widget requests carry the signed identity. Keep this list in sync with POSTHOG_PATHS_TO_IGNORE
 // in the replay network config of @posthog/browser-common.
 const replayIgnoredPaths = ['/s/', '/e/', '/i/', '/api/conversations/v1/widget/']
-
-// Keep replay exclusions for buffered requests across router instances and config changes.
-// obscurePath produces one URL per endpoint, independent of the query or capture count.
-let obscuredEndpoints: Set<string> | undefined
-
-export type RoutedURL = URL & { posthogRoute?: { prefix: string; obscured: boolean } }
 
 export class RequestRouter {
     instance: PostHog
@@ -120,12 +115,19 @@ export class RequestRouter {
         if (rewriteRequestPath) {
             // `URL` is intentionally exposed by this opt-in hook so callers can inspect and update each component safely.
             const resolvedUrl = convertToURL(url)?.href || url
-            const input: RoutedURL = new URL(resolvedUrl)
-            // The customization is bundled separately. Pass the mount point without changing the hook signature.
-            const prefix = convertToURL(url.slice(0, url.length - path.length))?.pathname.replace(/\/$/, '') || ''
-            const route = { prefix, obscured: false }
-            input.posthogRoute = route
-            rewrittenUrl = rewriteRequestPath(input).toString()
+            const input = new URL(resolvedUrl)
+            const host = url.slice(0, url.length - path.length)
+            const prefix = host ? convertToURL(host)?.pathname.replace(/\/$/, '') || '' : ''
+            // The synchronous hook can clone its URL. Scope routing metadata to this call,
+            // restoring any outer rewrite if the hook resolves another endpoint.
+            const previous = assignableWindow.posthogActiveRoute
+            const route = { destination: input.origin + input.pathname, prefix, obscured: false }
+            assignableWindow.posthogActiveRoute = route
+            try {
+                rewrittenUrl = rewriteRequestPath(input).toString()
+            } finally {
+                assignableWindow.posthogActiveRoute = previous
+            }
             obscured = route.obscured
         }
 
@@ -136,8 +138,10 @@ export class RequestRouter {
         ) {
             const urlKey = this._urlKey(rewrittenUrl)
             if (urlKey && obscured) {
-                obscuredEndpoints ||= new Set<string>()
-                obscuredEndpoints.add(urlKey)
+                // Buffered resource entries outlive config changes and are visible to other SDK copies.
+                // Keep only origin and pathname, never signed queries or one entry per capture.
+                assignableWindow.posthogObscuredEndpoints ||= new Set<string>()
+                assignableWindow.posthogObscuredEndpoints.add(urlKey)
             } else if (urlKey) {
                 const apiHost = this.apiHost
                 let ingestionEndpoints = this._ingestionEndpoints
@@ -158,7 +162,7 @@ export class RequestRouter {
     isIngestionEndpoint(url: string): boolean {
         const ingestionEndpoints = this._ingestionEndpoints
         const urlKey = this._urlKey(url)
-        if (urlKey && obscuredEndpoints?.has(urlKey)) {
+        if (urlKey && assignableWindow.posthogObscuredEndpoints?.has(urlKey)) {
             return true
         }
         return (
