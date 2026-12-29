@@ -1,5 +1,20 @@
 # posthog-js
 
+## 1.467.16
+
+### Patch Changes
+
+- [#6402](https://github.com/PostHog/posthog-js/pull/6402) [`3aef82b`](https://github.com/PostHog/posthog-js/commit/3aef82b089287352049025b64deacecfbae6b712) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Fix scroll depth tracking causing "ResizeObserver loop completed with undelivered notifications" errors on pages where another script changes the page height.
+  (2026-12-29)
+
+- [#6403](https://github.com/PostHog/posthog-js/pull/6403) [`a5ae2dd`](https://github.com/PostHog/posthog-js/commit/a5ae2dd57e75831a21c4661d5404af9c319aa2b7) Thanks [@bujnovskyf](https://github.com/bujnovskyf)! - Recognize Claude, Perplexity and Mistral crawlers and user-triggered fetchers in bot detection.
+  (2026-12-29)
+
+- [#6399](https://github.com/PostHog/posthog-js/pull/6399) [`188ae0b`](https://github.com/PostHog/posthog-js/commit/188ae0b7dba2b1df4d889a773e640baf2a0dc862) Thanks [@sandeep97reddy](https://github.com/sandeep97reddy)! - fix: prevent duplicate site app initialization, duplicate event listeners, and stuck event buffering
+  (2026-12-29)
+- Updated dependencies [[`a5ae2dd`](https://github.com/PostHog/posthog-js/commit/a5ae2dd57e75831a21c4661d5404af9c319aa2b7)]:
+  - @posthog/core@1.74.7
+
 ## 1.467.15
 
 ### Patch Changes

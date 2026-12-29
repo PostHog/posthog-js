@@ -1,5 +1,14 @@
 # posthog-react-native
 
+## 5.6.5
+
+### Patch Changes
+
+- [#6409](https://github.com/PostHog/posthog-js/pull/6409) [`922102f`](https://github.com/PostHog/posthog-js/commit/922102fc403a5f64cbef4e0b5d80028a6f3e9b40) Thanks [@ryanengland](https://github.com/ryanengland)! - Capture `Application Updated` when the app version changes but the build number stays the same.
+  (2026-12-29)
+- Updated dependencies [[`a5ae2dd`](https://github.com/PostHog/posthog-js/commit/a5ae2dd57e75831a21c4661d5404af9c319aa2b7)]:
+  - @posthog/core@1.74.7
+
 ## 5.6.4
 
 ### Patch Changes
