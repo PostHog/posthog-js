@@ -317,14 +317,14 @@ export function _isBlockedElement(
 ): boolean {
   try {
     if (typeof blockClass === 'string') {
-      if (element.classList.contains(blockClass)) {
+      if (dom.classList(element).contains(blockClass)) {
         return true;
       }
     } else if (classMatchesRegex(element, blockClass, false)) {
       return true;
     }
     if (blockSelector) {
-      return element.matches(blockSelector);
+      return dom.matches(element, blockSelector);
     }
   } catch (e) {
     //
@@ -378,8 +378,9 @@ export function classMatchesRegex(
 
   // Stateful matchers must start at zero without writing to a possibly frozen config.
   const matcher = regex.global || regex.sticky ? new RegExp(regex) : regex;
-  for (let eIndex = (node as HTMLElement).classList.length; eIndex--; ) {
-    const className = (node as HTMLElement).classList[eIndex];
+  const list = dom.classList(node as Element);
+  for (let eIndex = list.length; eIndex--; ) {
+    const className = list[eIndex];
     if (matcher.test(className)) {
       return true;
     }
@@ -420,17 +421,17 @@ export function needMaskingText(
   try {
     if (!checkAncestors) {
       if (typeof maskTextClass === 'string') {
-        if (el.classList.contains(maskTextClass)) return true;
+        if (dom.classList(el).contains(maskTextClass)) return true;
       } else if (classMatchesRegex(el, maskTextClass, false)) return true;
-      return !!maskTextSelector && el.matches(maskTextSelector);
+      return !!maskTextSelector && dom.matches(el, maskTextSelector);
     }
     // closest() stops at a shadow root or an iframe document, so continue from each host up to the top document
     let scope: Element | null = el;
     while (scope) {
       if (typeof maskTextClass === 'string') {
-        if (scope.closest(`.${maskTextClass}`)) return true;
+        if (dom.closest(scope, `.${maskTextClass}`)) return true;
       } else if (classMatchesRegex(scope, maskTextClass, true)) return true;
-      if (maskTextSelector && scope.closest(maskTextSelector)) return true;
+      if (maskTextSelector && dom.closest(scope, maskTextSelector)) return true;
       const root = dom.getRootNode(scope);
       scope = isShadowRoot(root) ? dom.host(root) : frameElementOf(root);
     }

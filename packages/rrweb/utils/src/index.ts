@@ -29,14 +29,14 @@ const testableAccessors = {
     'lastChild',
   ] as const,
   ShadowRoot: ['host', 'styleSheets'] as const,
-  Element: ['shadowRoot'] as const,
+  Element: ['shadowRoot', 'classList'] as const,
   MutationObserver: [] as const,
 } as const;
 
 const testableMethods = {
   Node: ['contains', 'getRootNode'] as const,
   ShadowRoot: ['getSelection'],
-  Element: ['querySelector', 'querySelectorAll'],
+  Element: ['querySelector', 'querySelectorAll', 'closest', 'matches'],
   MutationObserver: ['constructor'],
 } as const;
 
@@ -323,6 +323,18 @@ export function iframeDocument(iframe: HTMLIFrameElement): Document | null {
   return iframe.contentDocument;
 }
 
+export function classList(n: Element): DOMTokenList {
+  return getUntaintedAccessor('Element', n, 'classList');
+}
+
+export function closest(n: Element, selectors: string): Element | null {
+  return getUntaintedPrototype('Element').closest.call(n, selectors);
+}
+
+export function matches(n: Element, selectors: string): boolean {
+  return getUntaintedPrototype('Element').matches.call(n, selectors);
+}
+
 export function querySelector(n: Element, selectors: string): Element | null {
   return getUntaintedMethod('Element', n, 'querySelector')(selectors);
 }
@@ -462,6 +474,9 @@ export default {
   host,
   styleSheets,
   shadowRoot,
+  classList,
+  closest,
+  matches,
   iframeDocument,
   querySelector,
   querySelectorAll,
@@ -481,6 +496,9 @@ export default {
   host: typeof host;
   styleSheets: typeof styleSheets;
   shadowRoot: typeof shadowRoot;
+  classList: typeof classList;
+  closest: typeof closest;
+  matches: typeof matches;
   iframeDocument: typeof iframeDocument;
   querySelector: typeof querySelector;
   querySelectorAll: typeof querySelectorAll;
