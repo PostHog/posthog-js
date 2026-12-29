@@ -410,6 +410,11 @@ describe('posthog-logs', () => {
                     expected: '/callback?gclid=<masked>&code=<masked>&tab=billing#section',
                 },
                 {
+                    name: 'strips the hash without masking params when masking is off',
+                    config: { disable_capture_url_hashes: true },
+                    expected: '/callback?gclid=ad-click&code=one-time-code&tab=billing',
+                },
+                {
                     name: 'masks params and strips the hash together',
                     config: {
                         mask_personal_data_properties: true,
