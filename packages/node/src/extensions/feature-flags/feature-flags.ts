@@ -1655,7 +1655,7 @@ class FeatureFlagsPoller {
           this.beginBackoff()
           throw new ClientError(
             this.workloadTokens
-              ? `Your workload identity does not have permission to fetch feature flag definitions for local evaluation. Setting next polling interval to ${this.getPollingInterval()}ms. Check that workloadIdentity.projectId and the Project API key are for the same project.`
+              ? `Your workload identity does not have permission to fetch feature flag definitions for local evaluation. Setting next polling interval to ${this.getPollingInterval()}ms. Check that the trusted workload grants feature_flag:read, that workloadIdentity.projectId and the Project API key are for the same project, and that your organization allows this IP address.`
               : `Your secret key does not have permission to fetch feature flag definitions for local evaluation. Setting next polling interval to ${this.getPollingInterval()}ms. Are you sure you're using the correct secret and Project API key pair? More information: https://posthog.com/docs/api/overview`
           )
 

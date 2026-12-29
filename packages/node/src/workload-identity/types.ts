@@ -4,8 +4,11 @@ import type { WorkloadIdentityError } from './errors'
  * Returns a fresh OIDC token from the platform the app runs on, issued for `audience`: the exchange host,
  * such as `https://us.posthog.com`. The client calls it on every exchange and never caches the result.
  * Throw, or reject the promise, to report a failure.
+ *
+ * `signal` aborts when the exchange times out or the client shuts down. Pass it to any request the source makes, so
+ * that a stalled one doesn't keep the process running.
  */
-export type SubjectTokenSource = (audience: string) => string | Promise<string>
+export type SubjectTokenSource = (audience: string, signal?: AbortSignal) => string | Promise<string>
 
 /** The outcome of one workload token exchange. `error` is set only when it failed. */
 export type WorkloadExchangeEvent =

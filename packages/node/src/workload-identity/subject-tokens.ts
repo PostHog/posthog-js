@@ -87,11 +87,11 @@ export function fileSubjectToken(path: string): SubjectTokenSource {
  * ```
  */
 export function gcpSubjectToken(): SubjectTokenSource {
-  return async (audience) => {
+  return async (audience, signal) => {
     const http = nodeBuiltin<typeof import('node:http')>('node:http', 'gcpSubjectToken')
     let reply: { status: number; body: string }
     try {
-      reply = await getMetadata(http, GCP_IDENTITY_URL + encodeURIComponent(audience))
+      reply = await getMetadata(http, GCP_IDENTITY_URL + encodeURIComponent(audience), signal)
     } catch (error) {
       throw new SubjectTokenUnavailableError(`${GCP_FAILURE}: ${errorCode(error) ?? 'the request failed'}`)
     }
@@ -111,12 +111,17 @@ export function gcpSubjectToken(): SubjectTokenSource {
  * the proxies that the environment or a global dispatcher sets. It doesn't follow redirects either, so the
  * `Metadata-Flavor` header never reaches another host.
  */
-function getMetadata(http: typeof import('node:http'), url: string): Promise<{ status: number; body: string }> {
+function getMetadata(
+  http: typeof import('node:http'),
+  url: string,
+  signal?: AbortSignal
+): Promise<{ status: number; body: string }> {
+  const timeout = AbortSignal.timeout(GCP_TIMEOUT_MS)
   return new Promise((resolve, reject) => {
     const options = {
       agent: new http.Agent(),
       headers: { 'Metadata-Flavor': 'Google' },
-      signal: AbortSignal.timeout(GCP_TIMEOUT_MS),
+      signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
     }
     const request = http.get(url, options, (response) => {
       let body = ''

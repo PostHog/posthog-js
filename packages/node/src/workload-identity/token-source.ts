@@ -255,7 +255,7 @@ export class WorkloadTokenSource {
     stopSignal.addEventListener('abort', onStop)
 
     const exchange = async (): Promise<ExchangeOutcome> => {
-      const subjectToken = await this.callSubjectToken()
+      const subjectToken = await this.callSubjectToken(controller.signal)
       sourceReturned = true
       // A source that returned after the timeout must not start a request.
       controller.signal.throwIfAborted()
@@ -280,10 +280,10 @@ export class WorkloadTokenSource {
     }
   }
 
-  private async callSubjectToken(): Promise<string> {
+  private async callSubjectToken(signal: AbortSignal): Promise<string> {
     let value: unknown
     try {
-      value = await this.identity.subjectToken(this.identity.exchangeHost)
+      value = await this.identity.subjectToken(this.identity.exchangeHost, signal)
     } catch (error) {
       throw subjectTokenUnavailable(
         error instanceof SubjectTokenUnavailableError
@@ -321,9 +321,7 @@ export class WorkloadTokenSource {
       signal,
     })
     const fields = replyFields(parseJson(await response.text()))
-    return response.status === 200
-      ? readIssuedToken(fields, sentAt)
-      : readRefusal(response, withoutTokens(fields, subjectToken))
+    return response.status === 200 ? readIssuedToken(fields, sentAt) : readRefusal(response, fields, subjectToken)
   }
 }
 
@@ -333,39 +331,29 @@ function releaseBody(response: PostHogFetchResponse): void {
 }
 
 const TOKEN_FIELDS = new Set(['access_token', 'refresh_token', 'id_token', 'subject_token'])
+const REDACTED = '[redacted]'
 
-/** The value of every token field in a response, at any depth. */
-function tokensIn(value: unknown): string[] {
-  if (Array.isArray(value)) {
-    return value.flatMap(tokensIn)
-  }
-  return Object.entries(replyFields(value)).flatMap(([key, item]) => {
-    const token = TOKEN_FIELDS.has(key) ? text(item) : undefined
-    return token === undefined ? tokensIn(item) : [token]
-  })
-}
-
-/** Replaces the tokens wherever they appear in a response, in object keys too. */
-function redactTokens(value: unknown, tokens: string[]): unknown {
-  const redact = (part: string): string =>
-    tokens.reduce((result, token) => result.split(token).join('[redacted]'), part)
+/**
+ * Takes the tokens out of a refusal's description or details, which go to logs, `onExchange` and the client's `error`
+ * event. It masks the value of every token field, and the subject token inside any other string. It leaves field names
+ * alone, since a misconfigured source can return a short word that they contain.
+ */
+function withoutTokens(value: unknown, subjectToken: string): unknown {
   if (typeof value === 'string') {
-    return redact(value)
+    return value.split(subjectToken).join(REDACTED)
   }
   if (Array.isArray(value)) {
-    return value.map((item) => redactTokens(item, tokens))
+    return value.map((item) => withoutTokens(item, subjectToken))
   }
   if (!isRecord(value)) {
     return value
   }
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [redact(key), redactTokens(item, tokens)]))
-}
-
-/** A refusal's fields go to logs, `onExchange` and the client's `error` event, so they must hold no token. */
-function withoutTokens(fields: Record<string, unknown>, subjectToken: string): Record<string, unknown> {
-  // Longest first, so that a token that contains another is replaced whole.
-  const tokens = [subjectToken, ...tokensIn(fields)].sort((a, b) => b.length - a.length)
-  return replyFields(redactTokens(fields, tokens))
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [
+      key,
+      TOKEN_FIELDS.has(key) ? REDACTED : withoutTokens(item, subjectToken),
+    ])
+  )
 }
 
 function subjectTokenUnavailable(message: string): WorkloadIdentityError {
@@ -402,7 +390,11 @@ function readIssuedToken(fields: Record<string, unknown>, sentAt: number): Issue
 }
 
 /** The status, not the code PostHog sent, decides whether a refusal is terminal. */
-function readRefusal(response: PostHogFetchResponse, fields: Record<string, unknown>): FailedExchange {
+function readRefusal(
+  response: PostHogFetchResponse,
+  fields: Record<string, unknown>,
+  subjectToken: string
+): FailedExchange {
   const { status } = response
   const { error, error_code: errorCode, error_description: description, ...details } = fields
   const rateLimited = status === 429
@@ -411,10 +403,10 @@ function readRefusal(response: PostHogFetchResponse, fields: Record<string, unkn
   return {
     error: new WorkloadIdentityError({
       code: text(errorCode) ?? text(error) ?? fallbackCode,
-      message: text(description) ?? `the token exchange returned HTTP ${status}`,
+      message: text(withoutTokens(description, subjectToken)) ?? `the token exchange returned HTTP ${status}`,
       terminal: !rateLimited && !serverError,
       statusCode: status,
-      details,
+      details: replyFields(withoutTokens(details, subjectToken)),
     }),
     // Ignored on a 5xx, so a failing server can't stop exchanges for longer than the backoff allows.
     retryAfterMs: rateLimited

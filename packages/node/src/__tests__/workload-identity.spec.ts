@@ -225,7 +225,7 @@ describe('workload identity', () => {
     ])('comes from %s', async (_, exchangeHost, overrides, expected) => {
       await start({ exchangeHost }, overrides)
 
-      expect(subjectToken.mock.calls).toEqual([[expected]])
+      expect(subjectToken.mock.calls).toEqual([[expected, expect.any(AbortSignal)]])
       expect(posthog.exchanges.map(({ url }) => url)).toEqual([`${expected}/oauth/token`])
       expect(posthog.form(0).resource).toBe(`${expected}/api/projects/12345`)
       const host = (overrides.host ?? 'https://us.i.posthog.com').replace(/\/$/, '')
@@ -779,7 +779,7 @@ describe('workload identity', () => {
       {
         subject_token: 'subject-token-1',
         form: ['assertion=subject-token-1'],
-        invalid: { 'subject-token-1': 'expired' },
+        nested: { reason: 'subject-token-1 expired' },
       },
     ],
     [
@@ -789,7 +789,6 @@ describe('workload identity', () => {
         access_token: 'secret-a',
         refresh_token: 'secret-b',
         data: [{ id_token: 'secret-c' }],
-        note: 'got secret-a and secret-c',
         expires_in: 3600,
       },
     ],
@@ -803,6 +802,38 @@ describe('workload identity', () => {
     expect(error.details).toMatchObject({ approval_url: 'https://a.example', count: 2 })
     expect(error.message).toBe('refused [redacted]')
     expect(JSON.stringify([logs, error.details, errors.map(String)])).not.toMatch(/subject-token-1|secret-/)
+  })
+
+  it.each([
+    ['error', {}],
+    ['token', {}],
+    ['subject-token-1', { subject_token: 'invalid' }],
+  ])('keeps the error code and field names when the source returns %j', async (token, fields) => {
+    subjectToken.mockResolvedValue(token)
+    posthog.exchangeDefault = {
+      status: 400,
+      body: {
+        error: 'invalid_grant',
+        error_code: 'workload_token_invalid',
+        error_description: 'The JWT is invalid.',
+        error_uri: 'https://posthog.com/docs',
+        ...fields,
+      },
+    }
+    await start()
+    expect(events[0].error).toMatchObject({
+      code: 'workload_token_invalid',
+      message: 'The JWT is invalid.',
+      details: { error_uri: 'https://posthog.com/docs' },
+    })
+  })
+
+  it('names what to check when PostHog refuses the workload token', async () => {
+    posthog.definitionsDefault = { status: 403 }
+    await start()
+    expect(errors[0].message).toContain('feature_flag:read')
+    expect(errors[0].message).toContain('same project')
+    expect(errors[0].message).toContain('IP address')
   })
 
   it('releases a 401 response before it exchanges again', async () => {
@@ -938,5 +969,39 @@ describe('gcpSubjectToken', () => {
       'metadata server could not issue an identity token'
     )
     expect(received).toHaveLength(1)
+  })
+
+  it.each([
+    ['the client shuts down', undefined],
+    ['the exchange times out', 100],
+  ])('closes a stalled request when %s', async (_, requestTimeout) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    let closed!: Promise<unknown>
+    const stalled = new Promise<void>((resolve) => {
+      answer = (response) => {
+        closed = new Promise((onClose) => response.on('close', onClose))
+        resolve()
+      }
+    })
+    const client = new PostHog('test-token', {
+      host: 'https://us.i.posthog.com',
+      fetch: async () => {
+        throw new Error('no request expected')
+      },
+      requestTimeout,
+      workloadIdentity: { projectId: 12345, subjectToken: gcpSubjectToken() },
+    })
+    client.on('error', () => {})
+    await stalled
+    if (requestTimeout === undefined) {
+      await client.shutdown()
+    }
+    // Well before the request's own 10 second timeout.
+    const outcome = await Promise.race([
+      closed.then(() => 'closed'),
+      new Promise((resolve) => setTimeout(resolve, 2000, 'still open')),
+    ])
+    await client.shutdown()
+    expect(outcome).toBe('closed')
   })
 })
