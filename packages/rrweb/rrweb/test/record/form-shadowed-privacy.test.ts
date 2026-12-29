@@ -22,6 +22,14 @@ describe('privacy matchers on forms with shadowed DOM properties', () => {
 
   function start(html: string, options: recordOptions<eventWithTime>) {
     document.body.innerHTML = html;
+    // jsdom@22 does not implement HTMLFormElement named-property shadowing,
+    // so mirror the real browser behavior where named controls shadow DOM properties on the form.
+    const form = document.querySelector('form')!;
+    for (const prop of ['classList', 'closest', 'matches'] as const) {
+      const control = form.querySelector(`input[name="${prop}"]`)!;
+      Object.defineProperty(form, prop, { value: control, configurable: true });
+      expect((form as unknown as Record<string, unknown>)[prop]).toBe(control);
+    }
     stop = record({
       emit: (event) => events.push(event),
       maskAllInputs: false,
