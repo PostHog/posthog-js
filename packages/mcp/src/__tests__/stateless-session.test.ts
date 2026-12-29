@@ -326,7 +326,11 @@ describe('Stateless session minting', () => {
     // downgrades to its own latest — requested !== negotiated.
     const downgradeRequest: MCPRequestLike = {
       method: 'initialize',
-      params: { protocolVersion: '1999-01-01', capabilities: {}, clientInfo: { name: 'Claude', version: '1.2.3' } },
+      params: {
+        protocolVersion: '1999-01-01',
+        capabilities: {},
+        clientInfo: { name: 'Claude', version: '1.2.3' },
+      },
     }
 
     const podA = createPod('pod-downgrade-a')

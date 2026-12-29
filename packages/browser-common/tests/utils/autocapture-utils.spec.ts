@@ -60,6 +60,24 @@ describe('autocapture utils', () => {
         })
 
         it.each([
+            'Order 4479667352342682673',
+            'Order 4479-6673-5234-2682-673',
+            'Order 4479 6673 5234 2682 673',
+            'Order 2223003122003221',
+            'Order 2223-0031-2200-3221',
+            'Order 4111-1111-1111-1112',
+        ])('keeps Luhn-invalid card-shaped IDs in text: %s', (text) => {
+            expect(makeSafeText(text)).toBe(text)
+        })
+
+        it.each(['Order 4479667352342682672', 'Order 4479-6673-5234-2682-672', 'Order 41-11-11-11-11-11-11-11'])(
+            'removes Luhn-valid 19-digit and multi-group card numbers from text: %s',
+            (text) => {
+                expect(makeSafeText(text)).toBe('Order')
+            }
+        )
+
+        it.each([
             'order-4111-1111-1111-1111',
             'ref-4111-1111-1111-1111',
             '4111-1111-1111-1111-ref',
@@ -137,6 +155,18 @@ describe('autocapture utils', () => {
         it('does not capture likely credit card numbers or SSNs', () => {
             expect(shouldCaptureValue('4111111111111111')).toBe(false)
             expect(shouldCaptureValue('123-45-6789')).toBe(false)
+        })
+
+        it('captures Luhn-invalid card-shaped IDs while dropping Luhn-valid cards across all lengths and groupings', () => {
+            expect(shouldCaptureValue('4479667352342682673')).toBe(true)
+            expect(shouldCaptureValue('4479-6673-5234-2682-673')).toBe(true)
+            expect(shouldCaptureValue('4479%2D6673%2D5234%2D2682%2D673')).toBe(true)
+            expect(shouldCaptureValue('2223003122003221')).toBe(true)
+            expect(shouldCaptureValue('4111-1111-1111-1112')).toBe(true)
+            expect(shouldCaptureValue('4111111111111112')).toBe(true)
+            expect(shouldCaptureValue('4479667352342682672')).toBe(false)
+            expect(shouldCaptureValue('4479%2D6673%2D5234%2D2682%2D672')).toBe(false)
+            expect(shouldCaptureValue('41-11-11-11-11-11-11-11')).toBe(false)
         })
 
         it('detects delimited credit card numbers in network bodies', () => {

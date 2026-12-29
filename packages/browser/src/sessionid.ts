@@ -1,6 +1,6 @@
 import { PostHogPersistence } from './posthog-persistence'
 import { COOKIELESS_ALWAYS, DOM_EVENT_BEFOREUNLOAD, SESSION_ID } from './constants'
-import { sessionStore } from './storage'
+import { resumeRawCookieCache, sessionStore, suspendRawCookieCache } from './storage'
 import { PostHogConfig, SessionIdChangedCallback } from './types'
 import { uuid7ToTimestampMs, uuidv7 } from '@posthog/browser-common/utils/uuidv7'
 import { window } from '@posthog/browser-common/utils/globals'
@@ -549,8 +549,13 @@ export class SessionIdManager {
         }
 
         const changeReason = { noSessionId, activityTimeout, sessionPastMaximumLength, crossTabAdoption }
-        if (valuesChanged) {
-            this._sessionIdChangedHandlers.forEach((handler) => handler(sessionId, windowId, changeReason))
+        if (valuesChanged && this._sessionIdChangedHandlers.length > 0) {
+            const previousCookieCache = suspendRawCookieCache()
+            try {
+                this._sessionIdChangedHandlers.forEach((handler) => handler(sessionId, windowId, changeReason))
+            } finally {
+                resumeRawCookieCache(previousCookieCache)
+            }
         }
 
         return {
