@@ -2137,9 +2137,9 @@ export class Replayer {
       if (mutation.isShadow && hasShadowRoot(parent as Node)) {
         parent = (parent as Element | RRElement).shadowRoot;
       }
-      this.forgetStyleTexts(target, mirror);
       // target may be removed with its parents before
       mirror.removeNodeFromMap(target as Node & RRNode);
+      this.forgetStyleTexts(target, mirror);
       if (!parent) return;
       if (parent !== target.parentNode) {
         return this.warn(
@@ -3140,8 +3140,9 @@ export class Replayer {
   }
 
   /**
-   * Drops what is known of the `<style>` text nodes in a subtree that leaves
-   * the mirror. A node added back is built again, with a new record.
+   * Drops what is known of the `<style>` text nodes in a subtree that left
+   * the mirror. A node the mirror still holds is reused when it is added back,
+   * so it keeps its record: rrdom's mirror does not drop shadow trees.
    */
   private forgetStyleTexts(
     node: Node | RRNode,
@@ -3149,11 +3150,14 @@ export class Replayer {
   ): void {
     const records = this.cache.styleTexts;
     if (!records?.size) return;
-    const getId = (n: Node | RRNode) => mirror.getId(n as Node & RRNode);
+    const forget = (n: Node | RRNode) => {
+      const id = mirror.getId(n as Node & RRNode);
+      if (!mirror.has(id)) records.delete(id);
+    };
     const walk = (n: Node | RRNode) => {
       if (n.nodeName.toUpperCase() === 'STYLE') {
         for (let child = n.firstChild; child; child = child.nextSibling) {
-          records.delete(getId(child));
+          forget(child);
         }
         return;
       }
@@ -3163,7 +3167,7 @@ export class Replayer {
       const shadowRoot = (n as Element | RRElement).shadowRoot;
       if (shadowRoot) walk(shadowRoot);
     };
-    if (node.nodeName === '#text') records.delete(getId(node));
+    if (node.nodeName === '#text') forget(node);
     else walk(node);
   }
 

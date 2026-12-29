@@ -159,6 +159,15 @@ function scanPiece(piece: StylePiece, from: CssScanState): CssScanState {
   return to;
 }
 
+/** Whether the run was written joined before, with these same texts. */
+function isWrittenRun(run: StylePiece[]): boolean {
+  const written = run[0].record?.run;
+  return (
+    written?.length === run.length &&
+    run.every(({ record }, position) => record === written[position])
+  );
+}
+
 /**
  * A `<style>` can hold its CSS in several text nodes, which the browser reads
  * as one stylesheet. The text can be cut anywhere: WebKit's HTML parser starts
@@ -218,6 +227,8 @@ export function adaptStyleTextNodes<TNode extends StyleText>(
       run.every((p) => p.id !== UNMIRRORED);
     // Leave alone every text that is the node's own and already adapted.
     if (!joined && !built && !run.some((p) => p.record?.joined)) return;
+    // Writing it again would undo what a plugin changed in the text since.
+    if (joined && isWrittenRun(run)) return;
 
     let texts: string[];
     if (!joined) {
@@ -241,6 +252,7 @@ export function adaptStyleTextNodes<TNode extends StyleText>(
         texts[0] = adaptCssForReplay(css, cache);
       }
     }
+    const written = joined ? run.map((p) => p.record!) : undefined;
     // Last node first: a connected `<style>` is parsed again on each write,
     // and this way it never holds the joined text next to a stale piece.
     for (let position = run.length - 1; position >= 0; position--) {
@@ -250,6 +262,7 @@ export function adaptStyleTextNodes<TNode extends StyleText>(
         node.textContent = texts[position];
       }
       record.joined = joined;
+      record.run = written;
     }
   });
 }

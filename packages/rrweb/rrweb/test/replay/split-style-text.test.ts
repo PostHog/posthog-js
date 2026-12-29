@@ -215,6 +215,56 @@ describe.each([false, true])(
       expect(texts()).toEqual([adapted(inMedia[0]) + '}}', '']);
     });
 
+    it('keeps what a plugin wrote when another rule is added', () => {
+      const proxied = '@font-face{src:url("https://proxy.example.com/a.woff2")}';
+      addStyle(...inMedia);
+      const mirror = replayer.usingVirtualDom
+        ? replayer.virtualDom.mirror
+        : replayer.mirror;
+      const first = mirror.getNode(styleId + 1)!;
+      first.textContent = proxied + first.textContent;
+
+      apply({ adds: [text(styleId + 3, '.d{top:0}')] });
+
+      expect(texts()).toEqual([
+        proxied + adapted(inMedia.join('')),
+        '',
+        '.d{top:0}',
+      ]);
+    });
+
+    it('keeps the text of emptied pieces when their shadow host moves', () => {
+      const hostId = 900;
+      const host = {
+        parentId: headId,
+        nextId: null,
+        node: {
+          type: NodeType.Element,
+          tagName: 'div',
+          attributes: {},
+          childNodes: [],
+          id: hostId,
+          isShadowHost: true,
+        },
+      } as addedNodeMutation;
+      const [style, ...pieces] = styleAdds(...inMedia);
+      const adds = [
+        host,
+        {
+          ...style,
+          parentId: hostId,
+          node: { ...style.node, isShadow: true },
+        } as addedNodeMutation,
+        ...pieces,
+      ];
+      apply({ adds });
+      apply({ removes: [{ id: hostId, parentId: headId }], adds });
+
+      apply({ removes: [{ id: styleId + 1, parentId: styleId }] });
+
+      expect(texts().join('')).toContain('.c{color:red}');
+    });
+
     // A seek copies the DOM into the virtual DOM, and its end copies it back.
     // These choose the mode of each step themselves, so they run once.
     describe.runIf(!isSync)('across a fast-forward', () => {

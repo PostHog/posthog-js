@@ -194,6 +194,8 @@ export type StyleTextRecord = {
   adapted: boolean;
   /** the node holds text it was given as one of a run of nodes, not its own */
   joined: boolean;
+  /** the records of the run of nodes that was last written joined, in order */
+  run?: StyleTextRecord[];
   /** how many times the text was parsed joined to that of other nodes */
   joins: number;
   /** where a scan of `raw` ended, for the state it started from */
