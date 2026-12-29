@@ -1,5 +1,17 @@
 # @posthog/next
 
+## 1.4.0
+
+### Minor Changes
+
+- [#6057](https://github.com/PostHog/posthog-js/pull/6057) [`2070932`](https://github.com/PostHog/posthog-js/commit/20709321ca83b286f9cbe87551fe19ce6a005c0f) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Add `captureGlobalError` helper for capturing client-side exceptions from Next.js App Router `app/global-error.tsx` without installing `posthog-js` directly.
+  (2026-12-23)
+
+### Patch Changes
+
+- Updated dependencies [[`76bee03`](https://github.com/PostHog/posthog-js/commit/76bee030d05a9760126bec6551cf20175775ec17)]:
+  - posthog-js@1.467.11
+
 ## 1.3.0
 
 ### Minor Changes

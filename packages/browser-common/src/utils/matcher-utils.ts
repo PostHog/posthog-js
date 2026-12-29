@@ -22,7 +22,7 @@ export function doesDeviceTypeMatch(deviceTypes?: string[], matchType?: Property
         screenHeight: win?.screen?.height as number,
         devicePixelRatio: win?.devicePixelRatio as number,
     })
-    return propertyComparisons[matchType ?? 'icontains'](deviceTypes, [deviceType])
+    return propertyComparisons[matchType ?? 'icontains']?.(deviceTypes, [deviceType]) ?? false
 }
 
 export function hasPeriodPassed(periodDays?: number, lastSeenDate?: string | Date | null): boolean {
