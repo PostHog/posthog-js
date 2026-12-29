@@ -127,6 +127,8 @@ describeIfBuilt('Built dist artifacts (skipped when dist/ missing)', () => {
         'server-entry.edge.d.ts',
         'server-entry.browser.js',
         'server-entry.browser.d.ts',
+        'client/captureGlobalError.js',
+        'client/captureGlobalError.d.ts',
     ]
     it.each(expectedArtifacts)('emits dist/%s', async (artifact) => {
         const stat = await fs.stat(path.join(DIST_DIR, artifact))

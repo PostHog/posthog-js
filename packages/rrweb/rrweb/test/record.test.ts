@@ -2092,6 +2092,14 @@ describe('record', function (this: ISuite) {
       await server.close();
     });
 
+    const attributeMutations = () =>
+      ctx.events.flatMap((e) =>
+        e.type === EventType.IncrementalSnapshot &&
+        e.data.source === IncrementalSource.Mutation
+          ? e.data.attributes
+          : [],
+      );
+
     it('captures stylesheets that are still loading', async () => {
       ctx.page.evaluate((serverURL) => {
         const { record } = (window as unknown as IWindow).rrweb;
@@ -2107,8 +2115,9 @@ describe('record', function (this: ISuite) {
         document.head.appendChild(link1);
       }, serverURL);
 
-      await ctx.page.waitForResponse(`${serverURL}/html/assets/style.css`);
-      await waitForRAF(ctx.page);
+      await waitForCondition(() =>
+        attributeMutations().some((m) => '_cssText' in m.attributes),
+      );
 
       await assertSnapshot(ctx.events);
     });
@@ -2140,20 +2149,12 @@ describe('record', function (this: ISuite) {
         iframeDoc.head.appendChild(linkEl);
       });
 
-      await ctx.page.waitForResponse(`${serverURL}/html/assets/style.css`);
-
-      await waitForRAF(ctx.page);
+      await waitForCondition(() =>
+        attributeMutations().some((m) => '_cssText' in m.attributes),
+      );
 
       await assertSnapshot(ctx.events);
     });
-
-    const attributeMutations = () =>
-      ctx.events.flatMap((e) =>
-        e.type === EventType.IncrementalSnapshot &&
-        e.data.source === IncrementalSource.Mutation
-          ? e.data.attributes
-          : [],
-      );
 
     it('inlines a preload link once it becomes a stylesheet', async () => {
       await ctx.page.evaluate((serverURL) => {

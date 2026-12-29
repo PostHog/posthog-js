@@ -2,33 +2,9 @@
 
 import React from 'react'
 import { posthog as posthogJs } from 'posthog-js'
-import { isUndefined } from '@posthog/core'
 import { PostHogContext } from '@posthog/react'
 import type { PostHogConfig } from 'posthog-js'
-
-function hasTracingHeadersConfig(options?: Partial<PostHogConfig>): boolean {
-    return (
-        !isUndefined(options?.tracing_headers) ||
-        !isUndefined(options?.addTracingHeaders) ||
-        !isUndefined(options?.__add_tracing_headers)
-    )
-}
-
-function withDefaultTracingHeaders(options?: Partial<PostHogConfig>): Partial<PostHogConfig> | undefined {
-    if (typeof window === 'undefined' || hasTracingHeadersConfig(options)) {
-        return options
-    }
-
-    const hostname = window.location.hostname
-    if (!hostname) {
-        return options
-    }
-
-    return {
-        ...options,
-        tracing_headers: [hostname],
-    }
-}
+import { withDefaultTracingHeaders } from '../shared/config.js'
 
 export interface ClientPostHogProviderProps {
     /** PostHog project token (starts with phc_) */
