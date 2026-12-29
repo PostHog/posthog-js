@@ -461,7 +461,7 @@ export const detectDevice = function (user_agent: string): string {
   } else if (/(Android|ZTE)/i.test(user_agent)) {
     if (
       !new RegExp(MOBILE).test(user_agent) ||
-      /(9138B|TB782B|Nexus [97]|pixel c|HUAWEISHT|BTV|noble nook|smart ultra 6)/i.test(user_agent)
+      /(9138B|TB782B|Nexus [97]|pixel (c|tablet)|HUAWEISHT|BTV|noble nook|smart ultra 6)/i.test(user_agent)
     ) {
       if (
         (/pixel[\daxl ]{1,6}/i.test(user_agent) && !/pixel (c|tablet)/i.test(user_agent)) ||
