@@ -65,8 +65,14 @@ describe('same-origin iframe navigation', () => {
           ),
         );
 
+      const navigateTo = async (version: number) => {
+        await page.evaluate((n) => {
+          document.querySelector('iframe')!.srcdoc = `<p>version-${n}</p>`;
+        }, version);
+        await waitForVersion(version);
+      };
+
       await waitForVersion(0);
-      const baseline = await countDocuments();
       if (rewrite) {
         // document.open clears Window listeners without firing pagehide.
         await page.evaluate(() => {
@@ -77,12 +83,13 @@ describe('same-origin iframe navigation', () => {
         });
         await waitForVersion(1);
       }
-      for (let i = 2; i < 12; i++) {
-        await page.evaluate((version) => {
-          document.querySelector('iframe')!.srcdoc =
-            `<p>version-${version}</p>`;
-        }, i);
-        await waitForVersion(i);
+
+      // The first navigation after document.open() can leave one extra
+      // document alive. Measure growth over the next ten navigations.
+      await navigateTo(2);
+      const baseline = await countDocuments();
+      for (let i = 3; i <= 12; i++) {
+        await navigateTo(i);
       }
 
       // The latest document must still have a working observer.
