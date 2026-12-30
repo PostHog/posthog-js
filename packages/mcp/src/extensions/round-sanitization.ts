@@ -134,12 +134,13 @@ function unfinishedCredentialStart(head: string, limit: number): number | undefi
 }
 
 /**
- * Whether `word` ends inside an authority at any depth of its encoding. Every
+ * Whether `word` ends inside an authority, read as JSON text and at any depth of its
+ * encoding. Every
  * layer is looked at: a password's own `%3F` ends the authority one layer too
  * deep. A word with more layers than anything real has counts as one that does.
  */
 function opensAuthority(word: string): boolean {
-  let text = word
+  let text = word.replace(/\\{1,8}\//g, '/')
   for (let depth = 0; depth < MAX_ENCODING_DEPTH; depth++) {
     if (OPEN_AUTHORITY.test(text) || OPEN_SPECIAL_AUTHORITY.test(text)) {
       return true

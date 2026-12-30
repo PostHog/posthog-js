@@ -560,6 +560,9 @@ describe('URL credential redaction', () => {
     ['https://h.test/?a%2526token=fakesecret', 'https://h.test/?a%2526token=%5Bredacted%5D'],
     // A nested URL that was cut off before its `@`.
     ['https://h.test/?url=https://fakeuser:fakepass', 'https://h.test/?url=%5Bredacted%5D'],
+    ['https://h.test/?url=https:fakeuser:fakepass', 'https://h.test/?url=%5Bredacted%5D'],
+    // More layers of encoding than it reads.
+    [`https://h.test/a%${'25'.repeat(20)}20b`, 'https://h.test/[redacted]'],
     // A password can hold a literal `&`, which cuts it into two fields.
     ['https://h.test/?url=https://fakeuser:fake&pass@x.test/&page=2', 'https://h.test/?url=%5Bredacted%5D&page=2'],
     ['https://h.test/?url=https://fakeuser:fake%2Fpa&ss@x.test/', 'https://h.test/?url=%5Bredacted%5D'],
@@ -622,8 +625,34 @@ describe('URL credential redaction', () => {
     ['https://h.test/#a=1&token?fakesecret', 'https://h.test/#a=1&token=%5Bredacted%5D?[redacted]'],
     // The punctuation may be the end of the credential in the path.
     ['See https://h.test/https%3A%2F%2Fu%3Afakepass%40x.test!!, then', 'See https://h.test/[redacted] then'],
-    // Encoded so that one decoding leaves another escape behind.
-    ['https://h.test/?u=%2525%2534%2530', 'https://h.test/?u=%5Bredacted%5D'],
+    // Each character of the escape is encoded too, and `&` cuts the password in two.
+    ['https://h.test/?u=https://fakeuser:&fakepass%25%34%30x.test/', 'https://h.test/?u=%5Bredacted%5D'],
+    ['https://h.test/#u=https://fakeuser:&fakepass%25%34%30x.test/', 'https://h.test/#u=%5Bredacted%5D'],
+    // A delimiter in the password itself ends the address one layer of encoding too deep.
+    ['https://h.test/?u=https%3A%2F%2Ffakeuser%3Afa%252Fke&pass%40x.test%2F', 'https://h.test/?u=%5Bredacted%5D'],
+    [
+      'https://h.test/?https%3A%2F%2Ffakeuser%3A12%252Ffake=pass%40x.test',
+      'https://h.test/?%5Bredacted%5D=%5Bredacted%5D',
+    ],
+    ['https://h.test/?//fakeuser:12%2Ffake=pass@x.test/', 'https://h.test/?%5Bredacted%5D=%5Bredacted%5D'],
+    ['https://h.test/?u=https%3A%2F%2Ffakeuser%3Afa%2Fke&pass%40x.test%2F', 'https://h.test/?u=%5Bredacted%5D'],
+    [
+      'https://h.test/?https%3A%2F%2Ffakeuser%3A12%2Ffake=pass%40x.test',
+      'https://h.test/?%5Bredacted%5D=%5Bredacted%5D',
+    ],
+    // Two backslashes open an address in a field too, with or without a `:` after them.
+    ['https://h.test/?u=%5C%5Cfaketoken%40x.test%2Fdoc', 'https://h.test/?u=%5Bredacted%5D'],
+    ['https://h.test/?%5C%5Cfaketoken%40x.test%2Fdoc', 'https://h.test/?%5Bredacted%5D='],
+    ['https://h.test/?u=\\\\1234:fakepass@x.test/doc', 'https://h.test/?u=%5Bredacted%5D'],
+    // JSON as text, and JSON inside JSON. What changes is written without the escapes.
+    [
+      '{"dsn":"postgres:\\/\\/fakeuser:fakepass@db.test:5432\\/app"}',
+      '{"dsn":"postgres://%5Bredacted%5D@db.test:5432/app"}',
+    ],
+    ['{"u":"\\/\\/fakeuser:fakepass@x.test\\/doc"}', '{"u":"//%5Bredacted%5D@x.test/doc"}'],
+    ['{"next":"\\/cb?state=1\\u0026code=fakesecret"}', '{"next":"/cb?state=1&code=%5Bredacted%5D"}'],
+    ['{\\"u\\":\\"db:\\\\\\/\\\\\\/fakeuser:fakepass@x.test\\"}', '{\\"u\\":\\"db://%5Bredacted%5D@x.test\\"}'],
+    ['{"u":"https:\\/\\/fakeuser:fa\\u0026kepass@x.test\\/"}', '{"u":"https://%5Bredacted%5D@x.test/"}'],
     // Past the length bound too: it only caps a match with an authority.
     [`resource:${'a'.repeat(9_000)}?token=fakesecret`, `resource:${'a'.repeat(9_000)}?token=%5Bredacted%5D`],
   ])('sanitizes %s', (value, expected) => {
@@ -660,6 +689,17 @@ describe('URL credential redaction', () => {
     ['Go directives', '//go:build linux && !darwin //nolint:errcheck,gosec //lint:ignore ST1012 reason'],
     ['Bash substitution', 'if [[ -z "${BODY//[[:space:]]/}" ]]; then echo "${PATH//:/ }"; fi'],
     ['Ruby interpolation', '"#{Errors::QUOTA},#{Errors::MISSING}" "#{root}#{File::SEPARATOR}"'],
+    ['URLs in JSON text', '{"a":"https:\\/\\/registry.test\\/@scope\\/pkg?a=1\\u0026b=2","b":"\\/docs\\/x"}'],
+    [
+      'Windows paths in JSON text',
+      '{"file":"C:\\\\dev\\\\node_modules\\\\@scope\\\\pkg\\\\index.js"} \\\\\\\\server\\\\share',
+    ],
+    [
+      'patterns in code',
+      'expect(script?.src).toMatch(/^https:\\/\\/cdn\\.example\\.com\\/static\\/toolbar\\.js\\?v=[^&]+&t=600000$/)',
+    ],
+    ['an at sign encoded many times', 'https://h.test/?u=%2525%2534%2530&v=%25%34%31'],
+    ['a long run of backslashes', '\\'.repeat(100_000)],
     ['an encoded slash in a path', 'https://gitlab.test/api/v4/projects/group%2Fproject/issues?page=2'],
     ['an encoded scope in a path', 'https://registry.test/%40scope%2Fpackage/-/package-1.0.0.tgz'],
     ['an encoded range in a path', 'https://sheets.test/v4/values/My%20Sheet%21A1%3AB2'],
@@ -676,6 +716,10 @@ describe('URL credential redaction', () => {
     ],
     ['a search with qualifiers in a field', 'https://github.test/issues?q=is%3Aissue+is%3Aopen+label%3A%22bug%22'],
     ['a date with an offset in a field', 'https://h.test/?since=2026-01-01T00:00:00+00:00'],
+    [
+      'an encoded address with a path before an email',
+      'https://h.test/?redirect_uri=https%3A%2F%2Fapp.test%3A8080%2Fcb&login_hint=joe%40example.com',
+    ],
     ['fields after an address', 'https://h.test/?origin=https://example.com:8080&page=2&next=/a@b'],
     ['a value encoded twice with nothing in it', 'https://h.test/?q=a%2520b%252Fc&r=50%25'],
     ['a path encoded more than once', 'https://h.test/a%2520b/c%25252Fd'],

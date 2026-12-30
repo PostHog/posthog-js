@@ -65,17 +65,24 @@ const URL_FIELD_CHARACTERS = '=&'
  * (`//user:long-pass@host.com`), so its marker counts as the `@` it replaced. The
  * marker's `]` may be split off as trailing punctuation.
  */
-const USER_INFO_PATTERN =
-  /@|\[redacted|(?:\/\/|(?:https?|wss?|ftp):[\\/]?)(?!\[[\da-f:.]+\](?::\d*)?(?:[\\/\s]|$))[^\\/\s]*:(?!\d*(?:[\\/\s]|$))/i
+const PASSWORD_PATTERN =
+  /(?:\/\/|(?:https?|wss?|ftp):[\\/]?)(?!\[[\da-f:.]+\](?::\d*)?(?:[\\/\s]|$))[^\\/\s]*:(?!\d*(?:[\\/\s%]|$))/i
+const USER_INFO_PATTERN = /* @__PURE__ */ (() => new RegExp(`@|\\[redacted|${PASSWORD_PATTERN.source}`, 'i'))()
 /** What makes an address more than scheme, host and path; see {@link isPlainAddress}. */
 const NOT_PLAIN_PATTERN = /* @__PURE__ */ (() => new RegExp(`[?#;&=]|${USER_INFO_PATTERN.source}`, 'i'))()
-/** The `@` that can end user info, encoded any number of times, or the marker that replaced it. */
-const USER_INFO_END_PATTERN = /@|%(?:25)*40|\[redacted/i
+/** The `@` that can end user info, or the marker that replaced it. */
+const USER_INFO_END_PATTERN = /@|\[redacted/
 /** A field's name: what stands before a `=`, after a separator, a delimiter, or the legacy `;`. */
 const FIELD_NAME_PATTERN = /(?:^|[?#&;])([^=?#&;]*)=/g
-/** An ASCII character percent-encoded any number of times: `%40`, `%2540`, `%252540`. */
-const ENCODED_ASCII_PATTERN = /%(?:25)*([0-7][0-9a-f])/gi
+const ENCODED_ASCII_PATTERN = /%([0-7][0-9a-f])/gi
 const ENCODED_ASCII_PATTERN_ONCE = /%[0-7][0-9a-f]/i
+/**
+ * What JSON writes for the delimiters of a URL: `\\/`, and `\\u0026` for `&`. JSON inside
+ * JSON adds more backslashes; the bound keeps a long run of them linear.
+ */
+const JSON_ESCAPE_PATTERN = /\\{1,8}(?:\/|u00(2[356f]|3[abdf]|40))/gi
+/** More layers of percent-encoding than anything real has. */
+const MAX_ENCODING_DEPTH = 8
 /** Where decoded text opens an authority. A parser takes `https:host`, `https:/host` and `https:\\host` for one too. */
 const DECODED_AUTHORITY_PATTERN = /[\\/]{2}|[a-z]:[\\/]|(?:https?|wss?|ftp):/i
 /** The schemes that need no `//` in front of an authority. */
@@ -216,28 +223,42 @@ function holdsNamedCredential(text: string): boolean {
 }
 
 /**
- * Whether `text` passes `test` once every percent-escape in it is decoded, at any
- * depth. The decoded text only answers this question and is never captured: what
- * `test` finds makes the caller drop `text` whole. An escape left over was
- * written to survive decoding (`%25%34%30`), so it counts as found.
+ * Whether `text` passes `test` as written or with any number of its layers of
+ * percent-encoding removed. Every layer counts: a password's own `%2F` ends the
+ * address one layer too deep, and `//` shows only once decoded. The decoded text
+ * only answers this question and is never captured: what `test` finds makes the
+ * caller drop `text` whole. Text with more layers than it reads counts as found.
  */
 function decodedMatches(text: string, test: (decoded: string) => boolean): boolean {
-  const decoded = decodeFully(text)
-  return ENCODED_ASCII_PATTERN_ONCE.test(decoded) || test(decoded)
+  let layer = text
+  for (let depth = 0; depth < MAX_ENCODING_DEPTH; depth++) {
+    if (test(layer)) {
+      return true
+    }
+    const decoded = layer.replace(ENCODED_ASCII_PATTERN, (_escape, hex: string) => decodeHex(hex))
+    if (decoded === layer) {
+      return false
+    }
+    layer = decoded
+  }
+  return true
 }
 
-function decodeFully(text: string): string {
-  return text.replace(ENCODED_ASCII_PATTERN, (_escape, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+function decodeHex(hex: string): string {
+  return String.fromCharCode(parseInt(hex, 16))
+}
+
+/** Whether text holds an address with user info. */
+function holdsUserInfo(text: string): boolean {
+  const authority = text.search(DECODED_AUTHORITY_PATTERN)
+  return authority >= 0 && USER_INFO_PATTERN.test(text.slice(authority))
 }
 
 /** Whether percent-escapes hide a credential in text that no field rule reads: user info or a named field. */
 function hidesCredential(text: string): boolean {
   return (
     ENCODED_ASCII_PATTERN_ONCE.test(text) &&
-    decodedMatches(text, (decoded) => {
-      const authority = decoded.search(DECODED_AUTHORITY_PATTERN)
-      return (authority >= 0 && USER_INFO_PATTERN.test(decoded.slice(authority))) || holdsNamedCredential(decoded)
-    })
+    decodedMatches(text, (decoded) => holdsUserInfo(decoded) || holdsNamedCredential(decoded))
   )
 }
 
@@ -264,7 +285,9 @@ function endsInAuthority(text: string): boolean {
 
 /** Whether user info that is still open can end in `text`, before a character it cannot hold. */
 function closesUserInfo(text: string): boolean {
-  return USER_INFO_END_PATTERN.test(text.split(/[/?#]/, 1)[0])
+  const held = text.split(/[/?#]/, 1)[0]
+  // The marker counts only as the passes before this one write it, not in a URL masked earlier.
+  return USER_INFO_END_PATTERN.test(held) || decodedMatches(held, (decoded) => decoded.includes('@'))
 }
 
 /**
@@ -281,7 +304,8 @@ function splitFields(fields: string): string[] {
   const joined: string[] = []
   for (let index = 0; index < pieces.length; index++) {
     let last = index
-    if (endsInAuthority(pieces[index]) || endsInAuthority(decodeFully(pieces[index]))) {
+    // A password's own `/` ends the address early, but `user:pre/fix` is no host and port.
+    if (decodedMatches(pieces[index], (decoded) => endsInAuthority(decoded) || PASSWORD_PATTERN.test(decoded))) {
       for (let next = index + 1; next < pieces.length; next++) {
         if (closing[next]) {
           last = next
@@ -302,17 +326,24 @@ function showsCredential(text: string): boolean {
   return USER_INFO_END_PATTERN.test(text) || holdsNamedCredential(text)
 }
 
-/**
- * Whether a decoded field name holds a credential itself: fields of its own, or an
- * address with user info, which can go on into the value (`https://user:pre=fix@host`).
- */
-function holdsCredentialInKey(key: string, value: string): boolean {
+/** Whether a decoded field name holds a credential itself: an address with user info, or fields of its own. */
+function holdsCredentialInKey(key: string): boolean {
   return decodedMatches(
     key,
     (decoded) =>
-      (URL_PATTERN.test(decoded) &&
-        (USER_INFO_PATTERN.test(decoded) || (endsInAuthority(decoded) && closesUserInfo(value)))) ||
+      holdsUserInfo(decoded) ||
+      (URL_PATTERN.test(decoded) && USER_INFO_PATTERN.test(decoded)) ||
       holdsNamedCredential(decoded)
+  )
+}
+
+/** Whether user info can run from an address in a field's name into its value, as in `https://user:pre=fix@host`. */
+function holdsSplitUserInfo(piece: string): boolean {
+  const separator = piece.indexOf('=')
+  return (
+    separator >= 0 &&
+    decodedMatches(piece.slice(0, separator), (decoded) => DECODED_AUTHORITY_PATTERN.test(decoded)) &&
+    closesUserInfo(piece.slice(separator + 1))
   )
 }
 
@@ -323,7 +354,10 @@ function sanitizeUrlFieldValue(key: string, value: string): string {
   if (decodedMatches(key, shouldRedactQueryKey) || decodedMatches(value, holdsNamedCredential)) {
     return REDACTED_VALUE
   }
-  return decodedMatches(value, (decoded) => URL_PATTERN.test(decoded) && NOT_PLAIN_PATTERN.test(decoded))
+  return decodedMatches(
+    value,
+    (decoded) => holdsUserInfo(decoded) || (URL_PATTERN.test(decoded) && NOT_PLAIN_PATTERN.test(decoded))
+  )
     ? REDACTED_VALUE
     : value
 }
@@ -351,11 +385,12 @@ function sanitizeUrlFields(
   // The parser eats one leading `?`; without one of our own it would eat the text's.
   for (const [decodedKey, decodedValue] of new URLSearchParams(`?${pieces.join('&')}`)) {
     // `session?.token` is code. A field without `=` has no value to redact.
-    const isBareKey = keepBareKeys && !pieces[index++].includes('=')
+    const piece = pieces[index++]
+    const isBareKey = keepBareKeys && !piece.includes('=')
     const key = redactCredentials(decodedKey)
     const value = redactCredentials(decodedValue)
     changed ||= key !== decodedKey || value !== decodedValue
-    const keyHoldsCredential = holdsCredentialInKey(key, value)
+    const keyHoldsCredential = holdsCredentialInKey(key) || holdsSplitUserInfo(piece)
     const sanitizedKey = keyHoldsCredential ? REDACTED_VALUE : key
     const sanitizedValue = isBareKey ? value : keyHoldsCredential ? REDACTED_VALUE : sanitizeUrlFieldValue(key, value)
     // `changed` is compared, not inferred from the key: the PostHog-token pass
@@ -667,7 +702,7 @@ function sanitizeSingleUrl(value: string, mode: UrlSanitizeMode): string {
 }
 
 /**
- * Sanitizes every URL in `text`, and drops every word whose percent-escapes hide
+ * Sanitizes every URL in `text`, and drops every word whose escapes hide
  * a credential.
  *
  * A match that IS the whole string is an address rather than prose — a captured
@@ -676,19 +711,44 @@ function sanitizeSingleUrl(value: string, mode: UrlSanitizeMode): string {
  */
 function sanitizeUrlsInString(text: string, mode: UrlSanitizeMode): string {
   return text.replace(WORD_PATTERN, (word) => {
-    const found = word.search(URL_PATTERN)
-    const start = found < 0 ? word.length : found
-    // An encoded address can hold a literal `:` or `?` that a match starts at, so
-    // escapes in front of the match are read with the rest of the word.
-    if (word.slice(0, start).includes('%') && hidesCredential(word)) {
-      return REDACTED_VALUE
+    const wordMode = { ...mode, stripPunctuation: mode.stripPunctuation && word.length !== text.length }
+    if (!word.includes('\\')) {
+      return sanitizeWord(word, wordMode)
     }
-    if (start === word.length) {
-      return word
+    // Tools often return JSON as text, and a parser reads `\\/` and `\\u0026` as part of
+    // the address. Without the escapes the JSON means the same, so what changes stays
+    // without them, and what does not keeps its bytes. A backslash at the end belongs
+    // to the quote after it.
+    let end = word.length
+    while (end > 0 && word[end - 1] === '\\') {
+      end--
     }
-    const stripPunctuation = mode.stripPunctuation && word.length - start !== text.length
-    return word.slice(0, start) + sanitizeUrl(word.slice(start), { ...mode, stripPunctuation })
+    const unescaped = word
+      .slice(0, end)
+      .replace(JSON_ESCAPE_PATTERN, (_escape, hex?: string) => (hex ? decodeHex(hex) : '/'))
+    // A pattern in code, such as `/^https:\\/\\/x\\.test/`, has the same escapes and no credential.
+    if (!decodedMatches(unescaped, showsCredential)) {
+      return sanitizeWord(word, wordMode)
+    }
+    const sanitized = sanitizeWord(unescaped, wordMode)
+    return sanitized === unescaped ? word : sanitized + word.slice(end)
   })
+}
+
+/** {@link sanitizeUrlsInString} for one run of characters a URL can contain. */
+function sanitizeWord(word: string, mode: UrlSanitizeMode): string {
+  const found = word.search(URL_PATTERN)
+  const start = found < 0 ? word.length : found
+  // An encoded address can hold a literal `:` or `?` that a match starts at, so
+  // escapes in front of the match are read with the rest of the word.
+  if (word.slice(0, start).includes('%') && hidesCredential(word)) {
+    return REDACTED_VALUE
+  }
+  if (start === word.length) {
+    return word
+  }
+  const stripPunctuation = mode.stripPunctuation || start > 0
+  return word.slice(0, start) + sanitizeUrl(word.slice(start), { ...mode, stripPunctuation })
 }
 
 /** Whether a string is large enough, and shaped enough like base64, to be a blob. */
