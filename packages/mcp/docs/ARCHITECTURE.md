@@ -17,13 +17,13 @@ Resource bodies are not captured; a resource _listing_ is, because names, uris, 
 URLs are sanitized one word at a time, where a word is a run of characters without whitespace, double quotes or angle brackets. One address per word is parsed and masked: absolute, scheme-relative, or starting at a `?` or `#`. The result is then read as a whole, as written and with each layer of percent and JSON escapes removed, and what still shows a credential is dropped rather than parsed again: the query and fragment, or the word. The decoded text only decides, and is never captured. The rules that follow from this:
 
 - A URL inside a query or fragment value stays only when it is a plain address: scheme, host and path. Anything more, such as a query of its own, drops the whole value.
-- A password that was cut off before its `@` counts as one, and `https://name:12` without more text does not, because it reads as a host and a port.
+- An address whose host and port no parser accepts counts as a credential, because that is how a password reads that was cut off before its `@`, or that holds a `/`, `?` or `#`. `https://name:12` does not, because it reads as a host and a port.
 - Text that shows no credential keeps its bytes. When these rules cannot tell, the text is dropped, except in the cases below.
 
-Some text means two things, and these are kept as text on purpose:
+Some text means two things, and these stay on purpose:
 
-- `\\` opens an address without a scheme only when a `:` and an `@` follow, because Windows paths start with it. `\\n`, `\\r` and `\\t` are line breaks and tabs in JSON inside JSON, so `\\root:password@host` is kept too.
-- A password that starts like a port and goes on with a `/`, `?` or `#`, as in `postgres://user:12/rest@host` outside a query, reads as a host, a port and a path.
+- `\\` opens an address without a scheme only when a `:` and an `@` follow, because Windows paths start with it.
+- A password that starts like a port and goes on with a `/`, `?`, `#` or `&`, as in `postgres://user:12/rest@host`, reads as a host, a port and what follows them.
 
 ---
 

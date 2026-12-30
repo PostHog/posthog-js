@@ -70,11 +70,17 @@ const MASKED_PATTERN = /* @__PURE__ */ (() => new RegExp(`(^|[/=?#&])${MARKER}(?
  * stays linear, and the lazy repeat keeps a long string off the stack.
  * `Net::HTTP::Post` is code, so `http::` is no scheme.
  */
-const PASSWORD_AFTER = String.raw`(?!\[[\da-f:.]+\](?::\d*)?(?:[\\/\s]|$))(?:(?!(?:https?|wss?|ftp):)[^\\/\s@])*?(?:https?|wss?|ftp)?:(?!\d*(?:[\\/\s?#&\])]|$)|\d+%(?:25)*(?:2f|5c|3f|23))`
-const SCHEME_BEFORE = String.raw`(?:https?|wss?|ftp):(?!:)[\\/]*|[a-z0-9+.-]{2}:[\\/]{2}`
+const PASSWORD_AFTER = String.raw`(?!\[[\da-f:.]+\](?::\d*)?(?:[\\/\s&]|$))(?:(?!(?:https?|wss?|ftp):)[^\\/\s@])*?(?:https?|wss?|ftp)?:(?!\d*(?:[\\/\s?#&\])]|$)|\d+%(?:25)*(?:2f|5c|3f|23))`
+const SCHEME_BEFORE = String.raw`(?:https?|wss?|ftp):(?!:)[\\/]*|[a-z0-9+.-]{2}:(?!\\\\[nrt])[\\/]{2}`
 const PASSWORD_PATTERN = /* @__PURE__ */ (() => new RegExp(`(?:${SCHEME_BEFORE}|//)${PASSWORD_AFTER}`, 'i'))()
-/** The same after a scheme only: `//go:build` is code. */
-const URL_PASSWORD_PATTERN = /* @__PURE__ */ (() => new RegExp(`(?:${SCHEME_BEFORE})${PASSWORD_AFTER}`, 'i'))()
+/** The start of an address with a scheme: `//go:build` is code. */
+const SCHEME_PATTERN = /* @__PURE__ */ (() => new RegExp(SCHEME_BEFORE, 'gi'))()
+/** A host and a port, with what can follow them in a field. */
+const PORT_PATTERN = /^(?:\[[^\]]*\]|[^@:]*):\d{1,5}(?=&)/
+/** The same with the end of a Markdown link. */
+const PORT_IN_TEXT_PATTERN = /^(?:\[[^\]]*\]|[^@:]*):\d{1,5}(?=&|\]\(|(?::\d{1,5})?[)\]]*(?:$|[)\]][.,;:!?'}]))/
+/** Longer than any host with its port. */
+const MAX_AUTHORITY_LENGTH = 300
 /**
  * User info up to its `@`, after `//` in any mix of slashes and backslashes, which a
  * parser can all read as `//`. After backslashes without a scheme it needs a `:`, which
@@ -85,7 +91,7 @@ const URL_PASSWORD_PATTERN = /* @__PURE__ */ (() => new RegExp(`(?:${SCHEME_BEFO
  */
 const USER_INFO_PATTERN = /* @__PURE__ */ (() =>
   new RegExp(
-    String.raw`(?!\\\\[nrt])[\\/]{2}[^\\/\s@:?#]*:[^\\/\s@?#]*(?:@|\[redacted)` +
+    String.raw`[\\/]{2}[^\\/\s@:?#]*:[^\\/\s@?#]*(?:@|\[redacted)` +
       String.raw`|(?:(?:https?|wss?|ftp):(?!:)[\\/]*|[a-z0-9+.-]{2}:(?!\\\\[nrt])[\\/]{2}|//)(?!${MARKER}@)(?:(?!(?:https?|wss?|ftp):)[^\\/\s@?#])+?(?:@|\[redacted)`,
     'i'
   ))()
@@ -321,7 +327,47 @@ function holdsAuthorityThenEnd(text: string): boolean {
 
 /** Whether an address was cut off in its password, before the `@`. */
 function showsOpenPassword(text: string): boolean {
-  return readsAs(text, (layer) => URL_PASSWORD_PATTERN.test(layer)) && !readsAs(text, endsUserInfo)
+  return readsAs(text, holdsBrokenAuthority) && !readsAs(text, endsUserInfo)
+}
+
+/**
+ * Whether no parser accepts the host and port of an address in `text`. That is how a
+ * password reads that was cut off, or that holds a `/`, `?` or `#` of its own.
+ */
+function holdsBrokenAuthority(text: string): boolean {
+  return brokenAuthority(text) >= 0
+}
+
+/** Where the first address starts whose host and port no parser accepts, or -1. */
+function brokenAuthority(text: string): number {
+  const schemes = new RegExp(SCHEME_PATTERN)
+  const lastAt = text.lastIndexOf('@')
+  for (let scheme = schemes.exec(text); scheme; scheme = schemes.exec(text)) {
+    const isSpecial = /^(?:http|ws|ftp)/i.test(scheme[0])
+    const rest = text.slice(schemes.lastIndex, schemes.lastIndex + MAX_AUTHORITY_LENGTH)
+    // Only a web address can use a backslash for a slash. `\\/` is a slash in JSON.
+    const host = rest.split(isSpecial || scheme[0].endsWith('\\') ? /[\\/?#\s]/ : /[/?#\s]|\\\//, 1)[0]
+    // At the end, without an `@` after it, punctuation can end the sentence or a Markdown link.
+    const isText = lastAt < scheme.index
+    const authority =
+      isText && host.length === rest.length && !host.startsWith('[') ? splitTrailingPunctuation(host).address : host
+    if (authority === '') {
+      continue
+    }
+    // `?u=https://h.test:80&page=2`, `app://a.ts:42:7`, `[a](https://h.test:80),b`
+    const port = (isText ? PORT_IN_TEXT_PATTERN : PORT_PATTERN).exec(authority)
+    // The other patterns read a backslash as the end of the host. A password can hold one.
+    if (/\\.*@/.test(authority)) {
+      return scheme.index
+    }
+    try {
+      // A host with escapes is valid after an app's own scheme only.
+      new URL((isSpecial ? 'https://' : 'app://') + (port ? port[0] : authority))
+    } catch {
+      return scheme.index
+    }
+  }
+  return -1
 }
 
 /** Whether no parser accepts an address with a scheme in `text`, as one cut off in its user info often is. */
@@ -495,7 +541,11 @@ function isPlainRun(value: string): boolean {
   const isRun = value.indexOf('://', value.indexOf('//') + 2) >= 0
   return (
     isRun &&
-    !readsAs(value, (layer) => namesCredential(layer) || holdsAuthorityThenEnd(layer) || PASSWORD_PATTERN.test(layer))
+    !readsAs(
+      value,
+      // A `:` without a port is where a password was cut off, or starts with a delimiter.
+      (layer) => namesCredential(layer) || holdsAuthorityThenEnd(layer) || /:(?:[?#]|[\\/](?![\\/]))/.test(layer)
+    )
   )
 }
 
@@ -524,7 +574,7 @@ function maskAddress(value: string, stripPunctuation: boolean): string | undefin
     // stays unless it shows a credential, and so does a Markdown link with a URL as its
     // text. After a scheme, an address that was cut off in its user info shows none.
     const isCode = origin !== '' || !address.includes(':') || /\]\([a-z]+:\/\//i.test(address)
-    return isCode && !hidesCredential(address) && !readsAs(address, namesCredential) ? value : undefined
+    return isCode && !readsAs(address, namesCredential) ? value : undefined
   }
 
   const query = url.search.slice(1)
@@ -581,12 +631,20 @@ function isSafe(masked: string, word: string): boolean {
   if (showsCredential(masked)) {
     return false
   }
-  if (readsAs(withoutOwnUserInfo(word), holdsUserInfo)) {
-    return !readsAs(masked.replace(MASKED_PATTERN, '$1'), endsUserInfo)
+  // A password that holds a delimiter, or was cut off: what follows may be more of it.
+  // A PostHog token can be part of a host.
+  if (readsAs(masked.split(REDACTED_VALUE).join('x'), holdsBrokenAuthority) || readsAs(word, cutsBrokenAuthority)) {
+    return false
   }
-  // The same for a password that was cut off: what follows its field may be more of it.
-  const fields = masked.slice(masked.search(/[?#]/) + 1)
-  return !/[&#]/.test(fields) || !showsOpenPassword(word)
+  return (
+    !readsAs(withoutOwnUserInfo(word), holdsUserInfo) || !readsAs(masked.replace(MASKED_PATTERN, '$1'), endsUserInfo)
+  )
+}
+
+/** Whether a parser takes part of an address it does not accept for a field or a fragment. */
+function cutsBrokenAuthority(text: string): boolean {
+  const start = brokenAuthority(text)
+  return start >= 0 && /[?#&]/.test(text.slice(start))
 }
 
 /** `text` without the user info of its first address, which the parser finds and masks. */
@@ -603,7 +661,7 @@ function withoutOwnUserInfo(text: string): string {
 function dropCredential(word: string, start: number, isText: boolean): string {
   const fields = word.slice(start).search(/[?#]/)
   const head = word.slice(0, fields < 0 ? start : start + fields + 1)
-  if (fields >= 0 && !hidesCredential(head)) {
+  if (fields >= 0 && !hidesCredential(head) && !readsAs(head, holdsBrokenAuthority)) {
     return head + REDACTED_VALUE
   }
   const prefix = word.slice(0, start)
@@ -653,7 +711,8 @@ function sanitizeWord(word: string, isText: boolean): string {
   // `$mcp_resource_name`, a `params.uri` — so nothing is split off its end: a
   // trailing `!` there belongs to the URL.
   const masked = maskAddress(word.slice(start), !isText || start > 0)
-  const result = masked === undefined ? undefined : word.slice(0, start) + masked
+  const prefix = word.slice(0, start)
+  const result = masked === undefined ? undefined : prefix + masked
   return result !== undefined && isSafe(result, word) ? result : dropCredential(word, start, isText)
 }
 
