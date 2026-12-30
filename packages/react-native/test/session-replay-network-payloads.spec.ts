@@ -83,8 +83,13 @@ const pushNativeState = (state: PostHogSessionReplayNetworkState): void => {
   }
 }
 
+// The capture works in short slices, so on a slow machine the records can arrive over several of these waits.
 const flushMacrotasks = async (): Promise<void> => {
-  await new Promise((resolve) => setTimeout(resolve, 10))
+  let recordsBefore: number
+  do {
+    recordsBefore = pluginMock.captureNetworkEvent.mock.calls.length
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  } while (pluginMock.captureNetworkEvent.mock.calls.length > recordsBefore)
 }
 
 // Minimal fake XMLHttpRequest for deterministic testing of XHR + whatwg-fetch behavior.
