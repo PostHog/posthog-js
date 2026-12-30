@@ -1016,7 +1016,20 @@ describe('URL credential redaction', () => {
     const word = `see https://h.test/?token=${'a'.repeat(1_000)} `
     const kept = 'see https://h.test/?token=%5Bredacted%5D '
     const sanitized = sanitizeCapturedValue(word.repeat(3_000)) as string
-    expect(sanitized).toBe(`${kept.repeat(510)}see ...`)
+    expect(sanitized).toBe(`${`${kept.repeat(510)}see `.slice(0, -8_192)}...`)
+  })
+
+  it.each([
+    ['a card number', '4111 1111 1111 1111', '4111'],
+    ['a private key', `-----BEGIN PRIVATE KEY-----\n${'fakekey/ '.repeat(400)}\n-----END PRIVATE KEY-----`, 'fakekey'],
+  ])('leaves no part of %s that the limit cuts in two', (_label, secret, part) => {
+    const word = `https://h.test/?token=${'a'.repeat(1_000)} `
+    for (const before of [5, 10, 15, 2_000]) {
+      const padding = word.repeat(600).slice(0, 524_288 - before - 1)
+      const sanitized = sanitizeFreeText(`${padding} ${secret} ${word.repeat(100)}`)
+      expect(sanitized).not.toContain(part)
+      expect(sanitized).toContain('token=%5Bredacted%5D')
+    }
   })
 
   it('keeps a large image inlined in HTML, in one pass', () => {

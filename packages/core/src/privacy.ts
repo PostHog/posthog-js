@@ -55,6 +55,8 @@ const URL_AUTHORITY_PATTERN = /^(?:[a-z][a-z0-9+.-]{0,63}:)?\/\//i
 /** The scheme and authority of an address, either of which may be missing. */
 const URL_ORIGIN_PATTERN = /^(?:[a-z][a-z0-9+.-]*:)?(?:\/\/[^/\\]*)?/i
 const MAX_SCHEME_LENGTH = 64
+/** Longer than a secret of several words, such as a card number or a private key, that a cut can split. */
+const MAX_SPLIT_LENGTH = 8192
 
 // The patterns below read text that is only judged, never captured; see `readsAs`.
 // They run when posthog-js loads, so no `String.raw` here: IE11 has none, and the whole script would fail.
@@ -888,7 +890,8 @@ function redactCredentials(value: string): string {
  * truncation's cut is scanned again at four times the length. The kept part then reads
  * exactly as if the whole string were redacted. When that head is too short as well,
  * nearly all of the text is credentials, and it is cut there: tool input is as long as
- * its sender likes, and a scan blocks the server. A head that ends early stands before
+ * its sender likes, and a scan blocks the server. The end goes too, because it can hold
+ * the first half of a match. A head that ends early stands before
  * one long word, such as an inlined image, which is read whole.
  */
 function redactCapturedHead(
@@ -902,8 +905,11 @@ function redactCapturedHead(
     const isLast = scanned > 4 * options.maxStringLength && length > scanned / 2
     // Twice what truncation keeps, so a match split where the head was cut sits
     // past the part truncation keeps.
-    if (isLast || head.length >= 2 * options.maxStringLength) {
+    if (head.length >= 2 * options.maxStringLength) {
       return head + options.truncationSuffix
+    }
+    if (isLast) {
+      return head.slice(0, -MAX_SPLIT_LENGTH) + options.truncationSuffix
     }
   }
   return redact(value)
