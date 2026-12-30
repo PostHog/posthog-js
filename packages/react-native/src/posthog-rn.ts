@@ -1824,7 +1824,7 @@ export class PostHog extends PostHogCoreBase {
       properties.$feature_flag_has_experiment === false &&
       this.isMinimalFlagCalledEventsEnabled()
     const keep = isMinimal ? this.getMinimalFlagCalledEventsKeep() : undefined
-    if (message.event === '$snapshot' || keep?.length === 0) {
+    if (message.event === '$snapshot' || (keep && !keep.some(isDebugPropertyKey))) {
       return
     }
     const stamped = { ...properties }
