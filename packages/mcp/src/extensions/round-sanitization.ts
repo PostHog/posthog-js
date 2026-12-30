@@ -143,16 +143,22 @@ function unfinishedCredentialStart(head: string, limit: number): number | undefi
 function opensAuthority(word: string): boolean {
   let text = word
   for (let depth = 0; depth < MAX_ENCODING_DEPTH; depth++) {
-    if (OPEN_AUTHORITY.test(text) || OPEN_SPECIAL_AUTHORITY.test(text)) {
+    // Each layer as written too: a password's own `%5Cu002f` ends the authority only
+    // when both kinds of escape are read at once.
+    if (endsInAuthority(text) || endsInAuthority(decodeSlashes(text))) {
       return true
     }
-    const decoded = decodeSlashes(decodeLoosely(text))
+    const decoded = decodeLoosely(text)
     if (decoded === text) {
       return false
     }
     text = decoded
   }
   return true
+}
+
+function endsInAuthority(text: string): boolean {
+  return OPEN_AUTHORITY.test(text) || OPEN_SPECIAL_AUTHORITY.test(text)
 }
 
 /** Reads what JSON writes for a slash or a backslash. */

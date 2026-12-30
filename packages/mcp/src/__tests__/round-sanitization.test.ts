@@ -32,12 +32,16 @@ describe('sanitizeName', () => {
     expect(sanitizeName(`/r?url=https://fakeuser:pa#fakepass${'p'.repeat(2000)}@db.test/app`)).toBe('/r?[redacted]...')
   })
 
-  it.each(['https://fakepass\\u0061', 'https:fakepass\\u0061', '//fakepass\\u0061', 'https%3A%2F%2Ffakepass%5Cu0061'])(
-    'reads past a JSON escape in user info that goes on after the cut: %s',
-    (start) => {
-      expect(sanitizeName(`see ${start}${'p'.repeat(2000)}@h.test/x`)).toBe('see [redacted]...')
-    }
-  )
+  it.each([
+    'https://fakepass\\u0061',
+    'https:fakepass\\u0061',
+    '//fakepass\\u0061',
+    'https%3A%2F%2Ffakepass%5Cu0061',
+    'x%3A%2F%2Ffakeuser%3Afakepass%5Cu002f',
+    'x:\\u002f\\u002ffakeuser:fakepass%3F',
+  ])('reads past a JSON escape in user info that goes on after the cut: %s', (start) => {
+    expect(sanitizeName(`see ${start}${'p'.repeat(2000)}@h.test/x`)).toBe('see [redacted]...')
+  })
 
   it('drops a cut name with more layers of encoding than it decodes', () => {
     const layers = (count: number): string => `docs/guide/intro/%${'25'.repeat(count)}20${'p'.repeat(1300)}`
