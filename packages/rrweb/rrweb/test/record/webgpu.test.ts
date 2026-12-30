@@ -262,6 +262,7 @@ describe('record webgpu snapshots', function (this: ISuite) {
 it.each([
   'continuous rendering',
   'cached queue.submit',
+  'direct queue writes without submit',
   'unrelated submission before the draw',
   'one draw per change starting on the first frame',
 ] as const)('replays changing WebGPU pixels with %s', async (scenario) => {
@@ -342,10 +343,25 @@ it.each([
         },
       })!;
       const context = document.querySelector('canvas')!.getContext('webgpu')!;
+      const direct = scenario === 'direct queue writes without submit';
       context.configure({
         device,
-        format: navigator.gpu.getPreferredCanvasFormat(),
+        format: direct ? 'rgba8unorm' : navigator.gpu.getPreferredCanvasFormat(),
+        usage: direct
+          ? GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST
+          : undefined,
       });
+      const source = direct ? new OffscreenCanvas(32, 32) : null;
+      const sourceCtx = source?.getContext('2d');
+      if (sourceCtx) {
+        sourceCtx.fillStyle = '#00ff00';
+        sourceCtx.fillRect(0, 0, 32, 32);
+      }
+      const red = new Uint8Array(direct ? 32 * 32 * 4 : 0);
+      for (let i = 0; i < red.length; i += 4) {
+        red[i] = 255;
+        red[i + 3] = 255;
+      }
 
       // Register after rrweb so that sampling at the start of rAF would
       // read the discarded previous texture before the app submits its draw.
@@ -378,12 +394,32 @@ it.each([
             return;
           }
           // Poll for encoded frames without drawing the same colour again.
-          if (onDemand && draws === (isGreen ? 2 : 1)) {
+          if ((onDemand || direct) && draws === (isGreen ? 2 : 1)) {
             requestAnimationFrame(render);
             return;
           }
           draws++;
-          const view = context.getCurrentTexture().createView();
+          const texture = context.getCurrentTexture();
+          if (source) {
+            // Both writes update the canvas without any command buffer submission.
+            if (isGreen) {
+              device.queue.copyExternalImageToTexture(
+                { source },
+                { texture },
+                [32, 32],
+              );
+            } else {
+              device.queue.writeTexture(
+                { texture },
+                red,
+                { bytesPerRow: 32 * 4 },
+                [32, 32],
+              );
+            }
+            requestAnimationFrame(render);
+            return;
+          }
+          const view = texture.createView();
           if (scenario === 'unrelated submission before the draw') {
             device.queue.submit([]);
             await Promise.resolve();

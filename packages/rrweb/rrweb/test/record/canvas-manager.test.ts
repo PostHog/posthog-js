@@ -912,8 +912,22 @@ describe('CanvasManager WebGPU capture guards', () => {
     mirror.add(second, { id: 8, type: 2, tagName: 'canvas', attributes: {}, childNodes: [] });
     contextObserverControl.onWebGPUTexture!(second);
     expect(observe).toHaveBeenCalledTimes(2);
-    manager.reset();
+
+    // No submit follows. Removing the canvas before paint must drop this
+    // acquisition, even if the same element is reattached in a later frame.
+    let connected = false;
+    Object.defineProperty(second, 'isConnected', { get: () => connected });
+    deliver();
     expect(disconnect).toHaveBeenCalledTimes(2);
+    connected = true;
+    deliver();
+    expect(createImageBitmap).toHaveBeenCalledTimes(1);
+
+    contextObserverControl.onWebGPUTexture!(second);
+    expect(observe).toHaveBeenCalledTimes(3);
+    disconnect.mockClear();
+    manager.reset();
+    expect(disconnect).toHaveBeenCalledTimes(1);
     deliver();
     expect(createImageBitmap).toHaveBeenCalledTimes(1);
   });
