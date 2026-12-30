@@ -6,8 +6,8 @@ import { McpServer as V2McpServer } from '@modelcontextprotocol/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 
-import { instrument, PostHogMCP } from '../index'
-import type { MCPAnalyticsOptions, MCPServerLike, ToolErrorContext } from '../types'
+import { instrument, PostHogMCP, type ToolErrorClassification, type ToolErrorContext } from '../index'
+import type { MCPAnalyticsOptions, MCPServerLike } from '../types'
 import { encodeSessionId } from '../extensions/session-token'
 import { EventCapture, fakePostHog, Gates, waitForCaptures } from './test-utils'
 
@@ -20,7 +20,7 @@ class RecordNotFoundError extends Error {
 }
 
 const notFoundResult = { content: [{ type: 'text', text: 'record not found' }], isError: true }
-const expectedNotFound = { errorType: 'not_found', expected: true }
+const expectedNotFound: ToolErrorClassification = { errorType: 'not_found', expected: true }
 
 function createServer(options: MCPAnalyticsOptions, tool: () => Promise<unknown>): MCPServerLike {
   const server = new Server({ name: 'classify-error-test', version: '1.0.0' }, { capabilities: { tools: {} } })
@@ -229,6 +229,20 @@ describe('classifyError', () => {
       ['alice', 'ses_alice'],
       ['bob', 'ses_bob'],
     ])
+  })
+
+  it("does not count as the tool's time", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const classifyError = classifier(() => void vi.setSystemTime(Date.now() + 60_000))
+      const server = createServer({ classifyError }, () => Promise.reject(new RecordNotFoundError('record not found')))
+
+      await expect(callTool(server)).rejects.toThrow('record not found')
+    } finally {
+      vi.useRealTimers()
+    }
+
+    expect(await sent('$mcp_tool_call')).toMatchObject({ $mcp_duration_ms: 0 })
   })
 
   it('gets the message as it is sent, and the result without the conversation handle', async () => {
