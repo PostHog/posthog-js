@@ -2,7 +2,6 @@ import { runInNewContext } from 'node:vm'
 import {
     _copyAndTruncateStrings,
     extend,
-    MAX_REPEATED_OBJECT_COPIES,
     migrateConfigField,
     stripEmptyProperties,
     trySafe,
@@ -89,10 +88,14 @@ describe('general utils', () => {
         })
 
         describe('on graphs where the number of paths grows exponentially', () => {
+            // Repeated copies are budgeted per call, so the output can exceed the input by at
+            // most this many objects and arrays.
+            const MOST_REPEATED_CONTAINERS = 1_000
             const countContainers = (val: unknown): number => {
                 if (!val || typeof val !== 'object') return 0
                 return 1 + Object.values(val).reduce((sum: number, child) => sum + countContainers(child), 0)
             }
+            const jsonLength = (val: unknown): number => JSON.stringify(val).length
 
             it('bounds the copy of a double-buffered React fiber chain', () => {
                 type Fiber = { id: number; return: Fiber | null; alternate: Fiber | null }
@@ -119,7 +122,7 @@ describe('general utils', () => {
 
                 const copy = _copyAndTruncateStrings({ target: { __reactFiber$test: current[depth - 1] } }, 100)
 
-                expect(countContainers(copy)).toBeLessThanOrEqual(MAX_REPEATED_OBJECT_COPIES + inputContainers)
+                expect(countContainers(copy)).toBeLessThanOrEqual(MOST_REPEATED_CONTAINERS + inputContainers)
             })
 
             it('bounds the copy of a mutually referencing entity graph', () => {
@@ -131,7 +134,7 @@ describe('general utils', () => {
 
                 const copy = _copyAndTruncateStrings({ root: nodes[0] }, 100)
 
-                expect(countContainers(copy)).toBeLessThanOrEqual(MAX_REPEATED_OBJECT_COPIES + inputContainers)
+                expect(countContainers(copy)).toBeLessThanOrEqual(MOST_REPEATED_CONTAINERS + inputContainers)
             })
 
             it('bounds the copy of a shared diamond graph', () => {
@@ -144,11 +147,102 @@ describe('general utils', () => {
 
                 const copy = _copyAndTruncateStrings({ dag }, 100)
 
-                expect(countContainers(copy)).toBeLessThanOrEqual(MAX_REPEATED_OBJECT_COPIES + inputContainers)
+                expect(countContainers(copy)).toBeLessThanOrEqual(MOST_REPEATED_CONTAINERS + inputContainers)
+            })
+
+            it('keeps the serialized size bounded on a realistic React fiber chain', () => {
+                const mkFiber = (id: number) => ({
+                    tag: 5,
+                    key: `item-${id}`,
+                    elementType: 'button',
+                    type: 'button',
+                    stateNode: null,
+                    return: null as any,
+                    child: null,
+                    sibling: null,
+                    index: id,
+                    ref: null,
+                    refCleanup: null,
+                    pendingProps: null,
+                    memoizedProps: { className: 'btn btn-primary', id: `btn-${id}`, role: 'button' },
+                    updateQueue: null,
+                    memoizedState: null,
+                    dependencies: null,
+                    mode: 1,
+                    flags: 4,
+                    subtreeFlags: 0,
+                    deletions: null,
+                    lanes: 0,
+                    childLanes: 0,
+                    alternate: null as any,
+                    actualDuration: 0.42,
+                    treeBaseDuration: 1.23,
+                })
+                const depth = 18
+                const current = Array.from({ length: depth }, (_, i) => mkFiber(i))
+                const wip = Array.from({ length: depth }, (_, i) => mkFiber(i + 100))
+                for (let i = 0; i < depth; i++) {
+                    current[i]!.alternate = wip[i]!
+                    wip[i]!.alternate = current[i]!
+                    if (i > 0) {
+                        current[i]!.return = current[i - 1]!
+                        wip[i]!.return = wip[i - 1]!
+                    }
+                }
+
+                const copy = _copyAndTruncateStrings({ target: { __reactFiber$test: current[depth - 1] } }, 65535)
+
+                expect(jsonLength(copy)).toBeLessThan(256_000)
+            })
+
+            it('keeps the serialized size bounded when a large object is repeated many times', () => {
+                const wide = { blob: 'x'.repeat(10_000), nums: Array.from({ length: 50 }, (_, i) => i) }
+
+                const copy = _copyAndTruncateStrings({ items: Array.from({ length: 1_000 }, () => wide) }, 65535)
+
+                expect(jsonLength(copy)).toBeLessThan(256_000)
+            })
+
+            it('keeps the serialized size bounded when a repeated object has many fields', () => {
+                const row = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`column${i}`, i]))
+
+                const copy = _copyAndTruncateStrings({ rows: Array.from({ length: 1_000 }, () => row) }, 65535)
+
+                expect(jsonLength(copy)).toBeLessThan(256_000)
+            })
+
+            it('keeps the serialized size bounded when a shared graph ends in a long string', () => {
+                let dag: Record<string, unknown> = { stack: 'x'.repeat(60_000) }
+                for (let i = 0; i < 14; i++) {
+                    dag = { left: dag, right: dag }
+                }
+
+                const copy = _copyAndTruncateStrings({ dag }, 65535)
+
+                expect(jsonLength(copy)).toBeLessThan(256_000)
+            })
+
+            it('drops only repeats once the budget is used up, and still copies objects it has not seen', () => {
+                const shared = { id: 1 }
+                const fresh = { kept: 'yes' }
+                const filler = Array.from({ length: 5_000 }, () => shared)
+
+                const copy = _copyAndTruncateStrings(
+                    { filler, droppedObjProp: shared, droppedArrEntry: [shared, 'tail'], freshAfterBudget: fresh },
+                    100
+                )
+
+                expect(copy.filler).toHaveLength(5_000)
+                expect(copy.filler[0]).toEqual({ id: 1 })
+                expect(copy.filler[4_999]).toBeUndefined()
+                expect('droppedObjProp' in copy).toBe(false)
+                expect(copy.droppedArrEntry).toEqual([undefined, 'tail'])
+                expect(copy.freshAfterBudget).toEqual({ kept: 'yes' })
+                expect(copy.freshAfterBudget).not.toBe(fresh)
             })
 
             it('still copies every object of a large tree that has no repeats', () => {
-                const rows = Array.from({ length: MAX_REPEATED_OBJECT_COPIES * 2 }, (_, i) => ({ row: { id: i } }))
+                const rows = Array.from({ length: 20_000 }, (_, i) => ({ row: { id: i } }))
 
                 const copy = _copyAndTruncateStrings({ rows }, 100)
 
