@@ -814,6 +814,24 @@ describe('URL credential redaction', () => {
     ['{"u":"\\/\\/app:fakepass#x@h.test\\/doc"}', '{"u":"[redacted]"}'],
     ['postgres://admin:12&fakepass/x@db.test:5432/app?sslmode=require', '[redacted]'],
     ['/r?u=https:fakeuser@https:fakepass@h.test:bad', '/r?u=%5Bredacted%5D'],
+    ['postgres://app:\\/fakepass@db.test/main', '[redacted]'],
+    ['postgres://app:12\\/fakepass@db.test/main', '[redacted]'],
+    ['s3://app:12\\/fakepass@db.test/main', '[redacted]'],
+    ['postgres://app:\\/fakepass...', '[redacted]'],
+    ['s3://a:\\u0040fakepass...', '[redacted]'],
+    ['s3://app:12\\n\\/@fakepass@db.test...', '[redacted]'],
+    ['s3://a\\/@fakepass...', '[redacted]'],
+    ['{"dsn":"postgres://app:4\\u0023fakepass@db.test/main"}', '{"dsn":"postgres://%5Bredacted%5D@db.test/main"}'],
+    ['https://a.test/x,https://@fakeuser:fakepass@h.test/x', 'https://a.test/[redacted]'],
+    ['postgres://app:p@ss/fakepass@db.test/main', '[redacted]'],
+    ['redis://:p@ss?fakepass@cache.test/0', '[redacted]'],
+    ['postgres://app:#fakepass@db.test/main', 'postgres://app:#[redacted]'],
+    ['postgresql+psycopg2://app:12/fakepass@db.test/x', '[redacted]'],
+    ['GET /connect?dsn=postgres://admin:12&fakepass/x@db.test/app', 'GET /connect?[redacted]'],
+    ['postgres://db.test:5432/app?sslmode=require', 'postgres://db.test:5432/app?sslmode=require'],
+    ['git+https://github.com/o/r@v1.2', 'git+https://github.com/o/r@v1.2'],
+    ['https://registry.test/@scope/pkg', 'https://registry.test/@scope/pkg'],
+    ['https://a.test/x,https://@h.test/x', 'https://a.test/x,https://@h.test/x'],
     ['/r?u=db:\\\\h.test:12).https://a@b@x:#fakepass', '/r?[redacted]'],
     ['/r?a=1&u=ws:a@h.test/postgres://h.test:99999#fakepass', '/r?[redacted]'],
     [`/r?u=${'ws:u@'.repeat(80)}h.test:99999#fakepass`, '/r?[redacted]'],
@@ -934,11 +952,7 @@ describe('URL credential redaction', () => {
       `resource:x?q=${'%25'.repeat(100_000)}`,
       `resource:x?q=${'%25'.repeat(100_000)}`,
     ],
-    [
-      'schemes with ports in a field value',
-      `resource:x?q=${'https:1/'.repeat(16_000)}`,
-      `resource:x?q=${'https:1/'.repeat(16_000)}`,
-    ],
+    ['schemes with ports in a field value', `resource:x?q=${'https:1/'.repeat(16_000)}`, 'resource:x?q=%5Bredacted%5D'],
     ['separators in an encoded word', `a%20${'&'.repeat(4_000_000)}`, `a%20${'&'.repeat(4_000_000)}`],
     ['schemes before escapes in a field value', `/x?q=${'ws:%'.repeat(70_000)}`, '/x?q=%5Bredacted%5D'],
     ['schemes run together in an encoded word', `resource:${'ws:1%2f'.repeat(55_000)}`, '[redacted]'],
@@ -953,7 +967,7 @@ describe('URL credential redaction', () => {
     [
       'addresses run together after a query opens',
       `https://a.test/?${'https://b.test/x,'.repeat(60_000)}`,
-      `https://a.test/?${'https://b.test/x,'.repeat(60_000)}`,
+      'https://a.test/?[redacted]',
     ],
     // One word is judged as a whole, so a credential in it takes the addresses before it along.
     [
@@ -989,6 +1003,7 @@ describe('URL credential redaction', () => {
   // to go on past the head.
   it.each([
     ['a run of schemes with one host', `/r?a=%2525252525252541${'@ws:'.repeat(1_000_000)}`],
+    ['words with letters behind a deep escape', `/r?a=%2525252525252541${'a'.repeat(980)} `.repeat(8_000)],
     ['words of such runs', `/r?a=%2525252525252541${'@ws:'.repeat(300)} `.repeat(3_000)],
     ['tiny words', `/x?token=${'a'.repeat(140_000)} ${'?\\/ '.repeat(4_000_000)}`],
   ])('does not block the server on megabytes of %s', (_label, value) => {
@@ -997,11 +1012,11 @@ describe('URL credential redaction', () => {
     expect(performance.now() - start).toBeLessThan(10_000)
   })
 
-  it('reads past a head that shrinks', () => {
-    const words = `see https://h.test/?token=${'a'.repeat(1_000)} `.repeat(3_000)
-    const sanitized = sanitizeCapturedValue(words) as string
-    expect(sanitized.startsWith('see https://h.test/?token=%5Bredacted%5D '.repeat(700))).toBe(true)
-    expect(sanitized).not.toContain('aaa')
+  it('reads past a head that shrinks, up to a limit', () => {
+    const word = `see https://h.test/?token=${'a'.repeat(1_000)} `
+    const kept = 'see https://h.test/?token=%5Bredacted%5D '
+    const sanitized = sanitizeCapturedValue(word.repeat(3_000)) as string
+    expect(sanitized).toBe(`${kept.repeat(510)}see ...`)
   })
 
   it('keeps a large image inlined in HTML, in one pass', () => {

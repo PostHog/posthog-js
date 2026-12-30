@@ -35,7 +35,7 @@ describe('sanitizeName', () => {
   it('drops a cut name with more layers of encoding than it decodes', () => {
     const layers = (count: number): string => `docs/guide/intro/%${'25'.repeat(count)}20${'p'.repeat(1300)}`
 
-    expect(sanitizeName(layers(3))).toContain('docs/guide/intro/')
+    expect(sanitizeName(layers(2))).toContain('docs/guide/intro/')
     expect(sanitizeName(layers(500))).toBe('[redacted]...')
   })
 })
