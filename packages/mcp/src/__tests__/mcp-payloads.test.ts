@@ -605,7 +605,7 @@ describe('URL credential redaction', () => {
     ['https://h.test/?https%3A%2F%2Ffakeuser:12https:x@x.test/doc', 'https://h.test/?%5Bredacted%5D='],
     // Text that does not parse goes when it shows a credential.
     ['//fakeuser:fakepass@[x.test/doc', '[redacted]'],
-    ['//x.test:port/cb?token=fakesecret', '//x.test:port/cb?[redacted]'],
+    ['//x.test:port/cb?token=fakesecret', '[redacted]'],
     // Encoding the slash in front of a PostHog token hides the token's start.
     ['https://h.test/f/https%3A%2F%2Fx.test%2Fphx_123456789012345678901234567890', 'https://h.test/[redacted]'],
     // Every address after one cut off inside fields is a piece of those fields.
@@ -810,6 +810,13 @@ describe('URL credential redaction', () => {
     ['https://h.test/?%2Fcb%3Fpassword%3D%5Bredacted%5Dfakepass', 'https://h.test/?%5Bredacted%5D='],
     ['https://h.test/#%2Fcb%3Fpassword%3D%5Bredacted%5Dfakepass', 'https://h.test/#[redacted]'],
     ['/cb%3Fcode=[REDACTED]&a=1', '/cb%3Fcode=[REDACTED]&a=1'],
+    ['fetch("//svc:fakepass,2024#ab@h.test/x")', 'fetch("[redacted]")'],
+    ['{"u":"\\/\\/app:fakepass#x@h.test\\/doc"}', '{"u":"[redacted]"}'],
+    ['postgres://admin:12&fakepass/x@db.test:5432/app?sslmode=require', '[redacted]'],
+    ['/r?u=https:fakeuser@https:fakepass@h.test:bad', '/r?u=%5Bredacted%5D'],
+    ['/r?u=db:\\\\h.test:12).https://a@b@x:#fakepass', '/r?[redacted]'],
+    ['/r?a=1&u=ws:a@h.test/postgres://h.test:99999#fakepass', '/r?[redacted]'],
+    [`/r?u=${'ws:u@'.repeat(80)}h.test:99999#fakepass`, '/r?[redacted]'],
     ['(/cb%3Fpassword=[REDACTED]).', '(/cb%3Fpassword=[REDACTED]).'],
     ['/r#u=redis://root:\\/t&?!;3(fakepass...', '/r#u=%5Bredacted%5D?[redacted]'],
     ['https://p.test/f?https%3A/%2Ffakepass%3A12%26a%', 'https://p.test/f?%5Bredacted%5D='],
@@ -975,6 +982,26 @@ describe('URL credential redaction', () => {
 
   it.each(['/x?u=//', 'https://', '%40//'])('does not overflow the stack on 9 million characters after %s', (start) => {
     expect(() => sanitizeCapturedValue(start + 'a'.repeat(9_000_000))).not.toThrow()
+  })
+
+  // Linear is not enough: with a parse at every scheme or tiny word, each of these takes
+  // about 30 seconds instead of one. The first word shrinks to a marker, so the scan has
+  // to go on past the head.
+  it.each([
+    ['a run of schemes with one host', `/r?a=%2525252525252541${'@ws:'.repeat(1_000_000)}`],
+    ['words of such runs', `/r?a=%2525252525252541${'@ws:'.repeat(300)} `.repeat(3_000)],
+    ['tiny words', `/x?token=${'a'.repeat(140_000)} ${'?\\/ '.repeat(4_000_000)}`],
+  ])('does not block the server on megabytes of %s', (_label, value) => {
+    const start = performance.now()
+    sanitizeCapturedValue(value)
+    expect(performance.now() - start).toBeLessThan(10_000)
+  })
+
+  it('reads past a head that shrinks', () => {
+    const words = `see https://h.test/?token=${'a'.repeat(1_000)} `.repeat(3_000)
+    const sanitized = sanitizeCapturedValue(words) as string
+    expect(sanitized.startsWith('see https://h.test/?token=%5Bredacted%5D '.repeat(700))).toBe(true)
+    expect(sanitized).not.toContain('aaa')
   })
 
   it('keeps a large image inlined in HTML, in one pass', () => {

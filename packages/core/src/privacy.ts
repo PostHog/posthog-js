@@ -274,6 +274,9 @@ function namesCredential(text: string): boolean {
   if (redactCredentials(text) !== text) {
     return true
   }
+  if (!text.includes('=')) {
+    return false
+  }
   // One name at a time: the text can be megabytes long, and a list of its fields longer.
   const fields = new RegExp(FIELD_PATTERN)
   for (let field = fields.exec(text); field; field = fields.exec(text)) {
@@ -348,13 +351,36 @@ function holdsBrokenAuthority(text: string): boolean {
   return brokenAuthority(text) >= 0
 }
 
-/** Where the first address starts whose host and port no parser accepts, or -1. */
+/**
+ * Where the first address starts whose host and port no parser accepts, or -1. A web
+ * address needs no slashes, so in `@ws:@ws:…` each scheme starts one with the same
+ * host at the end. That host is parsed once: a parse is slow, and tool input can hold
+ * a million of them.
+ */
 function brokenAuthority(text: string): number {
+  if (!text.includes(':')) {
+    return -1
+  }
   const schemes = new RegExp(SCHEME_PATTERN)
+  const webDelimiter = /[\\/?#\s]|$/g
   const lastAt = text.lastIndexOf('@')
+  let webEnd = -1
+  let webAt = -1
+  let isAccepted = false
   for (let scheme = schemes.exec(text); scheme; scheme = schemes.exec(text)) {
+    const start = schemes.lastIndex
     const isSpecial = /^(?:http|ws|ftp)/i.test(scheme[0])
-    const rest = text.slice(schemes.lastIndex, schemes.lastIndex + MAX_AUTHORITY_LENGTH)
+    if (isSpecial && start > webEnd) {
+      webDelimiter.lastIndex = start
+      webEnd = webDelimiter.exec(text)?.index ?? text.length
+      webAt = start + text.slice(start, webEnd).lastIndexOf('@')
+      isAccepted = false
+    }
+    const hasUserInfo = isSpecial && webAt >= start
+    if (hasUserInfo && isAccepted) {
+      continue
+    }
+    const rest = text.slice(start, start + MAX_AUTHORITY_LENGTH)
     // Only a web address can use a backslash for a slash. `\\/` is a slash in JSON.
     const host = rest.split(isSpecial || scheme[0].endsWith('\\') ? /[\\/?#\s]/ : /[/?#\s]|\\\//, 1)[0]
     // At the end, without an `@` after it, punctuation can end the sentence or a Markdown link.
@@ -370,12 +396,18 @@ function brokenAuthority(text: string): number {
     if (/\\.*@/.test(authority)) {
       return scheme.index
     }
+    const parsed = port
+      ? port[0]
+      : hasUserInfo
+        ? `x${text.slice(webAt, webEnd).slice(0, MAX_AUTHORITY_LENGTH)}`
+        : authority
     try {
       // A host with escapes is valid after an app's own scheme only.
-      new URL((isSpecial ? 'https://' : 'app://') + (port ? port[0] : authority))
+      new URL((isSpecial ? 'https://' : 'app://') + parsed)
     } catch {
       return scheme.index
     }
+    isAccepted = hasUserInfo && !port
   }
   return -1
 }
@@ -667,11 +699,20 @@ function withoutOwnUserInfo(text: string): string {
   return text.slice(0, start) + text.slice(start + authority.lastIndexOf('@') + 1)
 }
 
+/** Whether a parser accepts an address up to its fields. It does not when a password holds the `?` or `#`. */
+function isAddress(head: string): boolean {
+  try {
+    return !!new URL(missingOrigin(head) + head)
+  } catch {
+    return false
+  }
+}
+
 /** A word without the part that shows a credential: its fields when the rest is clean, or all of it. */
 function dropCredential(word: string, start: number, isText: boolean): string {
   const fields = word.slice(start).search(/[?#]/)
   const head = word.slice(0, fields < 0 ? start : start + fields + 1)
-  if (fields >= 0 && !hidesCredential(head) && !readsAs(head, holdsBrokenAuthority)) {
+  if (fields >= 0 && isAddress(head.slice(start)) && !hidesCredential(head) && !readsAs(head, holdsBrokenAuthority)) {
     return head + REDACTED_VALUE
   }
   const prefix = word.slice(0, start)
@@ -755,7 +796,7 @@ function sanitizeEscapedWord(word: string, isText: boolean): string {
 /** Sanitizes every URL in `text`, one word at a time. A URL never crosses the end of a word. */
 function redactUrls(text: string): string {
   return text.replace(WORD_PATTERN, (word) => {
-    if (!/[:%\\?#]|\/\//.test(word)) {
+    if (!/[:%\\]|\/\//.test(word) && !(word.includes('=') && /[?#]/.test(word))) {
       return word
     }
     const isText = word.length === text.length
@@ -783,17 +824,16 @@ function redactCredentials(value: string): string {
  * multi-megabyte tool result costs about the same as the part captured. The head
  * ends where no URL crosses it, because a URL is redacted or kept on the whole
  * address. Redaction shrinks text, so a head that ends up too short to cover
- * truncation's cut falls back to the whole string. Either way the kept part
- * reads exactly as if the whole string were redacted.
+ * truncation's cut is scanned again at twice the length, up to the whole string.
+ * Either way the kept part reads exactly as if the whole string were redacted.
  */
 function redactCapturedHead(
   value: string,
   redact: (value: string) => string,
   options: TextSanitizationOptions
 ): string {
-  const scannedHeadLength = 4 * options.maxStringLength
-  if (value.length > scannedHeadLength) {
-    const head = redact(value.slice(0, headLength(value, scannedHeadLength)))
+  for (let scanned = 4 * options.maxStringLength; scanned < value.length; scanned *= 2) {
+    const head = redact(value.slice(0, headLength(value, scanned)))
     // Twice what truncation keeps, so a match split where the head was cut sits
     // past the part truncation keeps.
     if (head.length >= 2 * options.maxStringLength) {
