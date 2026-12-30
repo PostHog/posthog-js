@@ -768,7 +768,11 @@ describe('URL credential redaction', () => {
     ],
     ['separators in an encoded word', `a%20${'&'.repeat(4_000_000)}`, `a%20${'&'.repeat(4_000_000)}`],
     ['schemes before escapes in a field value', `/x?q=${'ws:%'.repeat(70_000)}`, '/x?q=%5Bredacted%5D'],
-    ['schemes run together in an encoded word', `x@${'%3Ahttps:'.repeat(75_000)}`, '[redacted]'],
+    [
+      'schemes run together in an encoded word',
+      `resource:${'ws:1%2f'.repeat(55_000)}`,
+      `resource:${'ws:1%2f'.repeat(55_000)}`,
+    ],
     ['encoded addresses run together', `${'%2F%2Fa%40'.repeat(10_000)}`, '[redacted]'],
     // A fragment is itself a URL whose fragment is itself a URL: descending
     // would recurse once per `#`. Depth is capped at two, so the third level is
