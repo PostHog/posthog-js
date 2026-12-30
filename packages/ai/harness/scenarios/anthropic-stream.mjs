@@ -8,13 +8,22 @@ const posthog = new PostHog('phc_cassette_test', {
   disableGeoip: true,
 })
 try {
-  const anthropic = new Anthropic({
+  const options = {
     apiKey: 'fake-provider-secret',
     baseURL: process.env.PROVIDER_URL,
     maxRetries: 0,
     timeout: 5000,
-    posthog,
-  })
+  }
+  const anthropic =
+    process.env.ENTRY === 'wrap'
+      ? await (async () => {
+          const [{ wrapAnthropic }, { default: AnthropicSdk }] = await Promise.all([
+            import('@posthog/ai/anthropic'),
+            import('@anthropic-ai/sdk'),
+          ])
+          return wrapAnthropic(new AnthropicSdk(options), { posthog })
+        })()
+      : new Anthropic({ ...options, posthog })
   const request = JSON.parse(process.env.REQUEST)
   const stream = await anthropic.messages.create({
     ...request,

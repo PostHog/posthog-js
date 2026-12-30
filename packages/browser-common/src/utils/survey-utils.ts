@@ -87,7 +87,7 @@ export const clearSurveyStorage = (persistence?: string): void => {
     for (const mode of ['memory', persistence]) {
         try {
             const storage = getSurveyStorage(mode)
-            getSurveyKeys(storage).forEach((key) => storage.removeItem(key))
+            getSurveyKeys(storage, true).forEach((key) => storage.removeItem(key))
         } catch {
             // localStorage is not always available (e.g. in cross-origin iframes); this is best-effort.
         }

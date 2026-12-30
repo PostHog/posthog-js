@@ -400,7 +400,11 @@ describe('PostHog React Native', () => {
       })
     })
 
-    it('should trigger an Application Updated event', async () => {
+    it.each([
+      { build: '2', version: '2.0.0' },
+      { build: '2', version: '1.0.0' },
+      { build: '1', version: '2.0.0' },
+    ])('captures Application Updated for version $version build $build', async ({ build, version }) => {
       // arrange
       const onCapture = vi.fn()
       posthog = new PostHog('1', {
@@ -427,8 +431,8 @@ describe('PostHog React Native', () => {
         customStorage: mockStorage,
         captureAppLifecycleEvents: true,
         customAppProperties: {
-          $app_build: '2',
-          $app_version: '2.0.0',
+          $app_build: build,
+          $app_version: version,
         },
       })
       posthog.on('capture', onCapture)
@@ -439,8 +443,8 @@ describe('PostHog React Native', () => {
         expect(onCapture.mock.calls[0][0]).toMatchObject({
           event: 'Application Updated',
           properties: {
-            $app_build: '2',
-            $app_version: '2.0.0',
+            $app_build: build,
+            $app_version: version,
             previous_build: '1',
             previous_version: '1.0.0',
           },
@@ -448,10 +452,35 @@ describe('PostHog React Native', () => {
         expect(onCapture.mock.calls[1][0]).toMatchObject({
           event: 'Application Opened',
           properties: {
-            $app_build: '2',
-            $app_version: '2.0.0',
+            $app_build: build,
+            $app_version: version,
           },
         })
+      })
+    })
+
+    it.each([
+      { previous: '1.0.0', current: '1.0.0' },
+      { previous: undefined, current: '1.0.0' },
+      { previous: '1.0.0', current: undefined },
+    ])('only opens on the same build when version goes from $previous to $current', async ({ previous, current }) => {
+      const onCapture = vi.fn()
+      const options = { customStorage: mockStorage, captureAppLifecycleEvents: true }
+      posthog = new PostHog('1', {
+        ...options,
+        customAppProperties: { $app_build: '1', $app_version: previous },
+      })
+      await posthog.ready()
+      await posthog.shutdown()
+
+      posthog = new PostHog('1', {
+        ...options,
+        customAppProperties: { $app_build: '1', $app_version: current },
+      })
+      posthog.on('capture', onCapture)
+
+      await waitForExpect(200, () => {
+        expect(onCapture.mock.calls.map(([event]) => event.event)).toEqual(['Application Opened'])
       })
     })
 

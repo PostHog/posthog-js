@@ -306,7 +306,12 @@ async function post(
         ...(modern ? { 'mcp-method': method } : {}),
         ...(modern && typeof params.name === 'string' ? { 'mcp-name': params.name } : {}),
       },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { ...params, ...(meta && { _meta: meta }) } }),
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method,
+        params: { ...params, ...(meta && { _meta: meta }) },
+      }),
     })
   )
   expect(response.status).toBe(200)
@@ -460,7 +465,11 @@ describe('MCP SDK v1 in process', () => {
   ])('%s reads the key from _meta, request by request', async (_name, build) => {
     const client = await connect(build())
 
-    await client.callTool({ name: 'search_docs', arguments: {}, _meta: { [KEY]: { roots: { listChanged: true } } } })
+    await client.callTool({
+      name: 'search_docs',
+      arguments: {},
+      _meta: { [KEY]: { roots: { listChanged: true } } },
+    })
     await client.callTool({ name: 'search_docs', arguments: {} })
     await client.callTool({ name: 'search_docs', arguments: {}, _meta: { [KEY]: ['not', 'an', 'object'] } })
     await client.close()

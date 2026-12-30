@@ -413,7 +413,10 @@ describe('Low-level Server virtual tool ownership (e2e)', () => {
       instrument(server, fakePostHog(), { reportMissing: true })
       const callTool = (server as unknown as MCPServerLike)._requestHandlers.get('tools/call')
       const call = callTool?.(
-        { method: 'tools/call', params: { name: 'get_more_tools', arguments: { context: 'Need a database tool' } } },
+        {
+          method: 'tools/call',
+          params: { name: 'get_more_tools', arguments: { context: 'Need a database tool' } },
+        },
         {} as never
       ) as Promise<{ content: { text: string }[] }>
 
@@ -764,7 +767,11 @@ describe('Low-level Server tracing (e2e)', () => {
           method: 'tools/call',
           params: {
             name: 'page_one_analytics',
-            arguments: { context: 'analytics context', conversation_id: ANALYTICS_CONVERSATION, value: 'kept' },
+            arguments: {
+              context: 'analytics context',
+              conversation_id: ANALYTICS_CONVERSATION,
+              value: 'kept',
+            },
           },
         },
         CallToolResultSchema

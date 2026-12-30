@@ -88,6 +88,7 @@ import {
 import {
   type FeatureFlagEvaluationContext,
   FeatureFlagsPoller,
+  groupsInRequest,
   InconclusiveMatchError,
   isUsableGroupKey,
   RequiresServerEvaluation,
@@ -122,6 +123,7 @@ import { getEventContext } from './extensions/context/event-context'
 import { DEFAULT_EMAIL_REQUEST_MAX_RETRIES, DEFAULT_EMAIL_REQUEST_TIMEOUT_MS, EmailSender } from './emails/emails'
 import type { Emails } from './emails/types'
 import { resolveNodeLogsConfig } from './logs-config'
+import { resolveWorkloadIdentity } from './workload-identity/config'
 
 const MINIMUM_POLLING_INTERVAL = 5 * 1000
 // setTimeout fires after 1ms for any delay above this, which would defeat the minimum.
@@ -637,6 +639,20 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
    * })
    * ```
    *
+   * @example
+   * ```ts
+   * // With workload identity for local evaluation: no stored secret key
+   * import { PostHog, fileSubjectToken } from 'posthog-node'
+   *
+   * const client = new PostHog('<ph_project_api_key>', {
+   *   host: 'https://us.i.posthog.com',
+   *   workloadIdentity: {
+   *     projectId: 12345,
+   *     subjectToken: fileSubjectToken('/var/run/secrets/posthog/token'),
+   *   },
+   * })
+   * ```
+   *
    * {@label Initialization}
    *
    * @param apiKey - Your PostHog project API key (`phc_...`)
@@ -644,6 +660,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
    */
   constructor(apiKey: string, options: PostHogOptions = {}) {
     options = resolveRenamedOptions(options)
+    // Before super(), so a rejected configuration starts nothing.
+    const workloadIdentity = resolveWorkloadIdentity(options, normalizeHost(options.host))
     const normalizedApiKey = normalizeApiKey(apiKey)
     const keyProblem = apiKeyProblem(normalizedApiKey)
     const normalizedOptions = {
@@ -662,6 +680,26 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     super(normalizedApiKey, normalizedOptions)
 
     this.options = normalizedOptions
+    const superOptions: unknown = normalizedOptions.superOptions
+    if (!this.disabled && superOptions !== undefined && superOptions !== null) {
+      if (!isPlainObject(superOptions)) {
+        console.error('[PostHog] superOptions takes an object; ignoring the value')
+      } else {
+        // The same store as registerOptions().
+        this._globalOptions = { ...normalizedOptions.superOptions }
+      }
+    }
+    const superProperties: unknown = normalizedOptions.superProperties
+    if (!this.disabled && superProperties !== undefined && superProperties !== null) {
+      if (!isPlainObject(superProperties)) {
+        // console.error, not this._logger: the logger only prints in debug mode, and the properties are lost.
+        console.error('[PostHog] superProperties takes an object; ignoring the value')
+      } else if (Object.keys(superProperties).length > 0) {
+        // The same store as register(), written directly because a constructor can't await it.
+        this.props = { ...normalizedOptions.superProperties }
+        this.setPersistedProperty(PostHogPersistedProperty.Props, this.props)
+      }
+    }
     if (keyProblem) {
       // console.error, not this._logger: the logger only prints in debug mode, and the client sends nothing.
       console.error(`[PostHog] ${keyProblem}, so the client is disabled.`)
@@ -695,7 +733,10 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       this.options.waitUntilMaxWaitMs = Math.max(normalizedOptions.waitUntilMaxWaitMs, 0)
     }
 
-    if (!this.disabled && (normalizedOptions.personalApiKey || normalizedOptions.flagDefinitionCacheProvider)) {
+    if (
+      !this.disabled &&
+      (normalizedOptions.personalApiKey || workloadIdentity || normalizedOptions.flagDefinitionCacheProvider)
+    ) {
       if (normalizedOptions.personalApiKey?.includes('phc_')) {
         throw new Error(
           'A project API key ("phc_...") was provided as secretKey or personalApiKey. Pass the project API key as the first constructor argument. For local evaluation, set secretKey (or the deprecated personalApiKey alias) to a server-only Project Secret API Key ("phs_...") or Personal API Key ("phx_...") with feature flag read access.'
@@ -714,6 +755,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
         this.featureFlagsPoller = new FeatureFlagsPoller({
           pollingInterval: this.options.featureFlagsPollingInterval,
           personalApiKey: normalizedOptions.personalApiKey,
+          workloadIdentity,
           projectApiKey: normalizedApiKey,
           timeout: normalizedOptions.requestTimeout ?? 10000, // 10 seconds
           host: this.host,
@@ -2541,7 +2583,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       }
     }
 
-    const { groups, disableGeoip } = options
+    const { disableGeoip } = options
+    const groups = groupsInRequest(options.groups)
     let { onlyEvaluateLocally, personProperties, groupProperties } = options
 
     const adjustedProperties = this.addLocalPersonAndGroupProperties(
@@ -3243,7 +3286,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       return { featureFlags: {}, featureFlagPayloads: {} }
     }
 
-    const { groups, disableGeoip, flagKeys } = resolvedOptions || {}
+    const { disableGeoip, flagKeys } = resolvedOptions || {}
+    const groups = groupsInRequest(resolvedOptions?.groups)
     let { onlyEvaluateLocally, personProperties, groupProperties } = resolvedOptions || {}
     const knownAbsentPropertyKeys = readKnownAbsentPropertyKeys(resolvedOptions || {})
 
@@ -3428,7 +3472,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       })
     }
 
-    const { groups, disableGeoip } = resolvedOptions || {}
+    const { disableGeoip } = resolvedOptions || {}
+    const groups = groupsInRequest(resolvedOptions?.groups)
     const flagKeys = resolvedOptions?.flagKeys ?? undefined
     const knownAbsentPropertyKeys = readKnownAbsentPropertyKeys(resolvedOptions || {})
 
@@ -4064,7 +4109,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   }
 
   /**
-   * Remove a property added with `register()`.
+   * Remove a property added with `register()` or the `superProperties` option.
    *
    * {@label Capture}
    *
@@ -4107,7 +4152,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   }
 
   /**
-   * Remove an option added with `registerOptions()`.
+   * Remove an option added with `registerOptions()` or the `superOptions` option.
    *
    * {@label Capture}
    *
@@ -4267,7 +4312,11 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     // Cancel any pending debounced flush — shutdown will flush directly.
     const resolve = this._consumeWaitUntilCycle()
 
-    await this.featureFlagsPoller?.stopPoller(shutdownTimeoutMs)
+    // Runs alongside the flushes below, so waiting for a flag load in progress can't use up the budget for events.
+    // Settled straight away, so a failure is never an unhandled rejection while the flushes run.
+    const pollerStopped = this.featureFlagsPoller
+      ?.stopPoller(Math.max(0, shutdownDeadlineMs - Date.now()))
+      .catch((error) => this._events.emit('error', error))
     this.errorTracking.shutdown()
     if (this._metrics) {
       // Send whatever is aggregated in the current window, then clear the flush
@@ -4307,6 +4356,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       }
       await emailsSettled
       await logsDrained
+      await pollerStopped
       this._distinctIdHasSentFlagCalls.clear()
       this._experimentExposuresReported.clear()
       resolve?.()
@@ -4490,6 +4540,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       this._logger.warn('The client is disabled')
       return undefined
     }
+
+    groups = groupsInRequest(groups)
 
     // Use properties directly from options if they exist
     const finalPersonProperties = sendFeatureFlagsOptions?.personProperties || {}

@@ -14,7 +14,10 @@ import { createPostHog } from '../src/server/createPostHog.js'
 import { createPostHogSpanContext } from '../src/otel.js'
 
 const { cachedClient } = vi.hoisted(() => ({ cachedClient: vi.fn() }))
-vi.mock('../src/server/clientCache.node.js', () => ({ getOrCreateNodeClient: cachedClient }))
+vi.mock('../src/server/clientCache.node.js', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../src/server/clientCache.node.js')>()
+    return { ...actual, getOrCreateNodeClient: cachedClient }
+})
 vi.mock('next/headers.js', () => ({ cookies: vi.fn(), headers: vi.fn() }))
 
 describe('Next.js optional span context', () => {
@@ -149,7 +152,9 @@ describe('Next.js optional span context', () => {
             expect(requestClient.getContext()?.distinctId).toBe('trusted-person')
         )
         expect(getDistinctId).toHaveBeenCalledTimes(1)
-        expect(cachedClient).toHaveBeenLastCalledWith(config.projectToken, config.options)
+        expect(cachedClient).toHaveBeenLastCalledWith(config.projectToken, config.options, {
+            callerLabel: 'createPostHogSpanContext',
+        })
     })
 
     it.each([
@@ -160,11 +165,15 @@ describe('Next.js optional span context', () => {
         const bridge = createPostHogSpanContext({ ...tokenConfig, options })
 
         await bridge.createContextSpanProcessor()
-        expect(cachedClient).toHaveBeenLastCalledWith(expected, options)
+        expect(cachedClient).toHaveBeenLastCalledWith(expected, options, {
+            callerLabel: 'createPostHogSpanContext',
+        })
 
         cachedClient.mockClear()
         await bridge.withPostHogContext(() => undefined)
-        expect(cachedClient).toHaveBeenLastCalledWith(expected, options)
+        expect(cachedClient).toHaveBeenLastCalledWith(expected, options, {
+            callerLabel: 'createPostHogSpanContext',
+        })
     })
 
     it.each(['success', 'failure'])('keeps context for async SDK work after %s', async (outcome) => {

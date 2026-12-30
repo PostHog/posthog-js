@@ -1,8 +1,8 @@
 import type { GetServerSidePropsContext } from 'next'
 import type { PostHogOptions, IPostHog } from 'posthog-node'
-import { getOrCreateNodeClient } from '../server/clientCache.node.js'
+import { getOrCreateNodeClient, resolveNodeProjectToken } from '../server/clientCache.node.js'
 import { cookieStoreFromHeader, readPostHogCookie, isOptedOut, type ConsentConfig } from '../shared/cookie.js'
-import { resolveHostOrDefault, resolveProjectToken } from '../shared/config.js'
+import { normalizeConfigValue } from '../shared/config.js'
 import { readTracingHeaders, buildContextData } from '../shared/tracing-headers.js'
 import { resolveServerDistinctId, type PostHogDistinctIdResolver } from '../shared/identity.js'
 import { createOptedOutPostHogProxy, withRequestContext } from '../server/getPostHog.js'
@@ -14,10 +14,19 @@ export async function getServerSidePostHog(
     getDistinctId?: PostHogDistinctIdResolver,
     consent?: ConsentConfig
 ): Promise<IPostHog> {
-    const resolvedProjectToken = resolveProjectToken(projectToken)
-    const host = resolveHostOrDefault(options?.host)
-    const resolvedOptions = { ...options, host }
-    const client = await getOrCreateNodeClient(resolvedProjectToken ?? '', resolvedOptions)
+    const resolvedProjectToken = resolveNodeProjectToken(projectToken)
+    const explicitHost = normalizeConfigValue(options?.host)
+    const { host: _ignoredHost, ...restOptions } = options ?? {}
+    const resolvedOptions =
+        options || explicitHost
+            ? {
+                  ...restOptions,
+                  ...(explicitHost ? { host: explicitHost } : {}),
+              }
+            : undefined
+    const client = await getOrCreateNodeClient(resolvedProjectToken ?? '', resolvedOptions, {
+        callerLabel: 'createPostHog',
+    })
 
     if (!resolvedProjectToken) {
         return client

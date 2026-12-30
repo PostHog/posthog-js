@@ -13,6 +13,16 @@ const PROMISE_COMBINATOR = /^Promise\.(?:all|any)$/
 const PROMISE_INDEX = /^index \d+$/
 const PROMISE_FRAME_FILENAME = 'node:internal/promise'
 
+// File URLs are percent-encoded, but a plain filesystem path can contain a literal `%`,
+// which makes `decodeURI` throw. Keep the path as written in that case.
+function decodeFilename(filename: string): string {
+  try {
+    return decodeURI(filename)
+  } catch {
+    return filename
+  }
+}
+
 export const nodeStackLineParser: StackLineParser = (line: string, platform: Platform) => {
   const lineMatch = line.match(FULL_MATCH)
 
@@ -76,7 +86,7 @@ export const nodeStackLineParser: StackLineParser = (line: string, platform: Pla
     }
 
     return {
-      filename: filename ? decodeURI(filename) : undefined,
+      filename: filename ? decodeFilename(filename) : undefined,
       module: undefined,
       function: functionName,
       lineno: _parseIntOrUndefined(lineMatch[3]),
@@ -116,7 +126,7 @@ function filenameIsInApp(filename: string, isNative: boolean = false): boolean {
   // note that isNative appears to return true even for node core libraries, which should be
   // treated as internal frames for cleaner stack traces.
 
-  return !isInternal && filename !== undefined && !filename.includes('node_modules/')
+  return !isInternal && filename !== undefined && !/(?:^|[\\/])node_modules[\\/]/.test(filename)
 }
 
 function _parseIntOrUndefined(input: string | undefined): number | undefined {

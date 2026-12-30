@@ -1,5 +1,63 @@
 # posthog-node
 
+## 6.14.1
+
+### Patch Changes
+
+- [#6311](https://github.com/PostHog/posthog-js/pull/6311) [`22ac0d1`](https://github.com/PostHog/posthog-js/commit/22ac0d1676966d40bfc6d2168950260cb8369a31) Thanks [@Abitamim](https://github.com/Abitamim)! - Correctly classify Windows dependencies and application folders ending in `_node_modules` in Node.js exception stack traces.
+  (2026-12-30)
+- Updated dependencies [[`f322412`](https://github.com/PostHog/posthog-js/commit/f322412a67e81ef60e98baa6824fa3e8f1362e9d), [`22ac0d1`](https://github.com/PostHog/posthog-js/commit/22ac0d1676966d40bfc6d2168950260cb8369a31)]:
+  - @posthog/core@1.74.9
+
+## 6.14.0
+
+### Minor Changes
+
+- [#6356](https://github.com/PostHog/posthog-js/pull/6356) [`d255554`](https://github.com/PostHog/posthog-js/commit/d2555543aa0ed3ae27fc6ced8ea794ff737a72c5) Thanks [@https-shubhamsahu](https://github.com/https-shubhamsahu)! - Add `superProperties` and `superOptions` client options that set default properties and options for every event
+  (2026-12-29)
+
+- [#6404](https://github.com/PostHog/posthog-js/pull/6404) [`9254393`](https://github.com/PostHog/posthog-js/commit/9254393d01acd4f4d0aeac899c96ebaf3c1cab3b) Thanks [@rafaeelaudibert](https://github.com/rafaeelaudibert)! - Load local evaluation flag definitions with workload identity instead of a stored secret key
+  (2026-12-29)
+
+### Patch Changes
+
+- [#6391](https://github.com/PostHog/posthog-js/pull/6391) [`617f2ce`](https://github.com/PostHog/posthog-js/commit/617f2ce2773123599bdf1e1a3ab4c82fb888fc2a) Thanks [@Abhist17](https://github.com/Abhist17)! - Keep refilling the exception and session replay rate limits after the system clock moves backward
+  (2026-12-29)
+- Updated dependencies [[`617f2ce`](https://github.com/PostHog/posthog-js/commit/617f2ce2773123599bdf1e1a3ab4c82fb888fc2a)]:
+  - @posthog/core@1.74.8
+
+## 6.13.6
+
+### Patch Changes
+
+- [#6403](https://github.com/PostHog/posthog-js/pull/6403) [`a5ae2dd`](https://github.com/PostHog/posthog-js/commit/a5ae2dd57e75831a21c4661d5404af9c319aa2b7) Thanks [@bujnovskyf](https://github.com/bujnovskyf)! - Recognize Claude, Perplexity and Mistral crawlers and user-triggered fetchers in bot detection.
+  (2026-12-29)
+- Updated dependencies [[`a5ae2dd`](https://github.com/PostHog/posthog-js/commit/a5ae2dd57e75831a21c4661d5404af9c319aa2b7)]:
+  - @posthog/core@1.74.7
+
+## 6.13.5
+
+### Patch Changes
+
+- [#6349](https://github.com/PostHog/posthog-js/pull/6349) [`8a8ac18`](https://github.com/PostHog/posthog-js/commit/8a8ac1812adcb0c425c88077496e049c6e9c9122) Thanks [@andehen](https://github.com/andehen)! - Local evaluation again accepts a group key that is an object, such as a MongoDB `ObjectId`, and uses the text that a request sends for it. Since 6.4.0, flags that target groups were `false` for such a key, without a request to PostHog. A `BigInt` key now also counts as its text. Before, some reads with a `BigInt` key threw an error. Until you upgrade, pass the key as text, for example `id.toString()`.
+  (2026-12-23)
+
+## 6.13.4
+
+### Patch Changes
+
+- [#6293](https://github.com/PostHog/posthog-js/pull/6293) [`93cdc31`](https://github.com/PostHog/posthog-js/commit/93cdc310d08e714a4494147f751985ed5379bf16) Thanks [@ayannabansal](https://github.com/ayannabansal)! - Exceptions thrown from a file whose path contains a literal % sign keep their stack trace
+  (2026-12-23)
+- Updated dependencies [[`93cdc31`](https://github.com/PostHog/posthog-js/commit/93cdc310d08e714a4494147f751985ed5379bf16)]:
+  - @posthog/core@1.74.3
+
+## 6.13.3
+
+### Patch Changes
+
+- [#6234](https://github.com/PostHog/posthog-js/pull/6234) [`6e16e13`](https://github.com/PostHog/posthog-js/commit/6e16e1326fe8c6a2c364d2e72a67f586414ccc44) Thanks [@marandaneto](https://github.com/marandaneto)! - Stop a flag definition cache provider call that never settles from halting flag polling, local evaluation or shutdown, and report malformed cached definitions instead of loading them.
+  (2026-12-22)
+
 ## 6.13.2
 
 ### Patch Changes

@@ -2024,3 +2024,80 @@ describe('SVG <image> data: URI size cap', () => {
     },
   );
 });
+
+describe('blocked elements', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('does not recompress the image of a blocked <img>', () => {
+    const toDataURL = vi
+      .spyOn(HTMLCanvasElement.prototype, 'toDataURL')
+      .mockReturnValue('data:image/webp;base64,small');
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+
+    const img = document.createElement('img');
+    img.className = 'blockblock';
+    img.src = 'data:image/jpeg;base64,' + 'A'.repeat(200_000);
+    Object.defineProperty(img, 'complete', { value: true });
+    Object.defineProperty(img, 'naturalWidth', { value: 100 });
+    Object.defineProperty(img, 'naturalHeight', { value: 100 });
+    document.body.appendChild(img);
+
+    const sn = serializeNodeWithId(img, {
+      doc: document,
+      mirror: new Mirror(),
+      blockClass: 'blockblock',
+      blockSelector: null,
+      maskTextClass: 'maskmask',
+      maskTextSelector: null,
+      skipChild: false,
+      inlineStylesheet: true,
+      maskTextFn: undefined,
+      maskInputFn: undefined,
+      slimDOMOptions: {},
+      dataURLOptions: { type: 'image/webp', quality: 0.4 },
+    }) as elementNode;
+
+    expect(toDataURL).not.toHaveBeenCalled();
+    expect(sn.attributes.src).toBeUndefined();
+    expect(sn.attributes.class).toBe('blockblock');
+  });
+
+  it('does not read the pixels of a blocked <canvas>', () => {
+    const canvas = document.createElement('canvas');
+    canvas.className = 'blockblock';
+    (canvas as { __context?: string }).__context = '2d';
+    const getContext = vi.fn(() => ({
+      getImageData: vi.fn(() => ({
+        data: new Uint8ClampedArray([255, 0, 0, 255]),
+      })),
+    }));
+    canvas.getContext = getContext as unknown as typeof canvas.getContext;
+    const toDataURL = vi.fn(() => 'data:image/webp;base64,pixels');
+    canvas.toDataURL = toDataURL;
+    document.body.appendChild(canvas);
+
+    const sn = serializeNodeWithId(canvas, {
+      doc: document,
+      mirror: new Mirror(),
+      blockClass: 'blockblock',
+      blockSelector: null,
+      maskTextClass: 'maskmask',
+      maskTextSelector: null,
+      skipChild: false,
+      inlineStylesheet: true,
+      maskTextFn: undefined,
+      maskInputFn: undefined,
+      slimDOMOptions: {},
+      recordCanvas: true,
+      canvasMaskingConfigured: () => false,
+    }) as elementNode;
+
+    expect(getContext).not.toHaveBeenCalled();
+    expect(toDataURL).not.toHaveBeenCalled();
+    expect(sn.attributes.rr_dataURL).toBeUndefined();
+  });
+});

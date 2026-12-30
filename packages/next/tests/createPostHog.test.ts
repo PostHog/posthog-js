@@ -47,9 +47,13 @@ vi.mock('next/headers.js', () => ({
 }))
 
 // Mock clientCache.node to avoid cross-test cache pollution
-vi.mock('../src/server/clientCache.node', () => ({
-    getOrCreateNodeClient: (...args: unknown[]) => mockGetOrCreateNodeClient(...args),
-}))
+vi.mock('../src/server/clientCache.node', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../src/server/clientCache.node')>()
+    return {
+        ...actual,
+        getOrCreateNodeClient: (...args: unknown[]) => mockGetOrCreateNodeClient(...args),
+    }
+})
 
 import { createPostHog } from '../src/server/createPostHog'
 import { createPostHog as createPagesPostHog } from '../src/pages/createPostHog'
@@ -79,9 +83,13 @@ describe('createPostHog', () => {
 
         await getPostHog()
 
-        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('phc_test123', {
-            host: 'https://custom.posthog.com',
-        })
+        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(
+            'phc_test123',
+            {
+                host: 'https://custom.posthog.com',
+            },
+            { callerLabel: 'createPostHog' }
+        )
     })
 
     it.each([
@@ -91,7 +99,7 @@ describe('createPostHog', () => {
         const { getPostHog } = createPostHog(config)
         await getPostHog()
 
-        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(expected, expect.any(Object))
+        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(expected, undefined, { callerLabel: 'createPostHog' })
     })
 
     it('behaves like getPostHog when no getDistinctId is configured', async () => {
@@ -436,7 +444,9 @@ describe('createPostHog', () => {
             const { getPostHog } = createPagesPostHog(config)
             await getPostHog(ctx)
 
-            expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(expected, expect.any(Object))
+            expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(expected, undefined, {
+                callerLabel: 'createPostHog',
+            })
         })
 
         it('passes the GetServerSidePropsContext to the resolver and applies the server distinct id', async () => {

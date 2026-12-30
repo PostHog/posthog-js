@@ -43,6 +43,19 @@ describe('shutdown()', () => {
         expect(sessionRecordingDispose).toHaveBeenCalledTimes(1)
     })
 
+    it('stops checking the content height', async () => {
+        const scrollElement = vi.spyOn(instance.scrollManager, 'scrollElement')
+        const wait = () => new Promise((resolve) => setTimeout(resolve, 600))
+        await wait()
+        expect(scrollElement).toHaveBeenCalled()
+
+        await instance.shutdown()
+        scrollElement.mockClear()
+        await wait()
+
+        expect(scrollElement).not.toHaveBeenCalled()
+    })
+
     it('disposes metrics, which removes the network wrappers', async () => {
         const metricsDispose = vi.spyOn(instance.metrics!, 'dispose')
 

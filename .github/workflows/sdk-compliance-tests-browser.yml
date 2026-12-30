@@ -27,7 +27,7 @@ jobs:
       contents: read
       packages: read
       pull-requests: write
-    uses: PostHog/posthog-sdk-test-harness/.github/workflows/test-sdk-action.yml@22e9a090fce78926bc365f3a4f2738b26e2e444c
+    uses: PostHog/posthog-sdk-test-harness/.github/workflows/test-sdk-action.yml@90627c393f29e04eb9e6d1902ccdd62395a0582f
     with:
       adapter-dockerfile: compliance/browser/Dockerfile
       adapter-context: .

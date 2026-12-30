@@ -4,31 +4,13 @@ import { PostHog } from '../posthog-core'
 const mockWindowGetter = vi.fn()
 vi.mock('@posthog/browser-common/utils/globals', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@posthog/browser-common/utils/globals')>()),
+    get document() {
+        return mockWindowGetter().document
+    },
     get window() {
         return mockWindowGetter()
     },
 }))
-
-class MockResizeObserver {
-    static instances: MockResizeObserver[] = []
-    observed: Element[] = []
-    constructor(public callback: ResizeObserverCallback) {
-        MockResizeObserver.instances.push(this)
-    }
-    observe(el: Element) {
-        this.observed.push(el)
-    }
-    disconnect() {
-        this.observed = []
-    }
-    fire() {
-        if (!this.observed.length) {
-            return
-        }
-        const entries = this.observed.map((target) => ({ target }) as ResizeObserverEntry)
-        this.callback(entries, this as unknown as ResizeObserver)
-    }
-}
 
 describe('ScrollManager', () => {
     const VIEWPORT = 800
@@ -50,21 +32,20 @@ describe('ScrollManager', () => {
         vi.advanceTimersByTime(0)
     }
     const fire = (event: string) => listeners[event]()
-    const latestObserver = () => MockResizeObserver.instances[MockResizeObserver.instances.length - 1]
+    const waitForHeightCheck = () => vi.advanceTimersByTime(250)
 
     beforeEach(() => {
         vi.useFakeTimers()
-        MockResizeObserver.instances = []
         capturing = true
         listeners = {}
         documentElement = { clientHeight: VIEWPORT, scrollHeight: VIEWPORT }
         fakeWindow = {
             scrollY: 0,
+            innerHeight: VIEWPORT,
             document: { documentElement, querySelector: () => null },
             addEventListener: (event: string, cb: () => void) => {
                 listeners[event] = cb
             },
-            ResizeObserver: MockResizeObserver,
         }
         mockWindowGetter.mockImplementation(() => fakeWindow)
         scrollManager = new ScrollManager(mockInstance({}))
@@ -96,7 +77,7 @@ describe('ScrollManager', () => {
             startNewPage(0, 2300)
 
             setPage(0, VIEWPORT)
-            latestObserver().fire()
+            waitForHeightCheck()
 
             expect(scrollManager.getContext()).toMatchObject({
                 maxScrollY: 0,
@@ -115,21 +96,9 @@ describe('ScrollManager', () => {
             expect(scrollManager.getContext()).toMatchObject({ maxScrollY: 0, maxContentHeight: VIEWPORT })
         })
 
-        it('keeps the sample provisional when the observer fires before the first sample', () => {
-            setPage(1500, 2300)
-            scrollManager.resetContext()
-            latestObserver().fire()
-            vi.advanceTimersByTime(0)
-
-            setPage(0, VIEWPORT)
-            fire('scroll')
-
-            expect(scrollManager.getContext()).toMatchObject({ maxScrollY: 0, maxContentHeight: VIEWPORT })
-        })
-
-        it('keeps the sample provisional when the observer fires before the content height changes', () => {
+        it('keeps the sample provisional when the height is checked before it changes', () => {
             startNewPage(1500, 2300)
-            latestObserver().fire()
+            waitForHeightCheck()
 
             setPage(0, VIEWPORT)
             fire('scroll')
@@ -145,13 +114,6 @@ describe('ScrollManager', () => {
         fire('scroll')
 
         expect(scrollManager.getContext()).toMatchObject({ lastScrollY: 1400, maxScrollY: 1500 })
-    })
-
-    it('does not observe content resizes when scroll properties are disabled', () => {
-        scrollManager = new ScrollManager(mockInstance({ disable_scroll_properties: true }))
-        scrollManager.resetContext()
-
-        expect(MockResizeObserver.instances).toHaveLength(0)
     })
 
     it('keeps accumulating the max once a real scroll has been measured', () => {
@@ -187,26 +149,13 @@ describe('ScrollManager', () => {
         })
     })
 
-    it('observes the current scroll element on each reset and disconnects the previous one', () => {
-        scrollManager.resetContext()
-        const observer = latestObserver()
-        expect(observer.observed).toEqual([documentElement])
-
-        const newRoot = { clientHeight: VIEWPORT, scrollHeight: VIEWPORT }
-        fakeWindow.document.documentElement = newRoot
-        scrollManager.resetContext()
-
-        expect(MockResizeObserver.instances).toHaveLength(1)
-        expect(observer.observed).toEqual([newRoot])
-    })
-
     it('keeps tracking content height after a loading placeholder replaces the first sample', () => {
         startNewPage(0, 2300)
 
         setPage(0, VIEWPORT)
-        latestObserver().fire()
+        waitForHeightCheck()
         setPage(0, 2300)
-        latestObserver().fire()
+        waitForHeightCheck()
 
         expect(scrollManager.getContext()).toMatchObject({
             maxScrollY: 0,
@@ -215,25 +164,14 @@ describe('ScrollManager', () => {
         })
     })
 
-    it('also observes the body when using the default scroll root', () => {
-        const body = { clientHeight: VIEWPORT, scrollHeight: VIEWPORT }
-        fakeWindow.document.body = body
-        scrollManager.resetContext()
-
-        expect(latestObserver().observed).toEqual([documentElement, body])
-    })
-
-    it.each([{}, { disable_scroll_properties: true }])(
-        'does not throw on a pageview when the scroll root selector is invalid (%o)',
-        (config) => {
-            fakeWindow.document.querySelector = () => {
-                throw new SyntaxError('invalid selector')
-            }
-            scrollManager = new ScrollManager(mockInstance({ scroll_root_selector: '[', ...config }))
-
-            expect(() => scrollManager.resetContext()).not.toThrow()
+    it('does not throw from the height check when the scroll root selector is invalid', () => {
+        fakeWindow.document.querySelector = () => {
+            throw new SyntaxError('invalid selector')
         }
-    )
+        new ScrollManager(mockInstance({ scroll_root_selector: '[' })).startMeasuringScrollPosition()
+
+        expect(waitForHeightCheck).not.toThrow()
+    })
 
     describe('when navigation replaces a custom scroll root', () => {
         let root: { clientHeight: number; scrollHeight: number; scrollTop: number } | null
@@ -242,50 +180,60 @@ describe('ScrollManager', () => {
             root = { clientHeight: VIEWPORT, scrollHeight: 2300, scrollTop: 0 }
             fakeWindow.document.querySelector = () => root
             scrollManager = new ScrollManager(mockInstance({ scroll_root_selector: '#root' }))
+            scrollManager.startMeasuringScrollPosition()
             scrollManager.resetContext()
             vi.advanceTimersByTime(0)
         })
 
         it('keeps the sample provisional while the root is absent', () => {
             root = null
-            latestObserver().fire()
+            waitForHeightCheck()
             fire('scroll')
 
             expect(scrollManager.getContext()).toMatchObject({ maxContentHeight: 2300 })
         })
 
         it('follows the replacement root once it is mounted', () => {
-            const oldRoot = root
             root = { clientHeight: VIEWPORT, scrollHeight: VIEWPORT, scrollTop: 0 }
-            latestObserver().fire()
+            waitForHeightCheck()
 
-            expect(latestObserver().observed).toEqual([root])
-            expect(latestObserver().observed).not.toContain(oldRoot)
             expect(scrollManager.getContext()).toMatchObject({ maxScrollY: 0, maxContentHeight: VIEWPORT })
         })
     })
 
-    it('ignores content resizes while capturing is off', () => {
+    it('ignores content height changes while capturing is off', () => {
         startNewPage(0, 2300)
         fire('scroll')
 
         capturing = false
         setPage(0, 4000)
-        latestObserver().fire()
+        waitForHeightCheck()
         capturing = true
 
         expect(scrollManager.getContext()).toMatchObject({ maxContentHeight: 2300 })
     })
 
-    it('falls back to scroll events when ResizeObserver is unavailable', () => {
-        delete fakeWindow.ResizeObserver
-        setPage(1500, 2300)
-        expect(() => scrollManager.resetContext()).not.toThrow()
-        vi.advanceTimersByTime(0)
+    it('does not read the height while the page is hidden, and catches up once it is visible', () => {
+        startNewPage(0, 2300)
 
+        fakeWindow.document.hidden = true
         setPage(0, VIEWPORT)
-        fire('scroll')
+        waitForHeightCheck()
+        expect(scrollManager.getContext()).toMatchObject({ maxContentHeight: 2300 })
 
-        expect(scrollManager.getContext()).toMatchObject({ maxScrollY: 0, maxContentHeight: VIEWPORT })
+        fakeWindow.document.hidden = false
+        waitForHeightCheck()
+        expect(scrollManager.getContext()).toMatchObject({ maxContentHeight: VIEWPORT })
+    })
+
+    it('uses the original timer when zone.js has replaced it', () => {
+        const originalSetInterval = vi.fn()
+        fakeWindow.__zone_symbol__setInterval = originalSetInterval
+        const timersBefore = vi.getTimerCount()
+
+        new ScrollManager(mockInstance({})).startMeasuringScrollPosition()
+
+        expect(originalSetInterval).toHaveBeenCalledWith(expect.any(Function), 250)
+        expect(vi.getTimerCount()).toBe(timersBefore)
     })
 })

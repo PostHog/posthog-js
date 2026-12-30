@@ -26,11 +26,15 @@ const { mockGetAllFlagsAndPayloads } = vi.hoisted(() => ({
     mockGetAllFlagsAndPayloads: vi.fn(),
 }))
 
-vi.mock('../src/server/clientCache.node', () => ({
-    getOrCreateNodeClient: vi.fn().mockImplementation(() => ({
-        getAllFlagsAndPayloads: (...args: any[]) => mockGetAllFlagsAndPayloads(...args),
-    })),
-}))
+vi.mock('../src/server/clientCache.node', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../src/server/clientCache.node')>()
+    return {
+        ...actual,
+        getOrCreateNodeClient: vi.fn().mockImplementation(() => ({
+            getAllFlagsAndPayloads: (...args: any[]) => mockGetAllFlagsAndPayloads(...args),
+        })),
+    }
+})
 
 // in test, just call the function directly (no caching)
 ;(React as any).cache = (fn: (...args: unknown[]) => unknown) => fn

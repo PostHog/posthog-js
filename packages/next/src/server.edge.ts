@@ -1,5 +1,11 @@
+import { getProjectTokenOption, normalizeConfigValue, resolveProjectToken } from './shared/config.js'
 import { captureNextRequestError, sendNextRequestError } from './server/captureRequestError.js'
-import { getOrCreateEdgeClient } from './server/clientCache.edge.js'
+import {
+    getEffectiveEdgeClientOptions,
+    getOrCreateEdgeClient,
+    registerEdgeClientOptions,
+    resolveEdgeProjectToken,
+} from './server/clientCache.edge.js'
 import { wrapProxy } from './server/withPostHogProxy.js'
 import type { NextProxyHandler } from './server/withPostHogProxy.js'
 import type {
@@ -8,6 +14,44 @@ import type {
     NextRequestErrorRequest,
     OnRequestErrorOptions,
 } from './server/onRequestError.types.js'
+import type { RegisterOptions } from './server/register.types.js'
+
+/**
+ * Registers and initializes the shared Edge-runtime `posthog-node` singleton
+ * for a project, omitting Node-only process exception listeners.
+ */
+export async function registerPostHog(options: RegisterOptions = {}): Promise<void> {
+    if (options.disabled) {
+        return
+    }
+
+    try {
+        const projectToken = resolveProjectToken(getProjectTokenOption(options))
+        if (!projectToken) {
+            return
+        }
+
+        const explicitHost = normalizeConfigValue(options.host) ?? normalizeConfigValue(options.serverOptions?.host)
+        const {
+            host: _serverOptionsHost,
+            enableExceptionAutocapture: _enableExceptionAutocapture,
+            ...restServerOptions
+        } = options.serverOptions ?? {}
+        const clientOptions = {
+            ...restServerOptions,
+            ...(explicitHost ? { host: explicitHost } : {}),
+        }
+
+        registerEdgeClientOptions(projectToken, clientOptions)
+
+        await getOrCreateEdgeClient(projectToken, clientOptions, {
+            callerLabel: 'registerPostHog',
+        })
+    } catch (error) {
+        // oxlint-disable-next-line no-console
+        console.warn('[PostHog Next.js] Failed to initialize PostHog in registerPostHog():', error)
+    }
+}
 
 /**
  * Creates an edge-safe Next.js instrumentation `onRequestError` handler that
@@ -26,7 +70,16 @@ export async function captureRequestError(
     context: NextRequestErrorContext,
     options: OnRequestErrorOptions = {}
 ): Promise<void> {
-    await captureNextRequestError(error, request, context, options, getOrCreateEdgeClient)
+    await captureNextRequestError(
+        error,
+        request,
+        context,
+        options,
+        getOrCreateEdgeClient,
+        resolveEdgeProjectToken,
+        'onRequestError',
+        getEffectiveEdgeClientOptions
+    )
 }
 
 export const onRequestError: NextOnRequestError = captureRequestError
@@ -45,7 +98,18 @@ export function withPostHogProxy<TResult>(
     options: OnRequestErrorOptions = {}
 ): NextProxyHandler<Promise<Awaited<TResult>>> {
     return wrapProxy(proxy, (error, request, context) =>
-        options.disabled ? undefined : sendNextRequestError(error, request, context, options, getOrCreateEdgeClient)
+        options.disabled
+            ? undefined
+            : sendNextRequestError(
+                  error,
+                  request,
+                  context,
+                  options,
+                  getOrCreateEdgeClient,
+                  resolveEdgeProjectToken,
+                  'withPostHogProxy',
+                  getEffectiveEdgeClientOptions
+              )
     )
 }
 
@@ -57,3 +121,4 @@ export type {
     OnRequestErrorBeforeCaptureContext,
     OnRequestErrorOptions,
 } from './server/onRequestError.types.js'
+export type { RegisterOptions } from './server/register.types.js'

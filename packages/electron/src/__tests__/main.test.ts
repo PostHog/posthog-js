@@ -1726,6 +1726,8 @@ describe('main Electron client', () => {
         expect(owner.optedOut).toBe(true)
         await owner.shutdown(50)
         client = undefined
+        const namespace = (await fs.readdir(directory))[0]
+        await vi.waitFor(async () => expect(await fs.readdir(join(directory, namespace))).not.toContain('.owner'))
         const restarted = await start()
         await restarted.capture('forbidden')
         await restarted.flush()

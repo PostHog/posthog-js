@@ -180,7 +180,11 @@ describe('client conversation ids', () => {
   })
 
   it.each([
-    { name: 'Codex by User-Agent', input: { userAgent: CODEX, meta: { sessionId: CODEX_ID } }, session: CODEX_SESSION },
+    {
+      name: 'Codex by User-Agent',
+      input: { userAgent: CODEX, meta: { sessionId: CODEX_ID } },
+      session: CODEX_SESSION,
+    },
     {
       name: 'Codex by client name',
       input: {
@@ -242,7 +246,11 @@ describe('client conversation ids', () => {
 
   it.each([
     { name: 'Codex id is not a UUID', userAgent: CODEX, meta: { sessionId: 'not-a-uuid' } },
-    { name: 'Codex id is the nil UUID', userAgent: CODEX, meta: { sessionId: '00000000-0000-0000-0000-000000000000' } },
+    {
+      name: 'Codex id is the nil UUID',
+      userAgent: CODEX,
+      meta: { sessionId: '00000000-0000-0000-0000-000000000000' },
+    },
     { name: 'Codex id is absent', userAgent: CODEX, meta: undefined },
     { name: 'other OpenAI id is absent', userAgent: 'openai-mcp/1.0.0', meta: undefined },
     { name: 'Claude id is absent', userAgent: 'Claude-User', meta: undefined },
@@ -461,7 +469,10 @@ describe('client conversation ids', () => {
       const pod = createPod({ enableConversationId: false })
       const call = async (userAgent: string, meta?: Record<string, unknown>): Promise<void> => {
         await pod._requestHandlers.get('tools/call')!(
-          { method: 'tools/call', params: { name: 'search_docs', arguments: {}, ...(meta ? { _meta: meta } : {}) } },
+          {
+            method: 'tools/call',
+            params: { name: 'search_docs', arguments: {}, ...(meta ? { _meta: meta } : {}) },
+          },
           requestExtra({ userAgent })
         )
       }

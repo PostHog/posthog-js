@@ -771,7 +771,7 @@ export function doesSurveyUrlMatch(survey: Pick<Survey, 'conditions'>, posthog?:
     }
     const targets = [survey.conditions.url]
     const matchType = defaultMatchType(survey.conditions?.urlMatchType)
-    return propertyComparisons[matchType](targets, [href])
+    return propertyComparisons[matchType]?.(targets, [href]) ?? false
 }
 
 export function doesSurveyDeviceTypesMatch(survey: Survey): boolean {

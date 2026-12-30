@@ -1,14 +1,13 @@
 import type { CaptureLogOptions, Logger, OtlpLogsPayload } from '@posthog/types'
 import type { RemoteConfigResult } from './types/remote-config'
 import type { LogSdkContext } from '@posthog/core'
-import {
-    PostHogLogs as CorePostHogLogs,
-    buildOtlpLogsPayload,
-    buildResourceAttributes,
-    isNullish,
+import { PostHogLogs as CorePostHogLogs, buildOtlpLogsPayload, buildResourceAttributes, isNullish } from '@posthog/core'
+import type {
+    BufferedLogEntry,
     PostHogPersistedProperty,
+    ResolvedPostHogLogsConfig,
+    SendLogsBatchOutcome,
 } from '@posthog/core'
-import type { BufferedLogEntry, ResolvedPostHogLogsConfig, SendLogsBatchOutcome } from '@posthog/core'
 import type { Client, DeepReadonly } from './client'
 import type { Disposable } from './disposable'
 import type { Extension } from './extension'
@@ -22,6 +21,10 @@ import type { BufferedConsoleEntry, BufferedConsoleLevel } from './logs-types'
 import { patch } from './utils/patch'
 import { originalConsoleMethod } from './utils/console-original'
 import { isStatusZeroFailureCircuitBreakerTripped, updateStatusZeroFailureCount } from './utils/request-reachability'
+
+// The literal, checked against the enum: using the enum object would bundle all of its keys in the browser SDKs.
+const LOGS_QUEUE_KEY =
+    'logs_queue' satisfies `${PostHogPersistedProperty.LogsQueue}` as PostHogPersistedProperty.LogsQueue
 
 // Backstop for a page where remote config or the logs script never settles the
 // question: the buffer holds live references to console arguments, so it is
@@ -583,9 +586,9 @@ export class PostHogLogs implements Extension {
             },
             // Live queue by reference; core mutates it in place and persists via the setter.
             getPersistedProperty: <T>(key: PostHogPersistedProperty): T | undefined =>
-                key === PostHogPersistedProperty.LogsQueue ? (getQueue() as unknown as T) : undefined,
+                key === LOGS_QUEUE_KEY ? (getQueue() as unknown as T) : undefined,
             setPersistedProperty: <T>(key: PostHogPersistedProperty, value: T | null): void => {
-                if (key === PostHogPersistedProperty.LogsQueue) {
+                if (key === LOGS_QUEUE_KEY) {
                     setQueue((value as unknown as BufferedLogEntry[]) ?? [])
                 }
             },

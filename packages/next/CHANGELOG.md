@@ -1,5 +1,48 @@
 # @posthog/next
 
+## 1.5.0
+
+### Minor Changes
+
+- [#6056](https://github.com/PostHog/posthog-js/pull/6056) [`9d5f36f`](https://github.com/PostHog/posthog-js/commit/9d5f36fc25880b81e1fced0705c38a1bfea90a05) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Add `PostHogErrorBoundary` (and `PostHogErrorBoundaryProps` / `PostHogErrorBoundaryFallbackProps`) to `@posthog/next` and `@posthog/next/pages`, rethrowing Next.js control-flow errors (`notFound()`, `redirect()`, etc.)
+  (2026-12-30)
+
+### Patch Changes
+
+- Updated dependencies [[`3ea947a`](https://github.com/PostHog/posthog-js/commit/3ea947a8f4754723262f23dab5fa88e6b3d3044f), [`1f15466`](https://github.com/PostHog/posthog-js/commit/1f154661d885db418a33c33aa11f3de7a30d5485), [`f322412`](https://github.com/PostHog/posthog-js/commit/f322412a67e81ef60e98baa6824fa3e8f1362e9d), [`151ccdd`](https://github.com/PostHog/posthog-js/commit/151ccdd8f2b617758c8adcf32ee1a8d0e6d0d416), [`22ac0d1`](https://github.com/PostHog/posthog-js/commit/22ac0d1676966d40bfc6d2168950260cb8369a31)]:
+  - posthog-js@1.467.18
+  - @posthog/core@1.74.9
+  - @posthog/browser-common@0.16.21
+  - posthog-node@6.14.1
+
+## 1.4.0
+
+### Minor Changes
+
+- [#6057](https://github.com/PostHog/posthog-js/pull/6057) [`2070932`](https://github.com/PostHog/posthog-js/commit/20709321ca83b286f9cbe87551fe19ce6a005c0f) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Add `captureGlobalError` helper for capturing client-side exceptions from Next.js App Router `app/global-error.tsx` without installing `posthog-js` directly.
+  (2026-12-23)
+
+### Patch Changes
+
+- Updated dependencies [[`76bee03`](https://github.com/PostHog/posthog-js/commit/76bee030d05a9760126bec6551cf20175775ec17)]:
+  - posthog-js@1.467.11
+
+## 1.3.0
+
+### Minor Changes
+
+- [#6221](https://github.com/PostHog/posthog-js/pull/6221) [`ca71dae`](https://github.com/PostHog/posthog-js/commit/ca71dae16ef5a1fa3c19e88101d770918b31b77c) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Add `@posthog/next/server` subpath exporting `getServerPostHog`, `shutdownPostHog`, and `registerPostHog` for request-free server usage (such as `generateStaticParams`, `after()`, cron jobs, Edge routes, and standalone scripts). `getServerPostHog` accepts only a project selector (`{ projectToken? }`), lazily creates a default client when unregistered, and falls back to the sole registered project; `shutdownPostHog` drains and evicts cached clients while retaining `registerPostHog` configuration across recreation.
+  (2026-12-22)
+
+- [#6059](https://github.com/PostHog/posthog-js/pull/6059) [`37a1014`](https://github.com/PostHog/posthog-js/commit/37a10145b0977ded9b49fa5614c06c8dd7bef69b) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Add `registerPostHog` from `@posthog/next/instrumentation` to configure the shared server-side PostHog client once at startup (enabling Node.js process exception autocapture by default and configuring the Edge runtime without Node listeners).
+
+  Server clients are now cached strictly by `projectToken` per runtime rather than `(projectToken, host)`: callers omitting `host` inherit the registered host, conflicting downstream options log a deduplicated `console.error`, legacy downstream `options`/`serverOptions` are deprecated in favor of `registerPostHog({ serverOptions })`, and server getters plus `PostHogProvider` fall back to the sole registered project when no `projectToken` or environment variable is set. (2026-12-22)
+
+### Patch Changes
+
+- Updated dependencies [[`28c1dfa`](https://github.com/PostHog/posthog-js/commit/28c1dfafeb11013480e25267543162adb45ed7a3)]:
+  - posthog-js@1.467.7
+
 ## 1.2.0
 
 ### Minor Changes
