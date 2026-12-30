@@ -348,7 +348,7 @@ export function closestElementOfNode(node: Node | null): HTMLElement | null {
     return null;
   }
   const el: HTMLElement | null =
-    node.nodeType === node.ELEMENT_NODE
+    dom.nodeType(node) === 1
       ? (node as HTMLElement)
       : dom.parentElement(node);
   return el;
@@ -379,8 +379,9 @@ export function isBlocked(
 
   try {
     if (typeof blockClass === 'string') {
-      if (el.classList.contains(blockClass)) return true;
-      if (checkAncestors && el.closest('.' + blockClass) !== null) return true;
+      if (dom.classList(el).contains(blockClass)) return true;
+      if (checkAncestors && dom.closest(el, '.' + blockClass) !== null)
+        return true;
     } else {
       if (classMatchesRegex(el, blockClass, checkAncestors)) return true;
     }
@@ -389,8 +390,9 @@ export function isBlocked(
   }
   if (blockSelector) {
     try {
-      if (el.matches(blockSelector)) return true;
-      if (checkAncestors && el.closest(blockSelector) !== null) return true;
+      if (dom.matches(el, blockSelector)) return true;
+      if (checkAncestors && dom.closest(el, blockSelector) !== null)
+        return true;
     } catch (e) {
       // an invalid selector blocks nothing, matching _isBlockedElement
     }

@@ -27,16 +27,17 @@ const testableAccessors = {
     'previousSibling',
     'nextSibling',
     'lastChild',
+    'nodeType',
   ] as const,
   ShadowRoot: ['host', 'styleSheets'] as const,
-  Element: ['shadowRoot'] as const,
+  Element: ['shadowRoot', 'classList'] as const,
   MutationObserver: [] as const,
 } as const;
 
 const testableMethods = {
   Node: ['contains', 'getRootNode'] as const,
   ShadowRoot: ['getSelection'],
-  Element: ['querySelector', 'querySelectorAll'],
+  Element: ['querySelector', 'querySelectorAll', 'closest', 'matches'],
   MutationObserver: ['constructor'],
 } as const;
 
@@ -323,6 +324,46 @@ export function iframeDocument(iframe: HTMLIFrameElement): Document | null {
   return iframe.contentDocument;
 }
 
+export function nodeType(n: Node): number {
+  try {
+    return getUntaintedAccessor('Node', n, 'nodeType');
+  } catch {
+    return n.nodeType;
+  }
+}
+
+export function classList(n: Element): DOMTokenList {
+  try {
+    return getUntaintedAccessor('Element', n, 'classList');
+  } catch {
+    return n.classList;
+  }
+}
+
+let nativeClosest: typeof Element.prototype.closest | undefined;
+export function closest(n: Element, selectors: string): Element | null {
+  nativeClosest ??= getUntaintedPrototype('Element').closest;
+  try {
+    return nativeClosest.call(n, selectors);
+  } catch (e) {
+    if (e instanceof TypeError && typeof n.closest === 'function')
+      return n.closest(selectors);
+    throw e;
+  }
+}
+
+let nativeMatches: typeof Element.prototype.matches | undefined;
+export function matches(n: Element, selectors: string): boolean {
+  nativeMatches ??= getUntaintedPrototype('Element').matches;
+  try {
+    return nativeMatches.call(n, selectors);
+  } catch (e) {
+    if (e instanceof TypeError && typeof n.matches === 'function')
+      return n.matches(selectors);
+    throw e;
+  }
+}
+
 export function querySelector(n: Element, selectors: string): Element | null {
   return getUntaintedMethod('Element', n, 'querySelector')(selectors);
 }
@@ -462,6 +503,10 @@ export default {
   host,
   styleSheets,
   shadowRoot,
+  nodeType,
+  classList,
+  closest,
+  matches,
   iframeDocument,
   querySelector,
   querySelectorAll,
@@ -481,6 +526,10 @@ export default {
   host: typeof host;
   styleSheets: typeof styleSheets;
   shadowRoot: typeof shadowRoot;
+  nodeType: typeof nodeType;
+  classList: typeof classList;
+  closest: typeof closest;
+  matches: typeof matches;
   iframeDocument: typeof iframeDocument;
   querySelector: typeof querySelector;
   querySelectorAll: typeof querySelectorAll;
