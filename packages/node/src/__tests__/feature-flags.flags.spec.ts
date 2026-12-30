@@ -2049,7 +2049,16 @@ describe('minimal $feature_flag_called events', () => {
       await posthog.shutdown()
     })
 
-    it('drops the keep list when a definitions reload is quota limited', async () => {
+    it.each([
+      ['keeps the keep list when a definitions reload is not modified', { localFlagsStatus: 304 }, true],
+      ['keeps the keep list when a definitions reload is unauthorized', { localFlagsStatus: 401 }, true],
+      ['drops the keep list when a definitions reload is quota limited', { localFlagsStatus: 402 }, false],
+      [
+        'drops the keep list when a definitions reload omits it',
+        { localFlags: localFlagsPayload({ hasExperiment: false }) },
+        false,
+      ],
+    ])('%s', async (_, reload, staysMinimal) => {
       mockedFetch.mockImplementation(
         apiImplementation({ localFlags: localFlagsPayload({ keep: ['environment'], hasExperiment: false }) })
       )
@@ -2059,18 +2068,25 @@ describe('minimal $feature_flag_called events', () => {
         posthog.capture({
           distinctId,
           event: '$feature_flag_called',
-          properties: { $feature_flag: 'simple-flag', $feature_flag_has_experiment: false, plan: 'team' },
+          properties: {
+            $feature_flag: 'simple-flag',
+            $feature_flag_has_experiment: false,
+            environment: 'staging',
+            plan: 'team',
+          },
         })
 
       captureFlagCalled('user-1')
-      mockedFetch.mockImplementation(apiImplementation({ localFlagsStatus: 402 }))
+      mockedFetch.mockImplementation(apiImplementation(reload))
       await posthog.reloadFeatureFlags()
       captureFlagCalled('user-2')
       await waitForPromises()
 
-      const [minimalMessage, fullMessage] = captured.filter((m) => m.event === '$feature_flag_called')
-      expect(minimalMessage.properties).not.toHaveProperty('plan')
-      expect(fullMessage.properties).toMatchObject({ plan: 'team' })
+      const [before, after] = captured.filter((m) => m.event === '$feature_flag_called')
+      expect(before.properties).toMatchObject({ environment: 'staging' })
+      expect(before.properties).not.toHaveProperty('plan')
+      expect(after.properties).toMatchObject({ environment: 'staging' })
+      expect('plan' in after.properties).toBe(!staysMinimal)
 
       await posthog.shutdown()
     })

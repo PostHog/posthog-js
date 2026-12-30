@@ -1516,6 +1516,17 @@ describe('minimal $feature_flag_called events', () => {
             expect(findFlagCalledEvent(events).properties).toMatchObject({ super_prop: 'super_value' })
         })
 
+        it('clears the stored list on reset()', async () => {
+            const { posthog, events } = await createInstanceWithCapturedEvents()
+            posthog.featureFlags.receivedFeatureFlags(gatedFlagsResponse({ keep: ['$host'], hasExperiment: false }))
+
+            posthog.reset()
+
+            expect(posthog.persistence!.props).not.toHaveProperty('$minimal_flag_called_events')
+            posthog.capture('$feature_flag_called', { $feature_flag_has_experiment: false, plan: 'team' })
+            expect(findFlagCalledEvent(events).properties).toMatchObject({ plan: 'team' })
+        })
+
         it('sends the full event once an older SDK on the same storage turns the gate off', async () => {
             const { posthog, events } = await createInstanceWithCapturedEvents()
             posthog.register({ super_prop: 'super_value' })

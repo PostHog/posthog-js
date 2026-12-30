@@ -439,6 +439,7 @@ describe('featureFlagUtils', () => {
       ],
       ['an ordinary key that is not listed', '{"environment":"staging"}', [], []],
       ['a listed key the event lacks', '{}', ['environment'], []],
+      ['a listed key that differs in case', '{"environment":"staging"}', ['Environment'], []],
       ['a listed key whose value is null', '{"environment":null}', ['environment'], [['environment', null]]],
       ['a listed inherited member the event lacks', '{}', ['toString', 'constructor'], []],
       ['a listed own key named like an inherited member', '{"toString":"mine"}', ['toString'], [['toString', 'mine']]],
@@ -474,11 +475,13 @@ describe('featureFlagUtils', () => {
       expect(Object.keys(minimal)).toEqual(Object.keys(flagCall))
     })
 
-    it('strips the client-only properties from an event marked as a server event', () => {
-      expect(minimizeFlagCalledEventProperties({ ...flagCall, ...clientProperties, $is_server: true })).toEqual({
-        ...flagCall,
-        $is_server: true,
-      })
+    it.each([
+      ['strips the client-only properties', [], {}],
+      ['keeps a listed client-only property', ['$current_url'], { $current_url: clientProperties.$current_url }],
+    ])('%s from an event marked as a server event', (_, keys, kept) => {
+      const event = { ...flagCall, ...clientProperties, $is_server: true }
+
+      expect(minimizeFlagCalledEventProperties(event, keys)).toEqual({ ...flagCall, $is_server: true, ...kept })
     })
   })
 
