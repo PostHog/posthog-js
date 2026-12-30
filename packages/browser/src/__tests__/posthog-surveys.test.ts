@@ -122,6 +122,7 @@ describe('posthog-surveys', () => {
             'passes %s persistence to the survey state and renderer',
             (persistence) => {
                 mockPostHog.config.persistence = persistence
+                mockPostHog.surveys = surveys
                 flagsResponse.featureFlags[survey.targeting_flag_key] = true
                 flagsResponse.featureFlags[survey.internal_targeting_flag_key] = true
 
@@ -131,6 +132,26 @@ describe('posthog-surveys', () => {
                 expect(localStorage.getItem(`${SURVEY_SEEN_PREFIX}${survey.id}`)).toBeNull()
                 expect(localStorage.getItem('lastSeenSurveyDate')).toBeNull()
                 expect(manager.checkSurveyEligibility(survey).reason).toContain('already been seen')
+            }
+        )
+
+        it.each(['memory', 'cookie'] as const)(
+            'keeps legacy pre-getRenderContext cores on localStorage (%s)',
+            (persistence) => {
+                mockPostHog.config.persistence = persistence
+                mockPostHog.surveys = undefined
+                flagsResponse.featureFlags[survey.targeting_flag_key] = true
+                flagsResponse.featureFlags[survey.internal_targeting_flag_key] = true
+
+                const context = getSurveyRenderContext(mockPostHog as PostHog)!
+                expect(context.config.persistence).toBeUndefined()
+
+                localStorage.setItem(`${SURVEY_SEEN_PREFIX}${survey.id}`, 'true')
+                const manager = new SurveyManager(context)
+                expect(manager.checkSurveyEligibility(survey).reason).toContain('already been seen')
+
+                localStorage.clear()
+                expect(manager.checkSurveyEligibility(survey).eligible).toBe(true)
             }
         )
 

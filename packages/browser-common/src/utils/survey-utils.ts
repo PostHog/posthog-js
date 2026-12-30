@@ -66,7 +66,7 @@ export const DEFAULT_DISPLAY_SURVEY_OPTIONS: DisplaySurveyOptions = {
     displayType: DisplaySurveyType.Popover,
 }
 
-const getSurveyKeys = (storage: SurveyStorage, includeAbandoned?: boolean): string[] => {
+const getSurveyKeys = (storage: SurveyStorage): string[] => {
     const keys = []
     for (let i = 0; i < storage.length; i++) {
         const key = storage.key(i)
@@ -74,7 +74,7 @@ const getSurveyKeys = (storage: SurveyStorage, includeAbandoned?: boolean): stri
             key === 'lastSeenSurveyDate' ||
             key?.indexOf(SURVEY_SEEN_PREFIX) === 0 ||
             key?.indexOf(SURVEY_IN_PROGRESS_PREFIX) === 0 ||
-            (includeAbandoned && key?.indexOf(SURVEY_ABANDONED_PREFIX) === 0)
+            key?.indexOf(SURVEY_ABANDONED_PREFIX) === 0
         ) {
             keys.push(key)
         }
@@ -87,7 +87,7 @@ export const clearSurveyStorage = (persistence?: string): void => {
     for (const mode of ['memory', persistence]) {
         try {
             const storage = getSurveyStorage(mode)
-            getSurveyKeys(storage, true).forEach((key) => storage.removeItem(key))
+            getSurveyKeys(storage).forEach((key) => storage.removeItem(key))
         } catch {
             // localStorage is not always available (e.g. in cross-origin iframes); this is best-effort.
         }
@@ -102,7 +102,7 @@ export const migrateSurveyStorage = (from?: string, to?: string): void => {
         if (source === target) {
             return
         }
-        getSurveyKeys(source, true).forEach((key) => {
+        getSurveyKeys(source).forEach((key) => {
             try {
                 const value = source.getItem(key)
                 if (!isNull(value)) {

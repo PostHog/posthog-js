@@ -184,8 +184,6 @@ describe.each(['memory', 'cookie'])('survey events and renderer with %s persiste
     beforeEach(() => {
         localStorage.clear()
         createSurveys(persistence).reset()
-        // reset() keeps abandoned markers, so drop the one left by the previous case.
-        getSurveyStorage(persistence).removeItem('abandonedSurvey_survey')
     })
 
     afterEach(cleanup)

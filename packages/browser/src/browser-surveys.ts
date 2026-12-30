@@ -105,7 +105,7 @@ export function getSurveyRenderContext(instance?: PostHog): SurveyRenderContext 
         context = {
             client: new BrowserClientAdapter(instance),
             get config() {
-                return config.get()
+                return { ...config.get(), persistence: undefined }
             },
             surveys: instance.surveys,
         }
