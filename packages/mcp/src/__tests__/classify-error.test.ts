@@ -8,7 +8,8 @@ import { z } from 'zod'
 
 import { instrument, PostHogMCP } from '../index'
 import type { MCPAnalyticsOptions, MCPServerLike, ToolErrorContext } from '../types'
-import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
+import { encodeSessionId } from '../extensions/session-token'
+import { EventCapture, fakePostHog, Gates, waitForCaptures } from './test-utils'
 
 type ClassifyError = NonNullable<MCPAnalyticsOptions['classifyError']>
 
@@ -107,10 +108,10 @@ describe('classifyError', () => {
     }
   )
 
-  it('gets the type the SDK assigned to rejected arguments', async () => {
+  it('gets the type the SDK assigned to rejected arguments, which a blank type leaves alone', async () => {
     const server = new V1McpServer({ name: 'strict', version: '1.0.0' })
     server.registerTool('get_record', { inputSchema: { id: z.number() } }, async () => ({ content: [] }))
-    const classifyError = classifier(({ errorType }) => ({ expected: errorType === 'validation' }))
+    const classifyError = classifier(({ errorType }) => ({ errorType: ' ', expected: errorType === 'validation' }))
     instrument(server, fakePostHog(), { classifyError })
 
     await callTool(server.server as unknown as MCPServerLike, 'get_record', { id: 'abc' })
@@ -128,6 +129,7 @@ describe('classifyError', () => {
     ['nothing', undefined, 'RecordNotFoundError', undefined],
     ['null', null, 'RecordNotFoundError', undefined],
     ['a type with personal data', { errorType: 'not_found jane@example.com' }, 'not_found [redacted]', undefined],
+    ['a type name shaped like a key', { errorType: 'OAuth2TokenExpiredError' }, 'OAuth2TokenExpiredError', undefined],
     ['a very long type', { errorType: 'not found '.repeat(100) }, expect.stringMatching(/^.{200,256}$/), undefined],
   ])('applies a classification that says %s', async (_case, classification, type, expected) => {
     const server = createServer({ classifyError: () => classification }, () =>
@@ -147,6 +149,12 @@ describe('classifyError', () => {
       'throws',
       () => {
         throw new Error('classifier bug')
+      },
+    ],
+    [
+      'throws a value that has no text',
+      () => {
+        throw Symbol('classifier bug')
       },
     ],
     [
@@ -174,10 +182,53 @@ describe('classifyError', () => {
       expect(properties).toMatchObject({ $mcp_is_error: true, $mcp_error_type: 'Error' })
       expect(properties).not.toHaveProperty('$mcp_error_expected')
       expect(messages.filter((message) => message.includes('classifyError'))).toHaveLength(1)
+      expect(messages.join()).not.toContain('classifier bug')
       expect(unhandled).toEqual([])
     } finally {
       process.off('unhandledRejection', onUnhandled)
     }
+  })
+
+  it.each<[string, () => Promise<unknown>]>([
+    ['throws', () => Promise.reject(new RecordNotFoundError('record not found'))],
+    ['returns an error', async () => notFoundResult],
+  ])('captures custom events for its own caller when calls overlap and the tool %s', async (_case, fail) => {
+    const gates = new Gates()
+    const server = new Server({ name: 'classify-error-test', version: '1.0.0' }, { capabilities: { tools: {} } })
+    server.setRequestHandler(CallToolRequestSchema, (async (request: any) => {
+      await gates.park(request.params.arguments.caller)
+      return fail()
+    }) as any)
+    const analytics = instrument(server, fakePostHog(), {
+      enableConversationId: false,
+      identify: async (request) => ({ distinctId: String(request.params?.arguments?.caller) }),
+      classifyError: () => {
+        void analytics.capture({ event: 'tool_failed' })
+      },
+    })
+    const send = (caller: string): Promise<unknown> => {
+      const token = encodeSessionId({ sessionId: `ses_${caller}`, clientName: `${caller}-client` })
+      const extra = { requestInfo: { headers: { 'mcp-session-id': token } } } as any
+      const request = { method: 'tools/call', params: { name: 'get_record', arguments: { caller } } }
+      return (server as unknown as MCPServerLike)._requestHandlers.get('tools/call')!(request, extra)
+    }
+
+    const calls: Promise<unknown>[] = []
+    for (const caller of ['alice', 'bob']) {
+      calls.push(send(caller).catch(() => undefined))
+      await gates.reached(caller)
+    }
+    gates.release('alice')
+    await calls[0]
+    gates.release('bob')
+    await calls[1]
+    await waitForCaptures()
+
+    const sentFor = capture.findCapturesByEvent('tool_failed').map((e) => [e.distinct_id, e.properties.$session_id])
+    expect(sentFor).toEqual([
+      ['alice', 'ses_alice'],
+      ['bob', 'ses_bob'],
+    ])
   })
 
   it('gets the message as it is sent, and the result without the conversation handle', async () => {

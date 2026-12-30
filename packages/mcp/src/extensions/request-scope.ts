@@ -150,6 +150,19 @@ export async function runInRequestScope<R>(
   )
 }
 
+/** Runs a synchronous host callback after the tool, in the scope of the call `prepared` describes, whose session is settled. */
+export function runInSettledScope<R>(
+  data: MCPAnalyticsData,
+  { event, requestAttribution }: { event: McpEvent; requestAttribution: SessionInfo },
+  fn: () => R
+): R {
+  if (!scopes || !event.sessionId) {
+    return fn()
+  }
+  const { sessionId, sessionSource } = event
+  return scopes.run({ data, sessionId, sessionSource, attribution: requestAttribution }, fn)
+}
+
 export function currentRequestScope(data: MCPAnalyticsData): RequestScope | undefined {
   const scope = scopes?.getStore()
   return scope?.data === data ? scope : undefined

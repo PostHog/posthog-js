@@ -43,6 +43,11 @@ export function sanitizeFreeText(value: string): string {
   return sanitizeCoreFreeText(value, VALUE_OPTIONS)
 }
 
+/** A label the host wrote: free text, but the random-key check would read `OAuth2TokenExpiredError` as a key. */
+export function sanitizeLabel(value: string): string {
+  return sanitizeCoreFreeText(value, NAME_OPTIONS)
+}
+
 export function sanitizeFreeTextValue(value: unknown): unknown {
   return sanitizeCoreFreeTextValue(value, VALUE_OPTIONS)
 }

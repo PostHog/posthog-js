@@ -58,7 +58,7 @@ import type { LoggerFn } from './logger'
 import { buildCapturedMcpParameters } from './mcp-payloads'
 import { readRequestHandlerMethod } from './mcp-sdk-compat'
 import { getRequestHeaders } from './request-headers'
-import { runInRequestScope, type PendingCustomEvents } from './request-scope'
+import { runInRequestScope, runInSettledScope, type PendingCustomEvents } from './request-scope'
 import {
   beginToolCall,
   deriveSessionIdFromMCPSession,
@@ -741,7 +741,7 @@ function publishSuccessfulToolEvent(
       setEventError(event, withholdsErrorText(data), capturedError ?? resultError, resultError)
       event.errorStatus = httpStatus(capturedError)
       event.errorType ??= clientErrorType(capturedError ?? resultError)
-      classifyToolError(event, data, capturedError ?? resultError)
+      runInSettledScope(data, preparedEvent, () => classifyToolError(event, data, capturedError ?? resultError))
     } else {
       event.isError = false
     }
@@ -772,7 +772,7 @@ function publishFailedToolEvent(
     setEventError(event, withholdsErrorText(data), error)
     event.errorStatus = httpStatus(error)
     event.errorType ??= clientErrorType(error)
-    classifyToolError(event, data, error)
+    runInSettledScope(data, preparedEvent, () => classifyToolError(event, data, error))
     captureEvent(server, event, data.logger, requestAttribution)
   } catch (publishError) {
     data.logger(`Warning: PostHog MCP analytics failed to publish failed tool event - ${publishError}`)

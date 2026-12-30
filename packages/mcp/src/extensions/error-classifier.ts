@@ -39,8 +39,9 @@ export function classifyToolError(event: McpEvent, data: MCPAnalyticsData, error
     if (typeof expected === 'boolean') {
       event.errorExpected = expected
     }
-  } catch (e) {
-    data.logger(`classifyError callback error: ${e}`)
+  } catch {
+    // Not what it threw, which can repeat the tool's failure text.
+    data.logger('classifyError threw, so its value is ignored')
   }
 }
 
