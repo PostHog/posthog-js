@@ -20,9 +20,10 @@ const WORD_END = /[\s<>"]/
 const JWT_OPENING = 'eyJ'
 /** Each layer costs one more pass over the word. */
 const MAX_ENCODING_DEPTH = 8
-const OPEN_AUTHORITY = /[\\/]{2}[^\\/?#]*$/
-/** A special scheme needs no `//`, and reads `\` as `/`. */
-const OPEN_SPECIAL_AUTHORITY = /(?:https?|wss?|ftp):[\\/]*[^\\/?#]*$/i
+/** A backslash does not end one: it can open a JSON escape, which the scan can cut in two. */
+const OPEN_AUTHORITY = /[\\/]{2}[^/?#]*$/
+/** A special scheme needs no `//`. */
+const OPEN_SPECIAL_AUTHORITY = /(?:https?|wss?|ftp):[\\/]*[^/?#]*$/i
 
 function isRecord(value: unknown): value is JsonRecord {
   return !!value && typeof value === 'object' && !Array.isArray(value)
