@@ -210,33 +210,94 @@ export class CanvasManager {
 
     // WebGPU discards the current texture on presentation. An independent
     // rAF can run before the app draws and overwrite a good frame with blank
-    // pixels. Sample at the end of the app's draw callback, before presentation.
+    // pixels. Sample after queue submission, before presentation.
     let workerErrored = false;
     const timeBetweenSnapshots = 1000 / fps;
+    const observedWebGPUCanvases = new WeakSet<HTMLCanvasElement>();
     const webGPUFrames = new WeakMap<HTMLCanvasElement, number>();
+    const pendingWebGPUCanvases = new Set<HTMLCanvasElement>();
+    let webGPUFlushScheduled = false;
+
+    const flushWebGPUCanvases = () => {
+      webGPUFlushScheduled = false;
+      if (this.torndown || workerErrored || win.document?.hidden) {
+        pendingWebGPUCanvases.clear();
+        return;
+      }
+      const canvases = Array.from(pendingWebGPUCanvases);
+      pendingWebGPUCanvases.clear();
+      const now = performance.now();
+      for (const canvas of canvases) {
+        if (
+          !canvas.isConnected ||
+          canvas.ownerDocument !== win.document ||
+          isBlockedIncludingShadowHosts(canvas, blockClass, blockSelector)
+        ) {
+          continue;
+        }
+        const last = webGPUFrames.get(canvas);
+        if (last !== undefined && now - last < timeBetweenSnapshots) {
+          continue;
+        }
+        const id = this.mirror.getId(canvas);
+        if (id === -1 || snapshotInProgressMap.get(id)) {
+          continue;
+        }
+        webGPUFrames.set(canvas, now);
+        void captureCanvas(canvas);
+      }
+    };
+
+    const scheduleWebGPUFlush = () => {
+      if (
+        webGPUFlushScheduled ||
+        pendingWebGPUCanvases.size === 0 ||
+        this.torndown ||
+        workerErrored ||
+        win.document?.hidden
+      ) {
+        return;
+      }
+      webGPUFlushScheduled = true;
+      queueMicrotask(flushWebGPUCanvases);
+    };
+
+    const hasWebGPUSubmitHook =
+      typeof (
+        win as IWindow & {
+          GPUQueue?: { prototype?: { submit?: unknown } };
+        }
+      ).GPUQueue?.prototype?.submit === 'function';
+
     const canvasContextReset = initCanvasContextObserver(
       win,
       blockClass,
       blockSelector,
       true,
       (canvas) => {
-        if (workerErrored) return;
-        const now = performance.now();
+        observedWebGPUCanvases.add(canvas);
+        if (
+          this.torndown ||
+          workerErrored ||
+          win.document?.hidden ||
+          !canvas.isConnected ||
+          canvas.ownerDocument !== win.document
+        ) {
+          return;
+        }
         const last = webGPUFrames.get(canvas);
-        if (last !== undefined && now - last < timeBetweenSnapshots) return;
-        webGPUFrames.set(canvas, now);
-        queueMicrotask(() => {
-          if (
-            this.torndown ||
-            workerErrored ||
-            !canvas.isConnected ||
-            isBlockedIncludingShadowHosts(canvas, blockClass, blockSelector)
-          ) {
-            return;
-          }
-          void captureCanvas(canvas);
-        });
+        if (
+          last !== undefined &&
+          performance.now() - last < timeBetweenSnapshots
+        ) {
+          return;
+        }
+        pendingWebGPUCanvases.add(canvas);
+        if (!hasWebGPUSubmitHook) {
+          scheduleWebGPUFlush();
+        }
       },
+      scheduleWebGPUFlush,
     );
 
     const snapshotInProgressMap: Map<number, boolean> = new Map();
@@ -251,6 +312,8 @@ export class CanvasManager {
     try {
       worker = new ImageBitmapDataURLWorker() as ImageBitmapDataURLRequestWorker;
     } catch (error) {
+      workerErrored = true;
+      pendingWebGPUCanvases.clear();
       warnCanvasCapture(
         `disabled because the encode worker did not start. ${CSP_BLOB_HINT}`,
         error,
@@ -264,6 +327,7 @@ export class CanvasManager {
 
     worker.onerror = (error) => {
       workerErrored = true;
+      pendingWebGPUCanvases.clear();
       warnCanvasCapture(
         `stopped because the encode worker failed. ${CSP_BLOB_HINT}`,
         error,
@@ -471,7 +535,7 @@ export class CanvasManager {
       lastSnapshotTime = timestamp;
 
       getCanvas().forEach((canvas) => {
-        if (!webGPUFrames.has(canvas)) void captureCanvas(canvas);
+        if (!observedWebGPUCanvases.has(canvas)) void captureCanvas(canvas);
       });
       rafId = requestAnimationFrame(takeCanvasSnapshots);
     };
@@ -479,6 +543,7 @@ export class CanvasManager {
     rafId = requestAnimationFrame(takeCanvasSnapshots);
 
     this.resetObservers = () => {
+      pendingWebGPUCanvases.clear();
       canvasContextReset();
       cancelAnimationFrame(rafId);
       // a dedicated worker is not terminated by becoming unreachable; without

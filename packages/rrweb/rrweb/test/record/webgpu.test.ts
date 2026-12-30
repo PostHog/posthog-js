@@ -260,10 +260,19 @@ describe('record webgpu snapshots', function (this: ISuite) {
 });
 
 it('replays changing WebGPU pixels when recording starts before the render loop', async () => {
-  // SwiftShader runs Chromium's real WebGPU API on GPU-less CI hosts.
-  const browser = await launchPuppeteer({
-    args: ['--no-sandbox', '--enable-unsafe-webgpu', '--use-angle=swiftshader'],
-  });
+  // SwiftShader Vulkan runs Chromium's real WebGPU API on GPU-less Linux CI hosts.
+  const args =
+    process.platform === 'linux'
+      ? [
+          '--no-sandbox',
+          '--enable-unsafe-webgpu',
+          '--enable-features=Vulkan',
+          '--use-vulkan=swiftshader',
+          '--enable-unsafe-swiftshader',
+          '--disable-gpu-sandbox',
+        ]
+      : ['--no-sandbox', '--enable-unsafe-webgpu'];
+  const browser = await launchPuppeteer({ args });
   try {
     const page = await browser.newPage();
     // WebGPU requires a secure context.
@@ -285,11 +294,15 @@ it('replays changing WebGPU pixels when recording starts before the render loop'
           Replayer: typeof import('../../src/replay').Replayer;
         };
       };
-      const adapter = await navigator.gpu.requestAdapter();
+      const adapter =
+        (await navigator.gpu?.requestAdapter()) ??
+        (await navigator.gpu?.requestAdapter({ forceFallbackAdapter: true }));
       if (!adapter) throw new Error('WebGPU adapter unavailable');
       const device = await adapter.requestDevice();
       const events: eventWithTime[] = [];
-      const original = GPUCanvasContext.prototype.getCurrentTexture;
+      const originalGetCurrentTexture =
+        GPUCanvasContext.prototype.getCurrentTexture;
+      const originalSubmit = GPUQueue.prototype.submit;
       const stop = rrweb.record({
         recordCanvas: true,
         sampling: { canvas: 10 },
@@ -308,18 +321,23 @@ it('replays changing WebGPU pixels when recording starts before the render loop'
 
       // Register after rrweb so that sampling at the start of rAF would
       // read the discarded previous texture before the app submits its draw.
+      // For the green phase, await a resolved promise between getCurrentTexture()
+      // and queue.submit() to verify capture waits for deferred submission.
       const start = performance.now();
       await new Promise<void>((resolve) => {
-        function render(now: number) {
+        async function render(now: number) {
+          const isGreen = now - start >= 500;
+          const view = context.getCurrentTexture().createView();
+          if (isGreen) await Promise.resolve();
           const encoder = device.createCommandEncoder();
           encoder
             .beginRenderPass({
               colorAttachments: [
                 {
-                  view: context.getCurrentTexture().createView(),
+                  view,
                   loadOp: 'clear',
                   storeOp: 'store',
-                  clearValue: now - start < 500 ? [1, 0, 0, 1] : [0, 1, 0, 1],
+                  clearValue: isGreen ? [0, 1, 0, 1] : [1, 0, 0, 1],
                 },
               ],
             })
@@ -332,8 +350,14 @@ it('replays changing WebGPU pixels when recording starts before the render loop'
       });
       stop();
       device.destroy();
-      if (GPUCanvasContext.prototype.getCurrentTexture !== original) {
+      if (
+        GPUCanvasContext.prototype.getCurrentTexture !==
+        originalGetCurrentTexture
+      ) {
         throw new Error('Recorder did not restore getCurrentTexture');
+      }
+      if (GPUQueue.prototype.submit !== originalSubmit) {
+        throw new Error('Recorder did not restore GPUQueue.submit');
       }
 
       const player = new rrweb.Replayer(events, { UNSAFE_replayCanvas: true });

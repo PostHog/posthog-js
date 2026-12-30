@@ -33,6 +33,11 @@ type WebGPUCanvasLike = {
 type WebGPUCanvasContextLike = {
   canvas?: unknown;
   configure?: (configuration: GPUCanvasConfigurationLike) => void;
+  getCurrentTexture?: () => unknown;
+};
+
+type WebGPUQueueLike = {
+  submit?: (commandBuffers: Iterable<unknown>) => void;
 };
 
 function getNormalizedContextName(contextType: string) {
@@ -75,14 +80,16 @@ function initCanvasWebGPUContextObserver(
   blockSelector: string | null,
   handlers: listenerHandler[],
   onTexture?: (canvas: HTMLCanvasElement) => void,
+  onSubmit?: () => void,
 ): void {
-  const GPUCanvasContext = (
-    win as IWindow & {
-      GPUCanvasContext?: {
-        prototype?: WebGPUCanvasContextLike;
-      };
-    }
-  ).GPUCanvasContext;
+  const { GPUCanvasContext, GPUQueue } = win as IWindow & {
+    GPUCanvasContext?: {
+      prototype?: WebGPUCanvasContextLike;
+    };
+    GPUQueue?: {
+      prototype?: WebGPUQueueLike;
+    };
+  };
 
   if (
     !GPUCanvasContext?.prototype ||
@@ -91,7 +98,10 @@ function initCanvasWebGPUContextObserver(
     return;
   }
 
-  if (onTexture) {
+  if (
+    onTexture &&
+    typeof GPUCanvasContext.prototype.getCurrentTexture === 'function'
+  ) {
     handlers.push(
       patch(
         GPUCanvasContext.prototype,
@@ -99,9 +109,37 @@ function initCanvasWebGPUContextObserver(
         (original: () => unknown) =>
           function (this: WebGPUCanvasContextLike) {
             const texture = original.call(this);
-            const canvas = getCanvasFromWebGPUContext(this);
-            if (canvas && isCanvasNode(canvas)) onTexture(canvas);
+            try {
+              const canvas = getCanvasFromWebGPUContext(this);
+              if (canvas && isCanvasNode(canvas)) onTexture(canvas);
+            } catch {
+              // Never break the host page's WebGPU rendering.
+            }
             return texture;
+          },
+      ),
+    );
+  }
+
+  if (onSubmit && typeof GPUQueue?.prototype?.submit === 'function') {
+    handlers.push(
+      patch(
+        GPUQueue.prototype,
+        'submit',
+        (
+          original: (
+            this: WebGPUQueueLike,
+            commandBuffers: Iterable<unknown>,
+          ) => void,
+        ) =>
+          function (this: WebGPUQueueLike, commandBuffers: Iterable<unknown>) {
+            const result = original.call(this, commandBuffers);
+            try {
+              onSubmit();
+            } catch {
+              // Never break the host page's WebGPU submission.
+            }
+            return result;
           },
       ),
     );
@@ -160,6 +198,7 @@ export default function initCanvasContextObserver(
   blockSelector: string | null,
   setPreserveDrawingBufferToTrue: boolean,
   onWebGPUTexture?: (canvas: HTMLCanvasElement) => void,
+  onWebGPUSubmit?: () => void,
 ): listenerHandler {
   const handlers: listenerHandler[] = [];
   try {
@@ -170,6 +209,7 @@ export default function initCanvasContextObserver(
         blockSelector,
         handlers,
         onWebGPUTexture,
+        onWebGPUSubmit,
       );
     }
 

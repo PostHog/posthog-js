@@ -45,11 +45,22 @@ class FakeGPUCanvasContext {
   configure(configuration: { usage?: number }) {
     this.canvas.__lastWebGPUConfigure = configuration;
   }
+
+  getCurrentTexture() {
+    return { label: 'fake-texture' };
+  }
+}
+
+class FakeGPUQueue {
+  submit(_commandBuffers: Iterable<unknown>) {
+    // noop
+  }
 }
 
 const createFakeWindow = () => ({
   HTMLCanvasElement: FakeCanvasElement,
   GPUCanvasContext: FakeGPUCanvasContext,
+  GPUQueue: FakeGPUQueue,
   GPUTextureUsage: {
     COPY_SRC: 0x100,
     TEXTURE_BINDING: 0x400,
@@ -296,6 +307,75 @@ describe('initCanvasContextObserver', () => {
     ).toBe('webgl');
     expect(contextAttributes.preserveDrawingBuffer).toBe(true);
     expect(getContext).toHaveBeenCalledWith('webgl', contextAttributes);
+
+    restore();
+  });
+
+  it('observes getCurrentTexture and GPUQueue.submit and restores both on teardown', () => {
+    const win = createFakeWindow();
+    const originalGetCurrentTexture =
+      FakeGPUCanvasContext.prototype.getCurrentTexture;
+    const originalSubmit = FakeGPUQueue.prototype.submit;
+    const onTexture = vi.fn();
+    const onSubmit = vi.fn();
+
+    const restore = initCanvasContextObserver(
+      win as unknown as Parameters<typeof initCanvasContextObserver>[0],
+      'rr-block',
+      null,
+      true,
+      onTexture,
+      onSubmit,
+    );
+
+    const canvas = new FakeCanvasElement();
+    const context = canvas.getContext('webgpu') as FakeGPUCanvasContext;
+    const queue = new FakeGPUQueue();
+
+    const texture = context.getCurrentTexture();
+    expect(texture).toEqual({ label: 'fake-texture' });
+    expect(onTexture).toHaveBeenCalledTimes(1);
+    expect(onTexture).toHaveBeenCalledWith(canvas);
+
+    queue.submit([]);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+
+    // OffscreenCanvas-backed contexts are ignored by onTexture.
+    const offscreenContext = new FakeGPUCanvasContext(
+      new FakeOffscreenCanvas(),
+    );
+    offscreenContext.getCurrentTexture();
+    expect(onTexture).toHaveBeenCalledTimes(1);
+
+    restore();
+
+    expect(FakeGPUCanvasContext.prototype.getCurrentTexture).toBe(
+      originalGetCurrentTexture,
+    );
+    expect(FakeGPUQueue.prototype.submit).toBe(originalSubmit);
+  });
+
+  it('does not break host WebGPU calls when observer callbacks throw', () => {
+    const win = createFakeWindow();
+    const restore = initCanvasContextObserver(
+      win as unknown as Parameters<typeof initCanvasContextObserver>[0],
+      'rr-block',
+      null,
+      true,
+      () => {
+        throw new Error('texture callback error');
+      },
+      () => {
+        throw new Error('submit callback error');
+      },
+    );
+
+    const canvas = new FakeCanvasElement();
+    const context = canvas.getContext('webgpu') as FakeGPUCanvasContext;
+    const queue = new FakeGPUQueue();
+
+    expect(() => context.getCurrentTexture()).not.toThrow();
+    expect(() => queue.submit([])).not.toThrow();
 
     restore();
   });
