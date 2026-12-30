@@ -963,4 +963,126 @@ describe('CanvasManager WebGPU capture guards', () => {
     await flushMicrotasks();
     expect(createImageBitmap).toHaveBeenCalledTimes(1);
   });
+
+  it('invalidates pending reads and throttles re-checks when a WebGPU canvas is blocked during acquisition', async () => {
+    const doc = {
+      hidden: false,
+      documentElement: {},
+      querySelectorAll: vi.fn(() => []),
+    };
+    let deliver!: () => void;
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    const win = {
+      ResizeObserver: class {
+        constructor(callback: () => void) {
+          deliver = callback;
+        }
+        observe = observe;
+        disconnect = disconnect;
+      },
+      document: doc,
+      OffscreenCanvas: class {},
+    };
+    const mirror = createMirror();
+    let blocked = false;
+    const canvas = makeWebGPUCanvas(doc);
+    (canvas as unknown as { classList: { contains: () => boolean } }).classList =
+      { contains: () => blocked };
+    mirror.add(canvas, {
+      id: 11,
+      type: 2,
+      tagName: 'canvas',
+      attributes: {},
+      childNodes: [],
+    });
+
+    new CanvasManager({
+      recordCanvas: true,
+      mutationCb: vi.fn(),
+      win: win as never,
+      blockClass: 'rr-block',
+      blockSelector: null,
+      mirror,
+      sampling: 1,
+      dataURLOptions: {},
+    });
+
+    // Queue a pending frame, then block and acquire a private frame, then unblock before paint.
+    contextObserverControl.onWebGPUTexture!(canvas);
+    expect(observe).toHaveBeenCalledTimes(1);
+
+    blocked = true;
+    contextObserverControl.onWebGPUTexture!(canvas);
+    expect(disconnect).toHaveBeenCalledTimes(1);
+
+    // Subsequent blocked frames within the FPS window must not re-observe or re-check.
+    contextObserverControl.onWebGPUTexture!(canvas);
+    expect(observe).toHaveBeenCalledTimes(1);
+
+    blocked = false;
+    deliver();
+    await flushMicrotasks();
+    expect(createImageBitmap).not.toHaveBeenCalled();
+  });
+
+  it('flushes via microtask instead of observing documentElement when drawing inside ResizeObserver', async () => {
+    const doc = {
+      hidden: false,
+      documentElement: {},
+      querySelectorAll: vi.fn(() => []),
+    };
+    const callbacks: ResizeObserverCallback[] = [];
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    class FakeResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        callbacks.push(cb);
+      }
+      observe = observe;
+      disconnect = disconnect;
+    }
+    const win = {
+      ResizeObserver: FakeResizeObserver,
+      document: doc,
+      OffscreenCanvas: class {},
+    };
+    const mirror = createMirror();
+    const canvas = makeWebGPUCanvas(doc);
+    mirror.add(canvas, {
+      id: 12,
+      type: 2,
+      tagName: 'canvas',
+      attributes: {},
+      childNodes: [],
+    });
+
+    const manager = new CanvasManager({
+      recordCanvas: true,
+      mutationCb: vi.fn(),
+      win: win as never,
+      blockClass: 'rr-block',
+      blockSelector: null,
+      mirror,
+      sampling: 10,
+      dataURLOptions: {},
+    });
+
+    // App creates a ResizeObserver that draws on the WebGPU canvas inside its callback.
+    const appObserver = new win.ResizeObserver(() => {
+      contextObserverControl.onWebGPUTexture!(canvas);
+    });
+    expect(appObserver).toBeInstanceOf(FakeResizeObserver);
+
+    // Deliver the app's ResizeObserver callback.
+    callbacks[0]([], appObserver as unknown as ResizeObserver);
+    expect(observe).not.toHaveBeenCalled();
+
+    await flushMicrotasks();
+    expect(createImageBitmap).toHaveBeenCalledTimes(1);
+    expect(workerControl.instances[0].postMessage).toHaveBeenCalledTimes(1);
+
+    manager.reset();
+    expect(win.ResizeObserver).toBe(FakeResizeObserver);
+  });
 });
