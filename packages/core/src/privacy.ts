@@ -55,53 +55,55 @@ const URL_AUTHORITY_PATTERN = /^(?:[a-z][a-z0-9+.-]{0,63}:)?\/\//i
 /** The scheme and authority of an address, either of which may be missing. */
 const URL_ORIGIN_PATTERN = /^(?:[a-z][a-z0-9+.-]*:)?(?:\/\/[^/\\]*)?/i
 const MAX_SCHEME_LENGTH = 64
-/** Where an authority can start: at its `//`, or at a scheme that a parser reads one after without `//`. */
-const AUTHORITY_SEARCH = /\/\/|(?:https?|wss?|ftp):(?!\/\/)/gi
-/** The field separators. `?` and `#` are structural only as delimiters — see {@link readStructure}. */
-const URL_FIELD_CHARACTERS = '=&'
+
+// The patterns below read text that is only judged, never captured; see `readsAs`.
+
+/** The marker, as a pass before this one writes it or as a URL holds it. */
+const MARKER = String.raw`(?:\[|%(?:25)*5B)redacted(?:\]|%(?:25)*5D)`
+/** A field's value after masking. The personal data pass writes the marker without escapes, inside a value too. */
+const MASKED_VALUE_PATTERN = /=%5Bredacted%5D/g
+/** The marker where masking puts it: as user info, or as all of a path, a key or a value. */
+const MASKED_PATTERN = /* @__PURE__ */ (() => new RegExp(`(^|[/=?#&])${MARKER}(?:@|(?=[^\\w/]|$))`, 'gi'))()
 /**
- * Where user info shows: at its `@`, or at a `:` in an authority that no port
- * follows, unless the host is an IPv6 address. The personal data pass can read the end of a password as an email
- * (`//user:long-pass@host.com`), so its marker counts as the `@` it replaced. The
- * marker's `]` may be split off as trailing punctuation.
+ * A `:` in an authority that no port follows, so a password comes after it. Each try
+ * stops at the next scheme, which is a start of its own, so a long run of schemes
+ * stays linear, and the lazy repeat keeps a long string off the stack.
+ * `Net::HTTP::Post` is code, so `http::` is no scheme.
  */
-// Each try stops at the next scheme, which is a start of its own, so a long run of
-// schemes stays linear, and a lazy repeat keeps a long string off the stack.
-// `Net::HTTP::Post` is code, so `http::` is no scheme.
-const PASSWORD_PATTERN =
-  /(?:\/\/|(?:https?|wss?|ftp):(?!:)[\\/]?)(?!\[[\da-f:.]+\](?::\d*)?(?:[\\/\s]|$))(?:(?!(?:https?|wss?|ftp):)[^\\/\s])*?(?:https?|wss?|ftp)?:(?!\d*(?:[\\/\s]|$)|\d+%(?:25)*(?:2f|5c|3f|23))/i
-const USER_INFO_PATTERN = /* @__PURE__ */ (() => new RegExp(`@|\\[redacted|${PASSWORD_PATTERN.source}`, 'i'))()
-/** What makes an address more than scheme, host and path; see {@link isPlainAddress}. */
-const NOT_PLAIN_PATTERN = /* @__PURE__ */ (() => new RegExp(`[?#;&=]|${USER_INFO_PATTERN.source}`, 'i'))()
-/** The `@` that can end user info, or the marker that replaced it. */
-const USER_INFO_END_PATTERN = /@|\[redacted/
-/** A field's name: what stands before a `=`, after a separator, a delimiter, or the legacy `;`. */
-const FIELD_NAME_PATTERN = /(?:^|[?#&;])([^=?#&;]*)=/g
+const PASSWORD_AFTER = String.raw`(?!\[[\da-f:.]+\](?::\d*)?(?:[\\/\s]|$))(?:(?!(?:https?|wss?|ftp):)[^\\/\s@])*?(?:https?|wss?|ftp)?:(?!\d*(?:[\\/\s?#&\])]|$)|\d+%(?:25)*(?:2f|5c|3f|23))`
+const SCHEME_BEFORE = String.raw`(?:https?|wss?|ftp):(?!:)[\\/]*|[a-z0-9+.-]{2}:[\\/]{2}`
+const PASSWORD_PATTERN = /* @__PURE__ */ (() => new RegExp(`(?:${SCHEME_BEFORE}|//)${PASSWORD_AFTER}`, 'i'))()
+/** The same after a scheme only: `//go:build` is code. */
+const URL_PASSWORD_PATTERN = /* @__PURE__ */ (() => new RegExp(`(?:${SCHEME_BEFORE})${PASSWORD_AFTER}`, 'i'))()
+/**
+ * User info up to its `@`, after `//` in any mix of slashes and backslashes, which a
+ * parser can all read as `//`. After backslashes without a scheme it needs a `:`, which
+ * no name in a Windows path can hold. The scheme has two characters or more, because `C:` is a
+ * drive. `\\\\n` is a line break in JSON inside JSON, as in `stack:\\\\nfoo@app.js`. The
+ * personal data pass can read the end of a password as an email
+ * (`//user:long-pass@host.com`), so its marker counts as the `@` it replaced.
+ */
+const USER_INFO_PATTERN = /* @__PURE__ */ (() =>
+  new RegExp(
+    String.raw`(?!\\\\[nrt])[\\/]{2}[^\\/\s@:?#]*:[^\\/\s@?#]*(?:@|\[redacted)` +
+      String.raw`|(?:(?:https?|wss?|ftp):(?!:)[\\/]*|[a-z0-9+.-]{2}:(?!\\\\[nrt])[\\/]{2}|//)(?!${MARKER}@)(?:(?!(?:https?|wss?|ftp):)[^\\/\s@?#])+?(?:@|\[redacted)`,
+    'i'
+  ))()
+/** Where text can open an authority. A parser takes `https:host`, `https:/host` and `https:\\host` for one too. */
+const AUTHORITY_PATTERN = /[\\/]{2}|(?:https?|wss?|ftp):/i
+/** What makes an address more than scheme, host and path. */
+const NOT_PLAIN_PATTERN = /[?#;&=@]|\[redacted/
+/** A field with a value that is not masked yet: its name stands after a separator, a delimiter, or the legacy `;`. */
+const FIELD_PATTERN = /* @__PURE__ */ (() => new RegExp(`(?:^|[?#&;])([^=?#&;]*)=(?!${MARKER})`, 'gi'))()
 const ENCODED_ASCII_PATTERN = /%([0-7][0-9a-f])/gi
-const ENCODED_ASCII_PATTERN_ONCE = /%[0-7][0-9a-f]/i
-/**
- * What JSON writes for the delimiters of a URL: `\\/`, and `\\u0026` for `&`. JSON inside
- * JSON adds more backslashes; the bound keeps a long run of them linear.
- */
-const JSON_ESCAPE_PATTERN = /\\{1,8}(?:\/|u00(2[356f]|3[abdf]|40))/gi
-/** The same for any ASCII character, for text that is only read and never captured. */
-const ANY_JSON_ESCAPE_PATTERN = /\\{1,8}(?:\/|u00([0-7][0-9a-f]))/gi
-/**
- * User info after `//`, in any mix of slashes and backslashes, which a parser can all
- * read as `//`. Without a scheme it needs a `:`, which no name in a Windows path can
- * hold. The scheme has two characters or more, because `C:` is a drive.
- * `\\\\n` is a line break in JSON inside JSON, as in `stack:\\\\nfoo@app.js`.
- */
-const LEFTOVER_USER_INFO_PATTERN =
-  /(?!\\\\[nrt])[\\/]{2}[^\\/\s@:?#]*:[^\\/\s@?#]*(?:@|\[redacted)|[a-z0-9+.-]{2}:(?!\\\\[nrt])[\\/]{2}(?!(?:\[|%(?:25)*5B)redacted(?:\]|%(?:25)*5D)@)[^\\/\s@?#]+@/i
-/** What a word needs before it can hold one: an `@`, the marker that replaced it, or an escape. */
-const LEFTOVER_HINT_PATTERN = /[@%\\]|\[redacted/
-/** More layers of percent-encoding than anything real has. */
+/** What JSON writes for a `/` and for any ASCII character. The bound keeps a long run of backslashes linear. */
+const JSON_ESCAPE_PATTERN = /\\{1,8}(?:\/|u00([0-7][0-9a-f]))/gi
+/** The same for the delimiters of a URL only, for text that is captured without them. */
+const JSON_DELIMITER_PATTERN = /\\{1,8}(?:\/|u00(2[356f]|3[abdf]|40))/gi
+/** Whether text holds an escape that can hide a delimiter or a name. */
+const ESCAPE_PATTERN = /%[0-7][0-9a-f]|\\u00/i
+/** More layers of encoding than anything real has. */
 const MAX_ENCODING_DEPTH = 8
-/** Where decoded text opens an authority. A parser takes `https:host`, `https:/host` and `https:\\host` for one too. */
-const DECODED_AUTHORITY_PATTERN = /[\\/]{2}|[a-z]:[\\/]|(?:https?|wss?|ftp):/i
-/** The schemes that need no `//` in front of an authority. */
-const SPECIAL_SCHEME_PATTERN = /(?:https?|wss?|ftp):/i
 // The terminal class above also absorbs the prose punctuation that follows a URL
 // in a sentence, `'` included now that a URL can contain one. See
 // `splitTrailingPunctuation`.
@@ -214,43 +216,23 @@ function exceedsUrlFieldLimit(fields: string): boolean {
   return fields.split('&', MAX_URL_QUERY_FIELDS + 1).length > MAX_URL_QUERY_FIELDS
 }
 
-/** How much of the sanitizer one call is allowed to apply. */
-interface UrlSanitizeMode {
-  /** Sanitize a URL found in a fragment's text, rather than drop the text. Off past depth 1. */
-  allowNestedUrls: boolean
-  /** Split prose punctuation off the end. Off when the match is a whole string. */
-  stripPunctuation: boolean
-}
-
-/** Whether text holds a PostHog token, or reads as a field list with a credential: `a=1&password=x`, `/cb?code=x`. */
-function holdsNamedCredential(text: string): boolean {
-  if (redactCredentials(text) !== text) {
-    return true
-  }
-  // One name at a time: the text can be megabytes long, and a list of its fields longer.
-  const names = new RegExp(FIELD_NAME_PATTERN)
-  for (let field = names.exec(text); field; field = names.exec(text)) {
-    if (shouldRedactQueryKey(field[1].trim())) {
-      return true
-    }
-  }
-  return false
-}
-
 /**
- * Whether `text` passes `test` as written or with any number of its layers of
- * percent-encoding removed. Every layer counts: a password's own `%2F` ends the
- * address one layer too deep, and `//` shows only once decoded. The decoded text
- * only answers this question and is never captured: what `test` finds makes the
- * caller drop `text` whole. Text with more layers than it reads counts as found.
+ * Whether `text` passes `test` as written, or with any number of its layers of JSON
+ * and percent escapes removed. Every layer counts: a password's own `%2F` ends the
+ * address one layer too deep, and `//` can show only once decoded. The decoded text
+ * only answers this question and is never captured. Text with more layers than it
+ * reads passes.
  */
-function decodedMatches(text: string, test: (decoded: string) => boolean): boolean {
+function readsAs(text: string, test: (layer: string) => boolean): boolean {
+  if (!/[%\\]/.test(text)) {
+    return test(text)
+  }
   let layer = text
   for (let depth = 0; depth < MAX_ENCODING_DEPTH; depth++) {
     if (test(layer)) {
       return true
     }
-    const decoded = layer.replace(ENCODED_ASCII_PATTERN, (_escape, hex: string) => decodeHex(hex))
+    const decoded = decodeJsonEscapes(layer.replace(ENCODED_ASCII_PATTERN, (_escape, hex: string) => decodeHex(hex)))
     if (decoded === layer) {
       return false
     }
@@ -259,125 +241,94 @@ function decodedMatches(text: string, test: (decoded: string) => boolean): boole
   return true
 }
 
+function decodeJsonEscapes(text: string): string {
+  return text.includes('\\') ? text.replace(JSON_ESCAPE_PATTERN, decodeJsonEscape) : text
+}
+
+function decodeJsonEscape(_escape: string, hex?: string): string {
+  return hex ? decodeHex(hex) : '/'
+}
+
 function decodeHex(hex: string): string {
   return String.fromCharCode(parseInt(hex, 16))
 }
 
-/** Whether text holds an address with user info. */
-function holdsUserInfo(text: string): boolean {
-  const authority = text.search(DECODED_AUTHORITY_PATTERN)
-  return authority >= 0 && USER_INFO_PATTERN.test(text.slice(authority))
+/** Whether text holds a PostHog token, or reads as a field list with a credential: `a=1&password=x`, `/cb?code=x`. */
+function namesCredential(text: string): boolean {
+  if (redactCredentials(text) !== text) {
+    return true
+  }
+  // One name at a time: the text can be megabytes long, and a list of its fields longer.
+  const fields = new RegExp(FIELD_PATTERN)
+  for (let field = fields.exec(text); field; field = fields.exec(text)) {
+    if (shouldRedactQueryKey(field[1].trim())) {
+      return true
+    }
+  }
+  return false
 }
 
-/** Whether percent-escapes hide a credential in text that no field rule reads: user info or a named field. */
+/** `text` without the values that were masked, whose marker is not the end of a password. */
+function withoutMaskedValues(text: string): string {
+  return text.replace(MASKED_VALUE_PATTERN, '=')
+}
+
+/** Whether text holds an address with user info. A password's own `/` hides its end from the pattern. */
+function holdsUserInfo(text: string): boolean {
+  if (!endsUserInfo(text)) {
+    return false
+  }
+  if (USER_INFO_PATTERN.test(text)) {
+    return true
+  }
+  const password = text.search(PASSWORD_PATTERN)
+  return password >= 0 && endsUserInfo(text.slice(password))
+}
+
+function endsUserInfo(text: string): boolean {
+  return text.includes('@') || text.includes('[redacted')
+}
+
+/**
+ * Whether text shows a credential, however it is written. A named field counts only
+ * where escapes hide it: `/key=1/` in a plain path is no field, and the field rules
+ * read the rest.
+ */
+function showsCredential(text: string): boolean {
+  return (
+    readsAs(withoutMaskedValues(text), holdsUserInfo) || (ESCAPE_PATTERN.test(text) && readsAs(text, namesCredential))
+  )
+}
+
+/**
+ * The same for text that no field rule reads: a path, a name, or a word without an
+ * address. Where escapes hide an address, any `@` after it counts, because
+ * `//user:12/x@host` reads like a host, a port and a path.
+ */
 function hidesCredential(text: string): boolean {
   return (
-    ENCODED_ASCII_PATTERN_ONCE.test(text) &&
-    decodedMatches(text, (decoded) => holdsUserInfo(decoded) || holdsNamedCredential(decoded))
+    showsCredential(text) ||
+    showsOpenPassword(text) ||
+    (ESCAPE_PATTERN.test(text) && readsAs(text, holdsAuthorityThenEnd))
   )
 }
 
-/**
- * Whether an address found inside a query or fragment is only scheme, host and
- * path. Anything else there is dropped whole, never parsed: decoding made its
- * delimiters ambiguous, so a second parse of `password=pre%26secret` would
- * publish the part it got wrong. posthog-python and posthog-go share this rule.
- */
-function isPlainAddress(address: string): boolean {
-  return !decodedMatches(address, (decoded) => NOT_PLAIN_PATTERN.test(decoded))
+/** Whether anything after the start of an authority can be the end of user info. */
+function holdsAuthorityThenEnd(text: string): boolean {
+  const authority = text.search(AUTHORITY_PATTERN)
+  return authority >= 0 && endsUserInfo(text.slice(authority))
 }
 
-/** Whether `text` ends inside an authority, so user info can go on after it. */
-function endsInAuthority(text: string): boolean {
-  let start = text.length
-  while (start > 0 && !'/\\?#'.includes(text[start - 1])) {
-    start--
-  }
-  return (
-    /[:\\/][\\/]$/.test(text.slice(Math.max(0, start - 2), start)) || SPECIAL_SCHEME_PATTERN.test(text.slice(start))
-  )
+/** Whether an address was cut off in its password, before the `@`. */
+function showsOpenPassword(text: string): boolean {
+  return readsAs(text, (layer) => URL_PASSWORD_PATTERN.test(layer)) && !readsAs(text, endsUserInfo)
 }
 
-/** Whether user info that is still open can end in `text`, before a character it cannot hold. */
-function closesUserInfo(text: string): boolean {
-  const held = text.split(/[/?#]/, 1)[0]
-  // The marker counts only as the passes before this one write it, not in a URL masked earlier.
-  return USER_INFO_END_PATTERN.test(held) || decodedMatches(held, (decoded) => decoded.includes('@'))
-}
-
-/** Whether `text` holds a password with no `@` after it. */
-function holdsOpenPassword(text: string): boolean {
-  return (
-    decodedMatches(text, (decoded) => PASSWORD_PATTERN.test(decoded)) &&
-    !decodedMatches(text, (decoded) => decoded.includes('@'))
-  )
-}
-
-/**
- * Splits a field list, keeping the pieces one nested address may run through
- * together: up to the last `@` before a `/`, `?` or `#`. A password can hold a
- * literal `&`, `=` or `@` (`?url=https://user:1&a=b@host`), and its parts look
- * harmless as separate fields. `?url=https://host:1&to=b@host` reads the same, so
- * an address right before an email is masked too.
- */
-function splitFields(fields: string): string[] {
-  const pieces = fields.split('&').filter((piece) => piece !== '')
-  const closing = pieces.map(closesUserInfo)
-  const ending = pieces.map((piece) => /[/?#]/.test(piece))
-  const joined: string[] = []
-  for (let index = 0; index < pieces.length; index++) {
-    let last = index
-    // A password's own `/` ends the address early, but `user:pre/fix` is no host and port.
-    if (decodedMatches(pieces[index], (decoded) => endsInAuthority(decoded) || PASSWORD_PATTERN.test(decoded))) {
-      for (let next = index + 1; next < pieces.length; next++) {
-        if (closing[next]) {
-          last = next
-        }
-        if (ending[next]) {
-          break
-        }
-      }
-      // A password that was cut off before its `@` runs to the end.
-      if (last === index && holdsOpenPassword(pieces[index])) {
-        last = pieces.length - 1
-      }
-    }
-    joined.push(pieces.slice(index, last + 1).join('%26'))
-    index = last
-  }
-  return joined
-}
-
-/** Whether text shows the end of user info, or names a credential. */
-function showsCredential(text: string): boolean {
-  return USER_INFO_END_PATTERN.test(text) || holdsNamedCredential(text)
-}
-
-/** Whether a decoded field name holds a credential itself: an address with user info, or fields of its own. */
-function holdsCredentialInKey(key: string): boolean {
-  return decodedMatches(
-    key,
-    (decoded) =>
-      holdsUserInfo(decoded) ||
-      (URL_PATTERN.test(decoded) && USER_INFO_PATTERN.test(decoded)) ||
-      holdsNamedCredential(decoded)
-  )
-}
-
-/** Whether user info can run from an address in a field's name into its value, as in `https://user:pre=fix@host`. */
-function holdsSplitUserInfo(piece: string): boolean {
-  const separator = piece.indexOf('=')
-  return (
-    separator >= 0 &&
-    decodedMatches(piece.slice(0, separator), (decoded) => DECODED_AUTHORITY_PATTERN.test(decoded)) &&
-    closesUserInfo(piece.slice(separator + 1))
-  )
-}
-
-/** Whether `text` holds an address with a scheme that no parser accepts, as one cut off in its user info often is. */
+/** Whether no parser accepts an address with a scheme in `text`, as one cut off in its user info often is. */
 function holdsBrokenAddress(text: string): boolean {
   const address = ADDRESS_PATTERN.exec(text)?.[0]
-  if (address === undefined || address.startsWith('//')) {
+  // `Net::HTTP::Get` is code.
+  if (address === undefined || address.startsWith('//') || /^[^:]*::/.test(address)) {
     return false
   }
   try {
@@ -388,29 +339,52 @@ function holdsBrokenAddress(text: string): boolean {
   }
 }
 
-/** The sanitized value of one query or fragment field. */
-function sanitizeUrlFieldValue(key: string, value: string): string {
-  // The value goes whole when a piece of it names a credential. Splitting it
-  // would cut `?password=prefix;rest` in two and publish the tail as a bare key.
-  if (decodedMatches(key, shouldRedactQueryKey) || decodedMatches(value, holdsNamedCredential)) {
-    return REDACTED_VALUE
-  }
-  return holdsBrokenAddress(value) ||
-    decodedMatches(
-      value,
-      (decoded) => holdsUserInfo(decoded) || (URL_PATTERN.test(decoded) && NOT_PLAIN_PATTERN.test(decoded))
-    )
-    ? REDACTED_VALUE
-    : value
+/**
+ * Whether text with an address in it is more than a plain one: scheme, host and path.
+ * The rest is dropped whole, never parsed: decoding made its delimiters ambiguous, so
+ * a second parse of `password=pre%26secret` would publish the part it got wrong.
+ * posthog-python and posthog-go share this rule for a query or fragment value.
+ */
+function holdsMoreThanAddress(text: string, address: RegExp): boolean {
+  return readsAs(
+    text,
+    (layer) => address.test(layer) && (NOT_PLAIN_PATTERN.test(layer) || PASSWORD_PATTERN.test(layer))
+  )
+}
+
+/** Whether a query or fragment field has to lose its value; `piece` is the field as written. */
+function dropsFieldValue(key: string, value: string, piece: string): boolean {
+  return (
+    readsAs(key, shouldRedactQueryKey) ||
+    readsAs(value, namesCredential) ||
+    readsAs(value, holdsAuthorityThenEnd) ||
+    holdsBrokenAddress(value) ||
+    holdsMoreThanAddress(value, URL_PATTERN) ||
+    // Decoding can hide a password that was cut off: `https://user:%2Fpass`.
+    showsOpenPassword(piece)
+  )
+}
+
+/** Whether a field's name holds a credential itself, or an address whose user info can go on into the value. */
+function dropsFieldKey(key: string, piece: string): boolean {
+  const separator = piece.indexOf('=')
+  return (
+    hidesCredential(piece.slice(0, separator < 0 ? undefined : separator)) ||
+    readsAs(key, holdsAuthorityThenEnd) ||
+    holdsBrokenAddress(key) ||
+    (separator >= 0 &&
+      readsAs(piece.slice(0, separator), (layer) => AUTHORITY_PATTERN.test(layer)) &&
+      readsAs(withoutMaskedValues(piece.slice(separator)), endsUserInfo))
+  )
 }
 
 /**
- * Redacts the values of credential-named fields in one `&`-separated field list
- * — a query string or a fragment. `serialized` is only meaningful when `changed`
- * is true, so an untouched part keeps its original encoding instead of being
- * re-serialized. `lastFieldSensitive` says whether whatever follows the list
- * could be more of a credential, which is what decides both the fragment tail
- * and restored prose punctuation; see {@link sanitizeUrl}.
+ * Redacts the credentials in one `&`-separated field list — a query string or a
+ * fragment. `serialized` is only meaningful when `changed` is true, so an untouched
+ * part keeps its original encoding instead of being re-serialized.
+ * `lastFieldSensitive` says whether whatever follows the list could be more of a
+ * credential, which is what decides both the fragment tail and restored prose
+ * punctuation; see {@link maskAddress}.
  */
 function sanitizeUrlFields(
   fields: string,
@@ -420,23 +394,21 @@ function sanitizeUrlFields(
   let changed = false
   let lastFieldSensitive = false
   // Parsing drops only the empty pieces, so these line up with the parsed fields.
-  const pieces = splitFields(fields)
+  const pieces = fields.split('&').filter((piece) => piece !== '')
   let index = 0
   // Parsing decodes each field, which can turn an encoded PostHog token
   // (`%70hx_...`) into a plain one, so tokens are redacted again after decoding.
   // The parser eats one leading `?`; without one of our own it would eat the text's.
-  for (const [decodedKey, decodedValue] of new URLSearchParams(`?${pieces.join('&')}`)) {
-    // `session?.token` is code. A field without `=` has no value to redact.
+  for (const [decodedKey, decodedValue] of new URLSearchParams(`?${fields}`)) {
     const piece = pieces[index++]
+    // `session?.token` is code. A field without `=` has no value to redact.
     const isBareKey = keepBareKeys && !piece.includes('=')
     const key = redactCredentials(decodedKey)
     const value = redactCredentials(decodedValue)
     changed ||= key !== decodedKey || value !== decodedValue
-    const keyHoldsCredential = holdsCredentialInKey(key) || holdsSplitUserInfo(piece)
-    const sanitizedKey = keyHoldsCredential ? REDACTED_VALUE : key
-    // The piece shows a cut-off password that decoding hides: `https://user:%2Fpass`.
-    const dropsValue = keyHoldsCredential || holdsOpenPassword(piece.replace(/\+/g, ' '))
-    const sanitizedValue = isBareKey ? value : dropsValue ? REDACTED_VALUE : sanitizeUrlFieldValue(key, value)
+    const dropsKey = dropsFieldKey(key, piece)
+    const sanitizedKey = dropsKey ? REDACTED_VALUE : key
+    const sanitizedValue = !isBareKey && (dropsKey || dropsFieldValue(key, value, piece)) ? REDACTED_VALUE : value
     // `changed` is compared, not inferred from the key: the PostHog-token pass
     // runs first, so a value can already read `[redacted]`, and calling that a
     // change would re-serialize the field only to percent-encode it.
@@ -445,7 +417,7 @@ function sanitizeUrlFields(
     // Sensitivity is the separate question — whether what follows this field
     // could be more of a credential — and an already-redacted value is still a
     // credential's field.
-    lastFieldSensitive = rewritten || (!isBareKey && decodedMatches(key, shouldRedactQueryKey))
+    lastFieldSensitive = rewritten || (!isBareKey && readsAs(key, shouldRedactQueryKey))
     sanitized.append(sanitizedKey, sanitizedValue)
   }
   return { changed, lastFieldSensitive, serialized: sanitized.toString() }
@@ -469,201 +441,41 @@ function splitTrailingPunctuation(value: string): { address: string; suffix: str
 }
 
 /**
- * A fragment's tail, given how its head came out.
- *
- * A `?` inside a credential looks exactly like the one between a route and its
- * fields. So when the head's last field is a credential's, everything after that
- * `?` may be the rest of its value — `#password=prefix?rest` — and the
- * tail goes whole rather than being read on its own terms. An empty tail has
- * nothing to hide and stays empty. Either way it counts as a rewritten trailing
- * field, so prose punctuation after the URL goes with it for the same reason.
- */
-function sanitizeFragmentTail(
-  tail: string,
-  headLastFieldSensitive: boolean,
-  allowNestedUrls: boolean
-): { value: string; lastFieldSensitive: boolean } {
-  if (!headLastFieldSensitive) {
-    return sanitizeFragmentPart(tail, allowNestedUrls)
-  }
-  return { value: tail === '' ? '' : REDACTED_VALUE, lastFieldSensitive: true }
-}
-
-/**
- * Splits a fragment at its first `?`. `tail` is null when there is none.
+ * Sanitizes a fragment, split at its first `?`.
  *
  * Nothing is assumed about either part. Shape alone cannot tell a router's route
  * from a field list — `#/docs/id=1?token=…` puts an `=` in the route, and
  * `#/token=…&next=https://x/?page=1` puts a `/` and a `?` in a field list — so
  * each part is read as fields when it holds an `=` and as text otherwise.
+ *
+ * A `?` inside a credential looks exactly like the one between a route and its
+ * fields. So when the first part ends in a credential's field, everything after
+ * that `?` may be the rest of its value — `#password=prefix?rest` — and goes whole.
  */
-function splitFragmentParts(hash: string): { head: string; tail: string | null } {
-  const fragment = hash.slice(1)
+function sanitizeFragment(fragment: string): { value: string; lastFieldSensitive: boolean } {
   const separator = fragment.indexOf('?')
   if (separator < 0) {
-    return { head: fragment, tail: null }
+    return sanitizeFragmentPart(fragment)
   }
-  return { head: fragment.slice(0, separator), tail: fragment.slice(separator + 1) }
+  const head = sanitizeFragmentPart(fragment.slice(0, separator))
+  const rest = fragment.slice(separator + 1)
+  const tail = head.lastFieldSensitive
+    ? { value: rest === '' ? '' : REDACTED_VALUE, lastFieldSensitive: true }
+    : sanitizeFragmentPart(rest)
+  return { value: `${head.value}?${tail.value}`, lastFieldSensitive: tail.lastFieldSensitive }
 }
 
 /** One fragment part, and whether its last field was rewritten. */
-function sanitizeFragmentPart(part: string, allowNestedUrls: boolean): { value: string; lastFieldSensitive: boolean } {
-  if (!part.includes('=')) {
-    return { value: sanitizeFragmentText(part, allowNestedUrls), lastFieldSensitive: false }
+function sanitizeFragmentPart(part: string): { value: string; lastFieldSensitive: boolean } {
+  if (part.includes('=')) {
+    const fields = sanitizeUrlFields(part)
+    // Verbatim unless something was actually rewritten: only the part that changed
+    // should change encoding.
+    return { value: fields.changed ? fields.serialized : part, lastFieldSensitive: fields.lastFieldSensitive }
   }
-  const fields = sanitizeUrlFields(part)
-  // Verbatim unless something was actually rewritten: only the part that changed
-  // should change encoding.
-  return { value: fields.changed ? fields.serialized : part, lastFieldSensitive: fields.lastFieldSensitive }
-}
-
-/**
- * Sanitizes the part of a fragment that is text rather than fields — a plain
- * `#intro`, or the route in front of a field list. It is text, and text can
- * carry an address, so it gets the URL pass.
- *
- * Depth is capped at one: past it, a text that holds a URL is dropped rather than
- * descended into. That is also what stops `resource:x#resource:x#…` from
- * recursing once per `#`.
- */
-function sanitizeFragmentText(text: string, allowNestedUrls: boolean): string {
-  if (!allowNestedUrls) {
-    // A plain address stays, as in a field: `#{A::B},#{C::D}` is code, and `###` a heading.
-    return (ADDRESS_PATTERN.test(text) && !isPlainAddress(text)) || hidesCredential(text) ? REDACTED_VALUE : text
-  }
-  return sanitizeUrlsInString(text, { allowNestedUrls: false, stripPunctuation: true })
-}
-
-/**
- * Where the scheme in front of the `//` at `slashes` starts, or `slashes` when
- * there is none. Read backwards: a pattern would try a scheme at every position,
- * which takes seconds on a long base64 `data:` URI.
- */
-function schemeStart(value: string, slashes: number, from: number): number {
-  let start = slashes
-  if (value[slashes - 1] === ':') {
-    const earliest = Math.max(from, slashes - 1 - MAX_SCHEME_LENGTH)
-    for (let index = slashes - 2; index >= earliest && /[a-z0-9+.-]/i.test(value[index]); index--) {
-      if (/[a-z]/i.test(value[index])) {
-        start = index
-      }
-    }
-  }
-  return start
-}
-
-/** Where a forward walk stands inside one address. */
-interface UrlStructure {
-  query: boolean
-  fragment: boolean
-  /** The last separator or delimiter read. */
-  last: string
-}
-
-/**
- * Reads one character of an address into `seen`.
- *
- * A URL has one query delimiter and one fragment delimiter. Every other `?` or
- * `#` is ordinary text inside a value, and reading one as structural would cut
- * `?token=prefix?https://secret/…` in half at a `?` that belongs to the token.
- */
-function readStructure(character: string, seen: UrlStructure): void {
-  if (URL_FIELD_CHARACTERS.includes(character)) {
-    seen.last = character
-  } else if (character === '#' && !seen.fragment) {
-    seen.fragment = true
-    seen.last = character
-  } else if (character === '?' && !seen.query && !seen.fragment) {
-    seen.query = true
-    seen.last = character
-  }
-}
-
-/**
- * Cuts one URL-shaped match into the addresses it runs together.
- *
- * One match can hold more than one: a prose word in front of the address
- * (`Failed URL:https://…`, `a:b:https://…`), several without whitespace between
- * them (`…/doc,https://…`), or one parked in another's query or fragment
- * (`…/?download)[b](https://…`). The later address would otherwise parse as part
- * of the earlier one's path, query key, or fragment.
- *
- * Before an address's first `?` or `#`, an authority is always a new address. In
- * its fields, one right after a `=` is that field's value and stays there, for
- * the field pass to judge. So does a bare `//`: cut off, it would read the fields
- * after it as its host. An address cut off inside fields, and every later one, is
- * a piece of those fields.
- *
- * Decided in one forward walk: scanning back from each authority is quadratic on
- * a value that opens its fields once and then runs thousands of addresses together.
- */
-function splitAddresses(value: string): { text: string; inFields: boolean }[] {
-  const newStructure = (): UrlStructure => ({ query: false, fragment: false, last: '' })
-  const pieces: { text: string; inFields: boolean }[] = []
-  // Cutting at an authority without `scheme://` only matters for user info. With no
-  // sign of one from there on, a `//` is more likely base64 or code, and stays whole.
-  const lastUserInfo = Math.max(
-    value.lastIndexOf('@'),
-    value.lastIndexOf(REDACTED_VALUE),
-    value.search(PASSWORD_PATTERN)
-  )
-  let begin = 0
-  let cursor = 0
-  let inFields = false
-  let seen = newStructure()
-  let from = 0
-  const search = new RegExp(AUTHORITY_SEARCH)
-  for (let found = search.exec(value); found; found = search.exec(value)) {
-    const isSlashes = found[0] === '//'
-    const start = isSlashes ? schemeStart(value, found.index, from) : found.index
-    const isBare = value[start] === '/'
-    from = search.lastIndex
-    if ((!isSlashes || isBare) && start > lastUserInfo) {
-      continue
-    }
-    for (; cursor < start; cursor++) {
-      readStructure(value[cursor], seen)
-    }
-    const seenFields = seen.query || seen.fragment
-    if (start === begin || (seenFields && (isBare || seen.last === '='))) {
-      continue
-    }
-    // `https:` without a slash can be an address, or part of a password. Read as
-    // either, the other one leaks, so the rest goes whole: it holds an `@`.
-    if (!isSlashes && !/[\\/]/.test(value.charAt(from))) {
-      pieces.push({ text: value.slice(begin), inFields: true })
-      return pieces
-    }
-    pieces.push({ text: value.slice(begin, start), inFields })
-    inFields ||= seenFields
-    begin = start
-    seen = newStructure()
-  }
-  pieces.push({ text: value.slice(begin), inFields })
-  return pieces
-}
-
-/**
- * Redacts the credentials embedded in one URL-shaped match: the userinfo, the
- * values of credential-named query and fragment fields, and what percent-escapes
- * hide in the path.
- */
-function sanitizeUrl(value: string, mode: UrlSanitizeMode): string {
-  return splitAddresses(value)
-    .map(({ text, inFields }) =>
-      inFields ? sanitizeAddressInFields(text, mode.stripPunctuation) : sanitizeSingleUrl(text, mode)
-    )
-    .join('')
-}
-
-/** An address cut off inside another's query or fragment gets the rule a field value gets. */
-function sanitizeAddressInFields(value: string, stripPunctuation: boolean): string {
-  const { address, suffix } = stripPunctuation ? splitTrailingPunctuation(value) : { address: value, suffix: '' }
-  if (isPlainAddress(address)) {
-    return value
-  }
-  // After a `=`, the punctuation may be the end of a credential's value.
-  return REDACTED_VALUE + (address.includes('=') ? '' : suffix)
+  // `#{A::B},#{C::D}` is code, and `###` a heading, so only a `//` makes text an address here.
+  const drops = hidesCredential(part) || holdsMoreThanAddress(part, /\/\/[^/?#]/)
+  return { value: drops ? REDACTED_VALUE : part, lastFieldSensitive: false }
 }
 
 /** What `new URL()` needs in front of a relative reference, to be cut off again. */
@@ -674,46 +486,62 @@ function missingOrigin(address: string): string {
   return address.startsWith('?') || address.startsWith('#') ? 'https://relative/' : ''
 }
 
-/** {@link sanitizeUrl} for a value already known to hold exactly one address. */
-function sanitizeSingleUrl(value: string, mode: UrlSanitizeMode): string {
+/**
+ * Whether a long match is addresses run together (`https://a.test/x,https://b.test/y,…`)
+ * with nothing that could be a credential. They are not masked one by one, so any `@`
+ * counts.
+ */
+function isPlainRun(value: string): boolean {
+  const isRun = value.indexOf('://', value.indexOf('//') + 2) >= 0
+  return (
+    isRun &&
+    !readsAs(value, (layer) => namesCredential(layer) || holdsAuthorityThenEnd(layer) || PASSWORD_PATTERN.test(layer))
+  )
+}
+
+/**
+ * Masks the credentials in an address: its user info, and the values of
+ * credential-named fields. A path that shows one goes whole. Undefined when the
+ * address cannot be read, so it has to go as a whole.
+ */
+function maskAddress(value: string, stripPunctuation: boolean): string | undefined {
   // The length bound caps the work an attacker-shaped address can force, so it
   // only applies to a match that has an authority. A long authority-less match
   // is usually a data URI; it is parsed like any other, which is linear in
   // `new URL()` and still capped by the field bound below, and comes back
   // byte-for-byte when it holds nothing to redact.
   if (value.length > MAX_URL_LENGTH && URL_AUTHORITY_PATTERN.test(value)) {
-    return REDACTED_VALUE
+    return isPlainRun(value) ? value : undefined
   }
 
-  const { address, suffix } = mode.stripPunctuation ? splitTrailingPunctuation(value) : { address: value, suffix: '' }
+  const { address, suffix } = stripPunctuation ? splitTrailingPunctuation(value) : { address: value, suffix: '' }
   const origin = missingOrigin(address)
   let url: URL
   try {
     url = new URL(origin + address)
   } catch {
     // Code often looks like a relative address: `//go:build`, `${name//[[:space:]]/}`. It
-    // stays unless it shows a credential. After a scheme, a cut-off password shows none.
-    const isCode = origin !== '' || !address.includes(':')
-    return isCode && !decodedMatches(address, showsCredential) ? value : REDACTED_VALUE + suffix
+    // stays unless it shows a credential, and so does a Markdown link with a URL as its
+    // text. After a scheme, an address that was cut off in its user info shows none.
+    const isCode = origin !== '' || !address.includes(':') || /\]\([a-z]+:\/\//i.test(address)
+    return isCode && !hidesCredential(address) && !readsAs(address, namesCredential) ? value : undefined
   }
 
   const query = url.search.slice(1)
-  const hasFragment = url.hash !== ''
-  const fragment = splitFragmentParts(url.hash)
-  if (exceedsUrlFieldLimit(query) || exceedsUrlFieldLimit(fragment.head) || exceedsUrlFieldLimit(fragment.tail ?? '')) {
-    return REDACTED_VALUE + suffix
+  if (exceedsUrlFieldLimit(query) || exceedsUrlFieldLimit(url.hash)) {
+    return undefined
   }
 
   // Read from the text, because the parser resolves `..` and forgets what it removed.
   const path = address.split(/[?#]/, 1)[0].replace(URL_ORIGIN_PATTERN, '')
-  const pathHidesCredential = hidesCredential(path)
+  const dropsPath = hidesCredential(path) || holdsBrokenAddress(path)
   // A path without a leading `/` cannot be rewritten on its own.
-  if (pathHidesCredential && !url.pathname.startsWith('/')) {
-    return REDACTED_VALUE
+  if (dropsPath && !url.pathname.startsWith('/')) {
+    return undefined
   }
 
   let changed = false
-  if (pathHidesCredential) {
+  if (dropsPath) {
     url.pathname = REDACTED_VALUE
     changed = true
   }
@@ -722,19 +550,14 @@ function sanitizeSingleUrl(value: string, mode: UrlSanitizeMode): string {
     url.password = ''
     changed = true
   }
-  const sanitizedQuery = sanitizeUrlFields(query, true)
-  if (sanitizedQuery.changed) {
-    url.search = sanitizedQuery.serialized
+  const fields = sanitizeUrlFields(query, true)
+  if (fields.changed) {
+    url.search = fields.serialized
     changed = true
   }
-  const sanitizedHead = sanitizeFragmentPart(fragment.head, mode.allowNestedUrls)
-  const sanitizedTail =
-    fragment.tail === null
-      ? null
-      : sanitizeFragmentTail(fragment.tail, sanitizedHead.lastFieldSensitive, mode.allowNestedUrls)
-  const sanitizedHash = sanitizedTail === null ? sanitizedHead.value : `${sanitizedHead.value}?${sanitizedTail.value}`
-  if (sanitizedHash !== url.hash.slice(1)) {
-    url.hash = sanitizedHash
+  const fragment = sanitizeFragment(url.hash.slice(1))
+  if (fragment.value !== url.hash.slice(1)) {
+    url.hash = fragment.value
     changed = true
   }
 
@@ -743,85 +566,132 @@ function sanitizeSingleUrl(value: string, mode: UrlSanitizeMode): string {
   // last field of the URL's trailing part is a credential's the punctuation goes
   // with it; losing a comma from the surrounding prose is the accepted cost of
   // not shipping `!!!`.
-  const trailingFields = hasFragment ? (sanitizedTail ?? sanitizedHead) : sanitizedQuery
-  const keepsSuffix = !pathHidesCredential && !trailingFields.lastFieldSensitive
+  const keepsSuffix = !dropsPath && !(url.hash === '' ? fields : fragment).lastFieldSensitive
   // Serializing writes the host decoded, which can expose an encoded PostHog token.
   return (changed ? redactCredentials(url.toString().slice(origin.length)) : address) + (keepsSuffix ? suffix : '')
 }
 
 /**
- * Sanitizes every URL in `text`, and drops every word whose escapes hide
- * a credential.
- *
- * A match that IS the whole string is an address rather than prose — a captured
- * `$mcp_resource_name`, a `params.uri` — so nothing is split off its end: a
- * trailing `!` there belongs to the URL.
+ * Whether a masked word is safe to capture. Masking depends on where the parser
+ * thinks an address and its fields start and end, and a password can hold any of
+ * those delimiters. So the result is read as a whole: it may show no credential, and
+ * when a nested address had user info, no `@` may be left that could be the end of it.
  */
-function sanitizeUrlsInString(text: string, mode: UrlSanitizeMode): string {
-  return text.replace(WORD_PATTERN, (word) => {
-    const wordMode = { ...mode, stripPunctuation: mode.stripPunctuation && word.length !== text.length }
-    const sanitized = word.includes('\\') ? sanitizeEscapedWord(word, wordMode) : sanitizeWord(word, wordMode)
-    return showsLeftoverUserInfo(sanitized) ? REDACTED_VALUE : sanitized
-  })
-}
-
-/**
- * Whether user info is still readable in what the rules above let through. They
- * depend on where an address starts and ends, and text can hide that in more ways
- * than they know. This reads the result instead, however it is written.
- */
-function showsLeftoverUserInfo(sanitized: string): boolean {
-  if (!LEFTOVER_HINT_PATTERN.test(sanitized)) {
+function isSafe(masked: string, word: string): boolean {
+  if (showsCredential(masked)) {
     return false
   }
-  const unescaped = sanitized.includes('\\')
-    ? sanitized.replace(ANY_JSON_ESCAPE_PATTERN, (_escape, hex?: string) => (hex ? decodeHex(hex) : '/'))
-    : sanitized
-  return decodedMatches(unescaped, (decoded) => LEFTOVER_USER_INFO_PATTERN.test(decoded))
+  if (readsAs(withoutOwnUserInfo(word), holdsUserInfo)) {
+    return !readsAs(masked.replace(MASKED_PATTERN, '$1'), endsUserInfo)
+  }
+  // The same for a password that was cut off: what follows its field may be more of it.
+  const fields = masked.slice(masked.search(/[?#]/) + 1)
+  return !/[&#]/.test(fields) || !showsOpenPassword(word)
+}
+
+/** `text` without the user info of its first address, which the parser finds and masks. */
+function withoutOwnUserInfo(text: string): string {
+  const start = text.split(/[?#]/, 1)[0].indexOf('//') + 2
+  if (start < 2) {
+    return text
+  }
+  const authority = text.slice(start).split(/[\\/?#]/, 1)[0]
+  return text.slice(0, start) + text.slice(start + authority.lastIndexOf('@') + 1)
+}
+
+/** A word without the part that shows a credential: its fields when the rest is clean, or all of it. */
+function dropCredential(word: string, start: number, isText: boolean): string {
+  const fields = word.slice(start).search(/[?#]/)
+  const head = word.slice(0, fields < 0 ? start : start + fields + 1)
+  if (fields >= 0 && !hidesCredential(head)) {
+    return head + REDACTED_VALUE
+  }
+  const prefix = word.slice(0, start)
+  // After a `=`, the punctuation may be the end of a credential's value.
+  const suffix = isText || word.includes('=') ? '' : splitTrailingPunctuation(word.slice(start)).suffix
+  return (!hidesCredential(prefix) && !/%|\\(?:u|$)/.test(prefix) ? prefix : '') + REDACTED_VALUE + suffix
 }
 
 /**
- * {@link sanitizeWord} for a word with backslashes. Tools often return JSON as text,
- * and a parser reads `\\/` and `\\u0026` as part of the address. Without the escapes
- * the JSON means the same, so what changes stays without them, and what does not
- * keeps its bytes.
+ * Where the first address of a word starts, or -1. A prose word can stand right in
+ * front of one (`Failed URL:https://…`, `a:b:https://…`) and read as its scheme.
  */
-function sanitizeEscapedWord(word: string, mode: UrlSanitizeMode): string {
+function findAddress(word: string): number {
+  const found = word.search(URL_PATTERN)
+  const slashes = word.indexOf('//')
+  if (found < 0 || slashes <= found || !/^[^?#%@]*$/.test(word.slice(found, slashes))) {
+    return found
+  }
+  // Read backwards: a pattern would try a scheme at every position, which takes
+  // seconds on a long base64 `data:` URI.
+  let start = slashes
+  if (word[slashes - 1] === ':') {
+    const earliest = Math.max(found, slashes - 1 - MAX_SCHEME_LENGTH)
+    for (let index = slashes - 2; index >= earliest && /[a-z0-9+.-]/i.test(word[index]); index--) {
+      if (/[a-z]/i.test(word[index])) {
+        start = index
+      }
+    }
+  }
+  return start === slashes ? found : start
+}
+
+/** Sanitizes a word, one run of characters a URL can contain. `isText` when the word is all of the text. */
+function sanitizeWord(word: string, isText: boolean): string {
+  const start = findAddress(word)
+  // An encoded address can hold a literal `:` or `?` that reads as the start of one, so
+  // escapes in front of an address are read with the rest of the word.
+  if (start < 0 || word.slice(0, start).includes('%')) {
+    if (hidesCredential(word)) {
+      return REDACTED_VALUE
+    }
+    if (start < 0) {
+      return word
+    }
+  }
+  // A match that IS the whole text is an address rather than prose — a captured
+  // `$mcp_resource_name`, a `params.uri` — so nothing is split off its end: a
+  // trailing `!` there belongs to the URL.
+  const masked = maskAddress(word.slice(start), !isText || start > 0)
+  const result = masked === undefined ? undefined : word.slice(0, start) + masked
+  return result !== undefined && isSafe(result, word) ? result : dropCredential(word, start, isText)
+}
+
+/**
+ * Sanitizes a word with backslashes. Tools often return JSON as text, and a parser
+ * reads `\\/` and `\\u0026` as part of the address. Without the escapes the JSON means
+ * the same, so what changes stays without them, and what does not keeps its bytes.
+ */
+function sanitizeEscapedWord(word: string, isText: boolean): string {
   // A backslash at the end belongs to the quote after it.
   let end = word.length
   while (end > 0 && word[end - 1] === '\\') {
     end--
   }
-  const unescaped = word
-    .slice(0, end)
-    .replace(JSON_ESCAPE_PATTERN, (_escape, hex?: string) => (hex ? decodeHex(hex) : '/'))
+  const unescaped = word.slice(0, end).replace(JSON_DELIMITER_PATTERN, decodeJsonEscape)
   // A pattern in code, such as `/^https:\\/\\/x\\.test/`, has the same escapes and no credential.
   // Fields can also hold an address that was cut off before its `@`.
   const fields = unescaped.search(/[?#]/)
-  if (
-    !decodedMatches(unescaped, showsCredential) &&
-    (fields < 0 || !decodedMatches(unescaped.slice(fields), (decoded) => PASSWORD_PATTERN.test(decoded)))
-  ) {
-    return sanitizeWord(word, mode)
+  const hasCredential =
+    showsCredential(unescaped) ||
+    readsAs(unescaped, endsUserInfo) ||
+    (fields >= 0 && (readsAs(unescaped, namesCredential) || showsOpenPassword(unescaped.slice(fields))))
+  if (!hasCredential) {
+    return sanitizeWord(word, isText)
   }
-  const sanitized = sanitizeWord(unescaped, mode)
+  const sanitized = sanitizeWord(unescaped, isText)
   return sanitized === unescaped ? word : sanitized + word.slice(end)
 }
 
-/** {@link sanitizeUrlsInString} for one run of characters a URL can contain. */
-function sanitizeWord(word: string, mode: UrlSanitizeMode): string {
-  const found = word.search(URL_PATTERN)
-  const start = found < 0 ? word.length : found
-  // An encoded address can hold a literal `:` or `?` that a match starts at, so
-  // escapes in front of the match are read with the rest of the word.
-  if (word.slice(0, start).includes('%') && hidesCredential(word)) {
-    return REDACTED_VALUE
-  }
-  if (start === word.length) {
-    return word
-  }
-  const stripPunctuation = mode.stripPunctuation || start > 0
-  return word.slice(0, start) + sanitizeUrl(word.slice(start), { ...mode, stripPunctuation })
+/** Sanitizes every URL in `text`, one word at a time. A URL never crosses the end of a word. */
+function redactUrls(text: string): string {
+  return text.replace(WORD_PATTERN, (word) => {
+    if (!/[:%\\?#]|\/\//.test(word)) {
+      return word
+    }
+    const isText = word.length === text.length
+    return word.includes('\\') ? sanitizeEscapedWord(word, isText) : sanitizeWord(word, isText)
+  })
 }
 
 /** Whether a string is large enough, and shaped enough like base64, to be a blob. */
@@ -837,11 +707,6 @@ function isBinaryBlob(value: string): boolean {
 /** Replaces PostHog API keys wherever they appear in a string. */
 function redactCredentials(value: string): string {
   return value.replace(POSTHOG_TOKEN_PATTERN, REDACTED_VALUE)
-}
-
-/** Replaces every URL-shaped match, credentials and all. */
-function redactUrls(value: string): string {
-  return sanitizeUrlsInString(value, { allowNestedUrls: true, stripPunctuation: true })
 }
 
 /**

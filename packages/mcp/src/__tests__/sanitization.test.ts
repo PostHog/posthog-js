@@ -251,7 +251,11 @@ describe('sanitizeEvent - response content blocks', () => {
       'https://e.test/?u=https://x.test/%70hx_123456789012345678901234567890',
       'https://e.test/?u=%5Bredacted%5D',
     ],
-    ['as a key', 'https://e.test/?%70hx_123456789012345678901234567890=1', 'https://e.test/?%5Bredacted%5D=1'],
+    [
+      'as a key',
+      'https://e.test/?%70hx_123456789012345678901234567890=1',
+      'https://e.test/?%5Bredacted%5D=%5Bredacted%5D',
+    ],
     [
       'in the host',
       'https://u:p@%70hx_123456789012345678901234567890.example.com/',

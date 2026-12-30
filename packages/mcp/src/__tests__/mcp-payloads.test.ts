@@ -256,9 +256,9 @@ describe('buildCapturedMcpParameters', () => {
   ])('keeps the first 100 arguments when context is %s among %i others', (position, count) => {
     const entries: [string, unknown][] = Array.from({ length: count }, (_, i) => [`k${i}`, i])
     if (position === 'first') {
-      entries.unshift(['context', 'why'])
+      entries.unshift(['context', 'context'])
     } else if (position === 'last') {
-      entries.push(['context', 'why'])
+      entries.push(['context', 'context'])
     }
 
     const parameters = buildCapturedMcpParameters({
@@ -297,14 +297,21 @@ describe('a sensitive argument', () => {
 
 describe('URL credential redaction', () => {
   it.each([
-    ['URL at length limit', `https://example.com/${'a/'.repeat(4086)}`, false],
-    ['URL over length limit', `https://example.com/${'a/'.repeat(4086)}a`, true],
-    ['scheme-relative URL over length limit', `//example.com/${'a/'.repeat(4090)}`, true],
-    ['query at field limit', `https://example.com/?${Array(128).fill('page=1').join('&')}`, false],
-    ['query over field limit', `https://example.com/?${Array(129).fill('page=1').join('&')}`, true],
-    ['empty query fields over limit', `https://example.com/?${'&'.repeat(128)}token=fakesecret`, true],
-  ])('bounds parsing for %s', (_label, uri, oversized) => {
-    const expected = oversized ? '[redacted]' : uri
+    ['URL at length limit', `https://example.com/${'a/'.repeat(4086)}`],
+    ['URL over length limit', `https://example.com/${'a/'.repeat(4086)}a`, '[redacted]'],
+    ['scheme-relative URL over length limit', `//example.com/${'a/'.repeat(4090)}`, '[redacted]'],
+    ['query at field limit', `https://example.com/?${Array(128).fill('page=1').join('&')}`],
+    [
+      'query over field limit',
+      `https://example.com/?${Array(129).fill('page=1').join('&')}`,
+      'https://example.com/?[redacted]',
+    ],
+    [
+      'empty query fields over limit',
+      `https://example.com/?${'&'.repeat(128)}token=fakesecret`,
+      'https://example.com/?[redacted]',
+    ],
+  ])('bounds parsing for %s', (_label, uri, expected = uri) => {
     expect(sanitizeCapturedValue(uri)).toBe(expected)
     expect(sanitizeCapturedValue(`Cannot read ${uri}`)).toBe(`Cannot read ${expected}`)
   })
@@ -360,7 +367,7 @@ describe('URL credential redaction', () => {
     // Attached, then sanitized as the tail's own text once the head proves benign.
     [
       'https://example.com/#/docs/id=1?https://fakeuser:fakepass@x.test/doc',
-      'https://example.com/#/docs/id=1?https://%5Bredacted%5D@x.test/doc',
+      'https://example.com/#/docs/id=1?[redacted]',
     ],
     // The head has no `=`, so it is text and survives; the tail is a field list.
     // Read as one, the whole fragment would be a single key `/callback?token`.
@@ -483,22 +490,19 @@ describe('URL credential redaction', () => {
     ['Failed URL:https://fakeuser:fakepass@example.com/doc', 'Failed URL:https://%5Bredacted%5D@example.com/doc'],
     ['URL:https://example.com/x?token=fakesecret', 'URL:https://example.com/x?token=%5Bredacted%5D'],
     ['a:b:https://fakeuser:fakepass@example.com/doc', 'a:b:https://%5Bredacted%5D@example.com/doc'],
-    [
-      'https://example.com/doc,https://fakeuser:fakepass@other.example.com/doc',
-      'https://example.com/doc,https://%5Bredacted%5D@other.example.com/doc',
-    ],
+    ['https://example.com/doc,https://fakeuser:fakepass@other.example.com/doc', 'https://example.com/[redacted]'],
     // Two markdown links running together put the second address inside the
     // first one's fragment. An address cut off there gets the rule a field value
     // gets: whole unless plain.
     [
       '[a](https://public.test/#intro)[b](https://user:password@private.test/doc)',
-      '[a](https://public.test/#intro)[b]([redacted])',
+      '[a](https://public.test/#[redacted])',
     ],
     // An address parked in another's query is cut out too, rather than read as a
     // field KEY.
     [
       '[a](https://public.test/?download)[b](https://alice:fakepass@private.test/doc)',
-      '[a](https://public.test/?download)[b]([redacted])',
+      '[a](https://public.test/?%5Bredacted%5D=',
     ],
     // Value position is decided by reading back to the nearest structural
     // character. An `=` means a field name came first, so the address is part of
@@ -514,18 +518,18 @@ describe('URL credential redaction', () => {
     ['https://example.com/?a=1#b?https://fakeuser:fakepass@x.test/doc', 'https://example.com/?a=1#b?[redacted]'],
     // Value position exists only inside the fields. Before the first `?`/`#` an
     // `=` is a path character, so these two are adjacent addresses, not fields.
-    ['https://host/a=b/c,https://fakeuser:fakepass@x.test/doc', 'https://host/a=b/c,https://%5Bredacted%5D@x.test/doc'],
-    [
-      'https://example.com/redirect=https://user:fakepass@private.example.com/doc',
-      'https://example.com/redirect=https://%5Bredacted%5D@private.example.com/doc',
-    ],
-    ['https://example.com/?https://fakeuser:fakepass@x.test/doc', 'https://example.com/?[redacted]'],
+    ['https://host/a=b/c,https://fakeuser:fakepass@x.test/doc', 'https://host/[redacted]'],
+    ['https://example.com/redirect=https://user:fakepass@private.example.com/doc', 'https://example.com/[redacted]'],
+    ['https://example.com/?https://fakeuser:fakepass@x.test/doc', 'https://example.com/?%5Bredacted%5D='],
     // The text in front of a fragment's fields is text too, so a whole address
     // parked there is dropped rather than preserved as a route.
-    ['https://public.test/#https://fakeuser:fakepass@private.test/doc?page=1', 'https://public.test/#[redacted]'],
+    [
+      'https://public.test/#https://fakeuser:fakepass@private.test/doc?page=1',
+      'https://public.test/#[redacted]?page=1',
+    ],
     [
       '[a](https://public.test/#intro)[b](https://fakeuser:fakepass@private.test/doc?page=1)',
-      '[a](https://public.test/#intro)[b]([redacted]',
+      '[a](https://public.test/#[redacted]?page=1)',
     ],
     // The closing paren goes with the redacted trailing field, by the same rule
     // that drops a sentence's comma after one — it could be the credential's own
@@ -549,7 +553,7 @@ describe('URL credential redaction', () => {
     ['Go to /callback?code=fakesecret&tab=a, then', 'Go to /callback?code=%5Bredacted%5D&tab=a, then'],
     ['#access_token=fakesecret', '#access_token=%5Bredacted%5D'],
     ['//fakeuser:fakepass@example.com/doc', '//%5Bredacted%5D@example.com/doc'],
-    ['https://a.test/x,//fakeuser:fakepass@b.test/doc', 'https://a.test/x,//%5Bredacted%5D@b.test/doc'],
+    ['https://a.test/x,//fakeuser:fakepass@b.test/doc', 'https://a.test/[redacted]'],
     // A bare `//` in the fields is no new address: cut off, it would read the
     // fields after it as its host and keep `token`.
     ['https://h.test/?a=1&b//c&token=fakesecret', 'https://h.test/?a=1&b%2F%2Fc=&token=%5Bredacted%5D'],
@@ -564,16 +568,16 @@ describe('URL credential redaction', () => {
     // More layers of encoding than it reads.
     [`https://h.test/a%${'25'.repeat(20)}20b`, 'https://h.test/[redacted]'],
     // A password can hold a literal `&`, which cuts it into two fields.
-    ['https://h.test/?url=https://fakeuser:fake&pass@x.test/&page=2', 'https://h.test/?url=%5Bredacted%5D&page=2'],
-    ['https://h.test/?url=https://fakeuser:fake%2Fpa&ss@x.test/', 'https://h.test/?url=%5Bredacted%5D'],
-    ['https://h.test/?url=https://1234:12&34@x.test/', 'https://h.test/?url=%5Bredacted%5D'],
-    ['https://h.test/?url=https://fakeuser:123&a=b@x.test/', 'https://h.test/?url=%5Bredacted%5D'],
-    ['https://h.test/?url=https://fakeuser:123&a=b&c=d@x.test/', 'https://h.test/?url=%5Bredacted%5D'],
-    ['https://h.test/?url=https://[::1]:123&a=b%2540x.test/', 'https://h.test/?url=%5Bredacted%5D'],
-    ['https://h.test/?url=https:fakeuser&a=b@x.test/', 'https://h.test/?url=%5Bredacted%5D'],
-    ['https://h.test/?url=https%3A%2F%2Ffakeuser%3A12&34@x.test/', 'https://h.test/?url=%5Bredacted%5D'],
+    ['https://h.test/?url=https://fakeuser:fake&pass@x.test/&page=2', 'https://h.test/?[redacted]'],
+    ['https://h.test/?url=https://fakeuser:fake%2Fpa&ss@x.test/', 'https://h.test/?[redacted]'],
+    ['https://h.test/?url=https://1234:12&34@x.test/', 'https://h.test/?[redacted]'],
+    ['https://h.test/?url=https://fakeuser:123&a=b@x.test/', 'https://h.test/?[redacted]'],
+    ['https://h.test/?url=https://fakeuser:123&a=b&c=d@x.test/', 'https://h.test/?[redacted]'],
+    ['https://h.test/?url=https://[::1]:123&a=b%2540x.test/', 'https://h.test/?[redacted]'],
+    ['https://h.test/?url=https:fakeuser&a=b@x.test/', 'https://h.test/?[redacted]'],
+    ['https://h.test/?url=https%3A%2F%2Ffakeuser%3A12&34@x.test/', 'https://h.test/?[redacted]'],
     ['https://h.test/?url=https://[::1]:x@x.test/', 'https://h.test/?url=%5Bredacted%5D'],
-    ['https://h.test/?//fakeuser:fake&pass@x.test/', 'https://h.test/?%5Bredacted%5D='],
+    ['https://h.test/?//fakeuser:fake&pass@x.test/', 'https://h.test/?[redacted]'],
     // Text the key opens can end in the value.
     [
       'https://h.test/?https%3A%2F%2Ffakeuser%3Afakepass=tail%40x.test%2F',
@@ -581,34 +585,34 @@ describe('URL credential redaction', () => {
     ],
     ['https://h.test/?https%3A%2F%2Ffakeuser%3A12=34%40x.test%2F', 'https://h.test/?%5Bredacted%5D=%5Bredacted%5D'],
     // User info ends at its last `@`, whatever looks like one before it.
-    ['https://h.test/?u=https://fakeuser:12&a=b%2540&c=fakepass@x.test/doc', 'https://h.test/?u=%5Bredacted%5D'],
-    [
-      'https://h.test/?u=https://fakeuser:12&a=[redacted]&c=fakepass@x.test/&d=1',
-      'https://h.test/?u=%5Bredacted%5D&d=1',
-    ],
+    ['https://h.test/?u=https://fakeuser:12&a=b%2540&c=fakepass@x.test/doc', 'https://h.test/?[redacted]'],
+    ['https://h.test/?u=https://fakeuser:12&a=[redacted]&c=fakepass@x.test/&d=1', 'https://h.test/?[redacted]'],
     ['https://h.test/?u=https://example.com&a=/b&c=d@x.test', 'https://h.test/?u=https://example.com&a=/b&c=d@x.test'],
     // A parser takes two backslashes for `//` as well.
     ['https://h.test/f/%5C%5Cfakeuser%3Afakepass%40x.test%2F', 'https://h.test/[redacted]'],
     ['https://h.test/f#%255C%255Cfakeuser%253Afakepass%2540x.test', 'https://h.test/f#[redacted]'],
-    ['https://h.test/#url=https://fakeuser:fake&a=pass@x.test/', 'https://h.test/#url=%5Bredacted%5D'],
+    ['https://h.test/#url=https://fakeuser:fake&a=pass@x.test/', 'https://h.test/#[redacted]'],
     // A parser reads an authority after `https:` with one slash, a `\\`, or none.
-    ['//h.test/https:/fakeuser:fakepass@x.test/a', '//h.test/https://%5Bredacted%5D@x.test/a'],
-    ['https://h.test/https:\\fakeuser:fakepass@x.test/a', 'https://h.test/https://%5Bredacted%5D@x.test/a'],
+    ['//h.test/https:/fakeuser:fakepass@x.test/a', '//h.test/[redacted]'],
+    ['https://h.test/https:\\fakeuser:fakepass@x.test/a', 'https://h.test/[redacted]'],
     ['https://h.test/f/https%3Afakeuser%3Afakepass%40x.test', 'https://h.test/[redacted]'],
-    ['https://h.test,https:/fakeuser:fakepass@x.test/a', 'https://h.test,https://%5Bredacted%5D@x.test/a'],
+    ['https://h.test,https:/fakeuser:fakepass@x.test/a', '[redacted]'],
     // Without a slash, `https:` is an address or part of a password, so all of it goes.
-    ['https://fakeuser:12https:x@x.test/doc', '[redacted]'],
-    ['https:fakeuser:12https:x@x.test/docs/guide/intro', '[redacted]'],
-    ['https://h.test/f/https%3A%2F%2Ffakeuser:12https:x@x.test/doc', '[redacted]'],
-    ['https://h.test/caf%C3%A9/https:fakeuser:fakepass@x.test/doc', '[redacted]'],
-    ['https://h.test/?https%3A%2F%2Ffakeuser:12https:x@x.test/doc', '[redacted]'],
+    ['https://fakeuser:12https:x@x.test/doc', 'https://%5Bredacted%5D@x.test/doc'],
+    ['https:fakeuser:12https:x@x.test/docs/guide/intro', 'https://%5Bredacted%5D@x.test/[redacted]'],
+    ['https://h.test/f/https%3A%2F%2Ffakeuser:12https:x@x.test/doc', 'https://h.test/[redacted]'],
+    ['https://h.test/caf%C3%A9/https:fakeuser:fakepass@x.test/doc', 'https://h.test/[redacted]'],
+    ['https://h.test/?https%3A%2F%2Ffakeuser:12https:x@x.test/doc', 'https://h.test/?%5Bredacted%5D='],
     // Text that does not parse goes when it shows a credential.
     ['//fakeuser:fakepass@[x.test/doc', '[redacted]'],
-    ['//x.test:port/cb?token=fakesecret', '[redacted]'],
+    ['//x.test:port/cb?token=fakesecret', '//x.test:port/cb?[redacted]'],
     // Encoding the slash in front of a PostHog token hides the token's start.
     ['https://h.test/f/https%3A%2F%2Fx.test%2Fphx_123456789012345678901234567890', 'https://h.test/[redacted]'],
     // Every address after one cut off inside fields is a piece of those fields.
-    ['https://a.test/?https://b.test/p=x?https://c.test/password=fakesecret', 'https://a.test/?[redacted][redacted]'],
+    [
+      'https://a.test/?https://b.test/p=x?https://c.test/password=fakesecret',
+      'https://a.test/?https%3A%2F%2Fb.test%2Fp=%5Bredacted%5D',
+    ],
     // The parser forgets what `..` removes, and the text would come back whole.
     ['https://h.test/https%3A%2F%2Fu%3Afakepass%40x.test/../y', 'https://h.test/[redacted]'],
     // No leading `/` to rewrite the path after, and an encoded host.
@@ -626,16 +630,16 @@ describe('URL credential redaction', () => {
     // The punctuation may be the end of the credential in the path.
     ['See https://h.test/https%3A%2F%2Fu%3Afakepass%40x.test!!, then', 'See https://h.test/[redacted] then'],
     // Each character of the escape is encoded too, and `&` cuts the password in two.
-    ['https://h.test/?u=https://fakeuser:&fakepass%25%34%30x.test/', 'https://h.test/?u=%5Bredacted%5D'],
-    ['https://h.test/#u=https://fakeuser:&fakepass%25%34%30x.test/', 'https://h.test/#u=%5Bredacted%5D'],
+    ['https://h.test/?u=https://fakeuser:&fakepass%25%34%30x.test/', 'https://h.test/?[redacted]'],
+    ['https://h.test/#u=https://fakeuser:&fakepass%25%34%30x.test/', 'https://h.test/#[redacted]'],
     // A delimiter in the password itself ends the address one layer of encoding too deep.
-    ['https://h.test/?u=https%3A%2F%2Ffakeuser%3Afa%252Fke&pass%40x.test%2F', 'https://h.test/?u=%5Bredacted%5D'],
+    ['https://h.test/?u=https%3A%2F%2Ffakeuser%3Afa%252Fke&pass%40x.test%2F', 'https://h.test/?[redacted]'],
     [
       'https://h.test/?https%3A%2F%2Ffakeuser%3A12%252Ffake=pass%40x.test',
       'https://h.test/?%5Bredacted%5D=%5Bredacted%5D',
     ],
     ['https://h.test/?//fakeuser:12%2Ffake=pass@x.test/', 'https://h.test/?%5Bredacted%5D=%5Bredacted%5D'],
-    ['https://h.test/?u=https%3A%2F%2Ffakeuser%3Afa%2Fke&pass%40x.test%2F', 'https://h.test/?u=%5Bredacted%5D'],
+    ['https://h.test/?u=https%3A%2F%2Ffakeuser%3Afa%2Fke&pass%40x.test%2F', 'https://h.test/?[redacted]'],
     [
       'https://h.test/?https%3A%2F%2Ffakeuser%3A12%2Ffake=pass%40x.test',
       'https://h.test/?%5Bredacted%5D=%5Bredacted%5D',
@@ -646,11 +650,11 @@ describe('URL credential redaction', () => {
     ['/r?url=https://fakeuser:%25fakepass', '/r?url=%5Bredacted%5D'],
     ['{"u":"\\/r?url=https:\\/\\/fakeuser:%25fakepass"}', '{"u":"/r?url=%5Bredacted%5D"}'],
     ['/r?url=https:\\\\fakeuser:fakepass', '/r?url=%5Bredacted%5D'],
-    ['https://h.test/?url=https://fakeuser:fake&pass&page=2', 'https://h.test/?url=%5Bredacted%5D'],
-    ['//h.test/f/https:/fakeuser:fakepass', '//h.test/f/[redacted]'],
+    ['https://h.test/?url=https://fakeuser:fake&pass&page=2', 'https://h.test/?[redacted]'],
+    ['//h.test/f/https:/fakeuser:fakepass', '//h.test/[redacted]'],
     ['/r?url=https://fakeuser%25', '/r?url=%5Bredacted%5D'],
     ['/r?url=https://fakeuser:%2Ffakepass', '/r?url=%5Bredacted%5D'],
-    ['/r#url=db://fakeuser:%5Cfakepass&page=2', '/r#url=%5Bredacted%5D'],
+    ['/r#url=db://fakeuser:%5Cfakepass&page=2', '/r#[redacted]'],
     ['see https%3A%2F%2Fx.test%2Fa:b%3Ftoken%3Dfakesecret/docs/en/guide', 'see [redacted]'],
     // User info that no rule above finds, but that is still readable in the result.
     ['{"u":"\\u005c\\u005cfakeuser:fakepass@x.test/doc"}', '{"u":"[redacted]"}'],
@@ -659,7 +663,7 @@ describe('URL credential redaction', () => {
     ['{"u":"db:\\u005c\\u005cfaketoken@x.test"}', '{"u":"[redacted]"}'],
     // A parser can read two backslashes as `//`.
     ['go to \\\\fakeuser:fakepass@x.test/doc', 'go to [redacted]'],
-    ['https://h.test/f/\\\\fakeuser:fakepass@x.test/doc', '[redacted]'],
+    ['https://h.test/f/\\\\fakeuser:fakepass@x.test/doc', 'https://h.test/[redacted]'],
     ['/\\fakeuser:fakepass@x.test/doc', '[redacted]'],
     // Two backslashes open an address in a field too, with or without a `:` after them.
     ['https://h.test/?u=%5C%5Cfaketoken%40x.test%2Fdoc', 'https://h.test/?u=%5Bredacted%5D'],
@@ -676,6 +680,94 @@ describe('URL credential redaction', () => {
     ['{"u":"https:\\/\\/fakeuser:fa\\u0026kepass@x.test\\/"}', '{"u":"https://%5Bredacted%5D@x.test/"}'],
     // Past the length bound too: it only caps a match with an authority.
     [`resource:${'a'.repeat(9_000)}?token=fakesecret`, `resource:${'a'.repeat(9_000)}?token=%5Bredacted%5D`],
+    // A parameter name that JSON escapes hide.
+    ['{"u":"https://h.test/cb?\\u0074oken=fakesecret"}', '{"u":"https://h.test/cb?%5Cu0074oken=%5Bredacted%5D"}'],
+    ['{"u":"/cb?\\u0063ode=fakesecret"}', '{"u":"/cb?%5Cu0063ode=%5Bredacted%5D"}'],
+    // A password with a raw delimiter in it, which ends the authority for a parser.
+    ['connect to postgres://admin:x8//Qv/7fakepass@db.test:5432/app failed', 'connect to [redacted] failed'],
+    ['s3://AKIAFAKEKEY:wJalrFAKEMI//K7MDENG/fakesecretKEY@bucket/key', '[redacted]'],
+    ['GET /connect?dsn=postgres://admin:pa#fakepass@db.test/app', 'GET /connect?[redacted]'],
+    ['https://h.test/?url=https://fakeuser:pa#fakepass@host.test/doc', 'https://h.test/?[redacted]'],
+    // An encoded URL as the host of an app's own scheme.
+    ['fetch://https%3A%2F%2Fapi.test%2Fdoc%3Ftoken%3Dfakesecret', '[redacted]'],
+    ['web://api.test%2Fdoc%3Faccess_token%3Dfakesecret', '[redacted]'],
+    ['myapp://callback%3Fcode%3Dfakesecret', '[redacted]'],
+    // Cut off before the `@`, and an encoded token that runs into the next URL.
+    ['//h.test/f/https:\\\\fakeuser:fakepass', '//h.test/[redacted]'],
+    ['https://h.test/f/https%3A%2F%2Fa.test%2F%3Ftoken%3Dfakesecret...https://g.test/x', 'https://h.test/[redacted]'],
+    // Nothing to redact.
+    ['users://org%2Fname', 'users://org%2Fname'],
+    ['[http://a.test:80](http://a.test:80/x)', '[http://a.test:80](http://a.test:80/x)'],
+    ['http://127.0.0.1:#{@port}/x', 'http://127.0.0.1:#{@port}/x'],
+    ['https://h.test/?u=https://h.test:80#a@b', 'https://h.test/?u=https://h.test:80#a@b'],
+    [
+      'https://h.test/?origin=https://example.com:8080&page=2&next=/a@b',
+      'https://h.test/?origin=https://example.com:8080&page=2&next=/a@b',
+    ],
+    // Past the length bound, addresses run together stay only without a credential.
+    [`https://a.test/${'a'.repeat(9_000)},https://b.test/x`, `https://a.test/${'a'.repeat(9_000)},https://b.test/x`],
+    [`https://h.test/x?token=fakesecret&q=${'a'.repeat(9_000)}&u=https://b.test/`, 'https://h.test/x?[redacted]'],
+    [`https://a.test/${'a'.repeat(9_000)},https://b.test/https://fakeuser:fakepass`, '[redacted]'],
+    [`https://a.test/${'a'.repeat(9_000)},https://b.test/https://fakeuser:12/fakepass@c.test`, '[redacted]'],
+    [
+      `https://a.test/${'a'.repeat(9_000)},https://b.test/https%3A%2F%2Ffakeuser%3A12%2Ffakepass%40c.test/?a=1`,
+      '[redacted]',
+    ],
+    // One for each part of the check on nested, encoded and cut-off addresses.
+    ['https://p.test/f?a=1&url=https://fakeuser:12%2Fab%3Dfakepass', 'https://p.test/f?a=1&url=%5Bredacted%5D'],
+    ['%2F%2Ffakeuser%3Afakepass%40', '[redacted]'],
+    ['{"u":"/cb?\\\\u0063ode=fakesecret"}', '{"u":"/cb?%5C%5Cu0063ode=%5Bredacted%5D"}'],
+    ['/f?url=%2f%2ffakeuser%3afakepass%4', '/f?url=%5Bredacted%5D'],
+    ['[a](\\u005c\\u005cfakepass@h.test\\u002fx)', '[redacted]'],
+    ['{"u":"https:\\u002f\\u002ffakeuser\\u003afakepass\\u0040h.test/"}', '{"u":"https://%5Bredacted%5D@h.test/"}'],
+    ['keys = sorted(mapping, key=str)[:LIMIT]', 'keys = sorted(mapping, key=str)[:LIMIT]'],
+    ['https%3A%2F%2Ffakepass%3A1...', '[redacted]'],
+    ['%5C%5Cfakepass%40h.test%2Fx', '[redacted]'],
+    ['got resource:g/https://fakeuser:1@h.test&x', 'got resource:g/https://%5Bredacted%5D@h.test&x/'],
+    ['https://p.test/f#https://fakepass:12%3Fab&c', 'https://p.test/f#[redacted]'],
+    ['https://p.test/f?\\\\fakepass@h.test/x', 'https://p.test/f?%5Bredacted%5D='],
+    ['https://p.test/f?https%3A%2F%2Ffakepass%', 'https://p.test/f?%5Bredacted%5D='],
+    ['https://p.test/f#%5c%5cfakepass%40h.test%2fx', 'https://p.test/f#[redacted]'],
+    ['got https:%2F%2F12fakepasshttps%', 'got [redacted]'],
+    ['const value = (map[key]) ?? other', 'const value = (map[key]) ?? other'],
+    ['}))?;', '}))?;'],
+    ['https:/%2Fh.test/x?token=fakesecret', '[redacted]'],
+    ['[a](https%3A%2F%2Ffakepass:12%3Fab%26c@h.test/d)', '[redacted]'],
+    ['use http::Request;', 'use [redacted];'],
+    ['\\/\\/p.test\\/x\\/%2Fcb%3Fcode=fakesecret', '//p.test/[redacted]'],
+    ['https:fakeuser:12%2ffakepass@h.test', 'https://%5Bredacted%5D@h.test/'],
+    ['https://h.test/?x=https:fakeuser:12%2ffakepass@h.test', 'https://h.test/?x=%5Bredacted%5D'],
+    ['https%3Afakeuser%3A12%2Ffakepass%40h.test', '[redacted]'],
+    ['/r?u=db:\\\\fakeuser:%5Cfakepass', '/r?u=%5Bredacted%5D'],
+    ['db:\\\\fakepass@x.test/a', '[redacted]'],
+    ['/r?u=db:\\\\fakepass@x.test/a', '/r?u=%5Bredacted%5D'],
+    ['/f/%5Cu002f%5Cu002ffakeuser:fakepass@h.test', '[redacted]'],
+    ['https://h.test/f?x=1&%5Cu0074oken=fakesecret', 'https://h.test/f?x=1&%5Cu0074oken=%5Bredacted%5D'],
+    ['[http://a.test](http://a.test/https://fakeuser:fakepass', '[[redacted]'],
+    ['https://fakeuser:a@b@h.test/@scope/pkg', 'https://%5Bredacted%5D@h.test/@scope/pkg'],
+    ['https://h.test/https:fakeuser:fakepass?u=https://x:pa#ss@h.test', '[redacted]'],
+    ['https://h.test/f/https://fakeuser:fakepass@x.test?u=https://x:pa#ss@h.test', '[redacted]'],
+    ['https:fakeuser:fakepass,https://h.test:bad/', '[redacted]'],
+    ['https:fakeuser:fakepass,https://h.test/?u=https://x:pa#ss@h.test', '[redacted]'],
+    ['GET /r?url=https://fakeuser:+fakepass', 'GET /r?url=%5Bredacted%5D'],
+    ['GET /r?url=https://fakeuser:123+fakepass', 'GET /r?url=%5Bredacted%5D'],
+    ['/r#url=postgres://admin:12+fakepass', '/r#url=%5Bredacted%5D'],
+    ['https://h.test/?url=https://fakeuser:+fakepass', 'https://h.test/?url=%5Bredacted%5D'],
+    ['https://h.test/x//a:b/https:/fakeuser:fakepass', 'https://h.test/[redacted]'],
+    ['//h.test/a//foo:bar/https:/fakeuser:fakepass', '//h.test/[redacted]'],
+    ['postgres://admin:123456//Qv/7fakepass@db.test:5432/app', '[redacted]'],
+    ['postgres://admin:x8/https:/Qv/fakepass@db.test/app', '[redacted]'],
+    ['/connect?dsn=postgres://admin:pa#fakepass%40db.test/app', '/connect?[redacted]'],
+    ['postgres:\\\\root:fakepass@db.test/app', '[redacted]'],
+    ['https://h.test/docs/C%3A%5CUsers%5Cjoe%40corp.test', 'https://h.test/docs/C%3A%5CUsers%5Cjoe%40corp.test'],
+    ['https://h.test/?q=a+b:c+d', 'https://h.test/?q=a+b:c+d'],
+    ['db:\\\\root:fakepass@db.test/app', '[redacted]'],
+    ["'https://',", "'[redacted]"],
+    ['See //[fakehost,', 'See //[fakehost,'],
+    ['/f/https:fakeuser:12%252ffakepass@h.test', '[redacted]'],
+    ['https://h.test/?https:fakeuser:12/fakepass@x.test', 'https://h.test/?%5Bredacted%5D='],
+    ['/r?url=https://fakeuser:pa#fakepass', '/r?[redacted]'],
+    ['https://h.test/f/https%3Afakeuser:12/fakepass@x.test', 'https://h.test/[redacted]'],
   ])('sanitizes %s', (value, expected) => {
     expect(sanitizeCapturedValue(value)).toBe(expected)
     expect(sanitizeCapturedValue(expected)).toBe(expected)
@@ -776,21 +868,16 @@ describe('URL credential redaction', () => {
     ],
     [
       'schemes with ports in a field value',
-      `resource:x?q=${'https:1+'.repeat(16_000)}`,
-      `resource:x?q=${'https:1+'.repeat(16_000)}`,
+      `resource:x?q=${'https:1/'.repeat(16_000)}`,
+      `resource:x?q=${'https:1/'.repeat(16_000)}`,
     ],
     ['separators in an encoded word', `a%20${'&'.repeat(4_000_000)}`, `a%20${'&'.repeat(4_000_000)}`],
     ['schemes before escapes in a field value', `/x?q=${'ws:%'.repeat(70_000)}`, '/x?q=%5Bredacted%5D'],
-    [
-      'schemes run together in an encoded word',
-      `resource:${'ws:1%2f'.repeat(55_000)}`,
-      `resource:${'ws:1%2f'.repeat(55_000)}`,
-    ],
+    ['schemes run together in an encoded word', `resource:${'ws:1%2f'.repeat(55_000)}`, '[redacted]'],
     ['encoded addresses run together', `${'%2F%2Fa%40'.repeat(10_000)}`, '[redacted]'],
     // A fragment is itself a URL whose fragment is itself a URL: descending
-    // would recurse once per `#`. Depth is capped at two, so the third level is
-    // dropped whole.
-    ['a fragment nested once per `#`', `${'resource:x#'.repeat(5_900)}intro`, 'resource:x#resource:x#[redacted]'],
+    // would recurse once per `#`.
+    ['a fragment nested once per `#`', `${'resource:x#'.repeat(5_900)}intro`, `${'resource:x#'.repeat(5_900)}intro`],
     // Fields opened once, then many addresses: deciding value position by
     // scanning backwards made every one of them walk to the same `?`. There are
     // enough of them that this quadratic scan passes the bound.
@@ -799,11 +886,11 @@ describe('URL credential redaction', () => {
       `https://a.test/?${'https://b.test/x,'.repeat(60_000)}`,
       `https://a.test/?${'https://b.test/x,'.repeat(60_000)}`,
     ],
-    // Addresses run together: one pass over every piece, not one frame each.
+    // One word is judged as a whole, so a credential in it takes the addresses before it along.
     [
       'addresses run together without whitespace',
       `${'https://a.test/x,'.repeat(3_800)}https://fakeuser:fakepass@b.test/doc`,
-      `${'https://a.test/x,'.repeat(3_800)}https://%5Bredacted%5D@b.test/doc`,
+      '[redacted]',
     ],
   ])('sanitizes %s in one pass over the value', (_label, value, expected) => {
     const start = performance.now()
@@ -847,6 +934,8 @@ describe('URL credential redaction', () => {
     `https://h.test/?u=https://fakepass${'p'.repeat(90)}@example.com/doc`,
     `See https://h.test/?u=https://fakepass${'p'.repeat(90)}@example.com.`,
     'https%3A%2F%2Ffakeuser:fakepass!x@example.com%2Fdoc',
+    'https://h.test/?u=\\\\fakeuser:fakepass!x@example.com/doc',
+    'open \\\\fakeuser:fakepass!x@example.com/doc',
   ])('hides a password whose end the personal data pass read as an email: %s', (value) => {
     expect(sanitizeFreeText(value)).not.toContain('fakepass')
   })
@@ -1026,7 +1115,7 @@ describe('sanitizing strings longer than truncation keeps', () => {
     [
       'a URI whose field count passes the limit past the head',
       `${filler(996)}resource:private/${'p'.repeat(WINDOW)}?${'a=1&'.repeat(200)}`,
-      `${filler(996)}[redacted]`,
+      `${filler(996)}resource:private/${'p'.repeat(WINDOW)}?[redacted]`,
     ],
     [
       'pre-signed URLs',

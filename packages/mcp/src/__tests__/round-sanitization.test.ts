@@ -21,6 +21,17 @@ describe('sanitizeName', () => {
     expect(sanitizeName(link)).not.toContain('AAAA')
   })
 
+  it.each(['x:%5Cu002f%5Cu002f', 'x:%5C%2F%5C%2F', 'https:%5Cu005c'])(
+    'drops a cut password after the escaped slashes of %s',
+    (start) => {
+      expect(sanitizeName(`open ${start}fakeuser:${'p'.repeat(1300)}`)).toBe('open [redacted]...')
+    }
+  )
+
+  it('drops a cut nested password with a `#` in it', () => {
+    expect(sanitizeName(`/r?url=https://fakeuser:pa#fakepass${'p'.repeat(2000)}@db.test/app`)).toBe('/r?[redacted]...')
+  })
+
   it('drops a cut name with more layers of encoding than it decodes', () => {
     const layers = (count: number): string => `docs/guide/intro/%${'25'.repeat(count)}20${'p'.repeat(1300)}`
 

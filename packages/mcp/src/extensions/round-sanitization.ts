@@ -140,18 +140,23 @@ function unfinishedCredentialStart(head: string, limit: number): number | undefi
  * deep. A word with more layers than anything real has counts as one that does.
  */
 function opensAuthority(word: string): boolean {
-  let text = word.replace(/\\{1,8}(?:\/|u00(?:2f|5c))/gi, '/')
+  let text = word
   for (let depth = 0; depth < MAX_ENCODING_DEPTH; depth++) {
     if (OPEN_AUTHORITY.test(text) || OPEN_SPECIAL_AUTHORITY.test(text)) {
       return true
     }
-    const decoded = decodeLoosely(text)
+    const decoded = decodeSlashes(decodeLoosely(text))
     if (decoded === text) {
       return false
     }
     text = decoded
   }
   return true
+}
+
+/** Reads what JSON writes for a slash or a backslash. */
+function decodeSlashes(text: string): string {
+  return text.replace(/\\{1,8}(?:\/|u00(?:2f|5c))/gi, '/')
 }
 
 /** Decodes one layer of the escapes that are whole, so a cut inside one hides nothing before it. */
