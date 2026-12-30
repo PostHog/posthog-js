@@ -1,4 +1,8 @@
-import { assignableWindow } from '../../utils/globals'
+import { buildNetworkRequestOptions } from '@posthog/browser-common/replay/network-config'
+import { defaultConfig } from '../../posthog-core'
+import type { CapturedNetworkRequest } from '../../types'
+import { RequestQueue } from '../../request-queue'
+import { routingState } from '../../utils/globals'
 import { RequestRouter } from '../../utils/request-router'
 import { webcrypto } from 'node:crypto'
 import { obscurePath } from '../../utils/obscure-path'
@@ -19,19 +23,49 @@ describe('obscurePath', () => {
     const router = (api_host: string, rewriteRequestPath = obscurePath) =>
         new RequestRouter({ config: { api_host, rewriteRequestPath } } as any)
 
-    it('ignores a named element shadowing the replay exclusion set', () => {
-        const original = assignableWindow.posthogSharedReplayExclusions
-        delete assignableWindow.posthogSharedReplayExclusions
-        const element = document.createElement('div')
-        element.id = 'posthogSharedReplayExclusions'
-        document.body.appendChild(element)
+    afterEach(() => {
+        delete routingState().exclusions
+        vi.unstubAllGlobals()
+    })
+
+    it('ignores named DOM properties and restores the outer route after a hook throws', () => {
+        const form = document.createElement('form')
+        vi.stubGlobal('posthogActiveRoute', Object.assign(form, { widget: true }))
+        vi.stubGlobal('posthogSharedReplayExclusions', form)
+        const url = new URL('https://proxy.example.com/i/v0/e/')
+        expect(obscurePath(url).pathname).not.toBe(url.pathname)
+        const client = router(url.origin, () => {
+            throw new Error('bad hook')
+        })
+        expect(() => client.endpointFor('api', url.pathname)).toThrow('bad hook')
+        expect(routingState().active).toBeUndefined()
+        const other = router(url.origin)
+        expect(other.isIngestionEndpoint(other.endpointFor('api', url.pathname))).toBe(true)
+    })
+
+    it('preserves mounted URLs without a document', () => {
+        vi.stubGlobal('document', undefined)
+        const client = router('https://proxy.example.com/ingest')
+        expect(new URL(client.endpointFor('api', '/i/v0/e/')).pathname).toMatch(/^\/ingest\/[\w-]+$/)
+        expect(client.endpointFor('assets', '/static/a.js')).toBe('https://proxy.example.com/ingest/static/a.js')
+    })
+
+    it('batches events and decodes only the suffix of a mounted URL', async () => {
+        const client = router('https://i.example.com/ingest')
+        const send = vi.fn()
+        const queue = new RequestQueue(send, {})
+        queue.enable()
         try {
-            const client = router('https://proxy.example.com')
-            expect(client.isIngestionEndpoint('https://example.com/other')).toBe(false)
-            expect(client.isIngestionEndpoint(client.endpointFor('api', '/i/v0/e/'))).toBe(true)
+            for (let i = 0; i < 3; i++) {
+                queue.enqueue({ url: client.endpointFor('api', '/i/v0/e/'), data: { event: 'test' } })
+            }
+            queue.flush()
+            expect(send).toHaveBeenCalledTimes(1)
+            const [{ url, data }] = send.mock.calls[0]
+            expect(data).toHaveLength(3)
+            expect(await decode(new URL(url).pathname.slice('/ingest/'.length))).toBe('/i/v0/e/\0\0\0\0')
         } finally {
-            element.remove()
-            assignableWindow.posthogSharedReplayExclusions = original
+            queue.unload()
         }
     })
 
@@ -96,6 +130,19 @@ describe('obscurePath', () => {
         }
     )
 
+    it('filters mounted requests from another instance before recording the network entry', () => {
+        const client = router('https://proxy.example.com/ingest')
+        const observer = router('https://other.example.com')
+        const network = buildNetworkRequestOptions(defaultConfig(), {}, (url) => observer.isIngestionEndpoint(url))
+        for (const path of ['/i/v0/e/', '/api/conversations/v1/widget/tickets?identity_hash=signed']) {
+            const name = client.endpointFor('api', path)
+            expect(network.maskRequestFn!({ name } as CapturedNetworkRequest)).toBeUndefined()
+        }
+        expect(
+            network.maskRequestFn!({ name: 'https://other.example.com/about' } as CapturedNetworkRequest)
+        ).toBeDefined()
+    })
+
     it('excludes signed widget URLs across instances and callback changes', () => {
         const host = 'https://proxy.example.com'
         const client = router(host)
@@ -105,16 +152,6 @@ describe('obscurePath', () => {
         expect(client.isIngestionEndpoint(old)).toBe(true)
         expect(router('https://other.example.com').isIngestionEndpoint(old)).toBe(true)
         expect(client.isIngestionEndpoint(old.replace('proxy.', 'unrelated.'))).toBe(false)
-    })
-
-    it('preserves replay retry destinations across page reloads', async () => {
-        const host = 'https://proxy.example.com'
-        const client = router(host)
-        const replay = client.endpointFor('api', '/s/')
-        vi.resetModules()
-        const fresh = router(host, (await import('../../utils/obscure-path')).obscurePath)
-        expect(fresh.endpointFor('api', '/s/')).toBe(replay)
-        expect(fresh.endpointFor('api', '/i/v0/e/')).not.toBe(client.endpointFor('api', '/i/v0/e/'))
     })
 
     it.each(['/i/v0/e', '/staticity', '/café/' + 'a'.repeat(80), '/' + 'a'.repeat(8187)])(
@@ -130,21 +167,7 @@ describe('obscurePath', () => {
             expect(result.pathname).toMatch(/^\/[a-zA-Z0-9_-]+$/)
             expect(obscurePath(url).pathname).not.toBe(result.pathname)
 
-            const bytes = Buffer.from(result.pathname.slice(1), 'base64url')
-            const nonce = bytes.subarray(0, 8)
-            const decoded = bytes.subarray(8)
-            for (let offset = 0; offset < decoded.length; offset += 32) {
-                const input = new Uint8Array([
-                    ...Array.from(nonce),
-                    ...Array.from(new TextEncoder().encode('https://i.example.com')),
-                    offset / 32,
-                ])
-                const block = new Uint8Array(await webcrypto.subtle.digest('SHA-256', input))
-                for (let i = 0; i < Math.min(32, decoded.length - offset); i++) {
-                    decoded[offset + i] ^= block[i]
-                }
-            }
-            expect(decoded.toString()).toBe(url.pathname + '\0\0\0\0')
+            expect(await decode(result.pathname.slice(1))).toBe(url.pathname + '\0\0\0\0')
         }
     )
 
@@ -161,3 +184,21 @@ describe('obscurePath', () => {
         expect(obscurePath(url).href).toBe(url.href)
     })
 })
+
+async function decode(segment: string): Promise<string> {
+    const bytes = Buffer.from(segment, 'base64url')
+    const nonce = bytes.subarray(0, 8)
+    const decoded = bytes.subarray(8)
+    for (let offset = 0; offset < decoded.length; offset += 32) {
+        const input = new Uint8Array([
+            ...Array.from(nonce),
+            ...Array.from(new TextEncoder().encode('https://i.example.com')),
+            offset / 32,
+        ])
+        const block = new Uint8Array(await webcrypto.subtle.digest('SHA-256', input))
+        for (let i = 0; i < Math.min(32, decoded.length - offset); i++) {
+            decoded[offset + i] ^= block[i]
+        }
+    }
+    return decoded.toString()
+}

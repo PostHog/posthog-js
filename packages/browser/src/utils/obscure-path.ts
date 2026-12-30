@@ -1,5 +1,5 @@
 import { hash } from 'fast-sha256'
-import { assignableWindow } from './globals'
+import { routingState } from './globals'
 
 let pageSeed: Uint8Array | undefined
 
@@ -8,21 +8,31 @@ let pageSeed: Uint8Array | undefined
  * so this provides no confidentiality or authentication. The proxy must forward
  * the query string separately. Static assets keep their cache keys by default.
  *
- * Direct calls use fresh nonces. The SDK keeps routes stable per page for batching
- * and script deduplication, and across reloads for replay retries. The SDK leaves
- * Conversations widget paths unchanged. Older recorders with a different proxy mount
- * may still capture signed widget requests. Upgrade all recorders on the page.
- * Mounted proxies must strip their prefix before decoding. Unsupported runtimes pass through unchanged.
+ * Direct calls use fresh nonces. SDK routes stay stable within a page for batching
+ * and rotate on reload, including replay. The SDK leaves Conversations widget paths
+ * unchanged. Older recorders with a different proxy mount may still capture signed
+ * widget requests. Upgrade all recorders on the page.
+ *
+ * Strip the proxy mount and base64url-decode the unpadded segment. The first eight
+ * bytes are the nonce. XOR the remainder with consecutive SHA-256 blocks over the
+ * nonce, UTF-8 protocol + "//" + hostname (no port), and a one-byte counter from zero.
+ * Require four trailing zero bytes, remove them and decode the UTF-8 pathname.
+ * Reject non-absolute and double-slash paths and verify the resolved origin before
+ * forwarding. Paths over 8,188 bytes and unsupported runtimes pass through unchanged.
+ *
+ * @param url - Absolute request URL. The returned copy preserves query and fragment.
+ * @param options - Optional path rewriting settings.
+ * @param options.obscureStatic - Include static assets. Defaults to false.
  *
  * @example
  * import { obscurePath } from 'posthog-js/customizations'
- * posthog.init(token, { api_host: 'https://proxy.example.com', rewriteRequestPath: obscurePath })
+ * posthog.init(token, { api_host: 'https://proxy.example.com', ui_host: 'https://us.posthog.com', rewriteRequestPath: obscurePath })
  */
 export function obscurePath(url: URL, options?: { obscureStatic?: boolean }): URL {
     // The opt-in rewriteRequestPath hook already requires a URL instance.
     // oxlint-disable-next-line compat/compat
     const result = new URL(url.href)
-    const route = assignableWindow.posthogActiveRoute
+    const route = routingState().active
     // Older SDK copies on the same page can only recognize the original widget path.
     if (route?.widget) {
         route.shareExclusion = true
@@ -42,6 +52,8 @@ export function obscurePath(url: URL, options?: { obscureStatic?: boolean }): UR
             result.pathname = prefix + '/' + encoded
             if (route) {
                 route.shareExclusion = true
+                route.original = url.origin + url.pathname
+                route.encoded = result.origin + result.pathname
             }
         }
     } catch {
@@ -60,8 +72,7 @@ function encodePath(path: string, url: URL, routed: boolean): string | undefined
     const host = encoder.encode(url.protocol + '//' + url.hostname)
     let nonce: Uint8Array
     if (routed) {
-        // Replay handoff compares the destination across reloads. Other routes rotate per page.
-        const seed = path === '/s/' ? new Uint8Array(0) : (pageSeed ||= crypto.getRandomValues(new Uint8Array(16)))
+        const seed = (pageSeed ||= crypto.getRandomValues(new Uint8Array(16)))
         const key = encoder.encode(url.origin + url.pathname)
         const material = new Uint8Array(seed.length + key.length)
         material.set(seed)

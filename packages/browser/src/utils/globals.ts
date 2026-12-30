@@ -53,10 +53,6 @@ export type AssignableWindow = Window &
          */
         posthog: any
 
-        // Shared across separately bundled customizations and SDK instances on this page.
-        posthogActiveRoute?: { prefix: string; widget: boolean; shareExclusion: boolean }
-        posthogSharedReplayExclusions?: Set<string>
-
         /*
          * This is our contract between (potentially) lazily loaded extensions and the SDK
          */
@@ -415,3 +411,19 @@ export {
 } from '@posthog/browser-common/utils/globals'
 
 export const assignableWindow: AssignableWindow = commonWindow ?? ({} as any)
+
+// The router and customizations ship in separate bundles. Symbols are shared across
+// copies in the same realm and cannot be shadowed by named HTML elements.
+interface RoutingState {
+    active?: { prefix: string; widget: boolean; shareExclusion: boolean; original?: string; encoded?: string }
+    exclusions?: Set<string>
+}
+const localRoutingState: RoutingState = {}
+export function routingState(): RoutingState {
+    if (!globalObject || typeof Symbol === 'undefined' || !Symbol.for) {
+        return localRoutingState
+    }
+    const key = Symbol.for('posthog.routing.v1')
+    const scope = globalObject as typeof globalThis & { [key: symbol]: RoutingState }
+    return (scope[key] ||= {})
+}

@@ -1,7 +1,7 @@
 import { convertToURL } from '@posthog/browser-common/utils/request-utils'
 
 import { PostHog } from '../posthog-core'
-import { assignableWindow } from './globals'
+import { routingState } from './globals'
 
 /**
  * The request router helps simplify the logic to determine which endpoints should be called for which things
@@ -105,6 +105,15 @@ export class RequestRouter {
         return parsedUrl ? parsedUrl.protocol + '//' + parsedUrl.host + parsedUrl.pathname : undefined
     }
 
+    private _obscuredRoutes?: Map<string, string>
+
+    // Compare the underlying destination across reloads without storing signed query strings in the map.
+    replayHandoffUrl(url: string): string {
+        const base = url.split(/[?#]/, 1)[0]
+        const original = this._obscuredRoutes?.get(base)
+        return original ? original + url.slice(base.length) : url
+    }
+
     private _prepareEndpoint(target: RequestRouterTarget, path: string, url: string): string {
         if (target === 'ui') {
             return url
@@ -118,18 +127,32 @@ export class RequestRouter {
             const resolvedUrl = convertToURL(url)?.href || url
             const input = new URL(resolvedUrl)
             const host = url.slice(0, url.length - path.length)
-            const prefix = host ? convertToURL(host)?.pathname.replace(/\/$/, '') || '' : ''
+            const prefix = host ? new URL(host, input.origin).pathname.replace(/\/$/, '') : ''
             // The synchronous hook can clone its URL. Scope routing metadata to this call,
             // restoring any outer rewrite if the hook resolves another endpoint.
-            const previous = assignableWindow.posthogActiveRoute
-            const route = { prefix, widget: path.indexOf(widgetPath) === 0, shareExclusion: false }
-            assignableWindow.posthogActiveRoute = route
+            const state = routingState()
+            const previous = state.active
+            const route: NonNullable<typeof state.active> = {
+                prefix,
+                widget: path.indexOf(widgetPath) === 0,
+                shareExclusion: false,
+            }
+            state.active = route
             try {
                 rewrittenUrl = rewriteRequestPath(input).toString()
             } finally {
-                assignableWindow.posthogActiveRoute = previous
+                state.active = previous
             }
             shareExclusion = route.shareExclusion
+            if (
+                target === 'api' &&
+                route.original &&
+                route.encoded &&
+                route.encoded === rewrittenUrl.split(/[?#]/, 1)[0]
+            ) {
+                this._obscuredRoutes ||= new Map()
+                this._obscuredRoutes.set(route.encoded, route.original)
+            }
         }
 
         if (
@@ -141,11 +164,9 @@ export class RequestRouter {
             if (urlKey && shareExclusion) {
                 // Buffered resource entries outlive config changes and are visible to other SDK copies.
                 // Keep only origin and pathname, never signed queries or one entry per capture.
-                // Named HTML elements can also appear as window properties.
-                if (!(assignableWindow.posthogSharedReplayExclusions instanceof Set)) {
-                    assignableWindow.posthogSharedReplayExclusions = new Set<string>()
-                }
-                assignableWindow.posthogSharedReplayExclusions.add(urlKey)
+                const state = routingState()
+                state.exclusions ||= new Set<string>()
+                state.exclusions.add(urlKey)
             } else if (urlKey) {
                 const apiHost = this.apiHost
                 let ingestionEndpoints = this._ingestionEndpoints
@@ -166,8 +187,7 @@ export class RequestRouter {
     isIngestionEndpoint(url: string): boolean {
         const ingestionEndpoints = this._ingestionEndpoints
         const urlKey = this._urlKey(url)
-        const shared = assignableWindow.posthogSharedReplayExclusions
-        if (urlKey && shared && shared instanceof Set && shared.has(urlKey)) {
+        if (urlKey && routingState().exclusions?.has(urlKey)) {
             return true
         }
         return (
