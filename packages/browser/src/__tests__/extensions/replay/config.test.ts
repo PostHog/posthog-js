@@ -473,6 +473,48 @@ describe('config', () => {
             })
         })
 
+        it.each([
+            { host: 'auth.segment.io', payloadHostDenyList: [] },
+            { host: 'auth.example.com', payloadHostDenyList: ['auth.example.com'] },
+        ])('preserves deny-list markers containing a scrub keyword for $host', ({ host, payloadHostDenyList }) => {
+            const networkOptions = buildNetworkRequestOptions(defaultConfig(), { payloadHostDenyList })
+            const marker = `${host} is in deny list`
+            const cleaned = networkOptions.maskRequestFn!({
+                name: `https://${host}/`,
+                requestBody: marker,
+                responseBody: marker,
+            } as Partial<CapturedNetworkRequest> as CapturedNetworkRequest)
+            expect(cleaned).toMatchObject({ requestBody: marker, responseBody: marker })
+        })
+
+        it('scrubs marker-like bodies when the host is not on the deny list', () => {
+            const networkOptions = buildNetworkRequestOptions(defaultConfig(), {})
+            const cleaned = networkOptions.maskRequestFn!({
+                name: 'https://auth.example.com/',
+                requestBody: 'auth.example.com is in deny list',
+                responseBody: 'auth.example.com is in deny list',
+            } as Partial<CapturedNetworkRequest> as CapturedNetworkRequest)
+            expect(cleaned).toMatchObject({
+                requestBody: '[SessionRecording] Request body redacted as might contain: auth',
+                responseBody: '[SessionRecording] Response body redacted as might contain: auth',
+            })
+        })
+
+        it('preserves browser size-limit markers when oversized bodies contain a scrub keyword', () => {
+            const networkOptions = buildNetworkRequestOptions(defaultConfig(), {})
+            const cleaned = networkOptions.maskRequestFn!({
+                name: 'https://example.com/',
+                requestHeaders: { 'content-length': '1000001' },
+                requestBody: 'auth',
+                responseHeaders: { 'content-length': '1000001' },
+                responseBody: 'token',
+            } as Partial<CapturedNetworkRequest> as CapturedNetworkRequest)
+            expect(cleaned).toMatchObject({
+                requestBody: '[SessionRecording] Request body too large to record (1000001 bytes)',
+                responseBody: '[SessionRecording] Response body too large to record (1000001 bytes)',
+            })
+        })
+
         it('mask request fn replaces scrubPayload functionality', () => {
             const posthogConfig = defaultConfig()
             posthogConfig.session_recording.maskCapturedNetworkRequestFn = (data) => {
