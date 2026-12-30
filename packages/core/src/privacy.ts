@@ -57,9 +57,10 @@ const URL_ORIGIN_PATTERN = /^(?:[a-z][a-z0-9+.-]*:)?(?:\/\/[^/\\]*)?/i
 const MAX_SCHEME_LENGTH = 64
 
 // The patterns below read text that is only judged, never captured; see `readsAs`.
+// They run when posthog-js loads, so no `String.raw` here: IE11 has none, and the whole script would fail.
 
 /** The marker, as a pass before this one writes it or as a URL holds it. */
-const MARKER = String.raw`(?:\[|%(?:25)*5B)redacted(?:\]|%(?:25)*5D)`
+const MARKER = /(?:\[|%(?:25)*5B)redacted(?:\]|%(?:25)*5D)/.source
 /** A field's value after masking. The personal data pass writes the marker without escapes, inside a value too. */
 const MASKED_VALUE_PATTERN = /=%5Bredacted%5D/g
 /** The marker where masking puts it: as user info, or as all of a path, a key or a value. */
@@ -70,8 +71,10 @@ const MASKED_PATTERN = /* @__PURE__ */ (() => new RegExp(`(^|[/=?#&])${MARKER}(?
  * stays linear, and the lazy repeat keeps a long string off the stack.
  * `Net::HTTP::Post` is code, so `http::` is no scheme.
  */
-const PASSWORD_AFTER = String.raw`(?!\[[\da-f:.]+\](?::\d*)?(?:[\\/\s&]|$))(?:(?!(?:https?|wss?|ftp):)[^\\/\s@])*?(?:https?|wss?|ftp)?:(?!\d*(?:[\\/\s?#&\])]|$)|\d+%(?:25)*(?:2f|5c|3f|23))`
-const SCHEME_BEFORE = String.raw`(?:https?|wss?|ftp):(?!:)[\\/]*|[a-z0-9+.-]{2}:(?!\\\\[nrt])[\\/]{2}`
+const PASSWORD_AFTER =
+  /(?!\[[\da-f:.]+\](?::\d*)?(?:[\\/\s&]|$))(?:(?!(?:https?|wss?|ftp):)[^\\/\s@])*?(?:https?|wss?|ftp)?:(?!\d*(?:[\\/\s?#&\])]|$)|\d+%(?:25)*(?:2f|5c|3f|23))/
+    .source
+const SCHEME_BEFORE = /(?:https?|wss?|ftp):(?!:)[\\/]*|[a-z0-9+.-]{2}:(?!\\\\[nrt])[\\/]{2}/.source
 const PASSWORD_PATTERN = /* @__PURE__ */ (() => new RegExp(`(?:${SCHEME_BEFORE}|//)${PASSWORD_AFTER}`, 'i'))()
 /** The start of an address with a scheme: `//go:build` is code. */
 const SCHEME_PATTERN = /* @__PURE__ */ (() => new RegExp(SCHEME_BEFORE, 'gi'))()
@@ -91,8 +94,9 @@ const MAX_AUTHORITY_LENGTH = 300
  */
 const USER_INFO_PATTERN = /* @__PURE__ */ (() =>
   new RegExp(
-    String.raw`[\\/]{2}[^\\/\s@:?#]*:[^\\/\s@?#]*(?:@|\[redacted)` +
-      String.raw`|(?:(?:https?|wss?|ftp):(?!:)[\\/]*|[a-z0-9+.-]{2}:(?!\\\\[nrt])[\\/]{2}|//)(?!${MARKER}@)(?:(?!(?:https?|wss?|ftp):)[^\\/\s@?#])+?(?:@|\[redacted)`,
+    /[\\/]{2}[^\\/\s@:?#]*:[^\\/\s@?#]*(?:@|\[redacted)/.source +
+      `|(?:${SCHEME_BEFORE}|//)(?!${MARKER}@)` +
+      /(?:(?!(?:https?|wss?|ftp):)[^\\/\s@?#])+?(?:@|\[redacted)/.source,
     'i'
   ))()
 /** Where text can open an authority. A parser takes `https:host`, `https:/host` and `https:\\host` for one too. */
