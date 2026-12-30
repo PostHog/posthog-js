@@ -110,9 +110,7 @@ describe('same-origin iframe observers across checkouts', () => {
     expect(mutationBuffers).toHaveLength(2);
   });
 
-  it('releases a nested iframe without a readable document on rewrite', async () => {
-    const iframe = await start();
-    const doc = iframe.contentDocument!;
+  function crossOriginFrame(doc: Document) {
     const nested = doc.createElement('iframe');
     Object.defineProperty(nested, 'contentWindow', {
       value: {
@@ -121,6 +119,33 @@ describe('same-origin iframe observers across checkouts', () => {
         },
       },
     });
+    return nested;
+  }
+
+  it('releases a cross-origin iframe when a mutation removes its container', async () => {
+    const iframe = await start();
+    const doc = iframe.contentDocument!;
+    const container = doc.createElement('div');
+    const nested = crossOriginFrame(doc);
+    container.appendChild(nested);
+    doc.body.appendChild(container);
+    await vi.waitFor(() =>
+      expect(record.mirror.getId(nested)).toBeGreaterThan(0),
+    );
+    const id = record.mirror.getId(nested);
+    const remove = vi.spyOn(IframeManager.prototype, 'removeIframeById');
+
+    container.remove();
+
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledWith(id));
+    expect(record.mirror.has(id)).toBe(false);
+    expect(record.mirror.getNode(record.mirror.getId(iframe))).toBe(iframe);
+  });
+
+  it('releases a nested iframe without a readable document on rewrite', async () => {
+    const iframe = await start();
+    const doc = iframe.contentDocument!;
+    const nested = crossOriginFrame(doc);
     doc.body.appendChild(nested);
     await vi.waitFor(() =>
       expect(record.mirror.getId(nested)).toBeGreaterThan(0),

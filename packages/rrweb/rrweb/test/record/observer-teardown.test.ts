@@ -151,19 +151,29 @@ describe('initObservers teardown', () => {
     frame.remove();
   });
 
-  it('unpins the buffer and releases the handlers when destroy throws', () => {
+  it('disconnects and releases the buffer and handlers when mirror cleanup throws', async () => {
     const options = createOptions();
     const pluginCleanup = withPlugin(options);
-
+    const node = document.createElement('div');
+    document.body.appendChild(node);
     const cleanup = initObservers(options);
     const buffer = mutationBuffers[mutationBuffers.length - 1];
-    expect(buffer).toBeDefined();
-    buffer.destroy = () => {
-      throw new Error('destroy failed');
-    };
+    vi.spyOn(options.mirror, 'removeNodeFromMap').mockImplementationOnce(() => {
+      throw new Error('mirror cleanup failed');
+    });
+    node.remove();
 
-    expect(() => cleanup()).toThrow('destroy failed');
+    expect(() => cleanup()).toThrow('mirror cleanup failed');
+    expect(options.canvasManager.reset).toHaveBeenCalledTimes(1);
+    expect(options.shadowDomManager.resetForDoc).toHaveBeenCalledWith(document);
     expect(mutationBuffers).not.toContain(buffer);
     expect(pluginCleanup).toHaveBeenCalledTimes(1);
+
+    // The old buffer must not process mutations after teardown.
+    const emit = vi.spyOn(buffer, 'emit');
+    document.body.appendChild(node);
+    await Promise.resolve();
+    node.remove();
+    expect(emit).not.toHaveBeenCalled();
   });
 });

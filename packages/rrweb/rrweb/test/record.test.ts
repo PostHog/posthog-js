@@ -2865,8 +2865,10 @@ describe('record iframes', function (this: ISuite) {
           iframe.addEventListener('load', () => resolve(), { once: true }),
         );
         doc.open();
+        // A named control masks form.childNodes during the next rewrite.
         doc.write(
-          '<!DOCTYPE html><html><body><button>Rewritten</button></body></html>',
+          '<!DOCTYPE html><html><body><button>Rewritten</button>' +
+            '<form><input name="childNodes"></form></body></html>',
         );
         doc.close();
         await loaded;
