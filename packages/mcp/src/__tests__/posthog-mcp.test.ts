@@ -1219,6 +1219,8 @@ describe('PostHogMCP', () => {
           'https%253A%252F%252F',
           '{"dsn":"postgres:\\u002F\\u002Fuser:',
           '{"dsn":"postgres:\\/\\/user:',
+          '{"u":"\\u005c\\u005cuser:',
+          '\\\\user:',
           'see https://h.test/?u=https%3A%2F%2F',
           'https%253A%252F%252Fuser%253A',
           'see /r?u=%252F%252Fuser%253A',

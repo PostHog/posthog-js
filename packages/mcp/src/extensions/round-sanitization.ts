@@ -20,7 +20,7 @@ const WORD_END = /[\s<>"]/
 const JWT_OPENING = 'eyJ'
 /** Each layer costs one more pass over the word. */
 const MAX_ENCODING_DEPTH = 8
-const OPEN_AUTHORITY = /\/\/[^/?#]*$/
+const OPEN_AUTHORITY = /[\\/]{2}[^\\/?#]*$/
 /** A special scheme needs no `//`, and reads `\` as `/`. */
 const OPEN_SPECIAL_AUTHORITY = /(?:https?|wss?|ftp):[\\/]*[^\\/?#]*$/i
 
@@ -140,7 +140,7 @@ function unfinishedCredentialStart(head: string, limit: number): number | undefi
  * deep. A word with more layers than anything real has counts as one that does.
  */
 function opensAuthority(word: string): boolean {
-  let text = word.replace(/\\{1,8}(?:\/|u002f)/gi, '/')
+  let text = word.replace(/\\{1,8}(?:\/|u00(?:2f|5c))/gi, '/')
   for (let depth = 0; depth < MAX_ENCODING_DEPTH; depth++) {
     if (OPEN_AUTHORITY.test(text) || OPEN_SPECIAL_AUTHORITY.test(text)) {
       return true

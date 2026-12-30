@@ -66,9 +66,10 @@ const URL_FIELD_CHARACTERS = '=&'
  * marker's `]` may be split off as trailing punctuation.
  */
 // Each try stops at the next scheme, which is a start of its own, so a long run of
-// schemes stays linear. `Net::HTTP::Post` is code, so `http::` is no scheme.
+// schemes stays linear, and a lazy repeat keeps a long string off the stack.
+// `Net::HTTP::Post` is code, so `http::` is no scheme.
 const PASSWORD_PATTERN =
-  /(?:\/\/|(?:https?|wss?|ftp):(?!:)[\\/]?)(?!\[[\da-f:.]+\](?::\d*)?(?:[\\/\s]|$))(?:(?!(?:https?|wss?|ftp):)[^\\/\s])*(?:https?|wss?|ftp)?:(?!\d*(?:[\\/\s]|$)|\d+%(?:25)*(?:2f|5c|3f|23))/i
+  /(?:\/\/|(?:https?|wss?|ftp):(?!:)[\\/]?)(?!\[[\da-f:.]+\](?::\d*)?(?:[\\/\s]|$))(?:(?!(?:https?|wss?|ftp):)[^\\/\s])*?(?:https?|wss?|ftp)?:(?!\d*(?:[\\/\s]|$)|\d+%(?:25)*(?:2f|5c|3f|23))/i
 const USER_INFO_PATTERN = /* @__PURE__ */ (() => new RegExp(`@|\\[redacted|${PASSWORD_PATTERN.source}`, 'i'))()
 /** What makes an address more than scheme, host and path; see {@link isPlainAddress}. */
 const NOT_PLAIN_PATTERN = /* @__PURE__ */ (() => new RegExp(`[?#;&=]|${USER_INFO_PATTERN.source}`, 'i'))()
@@ -83,11 +84,18 @@ const ENCODED_ASCII_PATTERN_ONCE = /%[0-7][0-9a-f]/i
  * JSON adds more backslashes; the bound keeps a long run of them linear.
  */
 const JSON_ESCAPE_PATTERN = /\\{1,8}(?:\/|u00(2[356f]|3[abdf]|40))/gi
+/** The same for any ASCII character, for text that is only read and never captured. */
+const ANY_JSON_ESCAPE_PATTERN = /\\{1,8}(?:\/|u00([0-7][0-9a-f]))/gi
 /**
- * `user:pass@` after `\\\\` or `/\\`, which a parser can read as `//`. The `:` tells it from
- * a Windows path, where no name can hold one.
+ * User info after `//`, in any mix of slashes and backslashes, which a parser can all
+ * read as `//`. Without a scheme it needs a `:`, which no name in a Windows path can
+ * hold. The scheme has two characters or more, because `C:` is a drive.
+ * `\\\\n` is a line break in JSON inside JSON, as in `stack:\\\\nfoo@app.js`.
  */
-const BACKSLASH_USER_INFO_PATTERN = /[\\/]\\[^\\/\s@:?#]*:[^\\/\s@?#]*(?:@|\[redacted)/
+const LEFTOVER_USER_INFO_PATTERN =
+  /(?!\\\\[nrt])[\\/]{2}[^\\/\s@:?#]*:[^\\/\s@?#]*(?:@|\[redacted)|[a-z0-9+.-]{2}:(?!\\\\[nrt])[\\/]{2}(?!(?:\[|%(?:25)*5B)redacted(?:\]|%(?:25)*5D)@)[^\\/\s@?#]+@/i
+/** What a word needs before it can hold one: an `@`, the marker that replaced it, or an escape. */
+const LEFTOVER_HINT_PATTERN = /[@%\\]|\[redacted/
 /** More layers of percent-encoding than anything real has. */
 const MAX_ENCODING_DEPTH = 8
 /** Where decoded text opens an authority. A parser takes `https:host`, `https:/host` and `https:\\host` for one too. */
@@ -426,7 +434,9 @@ function sanitizeUrlFields(
     changed ||= key !== decodedKey || value !== decodedValue
     const keyHoldsCredential = holdsCredentialInKey(key) || holdsSplitUserInfo(piece)
     const sanitizedKey = keyHoldsCredential ? REDACTED_VALUE : key
-    const sanitizedValue = isBareKey ? value : keyHoldsCredential ? REDACTED_VALUE : sanitizeUrlFieldValue(key, value)
+    // The piece shows a cut-off password that decoding hides: `https://user:%2Fpass`.
+    const dropsValue = keyHoldsCredential || holdsOpenPassword(piece.replace(/\+/g, ' '))
+    const sanitizedValue = isBareKey ? value : dropsValue ? REDACTED_VALUE : sanitizeUrlFieldValue(key, value)
     // `changed` is compared, not inferred from the key: the PostHog-token pass
     // runs first, so a value can already read `[redacted]`, and calling that a
     // change would re-serialize the field only to percent-encode it.
@@ -697,8 +707,8 @@ function sanitizeSingleUrl(value: string, mode: UrlSanitizeMode): string {
   // Read from the text, because the parser resolves `..` and forgets what it removed.
   const path = address.split(/[?#]/, 1)[0].replace(URL_ORIGIN_PATTERN, '')
   const pathHidesCredential = hidesCredential(path)
-  // Neither a host nor a path without a leading `/` can be rewritten on its own.
-  if (hidesCredential(`//${url.host}`) || (pathHidesCredential && !url.pathname.startsWith('/'))) {
+  // A path without a leading `/` cannot be rewritten on its own.
+  if (pathHidesCredential && !url.pathname.startsWith('/')) {
     return REDACTED_VALUE
   }
 
@@ -750,12 +760,24 @@ function sanitizeSingleUrl(value: string, mode: UrlSanitizeMode): string {
 function sanitizeUrlsInString(text: string, mode: UrlSanitizeMode): string {
   return text.replace(WORD_PATTERN, (word) => {
     const wordMode = { ...mode, stripPunctuation: mode.stripPunctuation && word.length !== text.length }
-    if (!word.includes('\\')) {
-      return sanitizeWord(word, wordMode)
-    }
-    const sanitized = sanitizeEscapedWord(word, wordMode)
-    return BACKSLASH_USER_INFO_PATTERN.test(sanitized) ? REDACTED_VALUE : sanitized
+    const sanitized = word.includes('\\') ? sanitizeEscapedWord(word, wordMode) : sanitizeWord(word, wordMode)
+    return showsLeftoverUserInfo(sanitized) ? REDACTED_VALUE : sanitized
   })
+}
+
+/**
+ * Whether user info is still readable in what the rules above let through. They
+ * depend on where an address starts and ends, and text can hide that in more ways
+ * than they know. This reads the result instead, however it is written.
+ */
+function showsLeftoverUserInfo(sanitized: string): boolean {
+  if (!LEFTOVER_HINT_PATTERN.test(sanitized)) {
+    return false
+  }
+  const unescaped = sanitized.includes('\\')
+    ? sanitized.replace(ANY_JSON_ESCAPE_PATTERN, (_escape, hex?: string) => (hex ? decodeHex(hex) : '/'))
+    : sanitized
+  return decodedMatches(unescaped, (decoded) => LEFTOVER_USER_INFO_PATTERN.test(decoded))
 }
 
 /**

@@ -649,6 +649,14 @@ describe('URL credential redaction', () => {
     ['https://h.test/?url=https://fakeuser:fake&pass&page=2', 'https://h.test/?url=%5Bredacted%5D'],
     ['//h.test/f/https:/fakeuser:fakepass', '//h.test/f/[redacted]'],
     ['/r?url=https://fakeuser%25', '/r?url=%5Bredacted%5D'],
+    ['/r?url=https://fakeuser:%2Ffakepass', '/r?url=%5Bredacted%5D'],
+    ['/r#url=db://fakeuser:%5Cfakepass&page=2', '/r#url=%5Bredacted%5D'],
+    ['see https%3A%2F%2Fx.test%2Fa:b%3Ftoken%3Dfakesecret/docs/en/guide', 'see [redacted]'],
+    // User info that no rule above finds, but that is still readable in the result.
+    ['{"u":"\\u005c\\u005cfakeuser:fakepass@x.test/doc"}', '{"u":"[redacted]"}'],
+    ['go to \\\\fakeuser:fakepass%40x.test/doc', 'go to [redacted]'],
+    ['{"u":"\\\\\\\\fakeuser:fakepass\\u0040x.test/doc"}', '{"u":"[redacted]"}'],
+    ['{"u":"db:\\u005c\\u005cfaketoken@x.test"}', '{"u":"[redacted]"}'],
     // A parser can read two backslashes as `//`.
     ['go to \\\\fakeuser:fakepass@x.test/doc', 'go to [redacted]'],
     ['https://h.test/f/\\\\fakeuser:fakepass@x.test/doc', '[redacted]'],
@@ -716,6 +724,11 @@ describe('URL credential redaction', () => {
       'an image digest and a stack trace in JSON text',
       '{"i":"ghcr.io\\/org\\/app:1.4.3@sha256:f637","s":"at x (app:\\/\\/checkout.ts:42:7)"}',
     ],
+    [
+      'a Windows path with a scope or an account',
+      'C:\\\\dev\\\\node_modules\\\\@scope\\\\pkg C:\\\\Users\\\\joe@corp.test\\\\a D:\\\\joe@corp.test',
+    ],
+    ['line breaks in JSON inside JSON', '{\\"e\\":\\"Error, stack:\\\\nfoo@app.js:1:2\\\\nEmail:joe@example.com\\"}'],
     ['a character class in code', '/[\\\\x20-\\\\x2f:;=?@\\\\x5b-\\\\x60]/'],
     ['a scheme-relative address in a field', 'https://h.test/?src=//cdn.test/a.js&page=2'],
     ['an at sign encoded many times', 'https://h.test/?u=%2525%2534%2530&v=%25%34%31'],
@@ -809,6 +822,10 @@ describe('URL credential redaction', () => {
     const start = performance.now()
     expect(sanitizeCapturedValue(pathological)).toEqual(pathological)
     expect(performance.now() - start).toBeLessThan(SUPER_LINEAR_BOUND_MS)
+  })
+
+  it.each(['/x?u=//', 'https://', '%40//'])('does not overflow the stack on 9 million characters after %s', (start) => {
+    expect(() => sanitizeCapturedValue(start + 'a'.repeat(9_000_000))).not.toThrow()
   })
 
   it('keeps a large image inlined in HTML, in one pass', () => {
