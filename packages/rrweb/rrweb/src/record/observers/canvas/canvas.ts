@@ -73,7 +73,9 @@ function initCanvasWebGPUContextObserver(
   win: IWindow,
   blockClass: blockClass,
   blockSelector: string | null,
-): listenerHandler | undefined {
+  handlers: listenerHandler[],
+  onTexture?: (canvas: HTMLCanvasElement) => void,
+): void {
   const GPUCanvasContext = (
     win as IWindow & {
       GPUCanvasContext?: {
@@ -89,7 +91,23 @@ function initCanvasWebGPUContextObserver(
     return;
   }
 
-  return patch(
+  if (onTexture) {
+    handlers.push(
+      patch(
+        GPUCanvasContext.prototype,
+        'getCurrentTexture',
+        (original: () => unknown) =>
+          function (this: WebGPUCanvasContextLike) {
+            const texture = original.call(this);
+            const canvas = getCanvasFromWebGPUContext(this);
+            if (canvas && isCanvasNode(canvas)) onTexture(canvas);
+            return texture;
+          },
+      ),
+    );
+  }
+
+  const restoreConfigure = patch(
     GPUCanvasContext.prototype,
     'configure',
     function (
@@ -133,6 +151,7 @@ function initCanvasWebGPUContextObserver(
       };
     },
   );
+  handlers.push(restoreConfigure);
 }
 
 export default function initCanvasContextObserver(
@@ -140,18 +159,18 @@ export default function initCanvasContextObserver(
   blockClass: blockClass,
   blockSelector: string | null,
   setPreserveDrawingBufferToTrue: boolean,
+  onWebGPUTexture?: (canvas: HTMLCanvasElement) => void,
 ): listenerHandler {
   const handlers: listenerHandler[] = [];
   try {
     if (setPreserveDrawingBufferToTrue) {
-      const restoreWebGPUConfigureHandler = initCanvasWebGPUContextObserver(
+      initCanvasWebGPUContextObserver(
         win,
         blockClass,
         blockSelector,
+        handlers,
+        onWebGPUTexture,
       );
-      if (restoreWebGPUConfigureHandler) {
-        handlers.push(restoreWebGPUConfigureHandler);
-      }
     }
 
     const restoreHandler = patch(

@@ -11,7 +11,7 @@ import type {
   CanvasMasking,
   DataURLOptions,
 } from '@posthog/rrweb-types';
-import { isBlocked } from '../../../utils';
+import { isBlocked, isBlockedIncludingShadowHosts } from '../../../utils';
 import { CanvasContext } from '@posthog/rrweb-types';
 import { computeFrameMaskRegions, SKIP_FRAME } from './canvas-mask';
 import initCanvas2DMutationObserver from './2d';
@@ -208,12 +208,37 @@ export class CanvasManager {
           )
         : 1;
 
+    // WebGPU discards the current texture on presentation. An independent
+    // rAF can run before the app draws and overwrite a good frame with blank
+    // pixels. Sample at the end of the app's draw callback, before presentation.
+    let workerErrored = false;
+    const timeBetweenSnapshots = 1000 / fps;
+    const webGPUFrames = new WeakMap<HTMLCanvasElement, number>();
     const canvasContextReset = initCanvasContextObserver(
       win,
       blockClass,
       blockSelector,
       true,
+      (canvas) => {
+        if (workerErrored) return;
+        const now = performance.now();
+        const last = webGPUFrames.get(canvas);
+        if (last !== undefined && now - last < timeBetweenSnapshots) return;
+        webGPUFrames.set(canvas, now);
+        queueMicrotask(() => {
+          if (
+            this.torndown ||
+            workerErrored ||
+            !canvas.isConnected ||
+            isBlockedIncludingShadowHosts(canvas, blockClass, blockSelector)
+          ) {
+            return;
+          }
+          void captureCanvas(canvas);
+        });
+      },
     );
+
     const snapshotInProgressMap: Map<number, boolean> = new Map();
 
     // The inline worker is materialized by the bundler as a `blob:` object URL and loaded via
@@ -237,7 +262,6 @@ export class CanvasManager {
       return;
     }
 
-    let workerErrored = false;
     worker.onerror = (error) => {
       workerErrored = true;
       warnCanvasCapture(
@@ -299,7 +323,6 @@ export class CanvasManager {
 
     let maskSkipWarned = false;
     let snapshotFailureWarned = false;
-    const timeBetweenSnapshots = 1000 / fps;
     let lastSnapshotTime = 0;
     let rafId: number;
 
@@ -325,6 +348,117 @@ export class CanvasManager {
       return matchedCanvas;
     };
 
+    const captureCanvas = async (canvas: HTMLCanvasElement) => {
+      const id = this.mirror.getId(canvas);
+      // every canvas the mirror does not know yet shares id -1: one dedup key in the
+      // encode worker, and a mutation the player cannot apply to any node
+      if (id === -1) return;
+      if (snapshotInProgressMap.get(id)) return;
+
+      // The browser throws if the canvas is 0 in size
+      // Uncaught (in promise) DOMException: Failed to execute 'createImageBitmap' on 'Window': The source image width is 0.
+      // Assuming the same happens with height
+      if (canvas.width === 0 || canvas.height === 0) return;
+
+      // a worker renders this canvas, and reading it can freeze Firefox
+      if ((canvas as ICanvas).__context === OFFSCREEN_CONTEXT) return;
+
+      snapshotInProgressMap.set(id, true);
+      try {
+        if (['webgl', 'webgl2'].includes((canvas as ICanvas).__context)) {
+          // if the canvas hasn't been modified recently,
+          // its contents won't be in memory and `createImageBitmap`
+          // will return a transparent imageBitmap
+
+          const context = canvas.getContext(
+            (canvas as ICanvas).__context,
+          ) as WebGLRenderingContext | WebGL2RenderingContext | null;
+          // Snapshotting a lost context produces a transparent bitmap
+          // that poisons the worker's fingerprint dedup map; skip it.
+          if (context?.isContextLost?.()) {
+            snapshotInProgressMap.set(id, false);
+            return;
+          }
+          if (
+            context?.getContextAttributes()?.preserveDrawingBuffer === false
+          ) {
+            // Hack to load canvas back into memory so `createImageBitmap` can grab it's contents.
+            // Context: https://twitter.com/Juice10/status/1499775271758704643
+            // Preferably we set `preserveDrawingBuffer` to true, but that's not always possible,
+            // especially when canvas is loaded before rrweb.
+            // This hack can wipe the background color of the canvas in the (unlikely) event that
+            // the canvas background was changed but clear was not called directly afterwards.
+            // Example of this hack having negative side effect: https://visgl.github.io/react-map-gl/examples/layers
+            context.clear(context.COLOR_BUFFER_BIT);
+          }
+        }
+        // createImageBitmap throws if resizing to 0
+        // Fallback to intrinsic size if canvas has not yet rendered
+        const displayWidth = canvas.clientWidth || canvas.width;
+        const displayHeight = canvas.clientHeight || canvas.height;
+        // capture at a (optionally downscaled) resolution; replay upscales it back to the
+        // display size, so playback dimensions/aspect are unchanged, just softer.
+        const captureWidth = Math.max(1, Math.round(displayWidth * scale));
+        const captureHeight = Math.max(1, Math.round(displayHeight * scale));
+        // computed before the await so regions and display dims describe
+        // the same frame even if the canvas resizes mid-snapshot
+        const maskRegions = computeFrameMaskRegions(
+          options.canvasMasking,
+          canvas,
+          captureWidth,
+          captureHeight,
+          displayWidth,
+          displayHeight,
+        );
+        if (maskRegions === SKIP_FRAME) {
+          if (!maskSkipWarned) {
+            maskSkipWarned = true;
+            warnCanvasCapture(
+              'dropped a frame because the mask provider did not return valid regions. A provider that always fails records no canvas frames at all',
+            );
+          }
+          snapshotInProgressMap.set(id, false);
+          return;
+        }
+        const bitmap = await createImageBitmap(
+          canvas,
+          // only ask for a quality resampling filter when we're actually downscaling;
+          // at full resolution this keeps capture identical to before.
+          scale < 1
+            ? {
+                resizeWidth: captureWidth,
+                resizeHeight: captureHeight,
+                resizeQuality: 'medium',
+              }
+            : { resizeWidth: captureWidth, resizeHeight: captureHeight },
+        );
+        // pass the display size through with the frame so the worker's reply can draw it
+        // back to the right dimensions — no per-id state retained on the main thread.
+        worker.postMessage(
+          {
+            id,
+            bitmap,
+            width: captureWidth,
+            height: captureHeight,
+            displayWidth,
+            displayHeight,
+            dataURLOptions: options.dataURLOptions,
+            maskRegions,
+          },
+          [bitmap],
+        );
+      } catch (error) {
+        if (!snapshotFailureWarned) {
+          snapshotFailureWarned = true;
+          warnCanvasCapture(
+            'dropped a frame because the snapshot failed. A canvas that fails every frame records no canvas frames at all',
+            error,
+          );
+        }
+        snapshotInProgressMap.set(id, false);
+      }
+    };
+
     const takeCanvasSnapshots = (timestamp: DOMHighResTimeStamp) => {
       // the worker failed to load (e.g. CSP blocked the blob script); stop capturing.
       if (workerErrored) {
@@ -336,117 +470,9 @@ export class CanvasManager {
       }
       lastSnapshotTime = timestamp;
 
-      getCanvas()
-        .forEach(async (canvas: HTMLCanvasElement) => {
-          const id = this.mirror.getId(canvas);
-          // every canvas the mirror does not know yet shares id -1: one dedup key in the
-          // encode worker, and a mutation the player cannot apply to any node
-          if (id === -1) return;
-          if (snapshotInProgressMap.get(id)) return;
-
-          // The browser throws if the canvas is 0 in size
-          // Uncaught (in promise) DOMException: Failed to execute 'createImageBitmap' on 'Window': The source image width is 0.
-          // Assuming the same happens with height
-          if (canvas.width === 0 || canvas.height === 0) return;
-
-          // a worker renders this canvas, and reading it can freeze Firefox
-          if ((canvas as ICanvas).__context === OFFSCREEN_CONTEXT) return;
-
-          snapshotInProgressMap.set(id, true);
-          try {
-            if (['webgl', 'webgl2'].includes((canvas as ICanvas).__context)) {
-              // if the canvas hasn't been modified recently,
-              // its contents won't be in memory and `createImageBitmap`
-              // will return a transparent imageBitmap
-
-              const context = canvas.getContext(
-                (canvas as ICanvas).__context,
-              ) as WebGLRenderingContext | WebGL2RenderingContext | null;
-              // Snapshotting a lost context produces a transparent bitmap
-              // that poisons the worker's fingerprint dedup map; skip it.
-              if (context?.isContextLost?.()) {
-                snapshotInProgressMap.set(id, false);
-                return;
-              }
-              if (
-                context?.getContextAttributes()?.preserveDrawingBuffer === false
-              ) {
-                // Hack to load canvas back into memory so `createImageBitmap` can grab it's contents.
-                // Context: https://twitter.com/Juice10/status/1499775271758704643
-                // Preferably we set `preserveDrawingBuffer` to true, but that's not always possible,
-                // especially when canvas is loaded before rrweb.
-                // This hack can wipe the background color of the canvas in the (unlikely) event that
-                // the canvas background was changed but clear was not called directly afterwards.
-                // Example of this hack having negative side effect: https://visgl.github.io/react-map-gl/examples/layers
-                context.clear(context.COLOR_BUFFER_BIT);
-              }
-            }
-            // createImageBitmap throws if resizing to 0
-            // Fallback to intrinsic size if canvas has not yet rendered
-            const displayWidth = canvas.clientWidth || canvas.width;
-            const displayHeight = canvas.clientHeight || canvas.height;
-            // capture at a (optionally downscaled) resolution; replay upscales it back to the
-            // display size, so playback dimensions/aspect are unchanged, just softer.
-            const captureWidth = Math.max(1, Math.round(displayWidth * scale));
-            const captureHeight = Math.max(1, Math.round(displayHeight * scale));
-            // computed before the await so regions and display dims describe
-            // the same frame even if the canvas resizes mid-snapshot
-            const maskRegions = computeFrameMaskRegions(
-              options.canvasMasking,
-              canvas,
-              captureWidth,
-              captureHeight,
-              displayWidth,
-              displayHeight,
-            );
-            if (maskRegions === SKIP_FRAME) {
-              if (!maskSkipWarned) {
-                maskSkipWarned = true;
-                warnCanvasCapture(
-                  'dropped a frame because the mask provider did not return valid regions. A provider that always fails records no canvas frames at all',
-                );
-              }
-              snapshotInProgressMap.set(id, false);
-              return;
-            }
-            const bitmap = await createImageBitmap(
-              canvas,
-              // only ask for a quality resampling filter when we're actually downscaling;
-              // at full resolution this keeps capture identical to before.
-              scale < 1
-                ? {
-                    resizeWidth: captureWidth,
-                    resizeHeight: captureHeight,
-                    resizeQuality: 'medium',
-                  }
-                : { resizeWidth: captureWidth, resizeHeight: captureHeight },
-            );
-            // pass the display size through with the frame so the worker's reply can draw it
-            // back to the right dimensions — no per-id state retained on the main thread.
-            worker.postMessage(
-              {
-                id,
-                bitmap,
-                width: captureWidth,
-                height: captureHeight,
-                displayWidth,
-                displayHeight,
-                dataURLOptions: options.dataURLOptions,
-                maskRegions,
-              },
-              [bitmap],
-            );
-          } catch (error) {
-            if (!snapshotFailureWarned) {
-              snapshotFailureWarned = true;
-              warnCanvasCapture(
-                'dropped a frame because the snapshot failed. A canvas that fails every frame records no canvas frames at all',
-                error,
-              );
-            }
-            snapshotInProgressMap.set(id, false);
-          }
-        });
+      getCanvas().forEach((canvas) => {
+        if (!webGPUFrames.has(canvas)) void captureCanvas(canvas);
+      });
       rafId = requestAnimationFrame(takeCanvasSnapshots);
     };
 

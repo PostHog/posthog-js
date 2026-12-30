@@ -258,3 +258,111 @@ describe('record webgpu snapshots', function (this: ISuite) {
     });
   });
 });
+
+it('replays changing WebGPU pixels when recording starts before the render loop', async () => {
+  // SwiftShader runs Chromium's real WebGPU API on GPU-less CI hosts.
+  const browser = await launchPuppeteer({
+    args: ['--no-sandbox', '--enable-unsafe-webgpu', '--use-angle=swiftshader'],
+  });
+  try {
+    const page = await browser.newPage();
+    // WebGPU requires a secure context.
+    await page.setRequestInterception(true);
+    page.on('request', (request) =>
+      request.respond({
+        contentType: 'text/html',
+        body: '<!doctype html><canvas width="32" height="32"></canvas>',
+      }),
+    );
+    await page.goto('http://localhost/');
+    await page.addScriptTag({
+      path: path.resolve(__dirname, '../../dist/rrweb.umd.cjs'),
+    });
+
+    const colors = await page.evaluate(async () => {
+      const { rrweb } = window as unknown as {
+        rrweb: IWindow['rrweb'] & {
+          Replayer: typeof import('../../src/replay').Replayer;
+        };
+      };
+      const adapter = await navigator.gpu.requestAdapter();
+      if (!adapter) throw new Error('WebGPU adapter unavailable');
+      const device = await adapter.requestDevice();
+      const events: eventWithTime[] = [];
+      const original = GPUCanvasContext.prototype.getCurrentTexture;
+      const stop = rrweb.record({
+        recordCanvas: true,
+        sampling: { canvas: 10 },
+        dataURLOptions: { type: 'image/png' },
+        canvasMasking: {
+          configured: () => true,
+          regionsFn: () => [{ x: 0, y: 0, width: 8, height: 32 }],
+        },
+        emit: (event) => events.push(event),
+      })!;
+      const context = document.querySelector('canvas')!.getContext('webgpu')!;
+      context.configure({
+        device,
+        format: navigator.gpu.getPreferredCanvasFormat(),
+      });
+
+      // Register after rrweb so that sampling at the start of rAF would
+      // read the discarded previous texture before the app submits its draw.
+      const start = performance.now();
+      await new Promise<void>((resolve) => {
+        function render(now: number) {
+          const encoder = device.createCommandEncoder();
+          encoder
+            .beginRenderPass({
+              colorAttachments: [
+                {
+                  view: context.getCurrentTexture().createView(),
+                  loadOp: 'clear',
+                  storeOp: 'store',
+                  clearValue: now - start < 500 ? [1, 0, 0, 1] : [0, 1, 0, 1],
+                },
+              ],
+            })
+            .end();
+          device.queue.submit([encoder.finish()]);
+          if (now - start < 1000) requestAnimationFrame(render);
+          else resolve();
+        }
+        requestAnimationFrame(render);
+      });
+      stop();
+      device.destroy();
+      if (GPUCanvasContext.prototype.getCurrentTexture !== original) {
+        throw new Error('Recorder did not restore getCurrentTexture');
+      }
+
+      const player = new rrweb.Replayer(events, { UNSAFE_replayCanvas: true });
+      const seen: string[] = [];
+      player.play();
+      await new Promise<void>((resolve) => {
+        const deadline = performance.now() + 3000;
+        function check() {
+          const canvas = player.iframe.contentDocument?.querySelector('canvas');
+          const ctx = canvas?.getContext('2d');
+          if (ctx) {
+            const [r, g, b, a] = ctx.getImageData(16, 16, 1, 1).data;
+            if (a === 255 && b === 0) {
+              const masked = ctx.getImageData(4, 16, 1, 1).data;
+              if (masked.join() !== '0,0,0,255') seen.push('unmasked');
+              if (r === 255 && g === 0 && !seen.length) seen.push('red');
+              if (g === 255 && r === 0) seen.push('green');
+            }
+          }
+          if (seen.includes('green') || performance.now() > deadline) resolve();
+          else requestAnimationFrame(check);
+        }
+        check();
+      });
+      player.destroy();
+      return seen;
+    });
+    expect(colors).toEqual(['red', 'green']);
+  } finally {
+    await browser.close();
+  }
+}, 20000);
