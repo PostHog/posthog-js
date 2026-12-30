@@ -1,5 +1,24 @@
 # posthog-js
 
+## 1.467.18
+
+### Patch Changes
+
+- [#6357](https://github.com/PostHog/posthog-js/pull/6357) [`3ea947a`](https://github.com/PostHog/posthog-js/commit/3ea947a8f4754723262f23dab5fa88e6b3d3044f) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - Stop heatmap click and mousemove handlers from throwing uncaught errors into the page when recording a point fails.
+  (2026-12-30)
+
+- [#6330](https://github.com/PostHog/posthog-js/pull/6330) [`1f15466`](https://github.com/PostHog/posthog-js/commit/1f154661d885db418a33c33aa11f3de7a30d5485) Thanks [@suryaprakashpandey](https://github.com/suryaprakashpandey)! - Mask personal data query params in the `url.full` attribute of captured logs when `mask_personal_data_properties` is on, including params listed in `custom_personal_data_properties`. Logs previously sent the page URL unmasked.
+  (2026-12-30)
+
+- [#6287](https://github.com/PostHog/posthog-js/pull/6287) [`f322412`](https://github.com/PostHog/posthog-js/commit/f322412a67e81ef60e98baa6824fa3e8f1362e9d) Thanks [@josunghoon53](https://github.com/josunghoon53)! - Detect the Pixel Tablet as a tablet: `$device_type` is now `Tablet` and `$device` is `Android Tablet` instead of `Mobile` and `Android`.
+  (2026-12-30)
+
+- [#6286](https://github.com/PostHog/posthog-js/pull/6286) [`151ccdd`](https://github.com/PostHog/posthog-js/commit/151ccdd8f2b617758c8adcf32ee1a8d0e6d0d416) Thanks [@itsvedantkumar](https://github.com/itsvedantkumar)! - `posthog.reset()` now also clears which surveys were abandoned, so the next person on the same browser sends `survey abandoned` when they leave a survey half answered, even if the previous person already abandoned it.
+  (2026-12-30)
+- Updated dependencies [[`f322412`](https://github.com/PostHog/posthog-js/commit/f322412a67e81ef60e98baa6824fa3e8f1362e9d), [`151ccdd`](https://github.com/PostHog/posthog-js/commit/151ccdd8f2b617758c8adcf32ee1a8d0e6d0d416), [`22ac0d1`](https://github.com/PostHog/posthog-js/commit/22ac0d1676966d40bfc6d2168950260cb8369a31)]:
+  - @posthog/core@1.74.9
+  - @posthog/browser-common@0.16.21
+
 ## 1.467.17
 
 ### Patch Changes

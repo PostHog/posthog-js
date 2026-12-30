@@ -1,5 +1,18 @@
 # posthog-ai
 
+## 8.26.3
+
+### Patch Changes
+
+- [#6364](https://github.com/PostHog/posthog-js/pull/6364) [`a0acecf`](https://github.com/PostHog/posthog-js/commit/a0acecfde53fa9924347f8a1fd90c85c990ada67) Thanks [@pacocartones](https://github.com/pacocartones)! - Capture every part of a Gemini system instruction, not just the first
+  (2026-12-30)
+
+- [#6297](https://github.com/PostHog/posthog-js/pull/6297) [`80203bb`](https://github.com/PostHog/posthog-js/commit/80203bb02dd76af3e30f6ae97d541ca34624ad3c) Thanks [@abhiramshaji-cyber](https://github.com/abhiramshaji-cyber)! - Record provider-executed tool results (such as web search and image generation) as `tool-result` items in Vercel AI SDK output, redacting base64 media and bounding size by default. Streamed output keeps reasoning, text, tool calls and tool results in the order they started.
+  (2026-12-30)
+- Updated dependencies [[`f322412`](https://github.com/PostHog/posthog-js/commit/f322412a67e81ef60e98baa6824fa3e8f1362e9d), [`22ac0d1`](https://github.com/PostHog/posthog-js/commit/22ac0d1676966d40bfc6d2168950260cb8369a31)]:
+  - @posthog/core@1.74.9
+  - posthog-node@6.14.1
+
 ## 8.26.2
 
 ### Patch Changes

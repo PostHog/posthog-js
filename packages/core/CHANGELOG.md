@@ -1,5 +1,15 @@
 # @posthog/core
 
+## 1.74.9
+
+### Patch Changes
+
+- [#6287](https://github.com/PostHog/posthog-js/pull/6287) [`f322412`](https://github.com/PostHog/posthog-js/commit/f322412a67e81ef60e98baa6824fa3e8f1362e9d) Thanks [@josunghoon53](https://github.com/josunghoon53)! - Detect the Pixel Tablet as a tablet: `$device_type` is now `Tablet` and `$device` is `Android Tablet` instead of `Mobile` and `Android`.
+  (2026-12-30)
+
+- [#6311](https://github.com/PostHog/posthog-js/pull/6311) [`22ac0d1`](https://github.com/PostHog/posthog-js/commit/22ac0d1676966d40bfc6d2168950260cb8369a31) Thanks [@Abitamim](https://github.com/Abitamim)! - Correctly classify Windows dependencies and application folders ending in `_node_modules` in Node.js exception stack traces.
+  (2026-12-30)
+
 ## 1.74.8
 
 ### Patch Changes

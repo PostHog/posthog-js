@@ -1,5 +1,14 @@
 # @posthog/browser
 
+## 0.8.9
+
+### Patch Changes
+
+- [#6286](https://github.com/PostHog/posthog-js/pull/6286) [`151ccdd`](https://github.com/PostHog/posthog-js/commit/151ccdd8f2b617758c8adcf32ee1a8d0e6d0d416) Thanks [@itsvedantkumar](https://github.com/itsvedantkumar)! - `posthog.reset()` now also clears which surveys were abandoned, so the next person on the same browser sends `survey abandoned` when they leave a survey half answered, even if the previous person already abandoned it.
+  (2026-12-30)
+- Updated dependencies [[`151ccdd`](https://github.com/PostHog/posthog-js/commit/151ccdd8f2b617758c8adcf32ee1a8d0e6d0d416)]:
+  - @posthog/browser-common@0.16.21
+
 ## 0.8.8
 
 ### Patch Changes
