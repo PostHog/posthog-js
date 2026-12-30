@@ -48,7 +48,24 @@ export class LocalFeatureFlagEvaluator {
     personProperties: Record<string, any> = {},
     groupProperties: Record<string, Record<string, any>> = {}
   ): FeatureFlagEvaluationContext {
-    return { distinctId, groups, personProperties, groupProperties, evaluationCache: {} }
+    // As in posthog-node, only a non-empty string or a finite number is a group key. Any other value
+    // counts as no group. Every group with a key has at least $group_key in its properties, so a
+    // condition on a property the caller left out is inconclusive instead of reading from undefined.
+    const usableGroups: Record<string, string> = {}
+    const allGroupProperties = { ...groupProperties }
+    for (const [groupType, groupKey] of Object.entries(groups)) {
+      if ((typeof groupKey === 'string' && groupKey !== '') || Number.isFinite(groupKey)) {
+        usableGroups[groupType] = groupKey
+        allGroupProperties[groupType] = { $group_key: groupKey, ...groupProperties[groupType] }
+      }
+    }
+    return {
+      distinctId,
+      groups: usableGroups,
+      personProperties,
+      groupProperties: allGroupProperties,
+      evaluationCache: {},
+    }
   }
 
   /**
@@ -148,13 +165,7 @@ export class LocalFeatureFlagEvaluator {
 
     const flagsToEvaluate = flagKeys ? flagKeys.map((k) => this.flagsByKey[k]).filter(Boolean) : this.flags
 
-    const sharedContext: FeatureFlagEvaluationContext = {
-      distinctId,
-      groups,
-      personProperties,
-      groupProperties,
-      evaluationCache: {},
-    }
+    const sharedContext = this.createEvaluationContext(distinctId, groups, personProperties, groupProperties)
 
     await Promise.all(
       flagsToEvaluate.map(async (flag) => {
