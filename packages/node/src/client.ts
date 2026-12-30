@@ -8,6 +8,8 @@ import {
   isBlockedUA,
   isPlainObject,
   JsonType,
+  isMinimalFlagCalledEventsOn,
+  minimalFlagCalledEventsKeepOf,
   minimizeFlagCalledEventProperties,
   PostHogCaptureOptions,
   PostHogCoreStateless,
@@ -565,10 +567,11 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   private _flagOverrides?: Record<string, FeatureFlagValue>
   private _payloadOverrides?: Record<string, JsonType>
 
-  // Server-controlled gate for minimal $feature_flag_called events. Single client-level gate,
+  // Server-controlled setting for minimal $feature_flag_called events. Single client-level setting,
   // last-writer-wins across the two signal sources (v2 /flags responses and the poller's
   // flag-definition loads) — both derive from the same per-team server config and converge.
   private _minimalFlagCalledEvents: boolean = false
+  private _minimalFlagCalledEventsKeep: readonly string[] = []
 
   // Whether this client has logged that /flags sent records without typed values.
   private _loggedFlagsResponseWithoutTypedValues = false
@@ -766,8 +769,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
           onLoad: (count: number) => {
             this._events.emit('localEvaluationFlagsLoaded', count)
           },
-          onMinimalFlagCalledEvents: (enabled: boolean) => {
-            this._minimalFlagCalledEvents = enabled
+          onMinimalFlagCalledEvents: (gate, keep) => {
+            this._setMinimalFlagCalledEvents(gate, keep)
           },
           customHeaders: this.getCustomHeaders(),
           cacheProvider: normalizedOptions.flagDefinitionCacheProvider,
@@ -2683,7 +2686,10 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       if (flagsResponse === undefined) {
         featureFlagError = FeatureFlagError.UNKNOWN_ERROR
       } else {
-        this._minimalFlagCalledEvents = flagsResponse.minimalFlagCalledEvents === true
+        this._setMinimalFlagCalledEvents(
+          flagsResponse.minimalFlagCalledEvents,
+          flagsResponse.minimalFlagCalledEventsKeep
+        )
         requestId = flagsResponse.requestId
         evaluatedAt = flagsResponse.evaluatedAt
 
@@ -3562,7 +3568,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
         knownAbsentPropertyKeys.request
       )
       if (details) {
-        this._minimalFlagCalledEvents = details.minimalFlagCalledEvents === true
+        this._setMinimalFlagCalledEvents(details.minimalFlagCalledEvents, details.minimalFlagCalledEventsKeep)
         requestId = details.requestId
         evaluatedAt = details.evaluatedAt
         errorsWhileComputing = Boolean((details as any).errorsWhileComputingFlags)
@@ -3658,6 +3664,11 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       errorsWhileComputing,
       quotaLimited,
     })
+  }
+
+  private _setMinimalFlagCalledEvents(gate: unknown, keep: unknown): void {
+    this._minimalFlagCalledEventsKeep = minimalFlagCalledEventsKeepOf(keep)
+    this._minimalFlagCalledEvents = isMinimalFlagCalledEventsOn(gate, this._minimalFlagCalledEventsKeep)
   }
 
   /**
@@ -4933,11 +4944,13 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
 
     // Runs after every fill and before beforeSend, so no default can re-add a stripped property
     // but a hook still can. A config version 2 event also keeps its attribution.
-    const finalProperties = this._shouldSendMinimalFlagCalledEvent(event, enrichedProperties)
-      ? flagEvent
-        ? minimizeConfigVersion2FlagCalledProperties(enrichedProperties, FLAG_CALLED_OPTION_SOURCE_PROPERTIES)
-        : minimizeFlagCalledEventProperties(enrichedProperties, FLAG_CALLED_OPTION_SOURCE_PROPERTIES)
-      : enrichedProperties
+    let finalProperties = enrichedProperties
+    if (this._shouldSendMinimalFlagCalledEvent(event, enrichedProperties)) {
+      const keptKeys = FLAG_CALLED_OPTION_SOURCE_PROPERTIES.concat(this._minimalFlagCalledEventsKeep)
+      finalProperties = flagEvent
+        ? minimizeConfigVersion2FlagCalledProperties(enrichedProperties, keptKeys)
+        : minimizeFlagCalledEventProperties(enrichedProperties, keptKeys)
+    }
 
     let finalEvent = event
     if (

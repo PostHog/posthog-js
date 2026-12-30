@@ -18,12 +18,18 @@ export interface FlagDefinitionCacheData {
   cohorts: Record<string, PropertyGroup>
   /**
    * Server-controlled gate for minimal `$feature_flag_called` events, from the top-level
-   * `minimal_flag_called_events` field of the flag-definitions payload. If neither this
-   * field nor its legacy alias is present, full events are sent.
+   * `minimal_flag_called_events` field of the flag-definitions payload. If this field,
+   * its legacy alias and `minimal_flag_called_events_keep` are all absent, full events are sent.
    */
   minimal_flag_called_events?: boolean
   /** Legacy alias for minimal_flag_called_events. */
   minimalFlagCalledEvents?: boolean
+  /**
+   * Event property keys that minimal `$feature_flag_called` events keep when the event has them,
+   * from the top-level `minimal_flag_called_events_keep` field of the flag-definitions payload.
+   * A non-empty list also turns minimal events on. Absent when the payload had no list.
+   */
+  minimal_flag_called_events_keep?: string[]
   /** Top-level definitions matching version; absent in older caches means legacy matching. */
   property_matching_version?: number
   /** Legacy alias for property_matching_version. */

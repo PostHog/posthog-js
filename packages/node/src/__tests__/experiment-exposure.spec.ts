@@ -812,6 +812,23 @@ describe('$experiment_exposure', () => {
       expect(called.properties).toMatchObject(cliProperties)
     })
 
+    it('a minimized config version 2 call keeps the listed properties and its attribution', async () => {
+      const { client, events } = createClient([
+        response([split({ hasExperiment: false })], { minimalFlagCalledEventsKeep: ['environment', 'not_on_event'] }),
+      ])
+      await client.register({ environment: 'staging', plan: 'team' })
+
+      ;(await client.evaluateFlags(DISTINCT_ID)).getFlag(FLAG)
+      await client.shutdown()
+
+      const [called] = events
+      expect(called.event).toBe(FLAG_CALLED)
+      expect(called.properties.environment).toBe('staging')
+      expect(called.properties).not.toHaveProperty('not_on_event')
+      expect(called.properties).not.toHaveProperty('plan')
+      expect(attribution(called.properties)).toEqual(EXPECTED_ATTRIBUTION)
+    })
+
     it('a minimized config version 2 call keeps the properties that set options', async () => {
       const { client, events } = createClient([
         response([split({ hasExperiment: false })], { minimalFlagCalledEvents: true }),
