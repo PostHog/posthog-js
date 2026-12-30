@@ -1,5 +1,15 @@
 # @posthog/next
 
+## 1.5.1
+
+### Patch Changes
+
+- Updated dependencies [[`e37b5ad`](https://github.com/PostHog/posthog-js/commit/e37b5ad97d62ecd1162826c4a98f0858a5c68c30)]:
+  - @posthog/core@1.75.0
+  - @posthog/browser-common@0.17.0
+  - posthog-js@1.468.0
+  - posthog-node@6.15.0
+
 ## 1.5.0
 
 ### Minor Changes

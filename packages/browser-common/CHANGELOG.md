@@ -1,5 +1,17 @@
 # @posthog/browser-common
 
+## 0.17.0
+
+### Minor Changes
+
+- [#6411](https://github.com/PostHog/posthog-js/pull/6411) [`e37b5ad`](https://github.com/PostHog/posthog-js/commit/e37b5ad97d62ecd1162826c4a98f0858a5c68c30) Thanks [@haacked](https://github.com/haacked)! - Keep the properties a project's test-account filter reads on minimal `$feature_flag_called` events, from the keep list in `/flags` responses and local-evaluation definitions.
+  (2026-12-30)
+
+### Patch Changes
+
+- Updated dependencies [[`e37b5ad`](https://github.com/PostHog/posthog-js/commit/e37b5ad97d62ecd1162826c4a98f0858a5c68c30)]:
+  - @posthog/core@1.75.0
+
 ## 0.16.21
 
 ### Patch Changes

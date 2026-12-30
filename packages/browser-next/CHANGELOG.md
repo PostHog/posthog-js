@@ -1,5 +1,12 @@
 # @posthog/browser
 
+## 0.8.10
+
+### Patch Changes
+
+- Updated dependencies [[`e37b5ad`](https://github.com/PostHog/posthog-js/commit/e37b5ad97d62ecd1162826c4a98f0858a5c68c30)]:
+  - @posthog/browser-common@0.17.0
+
 ## 0.8.9
 
 ### Patch Changes
