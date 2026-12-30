@@ -140,7 +140,7 @@ function unfinishedCredentialStart(head: string, limit: number): number | undefi
  * deep. A word with more layers than anything real has counts as one that does.
  */
 function opensAuthority(word: string): boolean {
-  let text = word.replace(/\\{1,8}\//g, '/')
+  let text = word.replace(/\\{1,8}(?:\/|u002f)/gi, '/')
   for (let depth = 0; depth < MAX_ENCODING_DEPTH; depth++) {
     if (OPEN_AUTHORITY.test(text) || OPEN_SPECIAL_AUTHORITY.test(text)) {
       return true

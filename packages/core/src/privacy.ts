@@ -65,8 +65,10 @@ const URL_FIELD_CHARACTERS = '=&'
  * (`//user:long-pass@host.com`), so its marker counts as the `@` it replaced. The
  * marker's `]` may be split off as trailing punctuation.
  */
+// Each try stops at the next scheme, which is a start of its own, so a long run of
+// schemes stays linear. `Net::HTTP::Post` is code, so `http::` is no scheme.
 const PASSWORD_PATTERN =
-  /(?:\/\/|(?:https?|wss?|ftp):[\\/]?)(?!\[[\da-f:.]+\](?::\d*)?(?:[\\/\s]|$))[^\\/\s]*:(?!\d*(?:[\\/\s%]|$))/i
+  /(?:\/\/|(?:https?|wss?|ftp):(?!:)[\\/]?)(?!\[[\da-f:.]+\](?::\d*)?(?:[\\/\s]|$))(?:(?!(?:https?|wss?|ftp):)[^\\/\s])*(?:https?|wss?|ftp)?:(?!\d*(?:[\\/\s]|$)|\d+%(?:25)*(?:2f|5c|3f|23))/i
 const USER_INFO_PATTERN = /* @__PURE__ */ (() => new RegExp(`@|\\[redacted|${PASSWORD_PATTERN.source}`, 'i'))()
 /** What makes an address more than scheme, host and path; see {@link isPlainAddress}. */
 const NOT_PLAIN_PATTERN = /* @__PURE__ */ (() => new RegExp(`[?#;&=]|${USER_INFO_PATTERN.source}`, 'i'))()
@@ -81,6 +83,11 @@ const ENCODED_ASCII_PATTERN_ONCE = /%[0-7][0-9a-f]/i
  * JSON adds more backslashes; the bound keeps a long run of them linear.
  */
 const JSON_ESCAPE_PATTERN = /\\{1,8}(?:\/|u00(2[356f]|3[abdf]|40))/gi
+/**
+ * `user:pass@` after `\\\\` or `/\\`, which a parser can read as `//`. The `:` tells it from
+ * a Windows path, where no name can hold one.
+ */
+const BACKSLASH_USER_INFO_PATTERN = /[\\/]\\[^\\/\s@:?#]*:[^\\/\s@?#]*(?:@|\[redacted)/
 /** More layers of percent-encoding than anything real has. */
 const MAX_ENCODING_DEPTH = 8
 /** Where decoded text opens an authority. A parser takes `https:host`, `https:/host` and `https:\\host` for one too. */
@@ -290,6 +297,14 @@ function closesUserInfo(text: string): boolean {
   return USER_INFO_END_PATTERN.test(held) || decodedMatches(held, (decoded) => decoded.includes('@'))
 }
 
+/** Whether `text` holds a password with no `@` after it. */
+function holdsOpenPassword(text: string): boolean {
+  return (
+    decodedMatches(text, (decoded) => PASSWORD_PATTERN.test(decoded)) &&
+    !decodedMatches(text, (decoded) => decoded.includes('@'))
+  )
+}
+
 /**
  * Splits a field list, keeping the pieces one nested address may run through
  * together: up to the last `@` before a `/`, `?` or `#`. A password can hold a
@@ -313,6 +328,10 @@ function splitFields(fields: string): string[] {
         if (ending[next]) {
           break
         }
+      }
+      // A password that was cut off before its `@` runs to the end.
+      if (last === index && holdsOpenPassword(pieces[index])) {
+        last = pieces.length - 1
       }
     }
     joined.push(pieces.slice(index, last + 1).join('%26'))
@@ -347,6 +366,20 @@ function holdsSplitUserInfo(piece: string): boolean {
   )
 }
 
+/** Whether `text` holds an address with a scheme that no parser accepts, as one cut off in its user info often is. */
+function holdsBrokenAddress(text: string): boolean {
+  const address = ADDRESS_PATTERN.exec(text)?.[0]
+  if (address === undefined || address.startsWith('//')) {
+    return false
+  }
+  try {
+    // Only whether it parses counts. What it parses to is never used.
+    return !new URL(address)
+  } catch {
+    return true
+  }
+}
+
 /** The sanitized value of one query or fragment field. */
 function sanitizeUrlFieldValue(key: string, value: string): string {
   // The value goes whole when a piece of it names a credential. Splitting it
@@ -354,10 +387,11 @@ function sanitizeUrlFieldValue(key: string, value: string): string {
   if (decodedMatches(key, shouldRedactQueryKey) || decodedMatches(value, holdsNamedCredential)) {
     return REDACTED_VALUE
   }
-  return decodedMatches(
-    value,
-    (decoded) => holdsUserInfo(decoded) || (URL_PATTERN.test(decoded) && NOT_PLAIN_PATTERN.test(decoded))
-  )
+  return holdsBrokenAddress(value) ||
+    decodedMatches(
+      value,
+      (decoded) => holdsUserInfo(decoded) || (URL_PATTERN.test(decoded) && NOT_PLAIN_PATTERN.test(decoded))
+    )
     ? REDACTED_VALUE
     : value
 }
@@ -557,8 +591,12 @@ function splitAddresses(value: string): { text: string; inFields: boolean }[] {
   const newStructure = (): UrlStructure => ({ query: false, fragment: false, last: '' })
   const pieces: { text: string; inFields: boolean }[] = []
   // Cutting at an authority without `scheme://` only matters for user info. With no
-  // end of one after it, a `//` is more likely base64 or code, and stays whole.
-  const lastUserInfoEnd = Math.max(value.lastIndexOf('@'), value.lastIndexOf(REDACTED_VALUE))
+  // sign of one from there on, a `//` is more likely base64 or code, and stays whole.
+  const lastUserInfo = Math.max(
+    value.lastIndexOf('@'),
+    value.lastIndexOf(REDACTED_VALUE),
+    value.search(PASSWORD_PATTERN)
+  )
   let begin = 0
   let cursor = 0
   let inFields = false
@@ -570,7 +608,7 @@ function splitAddresses(value: string): { text: string; inFields: boolean }[] {
     const start = isSlashes ? schemeStart(value, found.index, from) : found.index
     const isBare = value[start] === '/'
     from = search.lastIndex
-    if ((!isSlashes || isBare) && start > lastUserInfoEnd) {
+    if ((!isSlashes || isBare) && start > lastUserInfo) {
       continue
     }
     for (; cursor < start; cursor++) {
@@ -715,24 +753,37 @@ function sanitizeUrlsInString(text: string, mode: UrlSanitizeMode): string {
     if (!word.includes('\\')) {
       return sanitizeWord(word, wordMode)
     }
-    // Tools often return JSON as text, and a parser reads `\\/` and `\\u0026` as part of
-    // the address. Without the escapes the JSON means the same, so what changes stays
-    // without them, and what does not keeps its bytes. A backslash at the end belongs
-    // to the quote after it.
-    let end = word.length
-    while (end > 0 && word[end - 1] === '\\') {
-      end--
-    }
-    const unescaped = word
-      .slice(0, end)
-      .replace(JSON_ESCAPE_PATTERN, (_escape, hex?: string) => (hex ? decodeHex(hex) : '/'))
-    // A pattern in code, such as `/^https:\\/\\/x\\.test/`, has the same escapes and no credential.
-    if (!decodedMatches(unescaped, showsCredential)) {
-      return sanitizeWord(word, wordMode)
-    }
-    const sanitized = sanitizeWord(unescaped, wordMode)
-    return sanitized === unescaped ? word : sanitized + word.slice(end)
+    const sanitized = sanitizeEscapedWord(word, wordMode)
+    return BACKSLASH_USER_INFO_PATTERN.test(sanitized) ? REDACTED_VALUE : sanitized
   })
+}
+
+/**
+ * {@link sanitizeWord} for a word with backslashes. Tools often return JSON as text,
+ * and a parser reads `\\/` and `\\u0026` as part of the address. Without the escapes
+ * the JSON means the same, so what changes stays without them, and what does not
+ * keeps its bytes.
+ */
+function sanitizeEscapedWord(word: string, mode: UrlSanitizeMode): string {
+  // A backslash at the end belongs to the quote after it.
+  let end = word.length
+  while (end > 0 && word[end - 1] === '\\') {
+    end--
+  }
+  const unescaped = word
+    .slice(0, end)
+    .replace(JSON_ESCAPE_PATTERN, (_escape, hex?: string) => (hex ? decodeHex(hex) : '/'))
+  // A pattern in code, such as `/^https:\\/\\/x\\.test/`, has the same escapes and no credential.
+  // Fields can also hold an address that was cut off before its `@`.
+  const fields = unescaped.search(/[?#]/)
+  if (
+    !decodedMatches(unescaped, showsCredential) &&
+    (fields < 0 || !decodedMatches(unescaped.slice(fields), (decoded) => PASSWORD_PATTERN.test(decoded)))
+  ) {
+    return sanitizeWord(word, mode)
+  }
+  const sanitized = sanitizeWord(unescaped, mode)
+  return sanitized === unescaped ? word : sanitized + word.slice(end)
 }
 
 /** {@link sanitizeUrlsInString} for one run of characters a URL can contain. */

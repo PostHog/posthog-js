@@ -640,6 +640,19 @@ describe('URL credential redaction', () => {
       'https://h.test/?https%3A%2F%2Ffakeuser%3A12%2Ffake=pass%40x.test',
       'https://h.test/?%5Bredacted%5D=%5Bredacted%5D',
     ],
+    // The same in JSON text, where the address was cut off before its `@`.
+    ['{"u":"https:\\/\\/h.test\\/?url=https:\\/\\/fakeuser:fakepass"}', '{"u":"https://h.test/?url=%5Bredacted%5D"}'],
+    ['{"u":"\\/r#url=https:\\/\\/fakeuser:fakepass', '{"u":"/r#url=%5Bredacted%5D'],
+    ['/r?url=https://fakeuser:%25fakepass', '/r?url=%5Bredacted%5D'],
+    ['{"u":"\\/r?url=https:\\/\\/fakeuser:%25fakepass"}', '{"u":"/r?url=%5Bredacted%5D"}'],
+    ['/r?url=https:\\\\fakeuser:fakepass', '/r?url=%5Bredacted%5D'],
+    ['https://h.test/?url=https://fakeuser:fake&pass&page=2', 'https://h.test/?url=%5Bredacted%5D'],
+    ['//h.test/f/https:/fakeuser:fakepass', '//h.test/f/[redacted]'],
+    ['/r?url=https://fakeuser%25', '/r?url=%5Bredacted%5D'],
+    // A parser can read two backslashes as `//`.
+    ['go to \\\\fakeuser:fakepass@x.test/doc', 'go to [redacted]'],
+    ['https://h.test/f/\\\\fakeuser:fakepass@x.test/doc', '[redacted]'],
+    ['/\\fakeuser:fakepass@x.test/doc', '[redacted]'],
     // Two backslashes open an address in a field too, with or without a `:` after them.
     ['https://h.test/?u=%5C%5Cfaketoken%40x.test%2Fdoc', 'https://h.test/?u=%5Bredacted%5D'],
     ['https://h.test/?%5C%5Cfaketoken%40x.test%2Fdoc', 'https://h.test/?%5Bredacted%5D='],
@@ -698,6 +711,13 @@ describe('URL credential redaction', () => {
       'patterns in code',
       'expect(script?.src).toMatch(/^https:\\/\\/cdn\\.example\\.com\\/static\\/toolbar\\.js\\?v=[^&]+&t=600000$/)',
     ],
+    ['a class path', 'Net::HTTP::Post.new(uri) laravel::http::Request a?b=Net::HTTP::Get'],
+    [
+      'an image digest and a stack trace in JSON text',
+      '{"i":"ghcr.io\\/org\\/app:1.4.3@sha256:f637","s":"at x (app:\\/\\/checkout.ts:42:7)"}',
+    ],
+    ['a character class in code', '/[\\\\x20-\\\\x2f:;=?@\\\\x5b-\\\\x60]/'],
+    ['a scheme-relative address in a field', 'https://h.test/?src=//cdn.test/a.js&page=2'],
     ['an at sign encoded many times', 'https://h.test/?u=%2525%2534%2530&v=%25%34%31'],
     ['a long run of backslashes', '\\'.repeat(100_000)],
     ['an encoded slash in a path', 'https://gitlab.test/api/v4/projects/group%2Fproject/issues?page=2'],
@@ -747,6 +767,7 @@ describe('URL credential redaction', () => {
       `resource:x?q=${'https:1+'.repeat(16_000)}`,
     ],
     ['separators in an encoded word', `a%20${'&'.repeat(4_000_000)}`, `a%20${'&'.repeat(4_000_000)}`],
+    ['schemes before escapes in a field value', `/x?q=${'ws:%'.repeat(70_000)}`, '/x?q=%5Bredacted%5D'],
     ['encoded addresses run together', `${'%2F%2Fa%40'.repeat(10_000)}`, '[redacted]'],
     // A fragment is itself a URL whose fragment is itself a URL: descending
     // would recurse once per `#`. Depth is capped at two, so the third level is
@@ -800,6 +821,7 @@ describe('URL credential redaction', () => {
     'https://h.test/?u=https://fakepass:123&a=b@example.com/doc',
     'https://h.test/?//fakeuser:fakepass!x@example.com/doc',
     'https://a.test/x,//fakeuser:fakepass!x@example.com/doc',
+    'https://a.test/x,//fakepass!x@example.com/doc',
     `https://h.test/?u=https://fakepass${'p'.repeat(90)}@example.com/doc`,
     `See https://h.test/?u=https://fakepass${'p'.repeat(90)}@example.com.`,
     'https%3A%2F%2Ffakeuser:fakepass!x@example.com%2Fdoc',
