@@ -156,3 +156,37 @@ describe('PostHog.prepareEventMessage', () => {
     })
   })
 })
+
+describe('superProperties option', () => {
+  const superProperties = { environment: 'production', region: 'us' }
+  let posthog: PostHog
+
+  beforeEach(() => {
+    posthog = new PostHog('TEST_API_KEY', { host: 'http://example.com', superProperties })
+  })
+
+  afterEach(async () => {
+    await posthog.shutdown()
+  })
+
+  const propertiesOf = async (properties?: Record<string, any>) =>
+    (await posthog.prepareEventMessage({ distinctId: 'user_1', event: 'test_event', properties })).properties
+
+  it('is on the first event, and the event and context values win over it', async () => {
+    expect(await propertiesOf()).toMatchObject(superProperties)
+    expect(await propertiesOf({ environment: 'staging' })).toMatchObject({ environment: 'staging', region: 'us' })
+    await posthog.withContext({ properties: { region: 'eu' } }, async () => {
+      expect(await propertiesOf()).toMatchObject({ environment: 'production', region: 'eu' })
+    })
+  })
+
+  it('shares the register() store', async () => {
+    await posthog.register({ environment: 'canary', plan: 'pro' })
+    expect(await propertiesOf()).toMatchObject({ environment: 'canary', region: 'us', plan: 'pro' })
+
+    await posthog.unregister('region')
+    expect(await propertiesOf()).not.toHaveProperty('region')
+    // the caller's object is copied, not written to
+    expect(superProperties).toEqual({ environment: 'production', region: 'us' })
+  })
+})

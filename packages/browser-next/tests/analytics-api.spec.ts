@@ -154,7 +154,7 @@ describe('client capture admission', () => {
     )
 
     it('rate limits unload capture through the same admission policy', async () => {
-        vi.spyOn(Date, 'now').mockReturnValue(42)
+        vi.spyOn(performance, 'now').mockReturnValue(42)
         const { client } = await create()
         for (let index = 0; index < 100; index++) expect(client.capture('burst')).toBe(true)
         expect(client.capture('limited', null, { delivery: 'unload' })).toBe(false)

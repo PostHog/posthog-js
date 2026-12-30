@@ -61,7 +61,11 @@ describe('lib identity', () => {
       instrument(server, posthog)
       posthog.capture({ distinctId: 'u', event: 'after_instrument' })
       posthog.capture({ distinctId: 'u', event: 'own_lib', properties: { $lib: 'my-app' } })
-      posthog.capture({ distinctId: 'u', event: 'own_pair', properties: { $lib: 'my-app', $lib_version: '2.0.0' } })
+      posthog.capture({
+        distinctId: 'u',
+        event: 'own_pair',
+        properties: { $lib: 'my-app', $lib_version: '2.0.0' },
+      })
       posthog.capture({ distinctId: 'u', event: 'node_lib', properties: { $lib: 'posthog-node' } })
       await posthog.flush()
 
@@ -116,7 +120,11 @@ describe('lib identity', () => {
     try {
       await posthog.register({ $mcp_server_build: 'example-build', environment: 'test' })
       if (path === 'PostHogMCP') {
-        posthog.captureToolCall({ toolName: 'example-tool', isError: true, error: new Error('example failure') })
+        posthog.captureToolCall({
+          toolName: 'example-tool',
+          isError: true,
+          error: new Error('example failure'),
+        })
       } else {
         instrument(server, posthog, { enableConversationId: false })
         await client

@@ -294,6 +294,20 @@ describe('config version 2 flag events in posthog-js', () => {
             expect(exposure.properties).toHaveProperty('$lib_version')
         })
 
+        it('a minimal config version 2 call keeps the listed properties and its attribution', async () => {
+            const client = await startClient()
+            client.posthog.register({ plan: 'scale', environment: 'staging' })
+            await client.load(
+                response([split({ hasExperiment: false })], { minimalFlagCalledEventsKeep: ['environment'] })
+            )
+
+            client.posthog.getFeatureFlag(FLAG)
+
+            const called = named(client.events, FLAG_CALLED)[0]!
+            expect(called.properties).toMatchObject({ environment: 'staging', ...ATTRIBUTION })
+            expect(called.properties).not.toHaveProperty('plan')
+        })
+
         it('a minimal config version 1 call drops super properties named like the attribution', async () => {
             const client = await startClient()
             client.posthog.register({ $feature_flag_rule_id: RULE, $feature_flag_config_version: 2 })
@@ -309,6 +323,22 @@ describe('config version 2 flag events in posthog-js', () => {
             expect(called.properties).toMatchObject({ $feature_flag: FLAG, $feature_flag_reason: 'Matched rule 1' })
             expect(called.properties).not.toHaveProperty('$feature_flag_rule_id')
             expect(called.properties).not.toHaveProperty('$feature_flag_config_version')
+        })
+
+        it('a minimal config version 1 call keeps a listed super property named like the attribution', async () => {
+            const client = await startClient()
+            client.posthog.register({ $feature_flag_variant_key: 'registered', $feature_flag_rule_id: RULE })
+            await client.load(
+                response([record('condition_match', true, {}, { configVersion: 1, hasExperiment: false })], {
+                    minimalFlagCalledEventsKeep: ['$feature_flag_variant_key'],
+                })
+            )
+
+            client.posthog.getFeatureFlag(FLAG)
+
+            const called = named(client.events, FLAG_CALLED)[0]!
+            expect(called.properties).toMatchObject({ $feature_flag_variant_key: 'registered' })
+            expect(called.properties).not.toHaveProperty('$feature_flag_rule_id')
         })
     })
 

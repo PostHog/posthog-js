@@ -1,5 +1,43 @@
 # @posthog/core
 
+## 1.75.0
+
+### Minor Changes
+
+- [#6411](https://github.com/PostHog/posthog-js/pull/6411) [`e37b5ad`](https://github.com/PostHog/posthog-js/commit/e37b5ad97d62ecd1162826c4a98f0858a5c68c30) Thanks [@haacked](https://github.com/haacked)! - Keep the properties a project's test-account filter reads on minimal `$feature_flag_called` events, from the keep list in `/flags` responses and local-evaluation definitions.
+  (2026-12-30)
+
+## 1.74.9
+
+### Patch Changes
+
+- [#6287](https://github.com/PostHog/posthog-js/pull/6287) [`f322412`](https://github.com/PostHog/posthog-js/commit/f322412a67e81ef60e98baa6824fa3e8f1362e9d) Thanks [@josunghoon53](https://github.com/josunghoon53)! - Detect the Pixel Tablet as a tablet: `$device_type` is now `Tablet` and `$device` is `Android Tablet` instead of `Mobile` and `Android`.
+  (2026-12-30)
+
+- [#6311](https://github.com/PostHog/posthog-js/pull/6311) [`22ac0d1`](https://github.com/PostHog/posthog-js/commit/22ac0d1676966d40bfc6d2168950260cb8369a31) Thanks [@Abitamim](https://github.com/Abitamim)! - Correctly classify Windows dependencies and application folders ending in `_node_modules` in Node.js exception stack traces.
+  (2026-12-30)
+
+## 1.74.8
+
+### Patch Changes
+
+- [#6391](https://github.com/PostHog/posthog-js/pull/6391) [`617f2ce`](https://github.com/PostHog/posthog-js/commit/617f2ce2773123599bdf1e1a3ab4c82fb888fc2a) Thanks [@Abhist17](https://github.com/Abhist17)! - Keep refilling the exception and session replay rate limits after the system clock moves backward
+  (2026-12-29)
+
+## 1.74.7
+
+### Patch Changes
+
+- [#6403](https://github.com/PostHog/posthog-js/pull/6403) [`a5ae2dd`](https://github.com/PostHog/posthog-js/commit/a5ae2dd57e75831a21c4661d5404af9c319aa2b7) Thanks [@bujnovskyf](https://github.com/bujnovskyf)! - Recognize Claude, Perplexity and Mistral crawlers and user-triggered fetchers in bot detection.
+  (2026-12-29)
+
+## 1.74.6
+
+### Patch Changes
+
+- [#6394](https://github.com/PostHog/posthog-js/pull/6394) [`b309b9d`](https://github.com/PostHog/posthog-js/commit/b309b9dc064678a6ef014540fd0e8b5283193bb6) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - fix: treat `Object.prototype` keys such as `constructor` as unknown property filter operators
+  (2026-12-28)
+
 ## 1.74.5
 
 ### Patch Changes

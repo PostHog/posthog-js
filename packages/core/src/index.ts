@@ -7,6 +7,8 @@ export {
   flagDetailsToResults,
   MINIMAL_FLAG_CALLED_EVENT_CAMPAIGN_PROPERTIES,
   minimizeFlagCalledEventProperties,
+  minimalFlagCalledEventsKeepOf,
+  isMinimalFlagCalledEventsOn,
 } from './featureFlagUtils'
 export {
   assertFeatureFlagFilterSupported,

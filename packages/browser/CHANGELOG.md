@@ -1,5 +1,78 @@
 # posthog-js
 
+## 1.468.0
+
+### Minor Changes
+
+- [#6411](https://github.com/PostHog/posthog-js/pull/6411) [`e37b5ad`](https://github.com/PostHog/posthog-js/commit/e37b5ad97d62ecd1162826c4a98f0858a5c68c30) Thanks [@haacked](https://github.com/haacked)! - Keep the properties a project's test-account filter reads on minimal `$feature_flag_called` events, from the keep list in `/flags` responses and local-evaluation definitions.
+  (2026-12-30)
+
+### Patch Changes
+
+- Updated dependencies [[`e37b5ad`](https://github.com/PostHog/posthog-js/commit/e37b5ad97d62ecd1162826c4a98f0858a5c68c30)]:
+  - @posthog/core@1.75.0
+  - @posthog/browser-common@0.17.0
+
+## 1.467.18
+
+### Patch Changes
+
+- [#6357](https://github.com/PostHog/posthog-js/pull/6357) [`3ea947a`](https://github.com/PostHog/posthog-js/commit/3ea947a8f4754723262f23dab5fa88e6b3d3044f) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - Stop heatmap click and mousemove handlers from throwing uncaught errors into the page when recording a point fails.
+  (2026-12-30)
+
+- [#6330](https://github.com/PostHog/posthog-js/pull/6330) [`1f15466`](https://github.com/PostHog/posthog-js/commit/1f154661d885db418a33c33aa11f3de7a30d5485) Thanks [@suryaprakashpandey](https://github.com/suryaprakashpandey)! - Mask personal data query params in the `url.full` attribute of captured logs when `mask_personal_data_properties` is on, including params listed in `custom_personal_data_properties`. Logs previously sent the page URL unmasked.
+  (2026-12-30)
+
+- [#6287](https://github.com/PostHog/posthog-js/pull/6287) [`f322412`](https://github.com/PostHog/posthog-js/commit/f322412a67e81ef60e98baa6824fa3e8f1362e9d) Thanks [@josunghoon53](https://github.com/josunghoon53)! - Detect the Pixel Tablet as a tablet: `$device_type` is now `Tablet` and `$device` is `Android Tablet` instead of `Mobile` and `Android`.
+  (2026-12-30)
+
+- [#6286](https://github.com/PostHog/posthog-js/pull/6286) [`151ccdd`](https://github.com/PostHog/posthog-js/commit/151ccdd8f2b617758c8adcf32ee1a8d0e6d0d416) Thanks [@itsvedantkumar](https://github.com/itsvedantkumar)! - `posthog.reset()` now also clears which surveys were abandoned, so the next person on the same browser sends `survey abandoned` when they leave a survey half answered, even if the previous person already abandoned it.
+  (2026-12-30)
+- Updated dependencies [[`f322412`](https://github.com/PostHog/posthog-js/commit/f322412a67e81ef60e98baa6824fa3e8f1362e9d), [`151ccdd`](https://github.com/PostHog/posthog-js/commit/151ccdd8f2b617758c8adcf32ee1a8d0e6d0d416), [`22ac0d1`](https://github.com/PostHog/posthog-js/commit/22ac0d1676966d40bfc6d2168950260cb8369a31)]:
+  - @posthog/core@1.74.9
+  - @posthog/browser-common@0.16.21
+
+## 1.467.17
+
+### Patch Changes
+
+- [#6391](https://github.com/PostHog/posthog-js/pull/6391) [`617f2ce`](https://github.com/PostHog/posthog-js/commit/617f2ce2773123599bdf1e1a3ab4c82fb888fc2a) Thanks [@Abhist17](https://github.com/Abhist17)! - Keep refilling the exception and session replay rate limits after the system clock moves backward
+  (2026-12-29)
+- Updated dependencies [[`617f2ce`](https://github.com/PostHog/posthog-js/commit/617f2ce2773123599bdf1e1a3ab4c82fb888fc2a)]:
+  - @posthog/core@1.74.8
+
+## 1.467.16
+
+### Patch Changes
+
+- [#6402](https://github.com/PostHog/posthog-js/pull/6402) [`3aef82b`](https://github.com/PostHog/posthog-js/commit/3aef82b089287352049025b64deacecfbae6b712) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Fix scroll depth tracking causing "ResizeObserver loop completed with undelivered notifications" errors on pages where another script changes the page height.
+  (2026-12-29)
+
+- [#6403](https://github.com/PostHog/posthog-js/pull/6403) [`a5ae2dd`](https://github.com/PostHog/posthog-js/commit/a5ae2dd57e75831a21c4661d5404af9c319aa2b7) Thanks [@bujnovskyf](https://github.com/bujnovskyf)! - Recognize Claude, Perplexity and Mistral crawlers and user-triggered fetchers in bot detection.
+  (2026-12-29)
+
+- [#6399](https://github.com/PostHog/posthog-js/pull/6399) [`188ae0b`](https://github.com/PostHog/posthog-js/commit/188ae0b7dba2b1df4d889a773e640baf2a0dc862) Thanks [@sandeep97reddy](https://github.com/sandeep97reddy)! - fix: prevent duplicate site app initialization, duplicate event listeners, and stuck event buffering
+  (2026-12-29)
+- Updated dependencies [[`a5ae2dd`](https://github.com/PostHog/posthog-js/commit/a5ae2dd57e75831a21c4661d5404af9c319aa2b7)]:
+  - @posthog/core@1.74.7
+
+## 1.467.15
+
+### Patch Changes
+
+- [#6298](https://github.com/PostHog/posthog-js/pull/6298) [`41f4965`](https://github.com/PostHog/posthog-js/commit/41f4965b0c5992b3958fde9bf262f45d0c0718f7) Thanks [@clr182](https://github.com/clr182)! - Keep `@media` and `@layer` rules in place in replays when a long `<style>` element was recorded as several text nodes, as iOS Safari does.
+  (2026-12-29)
+
+## 1.467.14
+
+### Patch Changes
+
+- [#6394](https://github.com/PostHog/posthog-js/pull/6394) [`b309b9d`](https://github.com/PostHog/posthog-js/commit/b309b9dc064678a6ef014540fd0e8b5283193bb6) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - fix: treat `Object.prototype` keys such as `constructor` as unknown property filter operators
+  (2026-12-28)
+- Updated dependencies [[`b309b9d`](https://github.com/PostHog/posthog-js/commit/b309b9dc064678a6ef014540fd0e8b5283193bb6)]:
+  - @posthog/core@1.74.6
+  - @posthog/browser-common@0.16.20
+
 ## 1.467.13
 
 ### Patch Changes

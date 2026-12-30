@@ -139,6 +139,8 @@ import {
     isBoolean,
     getEventUuid,
     minimizeFlagCalledEventProperties,
+    minimalFlagCalledEventsKeepOf,
+    isMinimalFlagCalledEventsOn,
 } from '@posthog/core'
 import { uuidv7 } from '@posthog/browser-common/utils/uuidv7'
 import { ExternalIntegrations } from './extensions/external-integration'
@@ -2089,15 +2091,19 @@ export class PostHog implements PostHogInterface {
                 data.properties['$lib_rate_limit_remaining_tokens'] = clientRateLimitContext.remainingTokens
             }
 
+            const minimalFlagCalledEvents =
+                event_name === '$feature_flag_called'
+                    ? this.get_property(PERSISTENCE_MINIMAL_FLAG_CALLED_EVENTS)
+                    : false
+            const minimalFlagCalledEventsKeep = minimalFlagCalledEventsKeepOf(minimalFlagCalledEvents)
             // When the server gates this project into minimal $feature_flag_called events and the
             // evaluated flag is not linked to an experiment, the fully merged properties are rebuilt
             // from the strict allowlist below (after the last SDK-added property) so super properties
             // and the context envelope are structurally excluded. Any missing signal falls back to
             // the full event.
             const shouldSendMinimalFlagCalledEvent =
-                event_name === '$feature_flag_called' &&
                 data.properties['$feature_flag_has_experiment'] === false &&
-                this.get_property(PERSISTENCE_MINIMAL_FLAG_CALLED_EVENTS) === true
+                isMinimalFlagCalledEventsOn(minimalFlagCalledEvents, minimalFlagCalledEventsKeep)
 
             const setProperties = options?.$set
             if (setProperties && !shouldSendMinimalFlagCalledEvent) {
@@ -2141,6 +2147,7 @@ export class PostHog implements PostHogInterface {
                 systemTime,
                 timestamp,
                 flagEventCapture,
+                minimalFlagCalledEventsKeep,
                 shouldSendMinimalFlagCalledEvent,
                 metaIdentifiers,
             }
@@ -2149,7 +2156,14 @@ export class PostHog implements PostHogInterface {
             return
         }
         let { data } = prepared
-        const { systemTime, timestamp, flagEventCapture, shouldSendMinimalFlagCalledEvent, metaIdentifiers } = prepared
+        const {
+            systemTime,
+            timestamp,
+            flagEventCapture,
+            minimalFlagCalledEventsKeep,
+            shouldSendMinimalFlagCalledEvent,
+            metaIdentifiers,
+        } = prepared
         const unsetProperties = options?.$unset
         if (unsetProperties) {
             data.$unset = unsetProperties
@@ -2187,11 +2201,10 @@ export class PostHog implements PostHogInterface {
         if (shouldSendMinimalFlagCalledEvent) {
             // A config version 2 call also keeps its attribution. A config version 1 call keeps the
             // shared allowlist alone, even when a super property is named like the attribution.
+            const keptKeys = FLAG_CALLED_TRANSPORT_PROPERTY_KEYS.concat(minimalFlagCalledEventsKeep)
             data.properties = minimizeFlagCalledEventProperties(
                 data.properties,
-                flagEventCapture
-                    ? FLAG_CALLED_TRANSPORT_PROPERTY_KEYS.concat(flagEventCapture.keep)
-                    : FLAG_CALLED_TRANSPORT_PROPERTY_KEYS
+                flagEventCapture ? keptKeys.concat(flagEventCapture.keep) : keptKeys
             )
         }
 
@@ -4291,6 +4304,7 @@ export class PostHog implements PostHogInterface {
         // independent so a failure cannot leave the remaining subscriptions installed.
         for (const cleanup of [
             () => this.sessionRecording?.dispose(),
+            () => this.scrollManager.dispose(),
             () => this.logs?.flushLogs('sendBeacon'),
             () => this.metrics?.flush('sendBeacon'),
             () => this.metrics?.dispose(),
