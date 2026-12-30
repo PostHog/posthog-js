@@ -278,6 +278,7 @@ for (const options of [
     { projectToken: null },
     { projectToken: '' },
     { apiHost: 'javascript:invalid' },
+    { uiHost: 'javascript:invalid' },
     { capturePageview: 'invalid' },
 ]) {
     test(`invalid configuration ${Object.keys(options)[0]}${Object.values(options)[0] === null ? ' (missing)' : ''} is contained without leaking query values`, async ({
@@ -299,6 +300,17 @@ for (const options of [
         expect(errors).toEqual([])
     })
 }
+
+test('passes uiHost through to the initialized client for replay links', async ({ page }) => {
+    await page.goto(location({ ...allProductsDisabled, sessionRecording: null, uiHost: 'https://eu.posthog.com' }))
+    await expect.poll(() => page.evaluate(() => window.snippetEvidence)).toMatchObject({ readyCount: 1, flushed: true })
+    const replayUrl = await page.evaluate(async () => {
+        const client = window.posthog as IPostHog
+        const replay = await client.resolveExtension('sessionRecording')
+        return replay?.getSessionReplayUrl()
+    })
+    expect(replayUrl).toMatch(/^https:\/\/eu\.posthog\.com\/project\/phc_snippet_fixture\/replay\/.+$/)
+})
 
 test('failed optional chunks leave embedded analytics usable and optional acquisition can retry', async ({ page }) => {
     await assets.failChunks(true)

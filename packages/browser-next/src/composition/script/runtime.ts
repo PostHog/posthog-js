@@ -12,13 +12,18 @@ export function parseSnippetOptions(scriptUrl: string): PostHogOptions {
     const projectToken = query.get('projectToken')?.trim()
     if (!projectToken) throw new Error('Missing projectToken')
     const options: PostHogOptions = { projectToken }
-    const apiHost = query.get('apiHost')
-    if (apiHost !== null) {
-        const url = new URL(apiHost)
-        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
-            throw new Error('Invalid apiHost')
+    for (const key of ['apiHost', 'uiHost'] as const) {
+        const raw = query.get(key)
+        if (raw === null) continue
+        const value = raw.trim()
+        if (!/^https?:\/\/[^/]/i.test(value) || /[\s?#\\]/.test(value) || /^https?:\/\/[^/]*@/i.test(value)) {
+            throw new Error(`Invalid ${key}`)
         }
-        options.apiHost = apiHost
+        const url = new URL(value)
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+            throw new Error(`Invalid ${key}`)
+        }
+        options[key] = value
     }
     for (const key of ['capturePageview', 'optOutByDefault', 'debug', 'disableBotDetection'] as const) {
         const value = query.get(key)
