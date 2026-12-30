@@ -208,24 +208,21 @@ export class CanvasManager {
           )
         : 1;
 
-    // WebGPU discards the current texture on presentation. An independent
-    // rAF can run before the app draws and overwrite a good frame with blank
-    // pixels. Sample after queue submission, before presentation.
     let workerErrored = false;
     const timeBetweenSnapshots = 1000 / fps;
-    const observedWebGPUCanvases = new WeakSet<HTMLCanvasElement>();
-    const webGPUFrames = new WeakMap<HTMLCanvasElement, number>();
-    const pendingWebGPUCanvases = new Set<HTMLCanvasElement>();
-    let webGPUFlushScheduled = false;
+    const webGPUFrames = new WeakMap<HTMLCanvasElement, number | null>();
+    const pending = new Set<HTMLCanvasElement>();
+    let frameObserver: ResizeObserver | undefined;
 
-    const flushWebGPUCanvases = () => {
-      webGPUFlushScheduled = false;
-      if (this.torndown || workerErrored || win.document?.hidden) {
-        pendingWebGPUCanvases.clear();
-        return;
-      }
-      const canvases = Array.from(pendingWebGPUCanvases);
-      pendingWebGPUCanvases.clear();
+    const cancelPendingFrames = () => {
+      frameObserver?.disconnect();
+      pending.clear();
+    };
+
+    const flushBeforePaint = () => {
+      const canvases = Array.from(pending);
+      cancelPendingFrames();
+      if (this.torndown || workerErrored || win.document.hidden) return;
       const now = performance.now();
       for (const canvas of canvases) {
         if (
@@ -235,39 +232,32 @@ export class CanvasManager {
         ) {
           continue;
         }
-        const last = webGPUFrames.get(canvas);
-        if (last !== undefined && now - last < timeBetweenSnapshots) {
-          continue;
+        if (webGPUFrames.has(canvas)) {
+          const id = this.mirror.getId(canvas);
+          if (id === -1 || snapshotInProgressMap.get(id)) continue;
+          webGPUFrames.set(canvas, now);
         }
-        const id = this.mirror.getId(canvas);
-        if (id === -1 || snapshotInProgressMap.get(id)) {
-          continue;
-        }
-        webGPUFrames.set(canvas, now);
         void captureCanvas(canvas);
       }
     };
 
-    const scheduleWebGPUFlush = () => {
-      if (
-        webGPUFlushScheduled ||
-        pendingWebGPUCanvases.size === 0 ||
-        this.torndown ||
-        workerErrored ||
-        win.document?.hidden
-      ) {
-        return;
-      }
-      webGPUFlushScheduled = true;
-      queueMicrotask(flushWebGPUCanvases);
-    };
-
-    const hasWebGPUSubmitHook =
-      typeof (
-        win as IWindow & {
-          GPUQueue?: { prototype?: { submit?: unknown } };
+    // A fresh observation delivers the root's initial size after animation
+    // callbacks and their microtasks, before WebGPU discards the texture.
+    // A queue submission can be unrelated, or bypass a patched submit entirely.
+    const scheduleBeforePaint = (canvas: HTMLCanvasElement) => {
+      if (!pending.size) {
+        if (
+          typeof win.ResizeObserver === 'function' &&
+          win.document.documentElement
+        ) {
+          frameObserver ??= new win.ResizeObserver(flushBeforePaint);
+          frameObserver.observe(win.document.documentElement);
+        } else {
+          queueMicrotask(flushBeforePaint);
         }
-      ).GPUQueue?.prototype?.submit === 'function';
+      }
+      pending.add(canvas);
+    };
 
     const canvasContextReset = initCanvasContextObserver(
       win,
@@ -275,11 +265,10 @@ export class CanvasManager {
       blockSelector,
       true,
       (canvas) => {
-        observedWebGPUCanvases.add(canvas);
         if (
           this.torndown ||
           workerErrored ||
-          win.document?.hidden ||
+          win.document.hidden ||
           !canvas.isConnected ||
           canvas.ownerDocument !== win.document
         ) {
@@ -288,16 +277,15 @@ export class CanvasManager {
         const last = webGPUFrames.get(canvas);
         if (
           last !== undefined &&
+          last !== null &&
           performance.now() - last < timeBetweenSnapshots
         ) {
           return;
         }
-        pendingWebGPUCanvases.add(canvas);
-        if (!hasWebGPUSubmitHook) {
-          scheduleWebGPUFlush();
-        }
+        // Mark the canvas immediately so the polling loop cannot race the draw.
+        if (last === undefined) webGPUFrames.set(canvas, null);
+        scheduleBeforePaint(canvas);
       },
-      scheduleWebGPUFlush,
     );
 
     const snapshotInProgressMap: Map<number, boolean> = new Map();
@@ -313,7 +301,7 @@ export class CanvasManager {
       worker = new ImageBitmapDataURLWorker() as ImageBitmapDataURLRequestWorker;
     } catch (error) {
       workerErrored = true;
-      pendingWebGPUCanvases.clear();
+      cancelPendingFrames();
       warnCanvasCapture(
         `disabled because the encode worker did not start. ${CSP_BLOB_HINT}`,
         error,
@@ -327,7 +315,7 @@ export class CanvasManager {
 
     worker.onerror = (error) => {
       workerErrored = true;
-      pendingWebGPUCanvases.clear();
+      cancelPendingFrames();
       warnCanvasCapture(
         `stopped because the encode worker failed. ${CSP_BLOB_HINT}`,
         error,
@@ -535,7 +523,16 @@ export class CanvasManager {
       lastSnapshotTime = timestamp;
 
       getCanvas().forEach((canvas) => {
-        if (!observedWebGPUCanvases.has(canvas)) void captureCanvas(canvas);
+        if (webGPUFrames.has(canvas)) return;
+        // The first poll may run before the first getCurrentTexture(). A
+        // pre-existing context may also have no tag. Coalesce that poll with
+        // the draw so a blank bitmap cannot occupy the encode worker first.
+        const context = (canvas as ICanvas).__context;
+        if (context === 'webgpu' || (!context && 'GPUCanvasContext' in win)) {
+          scheduleBeforePaint(canvas);
+        } else {
+          void captureCanvas(canvas);
+        }
       });
       rafId = requestAnimationFrame(takeCanvasSnapshots);
     };
@@ -543,7 +540,7 @@ export class CanvasManager {
     rafId = requestAnimationFrame(takeCanvasSnapshots);
 
     this.resetObservers = () => {
-      pendingWebGPUCanvases.clear();
+      cancelPendingFrames();
       canvasContextReset();
       cancelAnimationFrame(rafId);
       // a dedicated worker is not terminated by becoming unreachable; without

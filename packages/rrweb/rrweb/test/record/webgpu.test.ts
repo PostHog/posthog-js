@@ -259,7 +259,12 @@ describe('record webgpu snapshots', function (this: ISuite) {
   });
 });
 
-it('replays changing WebGPU pixels when recording starts before the render loop', async () => {
+it.each([
+  'continuous rendering',
+  'cached queue.submit',
+  'unrelated submission before the draw',
+  'one draw per change starting on the first frame',
+] as const)('replays changing WebGPU pixels with %s', async (scenario) => {
   // SwiftShader Vulkan + ANGLE runs Chromium's real WebGPU API and 2D/ImageBitmap
   // readback on GPU-less Linux CI hosts.
   const args =
@@ -300,7 +305,7 @@ it('replays changing WebGPU pixels when recording starts before the render loop'
       path: path.resolve(__dirname, '../../dist/rrweb.umd.cjs'),
     });
 
-    const result = await page.evaluate(async () => {
+    const result = await page.evaluate(async (scenario) => {
       const { rrweb } = window as unknown as {
         rrweb: IWindow['rrweb'] & {
           Replayer: typeof import('../../src/replay').Replayer;
@@ -316,6 +321,8 @@ it('replays changing WebGPU pixels when recording starts before the render loop'
       const originalGetCurrentTexture =
         GPUCanvasContext.prototype.getCurrentTexture;
       const originalSubmit = GPUQueue.prototype.submit;
+      const cachedSubmit = device.queue.submit.bind(device.queue);
+      const onDemand = scenario === 'one draw per change starting on the first frame';
       const stop = rrweb.record({
         recordCanvas: true,
         sampling: { canvas: 10 },
@@ -350,6 +357,7 @@ it('replays changing WebGPU pixels when recording starts before the render loop'
       const captureDeadline = performance.now() + 8000;
       let redEmittedAt: number | null = null;
       let greenStartCount: number | null = null;
+      let draws = 0;
       await new Promise<void>((resolve) => {
         async function render() {
           const now = performance.now();
@@ -364,7 +372,22 @@ it('replays changing WebGPU pixels when recording starts before the render loop'
             greenStartCount = canvasEventCount;
           }
           const isGreen = greenStartCount !== null;
+          const finished = greenStartCount !== null && canvasEventCount > greenStartCount;
+          if (finished || now > captureDeadline) {
+            resolve();
+            return;
+          }
+          // Poll for encoded frames without drawing the same colour again.
+          if (onDemand && draws === (isGreen ? 2 : 1)) {
+            requestAnimationFrame(render);
+            return;
+          }
+          draws++;
           const view = context.getCurrentTexture().createView();
+          if (scenario === 'unrelated submission before the draw') {
+            device.queue.submit([]);
+            await Promise.resolve();
+          }
           if (isGreen) await Promise.resolve();
           const encoder = device.createCommandEncoder();
           encoder
@@ -379,16 +402,12 @@ it('replays changing WebGPU pixels when recording starts before the render loop'
               ],
             })
             .end();
-          device.queue.submit([encoder.finish()]);
-          if (
-            (greenStartCount !== null &&
-              canvasEventCount > greenStartCount) ||
-            performance.now() > captureDeadline
-          ) {
-            resolve();
+          if (scenario === 'cached queue.submit') {
+            cachedSubmit([encoder.finish()]);
           } else {
-            requestAnimationFrame(render);
+            device.queue.submit([encoder.finish()]);
           }
+          requestAnimationFrame(render);
         }
         requestAnimationFrame(render);
       });
@@ -404,6 +423,9 @@ it('replays changing WebGPU pixels when recording starts before the render loop'
         throw new Error('Recorder did not restore GPUQueue.submit');
       }
 
+      if (canvasEventCount < 2) {
+        throw new Error(`Expected two WebGPU frames, got ${canvasEventCount} from ${draws} draws`);
+      }
       const player = new rrweb.Replayer(events, { UNSAFE_replayCanvas: true });
       const seen: string[] = [];
       let lastPixel: number[] = [];
@@ -434,7 +456,7 @@ it('replays changing WebGPU pixels when recording starts before the render loop'
       });
       player.destroy();
       return { seen, canvasEventCount, lastPixel };
-    });
+    }, scenario);
     expect(
       { ...result, consoleMessages },
     ).toEqual({
