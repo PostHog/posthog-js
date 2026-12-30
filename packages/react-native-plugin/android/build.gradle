@@ -90,11 +90,12 @@ dependencies {
   // 4.7.0 (posthog-android#1109) exposes @PostHogInternal PostHog.getReplayNetworkMirrorState,
   // PostHog.setReplayNetworkMirrorStateListener, PostHog.captureWrapperNetworkReplayRecord, and
   // PostHogOkHttpInterceptor(captureNetworkTelemetryProvider, captureNetworkTelemetryOffGenerationProvider).
+  // 4.7.1 (posthog-android#1120) limits the network bodies waiting to be written to disk to 16 MB.
   // api: PosthogReactNativePlugin.addBeforeSend takes posthog-android types, so the app compiles against them.
   api("com.posthog:posthog-android") {
     version {
-      strictly "[4.7.0,4.8.0)"
-      prefer "4.7.0"
+      strictly "[4.7.1,4.8.0)"
+      prefer "4.7.1"
     }
   }
   // Sets PostHog up from AndroidManifest keys before Application.onCreate.
