@@ -31,6 +31,13 @@ function makeEvent(overrides: Partial<Event>): LooseEvent {
 }
 
 describe('sanitizeEvent - entry limits', () => {
+  it('shares one limit on URL work between all fields of an event', () => {
+    const userIntent = 'read https://h.test/docs'
+    const parameters = { list: Array(20).fill('?%3A '.repeat(25_000)) }
+    expect(sanitizeEvent(makeEvent({ parameters, userIntent })).userIntent).toBe('read [redacted]')
+    expect(sanitizeEvent(makeEvent({ userIntent })).userIntent).toBe(userIntent)
+  })
+
   it.each(['response', 'parameters'])('reads only the entries of %s that the event can keep', (field) => {
     let read = 0
     const row = Object.defineProperty({}, 'a', { enumerable: true, get: () => ++read })

@@ -5,7 +5,13 @@
 
 import type { ErrorProperties, Event, McpEvent } from '../types'
 import { MCPAnalyticsEventType } from './event-types'
-import { sanitizeCapturedValue, sanitizeFreeText, sanitizeNameText, sanitizeParameters } from './mcp-payloads'
+import {
+  sanitizeCapturedValue,
+  sanitizeFreeText,
+  sanitizeNameText,
+  sanitizeParameters,
+  withSharedBudget,
+} from './mcp-payloads'
 import { sanitizeInputRequests, sanitizeInputResponses, sanitizeName } from './round-sanitization'
 import { limitEntries } from './truncation'
 
@@ -25,6 +31,10 @@ function isRecord(value: unknown): value is SanitizedRecord {
  * It should run after customer redaction in the event pipeline.
  */
 export function sanitizeEvent<T extends Event | McpEvent>(event: T): T {
+  return withSharedBudget(() => sanitizeEventFields(event))
+}
+
+function sanitizeEventFields<T extends Event | McpEvent>(event: T): T {
   const result = { ...event }
 
   if (result.response != null) {
