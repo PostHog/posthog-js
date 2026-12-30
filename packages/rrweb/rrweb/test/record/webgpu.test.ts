@@ -260,7 +260,8 @@ describe('record webgpu snapshots', function (this: ISuite) {
 });
 
 it('replays changing WebGPU pixels when recording starts before the render loop', async () => {
-  // SwiftShader Vulkan runs Chromium's real WebGPU API on GPU-less Linux CI hosts.
+  // SwiftShader Vulkan + ANGLE runs Chromium's real WebGPU API and 2D/ImageBitmap
+  // readback on GPU-less Linux CI hosts.
   const args =
     process.platform === 'linux'
       ? [
@@ -268,6 +269,8 @@ it('replays changing WebGPU pixels when recording starts before the render loop'
           '--enable-unsafe-webgpu',
           '--enable-features=Vulkan',
           '--use-vulkan=swiftshader',
+          '--use-gl=angle',
+          '--use-angle=swiftshader',
           '--enable-unsafe-swiftshader',
           '--disable-gpu-sandbox',
         ]
@@ -275,6 +278,15 @@ it('replays changing WebGPU pixels when recording starts before the render loop'
   const browser = await launchPuppeteer({ args });
   try {
     const page = await browser.newPage();
+    const consoleMessages: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'warning' || msg.type() === 'error') {
+        consoleMessages.push(`${msg.type()}: ${msg.text()}`);
+      }
+    });
+    page.on('pageerror', (err) => {
+      consoleMessages.push(`pageerror: ${err.message}`);
+    });
     // WebGPU requires a secure context.
     await page.setRequestInterception(true);
     page.on('request', (request) =>
@@ -288,7 +300,7 @@ it('replays changing WebGPU pixels when recording starts before the render loop'
       path: path.resolve(__dirname, '../../dist/rrweb.umd.cjs'),
     });
 
-    const colors = await page.evaluate(async () => {
+    const result = await page.evaluate(async () => {
       const { rrweb } = window as unknown as {
         rrweb: IWindow['rrweb'] & {
           Replayer: typeof import('../../src/replay').Replayer;
@@ -300,6 +312,7 @@ it('replays changing WebGPU pixels when recording starts before the render loop'
       if (!adapter) throw new Error('WebGPU adapter unavailable');
       const device = await adapter.requestDevice();
       const events: eventWithTime[] = [];
+      let canvasEventCount = 0;
       const originalGetCurrentTexture =
         GPUCanvasContext.prototype.getCurrentTexture;
       const originalSubmit = GPUQueue.prototype.submit;
@@ -311,7 +324,15 @@ it('replays changing WebGPU pixels when recording starts before the render loop'
           configured: () => true,
           regionsFn: () => [{ x: 0, y: 0, width: 8, height: 32 }],
         },
-        emit: (event) => events.push(event),
+        emit: (event) => {
+          events.push(event);
+          if (
+            event.type === 3 &&
+            (event.data as { source?: number }).source === 9
+          ) {
+            canvasEventCount += 1;
+          }
+        },
       })!;
       const context = document.querySelector('canvas')!.getContext('webgpu')!;
       context.configure({
@@ -321,12 +342,28 @@ it('replays changing WebGPU pixels when recording starts before the render loop'
 
       // Register after rrweb so that sampling at the start of rAF would
       // read the discarded previous texture before the app submits its draw.
+      // Drive the phase transition from emitted canvas events rather than
+      // wall-clock time so slow software-rendered CI runners always emit both
+      // red and green frames before stop() terminates the encode worker.
       // For the green phase, await a resolved promise between getCurrentTexture()
       // and queue.submit() to verify capture waits for deferred submission.
-      const start = performance.now();
+      const captureDeadline = performance.now() + 8000;
+      let redEmittedAt: number | null = null;
+      let greenStartCount: number | null = null;
       await new Promise<void>((resolve) => {
-        async function render(now: number) {
-          const isGreen = now - start >= 500;
+        async function render() {
+          const now = performance.now();
+          if (redEmittedAt === null && canvasEventCount >= 1) {
+            redEmittedAt = now;
+          }
+          if (
+            greenStartCount === null &&
+            redEmittedAt !== null &&
+            now - redEmittedAt >= 250
+          ) {
+            greenStartCount = canvasEventCount;
+          }
+          const isGreen = greenStartCount !== null;
           const view = context.getCurrentTexture().createView();
           if (isGreen) await Promise.resolve();
           const encoder = device.createCommandEncoder();
@@ -343,8 +380,15 @@ it('replays changing WebGPU pixels when recording starts before the render loop'
             })
             .end();
           device.queue.submit([encoder.finish()]);
-          if (now - start < 1000) requestAnimationFrame(render);
-          else resolve();
+          if (
+            (greenStartCount !== null &&
+              canvasEventCount > greenStartCount) ||
+            performance.now() > captureDeadline
+          ) {
+            resolve();
+          } else {
+            requestAnimationFrame(render);
+          }
         }
         requestAnimationFrame(render);
       });
@@ -362,14 +406,20 @@ it('replays changing WebGPU pixels when recording starts before the render loop'
 
       const player = new rrweb.Replayer(events, { UNSAFE_replayCanvas: true });
       const seen: string[] = [];
+      let lastPixel: number[] = [];
+      const recordingDuration =
+        events.length >= 2
+          ? events[events.length - 1].timestamp - events[0].timestamp
+          : 0;
       player.play();
       await new Promise<void>((resolve) => {
-        const deadline = performance.now() + 3000;
+        const deadline = performance.now() + recordingDuration + 5000;
         function check() {
           const canvas = player.iframe.contentDocument?.querySelector('canvas');
           const ctx = canvas?.getContext('2d');
           if (ctx) {
             const [r, g, b, a] = ctx.getImageData(16, 16, 1, 1).data;
+            lastPixel = [r, g, b, a];
             if (a === 255 && b === 0) {
               const masked = ctx.getImageData(4, 16, 1, 1).data;
               if (masked.join() !== '0,0,0,255') seen.push('unmasked');
@@ -383,10 +433,17 @@ it('replays changing WebGPU pixels when recording starts before the render loop'
         check();
       });
       player.destroy();
-      return seen;
+      return { seen, canvasEventCount, lastPixel };
     });
-    expect(colors).toEqual(['red', 'green']);
+    expect(
+      { ...result, consoleMessages },
+    ).toEqual({
+      seen: ['red', 'green'],
+      canvasEventCount: expect.any(Number),
+      lastPixel: expect.any(Array),
+      consoleMessages: [],
+    });
   } finally {
     await browser.close();
   }
-}, 20000);
+}, 25000);
