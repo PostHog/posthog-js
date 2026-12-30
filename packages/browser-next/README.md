@@ -103,22 +103,40 @@ Extensions share the client's key-value store, as posthog-js extensions share it
 The CDN build supports a plain external classic script in ordinary, `async`, or `defer` placement. The proposed asset namespace is `/static/browser/<exact-version-or-major>/`; availability depends on CDN deployment. For example, once deployed:
 
 ```html
-<script async src="https://us-assets.i.posthog.com/static/browser/0/script.js?projectToken=YOUR_PROJECT_TOKEN"></script>
+<script
+    async
+    src="https://us-assets.i.posthog.com/static/browser/0/script.js"
+    data-project-token="YOUR_PROJECT_TOKEN"
+></script>
 ```
 
-The first response embeds core and full analytics, including Capture V1 delivery. Queued and immediate analytics do not require another JavaScript request. Optional implementations load through native bundler-generated script chunks relative to that script's directory, including when assets and the page have different origins. Publish the entire `dist-cdn` tree together, keeping hashed chunks available during alias updates. Query parameters and fragments are not forwarded to chunk URLs. When the installing script has a CSP nonce, deferred chunk scripts inherit it. The asset host is not the ingestion host: the SDK's US ingestion default still applies. Set `apiHost` explicitly for EU ingestion or a proxy, URL-encoding its value, for example `&amp;apiHost=https%3A%2F%2Feu.i.posthog.com` in HTML. When using a reverse proxy, also set `uiHost` to your PostHog app origin (for example `&amp;uiHost=https%3A%2F%2Fus.posthog.com`) so toolbar and session replay links point back to PostHog.
+The first response embeds core and full analytics, including Capture V1 delivery. Queued and immediate analytics do not require another JavaScript request. Optional implementations load through native bundler-generated script chunks relative to that script's directory, including when assets and the page have different origins. Publish the entire `dist-cdn` tree together, keeping hashed chunks available during alias updates. Query parameters and fragments are not forwarded to chunk URLs. When the installing script has a CSP nonce, deferred chunk scripts inherit it. The asset host is not the ingestion host: the SDK's US ingestion default still applies.
 
-Only these query options are supported; omitted options use the existing factory defaults:
+Configure the script using `data-*` attributes (recommended so URLs do not need percent-encoding and the script URL stays cache-shared) or `data-config` JSON for structured options. For URL-only script injectors that strip attributes, the same primitive options are also supported on the script query string (URL-encoding host values, for example `&amp;apiHost=https%3A%2F%2Feu.i.posthog.com`). When using a reverse proxy, set both `data-api-host` and `data-ui-host` so toolbar and session replay links point back to PostHog:
 
-| Option                                                                                                                             | Values                                                                                                 |
-| ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `projectToken`                                                                                                                     | Required, nonempty project token                                                                       |
-| `apiHost`                                                                                                                          | Absolute HTTP(S) API base, optionally with a proxy path; no credentials, query, or fragment            |
-| `uiHost`                                                                                                                           | Absolute HTTP(S) PostHog app base URL for toolbar and replay links; no credentials, query, or fragment |
-| `capturePageview`, `optOutByDefault`, `debug`, `disableBotDetection`                                                               | Literal `true` or `false`                                                                              |
-| `storage`, `flags`, `logs`, `surveys`, `autocapture`, `webVitals`, `errorTracking`, `toolbar`, `conversations`, `sessionRecording` | Literal `false` to disable the corresponding default                                                   |
+```html
+<script
+    async
+    src="https://us-assets.i.posthog.com/static/browser/0/script.js"
+    data-project-token="YOUR_PROJECT_TOKEN"
+    data-api-host="https://proxy.example.com/ph"
+    data-ui-host="https://us.posthog.com"
+    data-config='{"analytics":{"personProfiles":"always"}}'
+></script>
+```
 
-Unknown parameters are ignored. Invalid recognized values prevent installation and log a generic diagnostic without the URL or token. This query interface does not accept objects, callbacks, or extensions; use the npm factory for those configurations.
+When multiple sources set the same option, precedence is: explicit `data-*` attribute > `data-config` JSON > query parameter. Omitted options use the existing factory defaults:
+
+| Data attribute (primary)                                                                                                                                                                | Query parameter                                                                                                                    | Values                                                                                                 |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `data-project-token`                                                                                                                                                                    | `projectToken`                                                                                                                     | Required, nonempty project token (unless supplied in `data-config`)                                    |
+| `data-api-host`                                                                                                                                                                         | `apiHost`                                                                                                                          | Absolute HTTP(S) API base, optionally with a proxy path; no credentials, query, or fragment            |
+| `data-ui-host`                                                                                                                                                                          | `uiHost`                                                                                                                           | Absolute HTTP(S) PostHog app base URL for toolbar and replay links; no credentials, query, or fragment |
+| `data-capture-pageview`, `data-opt-out-by-default`, `data-debug`, `data-disable-bot-detection`                                                                                          | `capturePageview`, `optOutByDefault`, `debug`, `disableBotDetection`                                                               | Literal `true` or `false`                                                                              |
+| `data-storage`, `data-flags`, `data-logs`, `data-surveys`, `data-autocapture`, `data-web-vitals`, `data-error-tracking`, `data-toolbar`, `data-conversations`, `data-session-recording` | `storage`, `flags`, `logs`, `surveys`, `autocapture`, `webVitals`, `errorTracking`, `toolbar`, `conversations`, `sessionRecording` | Literal `false` to disable the corresponding default                                                   |
+| `data-config`                                                                                                                                                                           | —                                                                                                                                  | JSON object of serializable `PostHogOptions`                                                           |
+
+Unknown attributes and query parameters are ignored. Invalid recognized attributes, malformed `data-config` JSON, or invalid query parameters prevent installation and log a generic diagnostic without the URL, attributes, or token. Callbacks, `extensions`, `cookie`, and custom `storage`/`fetch`/`navigator` adapters require the npm `createPostHog()` factory.
 
 After the existing `createPostHog()` factory resolves, the script assigns `window.posthog` and dispatches `posthog:ready` on `window`, with the client in `event.detail`. Readiness includes extension setup, not remote configuration, flag evaluation, or successful event delivery. An early consumer subscribes to the event; a late consumer checks the global:
 

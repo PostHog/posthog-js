@@ -30,22 +30,35 @@ const backend = createMockServer({
         if (request.path === '/' || request.path === '/favicon.ico') return { status: 204 }
         if (request.path !== '/nested/page') return undefined
         const options = JSON.parse(request.url.searchParams.get('options') ?? '{}')
+        const attrs = JSON.parse(request.url.searchParams.get('attrs') ?? '{}')
+        const omitQuery = request.url.searchParams.get('omitQuery') === 'true'
         const src = new URL(`${assetOrigin}${assetPrefix}script.js`)
-        src.search = new URLSearchParams(
-            Object.entries({
-                projectToken: 'phc_snippet_fixture',
-                apiHost: pageOrigin,
-                ...defaults,
-                ...options,
-            }).filter(([, value]) => value !== null)
-        ).toString()
+        const queryOptions = omitQuery
+            ? options
+            : {
+                  projectToken: 'phc_snippet_fixture',
+                  apiHost: pageOrigin,
+                  ...defaults,
+                  ...options,
+              }
+        src.search = new URLSearchParams(Object.entries(queryOptions).filter(([, value]) => value !== null)).toString()
         src.hash = 'script-fragment'
+        const escapeAttr = (value) =>
+            String(value)
+                .replaceAll('&', '&amp;')
+                .replaceAll('"', '&quot;')
+                .replaceAll('<', '&lt;')
+                .replaceAll('>', '&gt;')
+        const dataAttrs = Object.entries(attrs)
+            .filter(([, value]) => value !== null)
+            .map(([name, value]) => `${name}="${escapeAttr(value)}"`)
+            .join(' ')
         const mode = request.url.searchParams.get('mode')
         const attribute = mode === 'async' || mode === 'defer' ? mode : ''
         const copies = Number(request.url.searchParams.get('copies') ?? '1')
         const tags = Array.from(
             { length: copies },
-            () => `<script ${attribute} src="${src.href.replaceAll('&', '&amp;')}"></script>`
+            () => `<script ${attribute} src="${src.href.replaceAll('&', '&amp;')}" ${dataAttrs}></script>`
         ).join('\n')
         const occupied =
             request.url.searchParams.get('occupied') === 'true'
