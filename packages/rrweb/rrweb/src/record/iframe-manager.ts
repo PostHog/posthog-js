@@ -343,7 +343,8 @@ export class IframeManager {
             this.attachedDocuments.get(iframeEl)?.delete(doc);
           }
         } finally {
-          // Keep the WindowProxy mapping for cross-origin snapshot relays.
+          // Remove only the listener. The next document can still relay
+          // snapshots through the same WindowProxy in crossOriginIframeMap.
           this.removePageHideListener(iframeEl);
         }
       };

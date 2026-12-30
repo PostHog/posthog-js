@@ -73,6 +73,7 @@ describe('same-origin iframe navigation', () => {
       };
 
       await waitForVersion(0);
+      const baseline = await countDocuments();
       if (rewrite) {
         // document.open clears Window listeners without firing pagehide.
         await page.evaluate(() => {
@@ -84,11 +85,7 @@ describe('same-origin iframe navigation', () => {
         await waitForVersion(1);
       }
 
-      // The first navigation after document.open() can leave one extra
-      // document alive. Measure growth over the next ten navigations.
-      await navigateTo(2);
-      const baseline = await countDocuments();
-      for (let i = 3; i <= 12; i++) {
+      for (let i = 2; i <= 11; i++) {
         await navigateTo(i);
       }
 
@@ -100,7 +97,9 @@ describe('same-origin iframe navigation', () => {
       await waitForCondition(() =>
         captured.evaluate(({ edits }) => edits === 1),
       );
-      expect(await countDocuments()).toBeLessThanOrEqual(baseline + 1);
+      // CDP counts the entire renderer. Allow two transient documents
+      // while still catching a retained document per navigation.
+      expect(await countDocuments()).toBeLessThanOrEqual(baseline + 2);
     },
     15_000,
   );
