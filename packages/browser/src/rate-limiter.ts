@@ -90,7 +90,7 @@ export class RateLimiter {
         const bucket = stored ? { ...stored } : { tokens: captureEventsBurstLimit, last: now }
 
         bucket.tokens += (Math.max(0, now - bucket.last) / 1000) * captureEventsPerSecond
-        bucket.last = Math.max(bucket.last, now)
+        bucket.last = now
 
         if (bucket.tokens > captureEventsBurstLimit) {
             bucket.tokens = captureEventsBurstLimit
