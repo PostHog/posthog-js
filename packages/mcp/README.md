@@ -513,10 +513,14 @@ and these options to leave one out.
 
 `$mcp_response_bytes` on `$mcp_tool_call` shows which tools return enough to fill an agent's context.
 It is the UTF-8 size, as JSON, of the `content` and `structuredContent` the tool returned, before
-redaction and truncation and without the conversation handle. It is only a number, so it is sent
-with `captureResponses: false` too, which takes one `JSON.stringify` of the result: about 1 ms for
-1 MB. Bytes are a proxy for tokens, and images and other base64 data count in full. To leave it out,
-delete it in `beforeSend`.
+redaction and truncation and without the conversation handle. Bytes are a proxy for tokens, and
+images and other base64 data count in full.
+
+With `captureResponses: false` it is still sent, rounded up to the next 1,024 bytes, because an exact
+size can give a short answer away: `true` and `false` differ by one byte. Rounding hides differences
+between short answers, but not between a short answer and one of several kilobytes. To send no size,
+delete the property in `beforeSend`. The SDK still runs `JSON.stringify` on each result once to
+measure it, about 1 ms for 1 MB.
 
 A tool error often repeats its arguments, and an `isError` result's content is part of
 `$mcp_response`. To keep argument values out of failures, turn all three off.

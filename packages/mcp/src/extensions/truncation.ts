@@ -321,7 +321,11 @@ function truncateResponseContent(response: unknown): unknown {
 const textEncoder = new TextEncoder()
 
 export function jsonByteSize(value: unknown): number {
-  return textEncoder.encode(JSON.stringify(value)).length
+  const json = JSON.stringify(value)
+  // Counts without copying the text where Buffer is available; edge runtimes may lack it.
+  return typeof Buffer !== 'undefined' && typeof Buffer.byteLength === 'function'
+    ? Buffer.byteLength(json, 'utf8')
+    : textEncoder.encode(json).length
 }
 
 /**
