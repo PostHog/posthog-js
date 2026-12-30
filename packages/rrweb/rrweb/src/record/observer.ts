@@ -632,7 +632,11 @@ function initInputObserver({
       doc
         .querySelectorAll(`input[type="radio"][name="${name}"]`)
         .forEach((el) => {
-          if (el !== target) {
+          if (el === target) return;
+          if (isBlocked(el, blockClass, blockSelector, true)) {
+            // It is no longer checked, so record it if the user picks it after it is unblocked.
+            lastInputValueMap.delete(el);
+          } else {
             const text = (el as HTMLInputElement).value;
             cbWithDedup(
               el,
