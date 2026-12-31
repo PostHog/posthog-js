@@ -11,10 +11,13 @@ import { addGlobalListener } from '../../../platform/events'
 import { captureFailure } from '../admission/capture-summary'
 import type { CaptureOutcome, CaptureSummary } from '../../../core/types'
 import {
+    attemptCaptureV1,
+    CAPTURE_V1_MAX_ATTEMPTS,
     CAPTURE_V1_MAX_BATCH_EVENTS,
     CAPTURE_V1_TEARDOWN_BUDGET_BYTES,
     sendCaptureV1Batches,
     sendCaptureV1TeardownBatches,
+    type CaptureV1BatchState,
 } from './capture-v1'
 
 const isOnline = (context: AnalyticsDeliveryContext): boolean => context.runtime[3]?.onLine !== false
@@ -91,7 +94,7 @@ const observeLifecycle = (
 
 /** Attaches delivery machinery to the analytics extension's existing event buffer. */
 export const createAnalyticsDelivery: AnalyticsDeliveryFactory = (buffer, client, host, options, beforeTeardown) => {
-    const lane = new Lane(
+    const lane = new Lane<AnalyticsMessage, CaptureV1BatchState>(
         buffer,
         (error) => host.reportFailure(error),
         () => host.onAvailable()
@@ -136,26 +139,47 @@ export const createAnalyticsDelivery: AnalyticsDeliveryFactory = (buffer, client
         },
         beforeTeardown
     )
-    const delivery: AnalyticsDelivery = {
+    const delivery: AnalyticsDelivery<CaptureV1BatchState> = {
         batchSize: CAPTURE_V1_MAX_BATCH_EVENTS,
         flushAt: options.flushAt,
         flushInterval: options.flushInterval,
+        maxAttempts: CAPTURE_V1_MAX_ATTEMPTS,
         canDeliver: () => !!context.runtime[2] && online && context.canRetry(),
         async deliver(events, delivery) {
             const canRetry = (): boolean => delivery.canContinue() && context.canRetry() && online
             if (!canRetry()) {
-                return { retry: events }
+                return { retry: events, exhausted: true }
             }
-            const result = await sendCaptureV1Batches(context.runtime, [...events], context.libraryVersion, {
+            const result = await attemptCaptureV1(context.runtime, [...events], context.libraryVersion, {
+                attempt: delivery.attempt,
+                state: delivery.state,
                 canRetry,
                 compressionEnabled,
                 ...(delivery.signal ? { signal: delivery.signal } : {}),
             })
-            const retry = events.filter((event) => result.retryMessages.includes(event))
-            if (result.error || result.statusCode >= 400) {
-                context.reportFailure(result.error ?? result.statusCode)
+            const retry = result.retryMessages
+            const pausedOffline = !online && delivery.canContinue() && context.canRetry()
+            const exhausted = pausedOffline ? undefined : result.exhausted
+            const willRetry = retry.length > 0 && delivery.attempt < CAPTURE_V1_MAX_ATTEMPTS && !exhausted
+            if (result.drops.length > 0) {
+                context.reportFailure(result.error ?? new Error('Capture V1 dropped one or more events'))
+            } else if (!pausedOffline && !willRetry && (result.error || result.statusCode >= 400 || retry.length > 0)) {
+                context.reportFailure(
+                    result.error ??
+                        (result.statusCode >= 400
+                            ? result.statusCode
+                            : new Error('Capture V1 exhausted its retry budget'))
+                )
             }
-            return retry.length ? { retry } : undefined
+            return retry.length || result.deferred
+                ? {
+                      retry,
+                      deferred: result.deferred,
+                      delayMs: result.delayMs,
+                      state: result.state,
+                      exhausted,
+                  }
+                : undefined
         },
         async deliverImmediate(messages, immediateCanContinue) {
             const controller = typeof globalThis.AbortController === 'function' ? new AbortController() : undefined

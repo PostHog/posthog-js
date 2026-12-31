@@ -1,32 +1,55 @@
 import type { EventBuffer, QueueEntry } from '../admission/event-buffer'
 
-export interface LaneDeliveryContext {
+export interface LaneDeliveryContext<S = unknown> {
     readonly signal: AbortSignal | undefined
+    readonly attempt: number
+    readonly state: S | undefined
     canContinue(): boolean
 }
 
-export interface LaneDeliveryResult<E> {
-    readonly retry: readonly E[]
+export interface LaneDeliveryResult<E, S = unknown> {
+    readonly retry?: readonly E[] | undefined
+    /** Number of untouched trailing events from `events` deferred to a subsequent batch. */
+    readonly deferred?: number | undefined
+    readonly delayMs?: number | undefined
+    readonly state?: S | undefined
+    readonly exhausted?: boolean | undefined
 }
 
-export interface LaneDelivery<E> {
+export interface LaneDelivery<E, S = unknown> {
     readonly batchSize?: number
     readonly flushAt?: number
     readonly flushInterval?: number
+    readonly maxAttempts?: number
     canDeliver?(): boolean
-    deliver(events: readonly E[], context: LaneDeliveryContext): Promise<LaneDeliveryResult<E> | void>
+    deliver(events: readonly E[], context: LaneDeliveryContext<S>): Promise<LaneDeliveryResult<E, S> | void>
     teardown?(events: readonly E[], maxBytes: number): void
+}
+
+interface RetryBatch<S> {
+    readonly startId: number
+    readonly endId: number
+    readonly count: number
+    readonly attempt: number
+    nextAt: number
+    readonly state: S | undefined
+    readonly epoch: number
 }
 
 type FlushWaiter = [target: number, epoch: number, resolve: () => void]
 
-/** Delivery scheduling and finite flush barriers for an existing event buffer. */
-export class Lane<E> {
+const clampInt = (value: number | undefined, fallback: number, min: number): number =>
+    Math.max(min, Math.floor(Number.isFinite(value) ? value! : fallback))
+
+/** Delivery scheduling, per-batch retry backoff, and finite flush barriers for an existing event buffer. */
+export class Lane<E, S = unknown> {
     private readonly _flushWaiters: FlushWaiter[] = []
-    private _delivery: LaneDelivery<E> | undefined
+    private _delivery: LaneDelivery<E, S> | undefined
     private _drain: Promise<void> | undefined
     private _abort: AbortController | undefined
     private _timer: ReturnType<typeof globalThis.setTimeout> | undefined
+    private _retryBatch: RetryBatch<S> | undefined
+    private _deferredEndId: number | undefined
     private _retryBlocked = false
     private _settledId = 0
     private _driveEpoch = 0
@@ -42,20 +65,30 @@ export class Lane<E> {
     ) {
         _buffer.onChange = (change) => {
             if (change === 'enqueue') {
-                if (this._retryBlocked && _buffer._queue.length >= this._readFlushAt(this._delivery)) {
+                if (
+                    !this._syncRetryBatch() &&
+                    this._retryBlocked &&
+                    _buffer._queue.length >= clampInt(this._delivery?.flushAt, 1, 1)
+                ) {
                     this._retryBlocked = false
                 }
                 this._schedule()
             } else if (change === 'purge') {
+                this._retryBatch = undefined
+                this._deferredEndId = undefined
                 this._retryBlocked = false
                 this._forceTarget = undefined
                 this._immediateTarget = undefined
                 this._clearTimer()
-                this._cancelActive()
+                this._abort?.abort()
             } else {
+                const hadRetry = this._retryBatch !== undefined
+                this._syncRetryBatch()
                 this._updateSettled()
-                if (change === 'discard' && _buffer._queue.length === 0) {
+                if (_buffer._queue.length === 0) {
                     this._clearTimer()
+                } else if (hadRetry && !this._retryBatch) {
+                    this._schedule()
                 }
                 if (change === 'cleared') {
                     this._resolveFlushWaiters(true)
@@ -64,7 +97,7 @@ export class Lane<E> {
         }
     }
 
-    attach(delivery: LaneDelivery<E>): void {
+    attach(delivery: LaneDelivery<E, S>): void {
         if (this._buffer._disposed) {
             throw new Error('The lane is disposed')
         }
@@ -72,17 +105,21 @@ export class Lane<E> {
             throw new Error('A delivery policy is already installed')
         }
         this._delivery = delivery
+        this._retryBatch = undefined
+        this._deferredEndId = undefined
         this._retryBlocked = false
-        this._buffer._expireQueue(this._buffer._now())
         this._schedule()
     }
 
     /**
      * Drives delivery through the events queued now. With `immediate`, one more drain is forced if an earlier batch
-     * fails before those events are attempted; behind a full batch of older events, they can still wait for the next drain.
+     * exhausts its retries before those events are attempted; behind a full batch of older events, they can still wait
+     * for the next drain.
      */
     flush(immediate = false): Promise<void> {
-        this._buffer._expireQueue(this._buffer._now())
+        const now = this._buffer._now()
+        this._buffer._expireQueue(now)
+        const retry = this._syncRetryBatch()
         const attached = this._delivery
         const target = this._buffer._nextId
         // An immediate target outlasts unavailability, so the next drive (such as on reconnect) reaches it.
@@ -93,15 +130,21 @@ export class Lane<E> {
         if (
             !attached ||
             (!this._buffer._activeEntries && this._buffer._queue.length === 0) ||
-            !this._canDeliver(attached)
+            !(attached.canDeliver?.() ?? true)
         ) {
             return Promise.resolve()
         }
 
-        this._retryBlocked = false
-        this._clearTimer()
         this._forceTarget = Math.max(this._forceTarget ?? 0, target)
-        const epoch = this._drain ? this._activeEpoch : this._beginDrive(true)
+        let epoch: number
+        if (retry && retry.nextAt > now) {
+            if (!this._drain) this._armTimer(attached)
+            epoch = retry.epoch
+        } else {
+            this._retryBlocked = false
+            this._clearTimer()
+            epoch = this._drain ? this._activeEpoch : this._beginDrive(true)
+        }
         if (!epoch) {
             return Promise.resolve()
         }
@@ -111,17 +154,24 @@ export class Lane<E> {
         })
     }
 
-    /** Pauses scheduled work while preserving active and queued accounting. */
+    /** Pauses scheduled work while preserving active, retrying, and queued accounting. */
     pause(): void {
         this._clearTimer()
+        if (!this._drain && this._delivery && !(this._delivery.canDeliver?.() ?? true)) {
+            this._resolveFlushWaiters(true)
+        }
     }
 
     /** Redrives retained work after a connectivity transition. */
     retryNow(): void {
+        this._buffer._expireQueue(this._buffer._now())
+        const retry = this._syncRetryBatch()
         if (this._buffer._disposed || this._buffer._queue.length === 0) {
+            this._clearTimer()
             return
         }
         this._retryBlocked = false
+        if (retry) retry.nextAt = 0
         this._clearTimer()
         if (!this._drain) {
             this._beginDrive(true)
@@ -131,8 +181,9 @@ export class Lane<E> {
     /** Synchronously initiates best-effort teardown delivery without mutating retained work. */
     teardown(maxBytes: number): void {
         this._buffer._expireQueue(this._buffer._now())
+        this._syncRetryBatch()
         const attached = this._delivery
-        if (this._buffer._disposed || !attached?.teardown || !this._canDeliver(attached)) {
+        if (this._buffer._disposed || !attached?.teardown || !(attached.canDeliver?.() ?? true)) {
             return
         }
         const entries = [...(this._buffer._activeEntries ?? []), ...this._buffer._queue]
@@ -142,7 +193,7 @@ export class Lane<E> {
         try {
             attached.teardown(
                 entries.map((entry) => entry[1]),
-                Math.max(0, Math.floor(Number.isFinite(maxBytes) ? maxBytes : 0))
+                clampInt(maxBytes, 0, 0)
             )
         } catch (error) {
             this._onError(error)
@@ -158,8 +209,16 @@ export class Lane<E> {
         await this._drain
     }
 
-    private _cancelActive(): void {
-        this._abort?.abort()
+    private _syncRetryBatch(): RetryBatch<S> | undefined {
+        const retry = this._retryBatch
+        if (!retry) return undefined
+        const head = this._buffer._queue[0]
+        if (!head || head[0] !== retry.startId || this._buffer._queue[retry.count - 1]?.[0] !== retry.endId) {
+            this._retryBatch = undefined
+            this._clearTimer()
+            return undefined
+        }
+        return retry
     }
 
     private _clearTimer(): void {
@@ -198,17 +257,12 @@ export class Lane<E> {
         if (this._immediateTarget !== undefined && this._settledId >= this._immediateTarget) {
             this._immediateTarget = undefined
         }
+        if (this._deferredEndId !== undefined && this._settledId >= this._deferredEndId) {
+            this._deferredEndId = undefined
+        }
         if (!this._drain) {
             this._resolveFlushWaiters(false)
         }
-    }
-
-    private _takeUnattemptedImmediateTarget(): number | undefined {
-        const target = this._immediateTarget
-        this._immediateTarget = undefined
-        return target !== undefined && this._buffer._queue.some((entry) => entry[0] <= target && entry[4] === 0)
-            ? target
-            : undefined
     }
 
     private _resolveFlushWaiters(force: boolean): void {
@@ -231,80 +285,64 @@ export class Lane<E> {
         }
     }
 
-    private _readFlushAt(attached: LaneDelivery<E> | undefined): number {
-        const value = attached?.flushAt
-        return Math.max(1, Math.floor(Number.isFinite(value) ? value! : 1))
-    }
-
-    private _readFlushInterval(attached: LaneDelivery<E>): number {
-        const value = attached.flushInterval
-        return Math.max(0, Math.floor(Number.isFinite(value) ? value! : 0))
-    }
-
-    private _readBatchSize(attached: LaneDelivery<E>): number {
-        const value = attached.batchSize
-        return value === undefined
-            ? this._buffer._queue.length
-            : Math.max(1, Math.floor(Number.isFinite(value) ? value : 1))
-    }
-
-    private _canDeliver(attached: LaneDelivery<E>): boolean {
-        return attached.canDeliver?.() ?? true
-    }
-
-    private _armTimer(attached: LaneDelivery<E>): void {
+    private _armTimer(attached: LaneDelivery<E, S>): void {
         if (
             this._timer !== undefined ||
             this._buffer._disposed ||
             this._buffer._queue.length === 0 ||
-            !this._canDeliver(attached)
+            !(attached.canDeliver?.() ?? true)
         ) {
             return
         }
-        const interval = this._readFlushInterval(attached)
-        if (interval <= 0) {
-            return
-        }
+        const retry = this._syncRetryBatch()
+        const interval = clampInt(attached.flushInterval, 0, 0)
         const head = this._buffer._queue[0]!
-        const dueAt = head[5] || head[3] + interval
-        const delay = Math.max(0, dueAt - this._buffer._now())
+        const dueAt = retry ? retry.nextAt : interval > 0 ? head[5] || head[3] + interval : -1
+        if (dueAt < 0) return
         const generation = this._buffer._generation
-        this._timer = globalThis.setTimeout(() => {
-            this._timer = undefined
-            if (
-                !this._buffer._disposed &&
-                this._delivery === attached &&
-                this._buffer._generation === generation &&
-                this._canDeliver(attached)
-            ) {
-                this._retryBlocked = false
-                this._beginDrive(true)
-            }
-        }, delay)
+        this._timer = globalThis.setTimeout(
+            () => {
+                this._timer = undefined
+                if (this._buffer._disposed || this._delivery !== attached || this._buffer._generation !== generation) {
+                    return
+                }
+                if (attached.canDeliver?.() ?? true) {
+                    this._retryBlocked = false
+                    this._beginDrive(true)
+                } else {
+                    this._resolveFlushWaiters(true)
+                }
+            },
+            Math.max(0, dueAt - this._buffer._now())
+        )
     }
 
     private _schedule(): void {
-        this._buffer._expireQueue(this._buffer._now())
+        const now = this._buffer._now()
+        this._buffer._expireQueue(now)
+        const retry = this._syncRetryBatch()
         const attached = this._delivery
         if (this._buffer._disposed || this._drain || !attached || this._buffer._queue.length === 0) {
-            if (this._buffer._queue.length === 0) {
-                this._clearTimer()
-            }
+            if (this._buffer._queue.length === 0) this._clearTimer()
             return
         }
-        if (!this._canDeliver(attached)) {
+        if (!(attached.canDeliver?.() ?? true)) {
             this._clearTimer()
+            this._resolveFlushWaiters(true)
             return
         }
         const head = this._buffer._queue[0]!
-        // A forced target restored after a failed drain waits out the retained head's cooldown on the timer.
-        const forced =
-            this._forceTarget !== undefined &&
-            head[0] <= this._forceTarget &&
-            !(this._retryBlocked && head[5] > this._buffer._now())
-        if (forced || (!this._retryBlocked && this._buffer._queue.length >= this._readFlushAt(attached))) {
+        const ready = retry
+            ? retry.nextAt <= now
+            : (this._forceTarget !== undefined &&
+                  head[0] <= this._forceTarget &&
+                  !(this._retryBlocked && head[5] > now)) ||
+              (!this._retryBlocked &&
+                  ((this._deferredEndId !== undefined && head[0] <= this._deferredEndId) ||
+                      this._buffer._queue.length >= clampInt(attached.flushAt, 1, 1)))
+        if (ready) {
             this._clearTimer()
-            this._beginDrive(false)
+            this._beginDrive(Boolean(retry))
         } else {
             this._armTimer(attached)
         }
@@ -317,7 +355,7 @@ export class Lane<E> {
             this._drain ||
             !attached ||
             this._buffer._queue.length === 0 ||
-            !this._canDeliver(attached)
+            !(attached.canDeliver?.() ?? true)
         ) {
             return 0
         }
@@ -335,43 +373,60 @@ export class Lane<E> {
         this._drain = Promise.resolve()
             .then(async () => {
                 let first = true
-                while (canContinue() && this._canDeliver(attached)) {
-                    this._buffer._expireQueue(this._buffer._now())
-                    const head = this._buffer._queue[0]
-                    if (!head || head[4] >= epoch) {
-                        break
-                    }
-                    const forced = this._forceTarget !== undefined && head[0] <= this._forceTarget
-                    const threshold = !this._retryBlocked && this._buffer._queue.length >= this._readFlushAt(attached)
-                    if (!forced && !threshold && !(first && allowOne)) {
-                        break
+                while (canContinue() && (attached.canDeliver?.() ?? true)) {
+                    const now = this._buffer._now()
+                    this._buffer._expireQueue(now)
+                    const retry = this._syncRetryBatch()
+
+                    let count: number
+                    let attempt = 1
+                    let state: S | undefined
+                    let retryOriginEpoch = epoch
+                    if (retry) {
+                        if (retry.nextAt > now) break
+                        count = retry.count
+                        this._retryBatch = undefined
+                        attempt = retry.attempt + 1
+                        state = retry.state
+                        retryOriginEpoch = retry.epoch
+                    } else {
+                        const head = this._buffer._queue[0]
+                        if (!head || head[4] >= epoch) break
+                        const forced = this._forceTarget !== undefined && head[0] <= this._forceTarget
+                        const deferred =
+                            !this._retryBlocked && this._deferredEndId !== undefined && head[0] <= this._deferredEndId
+                        const threshold =
+                            !this._retryBlocked && this._buffer._queue.length >= clampInt(attached.flushAt, 1, 1)
+                        if (!forced && !deferred && !threshold && !(first && allowOne)) break
+
+                        count =
+                            attached.batchSize === undefined
+                                ? this._buffer._queue.length
+                                : clampInt(attached.batchSize, 1, 1)
+                        if (forced && this._forceTarget !== undefined) {
+                            let throughTarget = 0
+                            while (
+                                throughTarget < this._buffer._queue.length &&
+                                this._buffer._queue[throughTarget]![0] <= this._forceTarget
+                            ) {
+                                throughTarget++
+                            }
+                            count = Math.min(count, Math.max(throughTarget, 1))
+                        }
                     }
                     first = false
 
-                    let batchSize = this._readBatchSize(attached)
-                    if (forced && this._forceTarget !== undefined) {
-                        let throughTarget = 0
-                        while (
-                            throughTarget < this._buffer._queue.length &&
-                            this._buffer._queue[throughTarget]![0] <= this._forceTarget
-                        ) {
-                            throughTarget++
-                        }
-                        batchSize = Math.min(batchSize, Math.max(throughTarget, 1))
-                    }
-                    const entries = this._buffer._takeQueue(batchSize)
-                    if (entries.length === 0) {
-                        break
-                    }
+                    const entries = this._buffer._takeQueue(count)
+                    if (entries.length === 0) break
                     this._buffer._activeEntries = entries
                     this._buffer._activeBytes = entries.reduce((total, entry) => total + entry[2], 0)
-                    let result: LaneDeliveryResult<E> | undefined
+                    let result: LaneDeliveryResult<E, S> | undefined
                     let deliveryFailed = false
                     try {
                         result =
                             (await attached.deliver(
                                 entries.map((entry) => entry[1]),
-                                { signal: controller?.signal, canContinue }
+                                { signal: controller?.signal, attempt, state, canContinue }
                             )) || undefined
                     } catch (error) {
                         deliveryFailed = true
@@ -379,63 +434,109 @@ export class Lane<E> {
                         this._onError(error)
                     }
 
+                    const deferredCount = Math.min(Math.max(0, entries.length - 1), clampInt(result?.deferred, 0, 0))
+                    const attempted = deferredCount > 0 ? entries.slice(0, entries.length - deferredCount) : entries
+                    const deferredEntries = deferredCount > 0 ? entries.slice(attempted.length) : []
                     let retryEntries: QueueEntry<E>[] = []
-                    const retry = result?.retry
-                    if (Array.isArray(retry)) {
+                    if (Array.isArray(result?.retry)) {
                         const selected: QueueEntry<E>[] = []
-                        const length = Math.min(retry.length, entries.length)
+                        const length = Math.min(result.retry.length, attempted.length)
                         for (let index = 0; index < length; index++) {
-                            const retryEvent = retry[index]
-                            const entry = entries.find(
+                            const retryEvent = result.retry[index]
+                            const entry = attempted.find(
                                 (candidate) => candidate[1] === retryEvent && !selected.includes(candidate)
                             )
-                            if (entry) {
-                                selected.push(entry)
-                            }
+                            if (entry) selected.push(entry)
                         }
-                        retryEntries = entries.filter((entry) => selected.includes(entry))
+                        retryEntries = attempted.filter((entry) => selected.includes(entry))
                     } else if (deliveryFailed) {
-                        retryEntries = entries
+                        retryEntries = attempted
                     }
 
                     this._buffer._activeEntries = undefined
                     this._buffer._activeBytes = 0
-                    if (retryEntries.length > 0 && !this._buffer._disposed && canContinue()) {
-                        const now = this._buffer._now()
-                        const expired: QueueEntry<E>[] = []
-                        const retained: QueueEntry<E>[] = []
-                        const retryAfter = now + this._readFlushInterval(attached)
+                    let retainedRetryCount = 0
+                    if ((retryEntries.length > 0 || deferredEntries.length > 0) && canContinue()) {
+                        const doneAt = this._buffer._now()
+                        const retainedRetry: QueueEntry<E>[] = []
+                        const retainedDeferred: QueueEntry<E>[] = []
+                        let expired = 0
                         for (const entry of retryEntries) {
-                            entry[4] = epoch
-                            entry[5] = retryAfter
-                            ;(this._buffer._isExpired(entry, now) ? expired : retained).push(entry)
+                            if (this._buffer._isExpired(entry, doneAt)) expired++
+                            else retainedRetry.push(entry)
+                        }
+                        for (const entry of deferredEntries) {
+                            if (this._buffer._isExpired(entry, doneAt)) expired++
+                            else retainedDeferred.push(entry)
                         }
                         const completionGeneration = this._buffer._generation
-                        this._buffer._queue.unshift(...retained)
-                        this._buffer._queuedBytes += retained.reduce((total, entry) => total + entry[2], 0)
-                        if (expired.length > 0) {
-                            this._buffer._reportDrop(expired.length, 'expired')
+                        const restored = [...retainedRetry, ...retainedDeferred]
+                        if (restored.length > 0) {
+                            this._buffer._queue.unshift(...restored)
+                            this._buffer._queuedBytes += restored.reduce((total, entry) => total + entry[2], 0)
+                        }
+                        if (expired > 0) {
+                            this._buffer._reportDrop(expired, 'expired')
                         }
                         if (completionGeneration === this._buffer._generation) {
-                            this._trimQueue()
-                            this._retryBlocked = true
-                            this._forceTarget = this._takeUnattemptedImmediateTarget()
+                            if (retainedDeferred.length > 0) {
+                                this._deferredEndId = Math.max(
+                                    this._deferredEndId ?? 0,
+                                    retainedDeferred[retainedDeferred.length - 1]![0]
+                                )
+                            }
+                            retainedRetryCount = retainedRetry.length
+                            if (retainedRetryCount > 0) {
+                                const interval = clampInt(attached.flushInterval, 0, 0)
+                                if (
+                                    retainedRetryCount === retryEntries.length &&
+                                    attempt < clampInt(attached.maxAttempts, 1, 1) &&
+                                    !result?.exhausted
+                                ) {
+                                    this._retryBatch = {
+                                        startId: retainedRetry[0]![0],
+                                        endId: retainedRetry[retainedRetryCount - 1]![0],
+                                        count: retainedRetryCount,
+                                        attempt,
+                                        nextAt: doneAt + clampInt(result?.delayMs, interval, 0),
+                                        state: result?.state,
+                                        epoch: retryOriginEpoch,
+                                    }
+                                    this._trimQueue()
+                                    this._syncRetryBatch()
+                                } else {
+                                    const retryAfter =
+                                        doneAt +
+                                        (interval > 0 ? Math.max(interval, clampInt(result?.delayMs, 0, 0)) : 0)
+                                    for (const entry of retainedRetry) {
+                                        entry[4] = epoch
+                                        entry[5] = retryAfter
+                                    }
+                                    this._trimQueue()
+                                    this._retryBlocked = true
+                                    const immediateTarget = this._immediateTarget
+                                    this._immediateTarget = undefined
+                                    this._forceTarget =
+                                        immediateTarget !== undefined &&
+                                        this._buffer._queue.some((e) => e[0] <= immediateTarget && e[4] === 0)
+                                            ? immediateTarget
+                                            : undefined
+                                }
+                            } else if (retainedDeferred.length > 0) {
+                                this._trimQueue()
+                            }
                             this._updateSettled()
                         }
                     } else {
                         this._updateSettled()
                     }
                     this._onAvailable()
-                    if (retryEntries.length > 0) {
-                        break
-                    }
+                    if (retainedRetryCount > 0) break
                     this._resolveFlushWaiters(false)
                 }
             })
             .finally(() => {
-                if (this._abort === controller) {
-                    this._abort = undefined
-                }
+                if (this._abort === controller) this._abort = undefined
                 this._activeEpoch = 0
                 this._drain = undefined
                 this._resolveFlushWaiters(false)

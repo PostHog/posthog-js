@@ -586,13 +586,17 @@ describe('@posthog/browser core', () => {
     })
 
     it.each([
-        { jitter: 0.5, attempts: 4, outcome: 'every retry starts inside the shutdown timeout' },
-        { jitter: 1, attempts: 3, outcome: 'the shutdown timeout cancels a retry that would start after it' },
+        { timeout: undefined, attempts: 4, outcome: 'every retry starts inside the default shutdown timeout' },
+        {
+            timeout: 5_000,
+            attempts: 3,
+            outcome: 'a shorter shutdown timeout cancels retries that would start after it',
+        },
     ])(
-        'uses the bounded sender retry budget before disposal purges undelivered work: $outcome',
-        async ({ jitter, attempts }) => {
+        'uses the bounded lane retry budget before disposal purges undelivered work: $outcome',
+        async ({ timeout, attempts }) => {
             vi.useFakeTimers()
-            const random = vi.spyOn(Math, 'random').mockReturnValue(jitter)
+            const random = vi.spyOn(Math, 'random').mockReturnValue(0.5)
             try {
                 const fetch = vi
                     .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
@@ -611,7 +615,9 @@ describe('@posthog/browser core', () => {
                 expect(vi.getTimerCount()).toBe(1)
 
                 let disposalSettled = false
-                const disposal = Promise.resolve(posthog.dispose()).then(() => {
+                const disposal = Promise.resolve(
+                    timeout === undefined ? posthog.dispose() : posthog.shutdown(timeout)
+                ).then(() => {
                     disposalSettled = true
                 })
                 await Promise.resolve()
