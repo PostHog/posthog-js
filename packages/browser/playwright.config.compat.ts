@@ -25,7 +25,12 @@ export default defineConfig({
         {
             name: 'chromium-compat',
             // csp.spec.ts serves dist/ directly and does not test version skew.
-            testIgnore: ['**/error-tracking/legacy-autocapture.spec.ts', '**/csp.spec.ts'],
+            // deferred-renderer.spec.ts tests when the core loads surveys.js, not the script itself.
+            testIgnore: [
+                '**/error-tracking/legacy-autocapture.spec.ts',
+                '**/csp.spec.ts',
+                '**/surveys/deferred-renderer.spec.ts',
+            ],
             use: {
                 ...devices['Desktop Chrome'],
                 staticOverrides: {
