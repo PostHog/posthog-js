@@ -1787,6 +1787,10 @@ export class PostHog extends PostHogCoreBase {
     }
   }
 
+  protected requestsTypedFlagRecords(): boolean {
+    return true
+  }
+
   // The event `$timezone` when the app properties have one, none when `customAppProperties` sets it to null or '',
   // else the JS runtime's. The default app properties have `$timezone` only when expo-localization or
   // react-native-localize provides it.

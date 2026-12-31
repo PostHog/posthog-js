@@ -39,6 +39,7 @@ import {
   parsePayload,
   updateFlagValue,
 } from './featureFlagUtils'
+import { publicFlagDetail, readFlagRecords } from './flags-response-v4'
 import { Compression, FeatureFlagError, PostHogPersistedProperty } from './types'
 import { maybeAdd, PostHogCoreStateless, QuotaLimitedFeature } from './posthog-core-stateless'
 import { uuidv7 } from './vendor/uuidv7'
@@ -162,6 +163,7 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
   private _pendingFlagsRequest?: PendingFlagsRequest
   // Incremented by reset() and identity changes so a /flags response evaluated for a discarded identity is dropped.
   private _flagsIdentityEpoch = 0
+  private _loggedUntypedFlagRecords = false
 
   // The cached /config sessionRecording that a /flags `false` replaced, so a later /flags object can restore it.
   private _sessionRecordingReplacedByFlags?: { value: PostHogRemoteConfig['sessionRecording'] }
@@ -1456,17 +1458,38 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
     return parsePayload(payload)
   }
 
+  /**
+   * Whether this client requests the v4 `/flags` response, which carries one typed value per flag plus its
+   * reason and rule metadata. A server that does not serve v4 answers with the older record, which is read as before.
+   */
+  protected requestsTypedFlagRecords(): boolean {
+    return false
+  }
+
   // A v1 response carries raw payloads, so they're decoded with this client's decoder as they're read.
   protected getFlagsResponseFormat(): {
     version: 2 | 4
     read: (body: unknown) => PostHogFeatureFlagsResponse
   } {
+    const read = (body: unknown): PostHogFeatureFlagsResponse =>
+      normalizeFlagsResponse(body as PostHogV1FlagsResponse | PostHogV2FlagsResponse, (payload) =>
+        this.decodeFeatureFlagPayload(payload)
+      )
+    if (!this.requestsTypedFlagRecords()) {
+      return { version: super.getFlagsResponseFormat().version, read }
+    }
     return {
-      version: super.getFlagsResponseFormat().version,
-      read: (body) =>
-        normalizeFlagsResponse(body as PostHogV1FlagsResponse | PostHogV2FlagsResponse, (payload) =>
-          this.decodeFeatureFlagPayload(payload)
-        ),
+      version: 4,
+      read: (response) => {
+        const { body, withoutTypedValues } = readFlagRecords(response as Parameters<typeof readFlagRecords>[0])
+        if (withoutTypedValues && !this._loggedUntypedFlagRecords) {
+          this._loggedUntypedFlagRecords = true
+          this._logger.info(
+            "[FEATURE FLAGS] The server doesn't support /flags?v=4. Feature flags are read from the older response."
+          )
+        }
+        return read(body)
+      },
     }
   }
 
@@ -1620,6 +1643,15 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
     // NOTE: We don't check for _initPromise here as the function is designed to be
     // callable before the state being loaded anyways
     let details = this.getKnownFeatureFlagDetails()
+    if (details) {
+      // The typed value and rule metadata of a stored v4 record are internal.
+      details = {
+        ...details,
+        flags: Object.fromEntries(
+          Object.entries(details.flags ?? {}).map(([key, flag]) => [key, publicFlagDetail(flag)])
+        ),
+      }
+    }
     const overriddenFlags = this.getPersistedProperty<PostHogFlagsResponse['featureFlags']>(
       PostHogPersistedProperty.OverrideFeatureFlags
     )

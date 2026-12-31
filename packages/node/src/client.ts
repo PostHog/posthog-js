@@ -1604,7 +1604,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   /**
    * posthog-node and posthog-edge request the v4 `/flags` response, which carries one typed
    * value per flag plus its reason and rule metadata. A server that does not serve v4 answers
-   * with the older record, which is read as before. Other SDKs on the shared core keep `v=2`.
+   * with the older record, which is read as before.
    *
    * The reader reads each flag record into its legacy rendering and keeps the parsed record,
    * then reads the rest of the response with the shared reader.

@@ -169,6 +169,9 @@ export class ElectronCore extends PostHogCore {
     protected getEvaluationRuntime(): 'client' {
         return 'client'
     }
+    protected requestsTypedFlagRecords(): boolean {
+        return true
+    }
 
     protected getCommonEventProperties(): PostHogEventProperties {
         return {

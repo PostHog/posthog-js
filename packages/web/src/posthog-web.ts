@@ -79,6 +79,10 @@ export class PostHog extends PostHogCore {
     return this.getWindow()?.document?.visibilityState === 'hidden'
   }
 
+  protected requestsTypedFlagRecords(): boolean {
+    return true
+  }
+
   getPersistedProperty<T>(key: PostHogPersistedProperty): T | undefined {
     if (!this._storageCache) {
       this._storageCache = JSON.parse(this._storage.getItem(this._storageKey) || '{}') || {}

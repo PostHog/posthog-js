@@ -1,7 +1,6 @@
-import { hasOwnProperty, isString, isUndefined } from '@posthog/core'
+import { hasOwnProperty, isString, isUndefined, legacyValueOf, typedFlagDetailOf } from '@posthog/core'
 import type { FeatureFlagDetail } from '@posthog/types'
 import type { ConfigVersion2FlagEvents, FlagEvent } from './feature-flags'
-import { legacyValueOf, typedFlagDetailOf } from './typed-flag-detail'
 
 /**
  * The flag events of one flag read: `$feature_flag_called` and, for a config version 2 experiment

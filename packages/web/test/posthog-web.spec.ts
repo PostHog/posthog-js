@@ -62,7 +62,7 @@ describe('PostHogWeb', () => {
 
       await waitForPromises()
 
-      expect(fetch).toHaveBeenCalledWith('https://us.i.posthog.com/flags/?v=2', {
+      expect(fetch).toHaveBeenCalledWith('https://us.i.posthog.com/flags/?v=4', {
         body: JSON.stringify({
           token: 'TEST_API_KEY',
           distinct_id: posthog.getDistinctId(),

@@ -29,7 +29,7 @@ describe('PostHog React Native', () => {
       await posthog.reloadFeatureFlagsAsync()
 
       expect((globalThis as any).window.fetch).toHaveBeenCalledWith(
-        expect.stringContaining('/flags/?v=2&config=true'),
+        expect.stringContaining('/flags/?v=4&config=true'),
         expect.objectContaining({
           method: 'POST',
           body: expect.stringContaining('"evaluation_contexts":["production","mobile"]'),
@@ -46,7 +46,7 @@ describe('PostHog React Native', () => {
       await posthog.reloadFeatureFlagsAsync()
 
       expect((globalThis as any).window.fetch).toHaveBeenCalledWith(
-        expect.stringContaining('/flags/?v=2&config=true'),
+        expect.stringContaining('/flags/?v=4&config=true'),
         expect.objectContaining({
           method: 'POST',
           body: expect.not.stringContaining('evaluation_contexts'),
@@ -64,7 +64,7 @@ describe('PostHog React Native', () => {
       await posthog.reloadFeatureFlagsAsync()
 
       expect((globalThis as any).window.fetch).toHaveBeenCalledWith(
-        expect.stringContaining('/flags/?v=2&config=true'),
+        expect.stringContaining('/flags/?v=4&config=true'),
         expect.objectContaining({
           method: 'POST',
           body: expect.not.stringContaining('evaluation_contexts'),

@@ -280,6 +280,6 @@ exports[`PostHog React Native event and request snapshots > snapshots the comple
     "User-Agent": "posthog-react-native/<sdk-version>",
   },
   "method": "POST",
-  "url": "https://snapshot.posthog.test/flags/?v=2",
+  "url": "https://snapshot.posthog.test/flags/?v=4",
 }
 `;
