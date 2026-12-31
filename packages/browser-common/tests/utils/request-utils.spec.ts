@@ -148,6 +148,24 @@ describe('request utils', () => {
             ).toThrow('cannot serialize')
         })
 
+        it('serializes Set values as arrays, including nested and cross-realm ones', () => {
+            const foreignSet = runInNewContext('new Set(["x"])')
+
+            expect(
+                JSON.parse(
+                    jsonStringify({
+                        tags: new Set(['a', 'b', 'c']),
+                        outer: [{ inner: new Set(['a']), drop: null }],
+                        foreign: foreignSet,
+                    })
+                )
+            ).toEqual({
+                tags: ['a', 'b', 'c'],
+                outer: [{ inner: ['a'], drop: null }],
+                foreign: ['x'],
+            })
+        })
+
         it('falls back to circular-safe serialization', () => {
             const value: Record<string, any> = { name: 'root' }
             value.self = value

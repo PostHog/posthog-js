@@ -31,6 +31,31 @@ describe('string-utils', () => {
           expected: { count: '123' },
         }),
       ],
+      [
+        'serializes Set values as arrays',
+        () => ({
+          value: { tags: new Set(['a', 'b', 'c']) },
+          expected: { tags: ['a', 'b', 'c'] },
+        }),
+      ],
+      [
+        'serializes Set values nested in objects and arrays',
+        () => ({
+          value: { outer: [{ inner: new Set(['a']), drop: null }] },
+          expected: { outer: [{ inner: ['a'], drop: null }] },
+        }),
+      ],
+      [
+        'keeps detecting circular references around a converted Set',
+        () => {
+          const circular: Record<string, any> = { tags: new Set(['a']) }
+          circular.self = circular
+          return {
+            value: circular,
+            expected: { tags: ['a'], self: '[Circular]' },
+          }
+        },
+      ],
     ])('%s', (_description, buildCase) => {
       const { value, expected } = buildCase()
 

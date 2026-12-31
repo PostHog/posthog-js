@@ -129,6 +129,11 @@ export function isPlainObject(candidate: unknown): candidate is Record<string, u
   return isBuiltin(candidate, 'Object')
 }
 
+export function isSet(candidate: unknown): candidate is Set<unknown> {
+  // Not `instanceof`, so a Set built in another realm (an iframe, a worker) is still recognized.
+  return isBuiltin(candidate, 'Set')
+}
+
 function isInstanceOf(candidate: unknown, base: any): boolean {
   try {
     return candidate instanceof base

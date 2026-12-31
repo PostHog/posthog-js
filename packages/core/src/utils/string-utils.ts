@@ -1,4 +1,5 @@
 import type { JsonType } from '../types'
+import { isSet } from './type-utils'
 
 export function includes(str: string, needle: string): boolean
 export function includes<T>(arr: T[], needle: T): boolean
@@ -59,6 +60,15 @@ export function safeJsonStringify(value: unknown): string {
         }
 
         ancestors.push(replacementValue)
+
+        if (isSet(replacementValue)) {
+          // A Set has no enumerable members, so JSON.stringify would emit `{}`.
+          const elements = Array.from(replacementValue)
+          // The elements are visited with the new array as their parent, so it has to be the
+          // ancestor on top for the chain above to unwind correctly.
+          ancestors.push(elements)
+          return elements
+        }
       }
 
       return replacementValue
