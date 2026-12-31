@@ -273,6 +273,16 @@ describe('PostHog Feature Flags v4', () => {
       expect(receivedFlags).toEqual([expectedFeatureFlagResponses])
     })
 
+    it('should send a stored device ID', async () => {
+      ;[posthog, mocks] = createTestClient('TEST_API_KEY', {}, undefined, {
+        [PostHogPersistedProperty.DeviceId]: 'device-123',
+      })
+
+      await posthog.reloadFeatureFlagsAsync()
+
+      expect(parseBody(mocks.fetch.mock.calls[0]).$device_id).toBe('device-123')
+    })
+
     describe('when loaded', () => {
       beforeEach(async () => {
         // The core doesn't reload flags by default (this is handled differently by web and RN)
