@@ -118,7 +118,8 @@ function sanitizeExceptionValues(error: ErrorProperties): ErrorProperties {
 function sanitizeResponse(response: unknown): unknown {
   // Sanitize each kept block on its own, so the pass never scans the data of replaced blocks.
   if (isRecord(response) && Array.isArray(response.content)) {
-    const result = sanitizeCapturedValue({ ...response, content: [] }) as SanitizedRecord
+    // `structuredContent` often repeats the content, so each gets half of the limit.
+    const result = withSharedUrlWork(() => sanitizeCapturedValue({ ...response, content: [] }), 2) as SanitizedRecord
     result.content = response.content.map((block, index, blocks) =>
       withSharedUrlWork(() => sanitizeContentBlock(block), blocks.length - index)
     )

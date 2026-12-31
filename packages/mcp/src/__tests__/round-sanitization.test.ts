@@ -28,6 +28,10 @@ describe('sanitizeName', () => {
     }
   )
 
+  it('drops a cut nested password after a scheme without a host', () => {
+    expect(sanitizeName(`/r?u=https://#fakepass${'p'.repeat(2_000)}@h.test/x`)).not.toContain('fakepass')
+  })
+
   it('drops a cut nested password with a `#` in it', () => {
     expect(sanitizeName(`/r?url=https://fakeuser:pa#fakepass${'p'.repeat(2000)}@db.test/app`)).toBe('/r?[redacted]...')
   })

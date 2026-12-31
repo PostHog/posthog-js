@@ -390,11 +390,11 @@ function brokenAuthority(text: string): number {
     return -1
   }
   const schemes = new RegExp(SCHEME_PATTERN)
-  // Where the fields of an absolute address start. A parser splits those at each `&`.
+  // Where the fields of an absolute address start. A parser splits those at each `&`. The `:`
+  // in `/2026/12:00?u=` starts no address.
   const firstField = text.search(/[?#]/)
-  const fields = text.lastIndexOf(':', firstField) >= 0 ? firstField : -1
+  const fields = firstField >= 0 && addressStart(text.slice(0, firstField), /(?!)/) >= 0 ? firstField : -1
   const webDelimiter = /[\\/?#\s]|$/g
-  const lastAt = text.lastIndexOf('@')
   let webEnd = -1
   let webAt = -1
   let isAccepted = false
@@ -421,8 +421,8 @@ function brokenAuthority(text: string): number {
     const authority =
       host.length === rest.length && !host.startsWith('[') ? splitTrailingPunctuation(host).address : host
     if (authority === '') {
-      // `https://#token@host`: the token starts with a delimiter.
-      if (isSpecial && /^[?#]/.test(rest) && lastAt > start) {
+      // `https://#token`: the token starts with a delimiter.
+      if (isSpecial && /^[?#]/.test(rest)) {
         return scheme.index
       }
       continue
@@ -490,6 +490,59 @@ function addressStart(text: string, relative: RegExp): number {
 
 function opensUrl(text: string): boolean {
   return addressStart(text, URL_START_PATTERN) >= 0
+}
+
+/**
+ * Whether `test` holds for an address in `text`, as it is written: at the first scheme, at each
+ * `scheme://`, and at a scheme that opens a query, a fragment or a value. Each runs to the next one, or
+ * to the next `&` when it is in the value of a field of the first one. `url` is undefined when a
+ * parser refuses the address, as it does `https://user:12&pass` and `https://#token`.
+ */
+function someAddress(text: string, test: (url: URL | undefined, address: string) => boolean): boolean {
+  const first = addressStart(text, /(?!)/)
+  if (first < 0) {
+    return false
+  }
+  const holds = (start: number, end: number, isValue: boolean): boolean => {
+    const written = isValue ? text.slice(start, end).split('&', 1)[0] : text.slice(start, end)
+    const { address } = splitTrailingPunctuation(written)
+    // A scheme alone holds nothing, as in `URL:https://…`. The `]` of `https://[::1]` is part of its host.
+    return !/^[^:]*:?(?:\/\/)?$/.test(address) && test(parseUrl(address) ?? parseUrl(written), address)
+  }
+  const starts = /[?#&;=]|:\/\//g
+  starts.lastIndex = first
+  let start = first
+  let isValue = false
+  let mark = ''
+  for (let match = starts.exec(text); match; match = starts.exec(text)) {
+    const isMark = match[0] !== '://'
+    if (isMark && (mark !== '' || /[?#]/.test(match[0]))) {
+      mark = match[0]
+    }
+    const next = isMark ? match.index + 1 : schemeStart(text, match.index)
+    const isOpening = !isMark || (/[?#=]/.test(mark) && /^[a-z][a-z0-9+.-]{0,63}:/i.test(text.slice(next, next + 65)))
+    if (isOpening && next > start) {
+      if (holds(start, next, isValue)) {
+        return true
+      }
+      start = next
+      isValue = mark === '='
+    }
+  }
+  return holds(start, text.length, isValue)
+}
+
+/** Whether a parser refuses an address in `text`. */
+function refusesAddress(text: string): boolean {
+  return someAddress(text, (url) => !url)
+}
+
+function parseUrl(text: string): URL | undefined {
+  try {
+    return new URL(text)
+  } catch {
+    return undefined
+  }
 }
 
 /** Whether no parser accepts an address with a scheme in `text`, as one cut off in its user info often is. */
@@ -740,6 +793,10 @@ function maskAddress(value: string, stripPunctuation: boolean): string | undefin
   return (changed ? redactCredentials(url.toString().slice(origin.length)) : address) + (keepsSuffix ? suffix : '')
 }
 
+function holdsOwnUserInfo({ username, password }: URL): boolean {
+  return username + password !== '' && username + password !== '%5Bredacted%5D'
+}
+
 /**
  * Whether a masked word is safe to capture. Masking depends on where the parser
  * thinks an address and its fields start and end, and a password can hold any of
@@ -747,7 +804,12 @@ function maskAddress(value: string, stripPunctuation: boolean): string | undefin
  * when a nested address had user info, no `@` may be left that could be the end of it.
  */
 function isSafe(masked: string, word: string): boolean {
-  if (showsCredential(masked)) {
+  // A refused address without a delimiter lies in one field, so masking that field covers it.
+  if (
+    (masked !== word && someAddress(word, (url, address) => !url && /[&?#]/.test(address))) ||
+    someAddress(masked.split(REDACTED_VALUE).join('x'), (url) => !url || holdsOwnUserInfo(url)) ||
+    showsCredential(masked)
+  ) {
     return false
   }
   // A password that holds a delimiter, or was cut off: what follows may be more of it.
@@ -803,6 +865,7 @@ function dropCredential(word: string, start: number, isText: boolean): string {
   if (
     fields >= 0 &&
     isAddress(head.slice(start)) &&
+    !refusesAddress(head) &&
     !hidesCredential(judged) &&
     !readsAs(head, (text) => DATABASE_PATTERN.test(text)) &&
     !readsAs(judged, holdsBrokenAuthority)
@@ -812,7 +875,8 @@ function dropCredential(word: string, start: number, isText: boolean): string {
   const prefix = word.slice(0, start)
   // After a `=`, the punctuation may be the end of a credential's value.
   const suffix = isText || word.includes('=') ? '' : splitTrailingPunctuation(word.slice(start)).suffix
-  return (!hidesCredential(prefix) && !/%|\\(?:u|$)/.test(prefix) ? prefix : '') + REDACTED_VALUE + suffix
+  const isClean = !hidesCredential(prefix) && !refusesAddress(prefix) && !/%|\\(?:u|$)/.test(prefix)
+  return (isClean ? prefix : '') + REDACTED_VALUE + suffix
 }
 
 /**
@@ -880,19 +944,25 @@ function sanitizeEscapedWord(word: string, isText: boolean): string {
     return sanitizeWord(word, isText)
   }
   const sanitized = sanitizeWord(unescaped, isText)
-  return sanitized === unescaped ? word : sanitized + word.slice(end)
+  if (sanitized === unescaped) {
+    return word
+  }
+  // `app:a\\u0040b\\/@host` reads as a host `b` once the escapes are gone.
+  const isRefused = unescaped.indexOf('@') !== unescaped.lastIndexOf('@') && refusesAddress(word.slice(0, end))
+  return (isRefused ? REDACTED_VALUE : sanitized) + word.slice(end)
 }
 
 /**
  * Runs `sanitize` with one limit on URL work for every string in it, as an event can
  * hold hundreds. Inside another call it gets one of `parts` equal parts of what is left
- * there, so that one long value cannot use up what the values after it need.
+ * there, so that one long value cannot use up what the values after it need. Only for
+ * synchronous work: the limit ends when `sanitize` returns.
  *
  * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
  */
 export function withSharedUrlWork<T>(sanitize: () => T, parts = 1): T {
   const outer = sharedWork
-  const share = outer ? outer.left / parts : MAX_URL_WORK
+  const share = outer ? Math.max(outer.left, 0) / Math.max(parts, 1) : MAX_URL_WORK
   const work = { left: share }
   sharedWork = work
   try {

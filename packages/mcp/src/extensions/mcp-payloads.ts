@@ -74,13 +74,15 @@ function sanitizeWith(value: unknown, options: TextSanitizationOptions): unknown
     return sanitizeCoreCapturedValue(value, options)
   }
   const entries = Object.entries(value)
-  const sanitized = entries.map(([key, nested], index) => [
-    key,
-    shouldRedactKey(key)
-      ? REDACTED_VALUE
-      : withSharedUrlWork(() => sanitizeWith(nested, options), entries.length - index),
-  ])
-  return renameEntries(Object.fromEntries(sanitized), sanitizeName)
+  const names = new Map<string, string>()
+  const sanitized = entries.map(([key, nested], index) =>
+    withSharedUrlWork(() => {
+      // The key first: a long value can use up the share of its entry.
+      names.set(key, sanitizeName(key))
+      return [key, shouldRedactKey(key) ? REDACTED_VALUE : sanitizeWith(nested, options)]
+    }, entries.length - index)
+  )
+  return renameEntries(Object.fromEntries(sanitized), (key) => names.get(key) as string)
 }
 
 /** Parameters as captured. The name of what was called is a name, not a value. */

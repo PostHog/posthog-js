@@ -43,6 +43,14 @@ describe('sanitizeEvent - entry limits', () => {
     expect((sanitized.response as any).content.at(-1).text).toBe('https://h.test/docs')
   })
 
+  it('keeps the content of a response whose structuredContent uses up its part of the limit', () => {
+    const structuredContent = { rows: '?%3A '.repeat(110_000) }
+    const response = { content: [{ type: 'text', text: 'https://h.test/docs' }], structuredContent }
+    const sanitized = sanitizeEvent(makeEvent({ response })).response as any
+    expect(sanitized.structuredContent.rows).toContain('[redacted]')
+    expect(sanitized.content[0].text).toBe('https://h.test/docs')
+  })
+
   it('keeps the names and the error of an event whose arguments use up the limit on URL work', () => {
     const name = 'github:delete_repo'
     const fields = {

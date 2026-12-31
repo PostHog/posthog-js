@@ -38,8 +38,10 @@ export function sanitizeName(name: string): string {
  * called `password` does not make the request under it a credential.
  */
 export function sanitizeInputRequests(requests: JsonRecord): JsonRecord {
+  // The names first: a long request can use up the limit on URL work.
+  const names = new Map(Object.keys(requests).map((key) => [key, sanitizeName(key)]))
   const sanitized = Object.entries(requests).map(([key, request]) => [key, sanitizeInputRequest(request)])
-  return renameEntries(Object.fromEntries(sanitized), sanitizeName)
+  return renameEntries(Object.fromEntries(sanitized), (key) => names.get(key) as string)
 }
 
 export function sanitizeInputResponses(responses: JsonRecord): JsonRecord {

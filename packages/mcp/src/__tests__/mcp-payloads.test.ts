@@ -827,7 +827,7 @@ describe('URL credential redaction', () => {
     ['redis://:p@ss?fakepass@cache.test/0', '[redacted]'],
     ['postgres://app:#fakepass@db.test/main', '[redacted]'],
     ['postgres://app:/fakepass?x@db.test/main', '[redacted]'],
-    ['https://h.test/?ws%3A%3Ffakepass=1', 'https://h.test/?%5Bredacted%5D=%5Bredacted%5D'],
+    ['https://h.test/?ws%3A%3Ffakepass=1', 'https://h.test/?[redacted]'],
     ['https://a.test/x,sftp://fakeuser:\\fakepass@h.test/x', '[redacted]'],
     ['https://h.test/f/git+https://fakeuser:\\fakepass@h.test/x', '[redacted]'],
     ['https://h.test/login?user[password]=fakepass', 'https://h.test/login?user%5Bpassword%5D=%5Bredacted%5D'],
@@ -839,11 +839,46 @@ describe('URL credential redaction', () => {
     ['https://a.test/x,sftp://h.test/b', 'https://a.test/x,sftp://h.test/b'],
     ['//h.test/f/https::fakepass@h.test/x', '//h.test/[redacted]'],
     ['//h.test/f/https::fakeuser:fakepass@h.test/x', '//h.test/[redacted]'],
-    ['https://docs.test/#http::Request', 'https://docs.test/#http::Request'],
+    ['https://docs.test/#http::Request', 'https://docs.test/#[redacted]'],
     ['//h.test/f/https::fakeuser:pa#fakepass@h.test/x', '[redacted]'],
     ['/r?u=https://#fakepass@h.test/x', '/r?[redacted]'],
     ['https://p.test/r#https://?fakepass@h.test', 'https://p.test/r#[redacted]'],
-    ['https://a@h.test/x#https://?top', 'https://%5Bredacted%5D@h.test/x#https://?top'],
+    ['https://a@h.test/x#https://?top', '[redacted]'],
+    // A parser refuses each of these addresses as written.
+    ['/r?u=https://#fakepass', '/r?[redacted]'],
+    ['/r?u=https://?a&fakepass=1', '/r?[redacted]'],
+    ['https://a.test/x#https://#fakepass', 'https://a.test/x#[redacted]'],
+    ['https://p.test/f/https://a.test/https://#fakepass', '[redacted]'],
+    ['/2026/12:00?url=https://user:12&fakepass=a/b@h.test', '/2026/12:00?[redacted]'],
+    ['/2026/12:00?url=https://user:12&fakepass=x', '/2026/12:00?[redacted]'],
+    ['12:30/r?url=https://user:12&fakepass=a/b@h.test', '12:30/r?[redacted]'],
+    ['/v1/0:1?url=https://user:12&fakepass=x', '/v1/0:1?[redacted]'],
+    ['GET /api/12:30?url=https://user:12&fakepass=1', 'GET /api/12:30?[redacted]'],
+    ['GET /api/12:30?url=https://user:12&fakepass=1/x@h.test', 'GET /api/12:30?[redacted]'],
+    ['https://a.test/x#ws::fakepass/@db.test/x', 'https://a.test/x#[redacted]'],
+    ['https://a.test/x#ws:@@;:fakepass@db.test/x', 'https://a.test/x#[redacted]'],
+    [String.raw`https:\/\/app:@\u0040fakepass/@db.test/x`, '[redacted]'],
+    ['ws::fakepass&https://@db.test/x', '[redacted]'],
+    [String.raw`/r?u=s3://app:x@y\/#fakepass`, '/r?[redacted]'],
+    ['https:/https://11fakepass?/', '[redacted]'],
+    [String.raw`db:\\app:fakepass=https://`, '[redacted]'],
+    ['https://a.test/x#ws:@&fakepasshttp:@db.test/x', 'https://a.test/x#[redacted]'],
+    ['https://a.test/x,ws::fakepass??@db.test/x', '[redacted]'],
+    ['/r?u=s3://h.test:80&fakepass=http:@db.test/x', '/r?[redacted]'],
+    [String.raw`https://h.test/?db:\\h.test:80&b=fakepass`, 'https://h.test/?[redacted]'],
+    ['s://app:/fakepass', '[redacted]'],
+    ['s://app/https://fakepass::', '[redacted]'],
+    ['https://h.test/?s://fakepass::', 'https://h.test/?%5Bredacted%5D='],
+    ['ws:app?1http:fakepass%2Fa', 'ws://app/?%5Bredacted%5D='],
+    ['https://@db.test,s3://fakeuser:https://', '[redacted]'],
+    // These hold an address without a password in it.
+    ['http://,https://', 'http://,https://'],
+    ['h.test:80=https::80', 'h.test:80=https::80'],
+    ['s3://?x', 's3://?x'],
+    ['?ws:', '?ws:'],
+    ['https://h.test/?u=http://[::1]:3000&x=1', 'https://h.test/?u=http://[::1]:3000&x=1'],
+    ['https://127.0.0.1:80/?u=http://127.0.0.1:3000&x=1', 'https://127.0.0.1:80/?u=http://127.0.0.1:3000&x=1'],
+    ['https://[::1]:80/?u=http://localhost:3000&x=1', 'https://[::1]:80/?u=http://localhost:3000&x=1'],
     ['https://h.test/#https::fakepass@h.test/x', 'https://h.test/#[redacted]'],
     ['https://h.test/?u=https://b.test/a%3Db', 'https://h.test/?u=%5Bredacted%5D'],
     ['https://h.test/?u=https://b.test/a%3Bb', 'https://h.test/?u=%5Bredacted%5D'],
@@ -1058,7 +1093,8 @@ describe('URL credential redaction', () => {
     ['separators in an encoded word', `a%20${'&'.repeat(400_000)}`, `a%20${'&'.repeat(400_000)}`],
     ['schemes before escapes in a field value', `/x?q=${'ws:%'.repeat(70_000)}`, '/x?q=%5Bredacted%5D'],
     ['schemes run together in an encoded word', `resource:${'ws:1%2f'.repeat(55_000)}`, '[redacted]'],
-    ['schemes after an at sign', `x@${'?ws:#'.repeat(60_000)}`, `x@${'?ws:#'.repeat(60_000)}`],
+    ['web schemes with ports after an at sign', `x@${'http:1?'.repeat(60_000)}`, `x@${'http:1?'.repeat(60_000)}`],
+    ['schemes after an at sign', `x@${'?ws:#'.repeat(60_000)}`, 'x@?[redacted]'],
     ['encoded addresses run together', `${'%2F%2Fa%40'.repeat(10_000)}`, '[redacted]'],
     // A fragment is itself a URL whose fragment is itself a URL: descending
     // would recurse once per `#`.
@@ -1182,6 +1218,18 @@ describe('URL credential redaction', () => {
     expect(hostile[0]).toMatch(/^(\?%3A ){1000,2000}(\[redacted\] )+$/)
     expect(hostile.slice(-2)).toEqual([link, 'plain words'])
     expect(sanitizeCapturedValue('?%3A '.repeat(25_000))).not.toContain('redacted')
+  })
+
+  it('keeps the URL keys of an object whose long value uses up the limit on URL work', () => {
+    const files = { 'https://h.test/a': 'one', 'https://h.test/b': 'two', note: '?%3A '.repeat(110_000) }
+    const sanitized = buildCapturedMcpParameters({ params: { arguments: { files } } }) as any
+    expect(sanitized.request.params.arguments.files).toMatchObject({
+      'https://h.test/a': 'one',
+      'https://h.test/b': 'two',
+    })
+    expect(sanitized.request.params.arguments.files.note).toContain('[redacted]')
+    const last = { 'https://h.test/last': '?%3A '.repeat(110_000) }
+    expect(Object.keys(sanitizeCapturedValue(last) as object)).toEqual(['https://h.test/last'])
   })
 
   it.each([
