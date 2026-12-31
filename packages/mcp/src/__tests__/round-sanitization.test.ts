@@ -43,6 +43,24 @@ describe('sanitizeName', () => {
     expect(sanitizeName(`see ${start}${'p'.repeat(2000)}@h.test/x`)).toBe('see [redacted]...')
   })
 
+  it('keeps a long address whose path is cut', () => {
+    expect(sanitizeName(`see https://h.test/${'a'.repeat(2000)}`)).toMatch(/^see https:\/\/h\.test\/a+\.\.\.$/)
+  })
+
+  it('drops a cut token after a scheme with one slash', () => {
+    expect(sanitizeName(`see https:/fakepass${'p'.repeat(2000)}@h.test/x`)).toBe('see [redacted]...')
+  })
+
+  it('reads a run of slashes in a cut name once', () => {
+    const name = `ws:${'\\'.repeat(1_255)}%2525252525252525?zzzz`
+    const start = performance.now()
+    for (let index = 0; index < 1_000; index++) {
+      sanitizeName(`${index}${name}`)
+    }
+    // About 100 seconds with a pattern that starts again at every backslash.
+    expect(performance.now() - start).toBeLessThan(10_000)
+  })
+
   it('drops a cut name with more layers of encoding than it decodes', () => {
     const layers = (count: number): string => `docs/guide/intro/%${'25'.repeat(count)}20${'p'.repeat(1300)}`
 

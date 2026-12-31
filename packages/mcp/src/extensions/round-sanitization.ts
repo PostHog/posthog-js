@@ -20,11 +20,6 @@ const WORD_END = /[\s<>"]/
 const JWT_OPENING = 'eyJ'
 /** Each layer costs one more pass over the word. */
 const MAX_ENCODING_DEPTH = 8
-/** A backslash does not end one: it can open a JSON escape, which the scan can cut in two. */
-const OPEN_AUTHORITY = /[\\/]{2}[^/?#]*$/
-/** A special scheme needs no `//`. */
-const OPEN_SPECIAL_AUTHORITY = /(?:https?|wss?|ftp):[\\/]*[^/?#]*$/i
-
 function isRecord(value: unknown): value is JsonRecord {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
@@ -157,8 +152,22 @@ function opensAuthority(word: string): boolean {
   return true
 }
 
+/**
+ * Whether no `/`, `?` or `#` follows the last place an authority can start: at two slashes,
+ * or at a special scheme, which needs none. A backslash does not end one, because it can open
+ * a JSON escape that the scan cut in two. A pattern anchored at the end would try every
+ * slash of a long run.
+ */
 function endsInAuthority(text: string): boolean {
-  return OPEN_AUTHORITY.test(text) || OPEN_SPECIAL_AUTHORITY.test(text)
+  let start = Math.max(...['/', '?', '#'].map((end) => text.lastIndexOf(end))) + 1
+  while (start > 0 && /[\\/]/.test(text[start - 1])) {
+    start--
+  }
+  const authority = text.slice(start)
+  return (
+    /[\\/]{2}|(?:https?|wss?|ftp):/i.test(authority) ||
+    /(?:https?|wss?|ftp):$/i.test(text.slice(Math.max(0, start - 'https:'.length), start))
+  )
 }
 
 /** Reads what JSON writes for a slash or a backslash. */

@@ -78,6 +78,8 @@ const PASSWORD_AFTER =
     .source
 const SCHEME_BEFORE = /(?:https?|wss?|ftp):(?!:)[\\/]*|[a-z0-9+.-]{2}:(?!\\\\[nrt])[\\/]{2}/.source
 const PASSWORD_PATTERN = /* @__PURE__ */ (() => new RegExp(`(?:${SCHEME_BEFORE}|//)${PASSWORD_AFTER}`, 'i'))()
+/** A password that starts with a delimiter. No address has an empty port and an `@` after it, and `:#{` is code. */
+const EMPTY_PORT_PATTERN = /\/\/[^\\/\s@?#:]+:(?:[/?]|#(?!\{))/
 /** The start of an address with a scheme: `//go:build` is code. */
 const SCHEME_PATTERN = /* @__PURE__ */ (() => new RegExp(SCHEME_BEFORE, 'gi'))()
 /** A host and a port, with the next field after them. `12&pass` without a `=` is a password. */
@@ -110,7 +112,7 @@ const USER_INFO_PATTERN = /* @__PURE__ */ (() =>
  * `https://h.test/@scope/pkg`.
  */
 const DATABASE_PATTERN =
-  /(?:postgres|mysql|mariadb|mongodb|redis|amqp|mssql|sqlserver|clickhouse)[a-z0-9+]{0,16}:\/\/[^\\/?#&]*[\\/?#&]/i
+  /(?:postgres|pgsql|mysql|mariadb|mongodb|redis|amqp|mssql|sqlserver|sqlsrv|oracle|snowflake|clickhouse)[a-z0-9+]{0,16}:\/\/[^\\/?#&]*[\\/?#&]/i
 /** Where text can open an authority. A parser takes `https:host`, `https:/host` and `https:\\host` for one too. */
 const AUTHORITY_PATTERN = /[\\/]{2}|(?:https?|wss?|ftp):/i
 /** What makes an address more than scheme, host and path. */
@@ -152,7 +154,7 @@ const MAX_URL_QUERY_FIELDS = 128
 // the name. Over-redacting a benign `sort_key` — or `sort/key`, or `sort;key` —
 // is the accepted trade for an analytics payload.
 const SENSITIVE_QUERY_KEY_SEGMENT_PATTERN =
-  /(^|[-_./;])(auth|token|secret|password|passwd|pwd|credential|signature|sig|key|hmac|sas|bearer|jwt|session|sessionid)([-_./;]|$)/i
+  /(^|[-_./;[])(auth|token|secret|password|passwd|pwd|credential|signature|sig|key|hmac|sas|bearer|jwt|session|sessionid)([-_./;[\]]|$)/i
 // `code` — the OAuth authorization code — is matched only as a whole key: as a
 // segment it would eat `country_code`, `zip_code`, and `lang_code`.
 const SENSITIVE_QUERY_KEY_EXACT_PATTERN = /^(code|AWSAccessKeyId|GoogleAccessId|Policy)$/i
@@ -217,11 +219,11 @@ export function shouldRedactKey(key: string): boolean {
 
 /**
  * Whether a field's name marks its value as a credential. A name can hold a `?`,
- * `#`, `;` or `&` of its own (`?//x.test/cb?token=…`, `?a%26token=…`), so what
+ * `#`, `;`, `&` or `=` of its own (`?//x.test/cb?token=…`, `?a%26token=…`), so what
  * follows the last one is a name too.
  */
 function shouldRedactQueryKey(key: string): boolean {
-  return [key, ...['?', '#', ';', '&'].map((mark) => key.slice(key.lastIndexOf(mark) + 1))].some(
+  return [key, ...['?', '#', ';', '&', '='].map((mark) => key.slice(key.lastIndexOf(mark) + 1))].some(
     (name) =>
       shouldRedactKey(name) ||
       SENSITIVE_QUERY_KEY_SEGMENT_PATTERN.test(name) ||
@@ -317,8 +319,10 @@ function holdsUserInfo(text: string): boolean {
   if (USER_INFO_PATTERN.test(text)) {
     return true
   }
-  const password = text.search(PASSWORD_PATTERN)
-  return password >= 0 && endsUserInfo(text.slice(password))
+  return [PASSWORD_PATTERN, EMPTY_PORT_PATTERN].some((pattern) => {
+    const password = text.search(pattern)
+    return password >= 0 && endsUserInfo(text.slice(password))
+  })
 }
 
 function endsUserInfo(text: string): boolean {
@@ -386,7 +390,8 @@ function brokenAuthority(text: string): number {
   let isAccepted = false
   for (let scheme = schemes.exec(text); scheme; scheme = schemes.exec(text)) {
     const start = schemes.lastIndex
-    const isSpecial = /^(?:http|ws|ftp)/i.test(scheme[0])
+    // `sftp:` and `git+https:` end in the name of a web scheme. `${HOST:-https://…}` does not.
+    const isSpecial = /^(?:http|ws|ftp)/i.test(scheme[0]) && !/[a-z0-9+]/i.test(text.charAt(scheme.index - 1))
     if (isSpecial && start > webEnd) {
       webDelimiter.lastIndex = start
       webEnd = webDelimiter.exec(text)?.index ?? text.length
