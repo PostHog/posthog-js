@@ -165,14 +165,18 @@ const limitPayloadSize = (
     }
 }
 
-function scrubPayloads(capturedRequest: CapturedNetworkRequest | undefined): CapturedNetworkRequest | undefined {
+function scrubPayloads(
+    capturedRequest: CapturedNetworkRequest | undefined,
+    payloadHostDenyList: readonly string[]
+): CapturedNetworkRequest | undefined {
     if (isUndefined(capturedRequest)) {
         return undefined
     }
 
+    const options = { preserveMarkers: true, hostDenyList: payloadHostDenyList }
     // scrubbing keeps an absent body absent
-    capturedRequest.requestBody = scrubPayload(capturedRequest.requestBody, 'Request') as string | null
-    capturedRequest.responseBody = scrubPayload(capturedRequest.responseBody, 'Response') as string | null
+    capturedRequest.requestBody = scrubPayload(capturedRequest.requestBody, 'Request', options) as string | null
+    capturedRequest.responseBody = scrubPayload(capturedRequest.responseBody, 'Response', options) as string | null
 
     return capturedRequest
 }
@@ -274,7 +278,7 @@ export const buildNetworkRequestOptions = (
               }
               return maskedRequest ?? undefined
           }
-        : (data) => scrubPayloads(enforcedCleaningFn(data))
+        : (data) => scrubPayloads(enforcedCleaningFn(data), config.payloadHostDenyList ?? [])
 
     return {
         ...defaultNetworkOptions,
