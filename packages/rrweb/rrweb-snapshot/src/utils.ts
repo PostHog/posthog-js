@@ -912,6 +912,38 @@ export function restoreSelectState(node: Node | null, mirror: Mirror): void {
   }
 }
 
+const CREDENTIAL_AUTOCOMPLETE =
+  /(?:^|\s)(?:current-password|new-password|one-time-code)(?:\s|$)/i;
+
+function hasCredentialAutocomplete(element: Element): boolean {
+  try {
+    return (
+      toLowerCase(element.tagName) !== 'select' &&
+      CREDENTIAL_AUTOCOMPLETE.test(element.getAttribute('autocomplete') || '')
+    );
+  } catch {
+    // 'Illegal invocation', as in getInputType
+    return false;
+  }
+}
+
+/**
+ * Whether the mask options cover an input.
+ * The `password` option also covers an input whose `autocomplete` names a password or a one-time code.
+ */
+export function shouldMaskInputValue(
+  element: Element,
+  maskInputOptions: MaskInputOptions,
+  tagName: string,
+  type: string | null,
+): boolean {
+  return !!(
+    maskInputOptions[toLowerCase(tagName) as keyof MaskInputOptions] ||
+    (type && maskInputOptions[toLowerCase(type) as keyof MaskInputOptions]) ||
+    (maskInputOptions.password && hasCredentialAutocomplete(element))
+  );
+}
+
 export function maskInputValue({
   element,
   maskInputOptions,
@@ -933,12 +965,8 @@ export function maskInputValue({
   // maskInputFn can return the value unchanged, so it does not apply to an ignored input.
   // The width is fixed because a site can use maskInputFn to hide the length.
   if (ignored) return text && '********';
-  const actualType = type && toLowerCase(type);
 
-  if (
-    maskInputOptions[tagName.toLowerCase() as keyof MaskInputOptions] ||
-    (actualType && maskInputOptions[actualType as keyof MaskInputOptions])
-  ) {
+  if (shouldMaskInputValue(element, maskInputOptions, tagName, type)) {
     if (maskInputFn) {
       text = maskInputFn(text, element);
     } else {

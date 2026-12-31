@@ -8,7 +8,7 @@ import record from '../../src/record';
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const ignoreClass = 'ph-ignore-input';
 
-describe('ignored input masking', () => {
+describe('ignored and credential input masking', () => {
   let stop: (() => void) | undefined;
 
   beforeEach(() => {
@@ -72,6 +72,26 @@ describe('ignored input masking', () => {
       'an ignored input when maskInputFn keeps the value',
       `<input class="${ignoreClass}" value="VALUE">`,
       { maskAllInputs: true, maskInputFn: (text) => text },
+    ],
+    [
+      'a one-time code',
+      '<input autocomplete="one-time-code" value="VALUE">',
+      {},
+    ],
+    [
+      'a current password shown as text',
+      '<input autocomplete="section-login Current-Password webauthn" value="VALUE">',
+      {},
+    ],
+    [
+      'a new password shown as text',
+      '<input autocomplete="new-password" value="VALUE">',
+      {},
+    ],
+    [
+      'a one-time code whose own type is masked when password masking is off',
+      '<input type="tel" autocomplete="one-time-code" value="VALUE">',
+      { maskInputOptions: { password: false, tel: true } },
     ],
     [
       'an ignored button',
@@ -144,14 +164,30 @@ describe('ignored input masking', () => {
     expect(JSON.stringify(events)).not.toContain('marker-filled');
   });
 
-  it('records the value of any other input', async () => {
-    expect(
-      await recordedMarkers('<input value="VALUE">', { ignoreClass }),
-    ).toEqual([
+  it.each<[string, string, recordOptions<eventWithTime>]>([
+    ['any other input', '<input autocomplete="email" value="VALUE">', {}],
+    [
+      'a one-time code when password masking is off',
+      '<input autocomplete="one-time-code" value="VALUE">',
+      { maskInputOptions: { password: false } },
+    ],
+  ])('records the value of %s', async (_, html, options) => {
+    expect(await recordedMarkers(html, { ignoreClass, ...options })).toEqual([
       'marker-initial',
       'marker-added',
       'marker-changed',
       'marker-typed',
     ]);
+  });
+
+  it('does not apply the autocomplete rule to a select', () => {
+    const events: eventWithTime[] = [];
+    document.body.innerHTML =
+      '<select autocomplete="one-time-code"><option value="marker-option" selected></option></select>';
+    stop = record({ emit: (event) => events.push(event), maskAllInputs: false });
+    // The snapshot marks the chosen option, so masking only the value would not hide the choice.
+    expect(JSON.stringify(events)).toContain(
+      '"autocomplete":"one-time-code","value":"marker-option"',
+    );
   });
 });
