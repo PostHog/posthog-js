@@ -1,6 +1,7 @@
+import * as gzip from '../src/platform/gzip'
 import {
     buildCaptureV1Event,
-    sendCaptureV1Batch,
+    CAPTURE_V1_BATCH_TARGET_BYTES,
     sendCaptureV1Batches,
     type CaptureV1Message,
 } from '../src/products/analytics/delivery/capture-v1'
@@ -29,7 +30,29 @@ const runtime = (fetch: BrowserFetch | undefined): RequestRuntime => [
     { remaining: 52_428 },
 ]
 
+/** Runs a delivery under fake timers with deterministic midpoint jitter (3s, 6s, 12s), advancing through all retries. */
+const withFakeTimers = async <T>(
+    run: () => Promise<T>,
+    { random = 0.5, now }: { random?: number; now?: number } = {}
+): Promise<T> => {
+    vi.useFakeTimers()
+    if (now !== undefined) vi.setSystemTime(now)
+    const perf = vi.spyOn(performance, 'now').mockImplementation(() => Date.now())
+    const rand = vi.spyOn(Math, 'random').mockReturnValue(random)
+    try {
+        return await run()
+    } finally {
+        rand.mockRestore()
+        perf.mockRestore()
+        vi.useRealTimers()
+    }
+}
+
 describe('Capture Analytics V1', () => {
+    afterEach(() => {
+        vi.restoreAllMocks()
+    })
+
     it('builds the root event shape without mutating the normalized message', () => {
         const input = message({
             properties: {
@@ -112,7 +135,7 @@ describe('Capture Analytics V1', () => {
             return new Response('{"results":{}}', { status: 200 })
         }
 
-        const result = await sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3')
+        const result = await sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
 
         expect(result).toMatchObject({ statusCode: 200, retry: [], drops: [] })
         expect(requests).toHaveLength(1)
@@ -139,8 +162,9 @@ describe('Capture Analytics V1', () => {
     })
 
     describe('batch partitioning', () => {
-        const fixedNow = Date.parse('2026-01-02T03:04:05.000Z')
         const requestBodies = (requests: RequestInit[]): string[] => requests.map(({ body }) => String(body))
+        const many = (count: number) =>
+            Array.from({ length: count }, (_, index) => message({ event: `event-${index}`, uuid: `uuid-${index}` }))
 
         it('partitions 101 events at the canonical 100-event boundary without reordering', async () => {
             const requests: RequestInit[] = []
@@ -148,13 +172,9 @@ describe('Capture Analytics V1', () => {
                 requests.push(init)
                 return new Response('{"results":{}}', { status: 200 })
             }
-            const events = Array.from({ length: 101 }, (_, index) =>
-                message({ event: `event-${index}`, uuid: `uuid-${index}` })
-            )
+            const events = many(101)
 
-            const result = await sendCaptureV1Batches(runtime(fetch), events, '1.2.3', {
-                now: () => fixedNow,
-            })
+            const result = await sendCaptureV1Batches(runtime(fetch), events, '1.2.3')
 
             expect(result).toMatchObject({ statusCode: 200, retry: [], drops: [] })
             const batches = requestBodies(requests).map((body) => JSON.parse(body).batch as CaptureV1Message[])
@@ -163,24 +183,23 @@ describe('Capture Analytics V1', () => {
         })
 
         it.each([
-            ['ASCII', 'plain-text'],
-            ['multibyte', 'héllo 😀'],
-        ])('uses exact UTF-8 envelope bytes at the %s boundary', async (_label, value) => {
-            const events = [
-                message({ uuid: 'first', properties: { value } }),
-                message({ uuid: 'second', properties: { value } }),
+            ['ASCII', 'a'],
+            ['multibyte', 'é'],
+        ])('uses exact UTF-8 envelope bytes at the 5 MiB %s boundary', async (_label, padChar) => {
+            const unitBytes = new TextEncoder().encode(padChar).length
+            const base = [
+                message({ uuid: 'first', properties: { value: '' } }),
+                message({ uuid: 'second', properties: { value: '' } }),
             ]
-            const baseline: RequestInit[] = []
-            await sendCaptureV1Batches(
-                runtime(async (_input, init = {}) => {
-                    baseline.push(init)
-                    return new Response('{"results":{}}', { status: 200 })
-                }),
-                events,
-                '1.2.3',
-                { now: () => fixedNow, targetBatchBytes: Number.MAX_SAFE_INTEGER }
-            )
-            const exactBytes = new TextEncoder().encode(String(baseline[0]?.body)).length
+            const emptyEnvelopeBytes = new TextEncoder().encode(
+                `{"created_at":"2026-01-02T03:04:05.000Z","batch":[${base.map((m) => JSON.stringify(buildCaptureV1Event(m))).join(',')}]}`
+            ).length
+            const remaining = CAPTURE_V1_BATCH_TARGET_BYTES - emptyEnvelopeBytes
+            const halfChars = Math.floor(remaining / (2 * unitBytes))
+            const firstValue = padChar.repeat(halfChars)
+            const exactSecondBytes = remaining - halfChars * unitBytes
+            const secondValue =
+                padChar.repeat(Math.floor(exactSecondBytes / unitBytes)) + 'x'.repeat(exactSecondBytes % unitBytes)
 
             const atBoundary: RequestInit[] = []
             await sendCaptureV1Batches(
@@ -188,43 +207,49 @@ describe('Capture Analytics V1', () => {
                     atBoundary.push(init)
                     return new Response('{"results":{}}', { status: 200 })
                 }),
-                events,
-                '1.2.3',
-                { now: () => fixedNow, targetBatchBytes: exactBytes }
+                [
+                    message({ uuid: 'first', properties: { value: firstValue } }),
+                    message({ uuid: 'second', properties: { value: secondValue } }),
+                ],
+                '1.2.3'
             )
-            const belowBoundary: RequestInit[] = []
+
+            const overBoundary: RequestInit[] = []
             await sendCaptureV1Batches(
                 runtime(async (_input, init = {}) => {
-                    belowBoundary.push(init)
+                    overBoundary.push(init)
                     return new Response('{"results":{}}', { status: 200 })
                 }),
-                events,
-                '1.2.3',
-                { now: () => fixedNow, targetBatchBytes: exactBytes - 1 }
+                [
+                    message({ uuid: 'first', properties: { value: firstValue } }),
+                    message({ uuid: 'second', properties: { value: `${secondValue}x` } }),
+                ],
+                '1.2.3'
             )
 
             expect(atBoundary).toHaveLength(1)
-            expect(new TextEncoder().encode(String(atBoundary[0]?.body))).toHaveLength(exactBytes)
-            expect(belowBoundary).toHaveLength(2)
+            expect(new TextEncoder().encode(String(atBoundary[0]?.body))).toHaveLength(CAPTURE_V1_BATCH_TARGET_BYTES)
+            expect(overBoundary).toHaveLength(2)
         })
 
-        it('sends one event alone when it exceeds the soft byte target', async () => {
+        it('sends one event alone when it exceeds the soft 5 MiB byte target', async () => {
             const requests: RequestInit[] = []
             await sendCaptureV1Batches(
                 runtime(async (_input, init = {}) => {
                     requests.push(init)
                     return new Response('{"results":{}}', { status: 200 })
                 }),
-                [message({ properties: { value: 'é'.repeat(100) } })],
-                '1.2.3',
-                { now: () => fixedNow, targetBatchBytes: 1 }
+                [message({ properties: { value: 'x'.repeat(CAPTURE_V1_BATCH_TARGET_BYTES + 100) } })],
+                '1.2.3'
             )
 
             expect(requests).toHaveLength(1)
-            expect(new TextEncoder().encode(String(requests[0]?.body)).length).toBeGreaterThan(1)
+            expect(new TextEncoder().encode(String(requests[0]?.body)).length).toBeGreaterThan(
+                CAPTURE_V1_BATCH_TARGET_BYTES
+            )
         })
 
-        it('sends byte-partitioned requests sequentially', async () => {
+        it('sends partitioned requests sequentially', async () => {
             const requests: RequestInit[] = []
             let finishFirst: ((response: Response) => void) | undefined
             const first = new Promise<Response>((resolve) => {
@@ -241,12 +266,7 @@ describe('Capture Analytics V1', () => {
                     return new Response('{"results":{}}', { status: 200 })
                 })
 
-            const delivery = sendCaptureV1Batches(
-                runtime(fetch),
-                [message({ uuid: 'first' }), message({ uuid: 'second' })],
-                '1.2.3',
-                { now: () => fixedNow, maxBatchEvents: 1 }
-            )
+            const delivery = sendCaptureV1Batches(runtime(fetch), many(101), '1.2.3')
             await Promise.resolve()
             await Promise.resolve()
             expect(fetch).toHaveBeenCalledTimes(1)
@@ -254,36 +274,37 @@ describe('Capture Analytics V1', () => {
             finishFirst?.(new Response('{"results":{}}', { status: 200 }))
             await delivery
             expect(fetch).toHaveBeenCalledTimes(2)
-            expect(requestBodies(requests).map((body) => JSON.parse(body).batch[0].uuid)).toEqual(['first', 'second'])
+            expect(requestBodies(requests).map((body) => JSON.parse(body).batch.length)).toEqual([100, 1])
         })
 
         it('coordinates partial retries independently across multiple requests', async () => {
-            const requests: RequestInit[] = []
-            const fetch: BrowserFetch = async (_input, init = {}) => {
-                requests.push(init)
-                const uuids = (JSON.parse(String(init.body)).batch as CaptureV1Message[]).map(({ uuid }) => uuid)
-                return new Response(
-                    JSON.stringify({
-                        results:
-                            requests.length === 1
-                                ? { [uuids[1]!]: { result: 'retry' } }
-                                : Object.fromEntries(uuids.map((uuid) => [uuid, { result: 'ok' }])),
-                    }),
-                    { status: 200 }
-                )
-            }
+            await withFakeTimers(async () => {
+                const requests: RequestInit[] = []
+                const fetch: BrowserFetch = async (_input, init = {}) => {
+                    requests.push(init)
+                    const uuids = (JSON.parse(String(init.body)).batch as CaptureV1Message[]).map(({ uuid }) => uuid)
+                    return new Response(
+                        JSON.stringify({
+                            results:
+                                requests.length === 1
+                                    ? { [uuids[1]!]: { result: 'retry' } }
+                                    : Object.fromEntries(uuids.map((uuid) => [uuid, { result: 'ok' }])),
+                        }),
+                        { status: 200 }
+                    )
+                }
 
-            const result = await sendCaptureV1Batches(
-                runtime(fetch),
-                ['a', 'b', 'c', 'd'].map((uuid) => message({ uuid })),
-                '1.2.3',
-                { now: () => fixedNow, maxBatchEvents: 2, sleep: async () => {}, random: () => 0.5 }
-            )
+                const delivery = sendCaptureV1Batches(runtime(fetch), many(101), '1.2.3')
+                await vi.advanceTimersByTimeAsync(3_000)
+                const result = await delivery
 
-            expect(
-                requestBodies(requests).map((body) => JSON.parse(body).batch.map(({ uuid }: CaptureV1Message) => uuid))
-            ).toEqual([['a', 'b'], ['b'], ['c', 'd']])
-            expect(result).toMatchObject({ statusCode: 200, retry: [], drops: [] })
+                expect(
+                    requestBodies(requests).map((body) => (JSON.parse(body).batch as CaptureV1Message[]).length)
+                ).toEqual([100, 1, 1])
+                expect(JSON.parse(String(requests[1]?.body)).batch[0].uuid).toBe('uuid-1')
+                expect(JSON.parse(String(requests[2]?.body)).batch[0].uuid).toBe('uuid-100')
+                expect(result).toMatchObject({ statusCode: 200, retry: [], drops: [] })
+            })
         })
 
         it('treats a 413 as terminal for its request and continues later batches without splitting', async () => {
@@ -295,15 +316,10 @@ describe('Capture Analytics V1', () => {
                     : new Response('{"results":{}}', { status: 200 })
             }
 
-            const result = await sendCaptureV1Batches(
-                runtime(fetch),
-                ['a', 'b', 'c', 'd'].map((uuid) => message({ uuid })),
-                '1.2.3',
-                { now: () => fixedNow, maxBatchEvents: 2 }
-            )
+            const result = await sendCaptureV1Batches(runtime(fetch), many(101), '1.2.3')
 
             expect(requests).toHaveLength(2)
-            expect(requestBodies(requests).map((body) => JSON.parse(body).batch.length)).toEqual([2, 2])
+            expect(requestBodies(requests).map((body) => JSON.parse(body).batch.length)).toEqual([100, 1])
             expect(result.retry).toEqual([])
             expect(result.error).toBeInstanceOf(Error)
         })
@@ -318,16 +334,10 @@ describe('Capture Analytics V1', () => {
                 )
             })
 
-            const result = await sendCaptureV1Batches(
-                runtime(fetch),
-                ['accepted', 'unsent-1', 'unsent-2'].map((uuid) => message({ uuid })),
-                '1.2.3',
-                {
-                    now: () => fixedNow,
-                    maxBatchEvents: 1,
-                    canRetry: () => ++canRetryChecks <= 2,
-                }
-            )
+            const events = [...many(100), message({ uuid: 'unsent-1' }), message({ uuid: 'unsent-2' })]
+            const result = await sendCaptureV1Batches(runtime(fetch), events, '1.2.3', {
+                canRetry: () => ++canRetryChecks <= 2,
+            })
 
             expect(fetch).toHaveBeenCalledTimes(1)
             expect(result.retry).toEqual(['unsent-1', 'unsent-2'])
@@ -342,13 +352,9 @@ describe('Capture Analytics V1', () => {
 
             const result = await sendCaptureV1Batches(
                 runtime(async () => new Response('{"results":{}}', { status: 200 })),
-                [accepted, unsent],
+                [accepted, ...many(99), unsent],
                 '1.2.3',
-                {
-                    now: () => fixedNow,
-                    maxBatchEvents: 1,
-                    canRetry: () => ++canRetryChecks <= 2,
-                }
+                { canRetry: () => ++canRetryChecks <= 2 }
             )
 
             expect(result.retry).toEqual(['duplicate'])
@@ -358,16 +364,18 @@ describe('Capture Analytics V1', () => {
     })
 
     describe('compression', () => {
+        const compressibleMessage = () => message({ properties: { value: 'compressible'.repeat(200) } })
+
         it('sends valid native gzip for an eligible exact V1 envelope', async () => {
             let request: RequestInit | undefined
-            const result = await sendCaptureV1Batch(
+            const result = await sendCaptureV1Batches(
                 runtime(async (_input, init = {}) => {
                     request = init
                     return new Response('{"results":{}}', { status: 200 })
                 }),
-                [message({ properties: { value: 'compressible'.repeat(200) } })],
+                [compressibleMessage()],
                 '1.2.3',
-                { compressionEnabled: true, compressionThresholdBytes: 0 }
+                { compressionEnabled: true }
             )
 
             expect(result).toMatchObject({ statusCode: 200, retry: [], drops: [] })
@@ -379,20 +387,20 @@ describe('Capture Analytics V1', () => {
             expect(decompressed).toMatchObject({ batch: [{ uuid: 'event-uuid' }] })
         })
 
-        it('does not compress a body below the configured threshold', async () => {
-            const compress = vi.fn(async () => new Blob(['gzip']))
+        it('does not compress a body below the 1 KiB threshold', async () => {
+            const spy = vi.spyOn(gzip, 'nativeGzip')
             let request: RequestInit | undefined
-            await sendCaptureV1Batch(
+            await sendCaptureV1Batches(
                 runtime(async (_input, init = {}) => {
                     request = init
                     return new Response('{"results":{}}', { status: 200 })
                 }),
                 [message()],
                 '1.2.3',
-                { compressionEnabled: true, compressionThresholdBytes: Number.MAX_SAFE_INTEGER, compress }
+                { compressionEnabled: true }
             )
 
-            expect(compress).not.toHaveBeenCalled()
+            expect(spy).not.toHaveBeenCalled()
             expect(request?.body).toEqual(expect.any(String))
             expect(request?.headers).not.toHaveProperty('Content-Encoding')
         })
@@ -400,16 +408,17 @@ describe('Capture Analytics V1', () => {
         it.each([
             ['failure', () => Promise.reject(new Error('compression failed'))],
             ['expansion', (payload: string) => Promise.resolve(new Blob([payload, payload]))],
-        ])('falls back to the unchanged JSON body on compression %s', async (_label, compress) => {
+        ])('falls back to the unchanged JSON body on compression %s', async (_label, impl) => {
+            vi.spyOn(gzip, 'nativeGzip').mockImplementation(impl)
             let request: RequestInit | undefined
-            await sendCaptureV1Batch(
+            await sendCaptureV1Batches(
                 runtime(async (_input, init = {}) => {
                     request = init
                     return new Response('{"results":{}}', { status: 200 })
                 }),
-                [message()],
+                [compressibleMessage()],
                 '1.2.3',
-                { compressionEnabled: true, compressionThresholdBytes: 0, compress }
+                { compressionEnabled: true }
             )
 
             expect(request?.body).toEqual(expect.any(String))
@@ -428,14 +437,14 @@ describe('Capture Analytics V1', () => {
                         throw new Error('blocked capability')
                     },
                 })
-                await sendCaptureV1Batch(
+                await sendCaptureV1Batches(
                     runtime(async (_input, init = {}) => {
                         request = init
                         return new Response('{"results":{}}', { status: 200 })
                     }),
-                    [message({ properties: { value: 'x'.repeat(2_000) } })],
+                    [compressibleMessage()],
                     '1.2.3',
-                    { compressionEnabled: true, compressionThresholdBytes: 0 }
+                    { compressionEnabled: true }
                 )
             } finally {
                 if (descriptor) {
@@ -459,21 +468,15 @@ describe('Capture Analytics V1', () => {
             const compression = new Promise<Blob>((resolve) => {
                 finishCompression = resolve
             })
+            vi.spyOn(gzip, 'nativeGzip').mockImplementation(() => {
+                startCompression?.()
+                return compression
+            })
             const fetch = vi.fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
-            const delivery = sendCaptureV1Batch(
-                runtime(fetch),
-                [message({ properties: { value: 'x'.repeat(2_000) } })],
-                '1.2.3',
-                {
-                    compressionEnabled: true,
-                    compressionThresholdBytes: 0,
-                    canRetry: () => allowed,
-                    compress: () => {
-                        startCompression?.()
-                        return compression
-                    },
-                }
-            )
+            const delivery = sendCaptureV1Batches(runtime(fetch), [compressibleMessage()], '1.2.3', {
+                compressionEnabled: true,
+                canRetry: () => allowed,
+            })
 
             await compressionStarted
             allowed = false
@@ -502,14 +505,14 @@ describe('Capture Analytics V1', () => {
                     configurable: true,
                     value: MalformedCompressionStream,
                 })
-                await sendCaptureV1Batch(
+                await sendCaptureV1Batches(
                     runtime(async (_input, init = {}) => {
                         request = init
                         return new Response('{"results":{}}', { status: 200 })
                     }),
-                    [message({ properties: { value: 'x'.repeat(2_000) } })],
+                    [compressibleMessage()],
                     '1.2.3',
-                    { compressionEnabled: true, compressionThresholdBytes: 0 }
+                    { compressionEnabled: true }
                 )
             } finally {
                 if (descriptor) {
@@ -523,75 +526,67 @@ describe('Capture Analytics V1', () => {
             expect(request?.headers).not.toHaveProperty('Content-Encoding')
         })
 
-        it('bounds stalled compression and sends the original request without consuming an attempt', async () => {
-            vi.useFakeTimers()
-            try {
+        it('bounds stalled compression at 1s and sends the original request without consuming an attempt', async () => {
+            await withFakeTimers(async () => {
+                vi.spyOn(gzip, 'nativeGzip').mockImplementation(() => new Promise(() => {}))
                 const fetch = vi.fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>(
                     async () => new Response('{"results":{}}', { status: 200 })
                 )
-                const delivery = sendCaptureV1Batch(
-                    runtime(fetch),
-                    [message({ properties: { value: 'x'.repeat(2_000) } })],
-                    '1.2.3',
-                    {
-                        compressionEnabled: true,
-                        compressionThresholdBytes: 0,
-                        compressionTimeoutMs: 10,
-                        compress: () => new Promise(() => {}),
-                    }
-                )
-                await vi.advanceTimersByTimeAsync(10)
+                const delivery = sendCaptureV1Batches(runtime(fetch), [compressibleMessage()], '1.2.3', {
+                    compressionEnabled: true,
+                })
+                await vi.advanceTimersByTimeAsync(1_000)
                 const result = await delivery
 
                 expect(fetch).toHaveBeenCalledTimes(1)
                 expect(fetch.mock.calls[0]?.[1]?.body).toEqual(expect.any(String))
                 expect(fetch.mock.calls[0]?.[1]?.headers).not.toHaveProperty('Content-Encoding')
                 expect(result).toMatchObject({ statusCode: 200, retry: [], drops: [] })
-            } finally {
-                vi.useRealTimers()
-            }
+            })
         })
 
         it('recompresses only the pruned partial-retry envelope with stable logical metadata', async () => {
-            const payloads: string[] = []
-            const requests: RequestInit[] = []
-            const compress = vi.fn(async (payload: string) => {
-                payloads.push(payload)
-                return new Blob([new Uint8Array([0])])
-            })
-            const fetch: BrowserFetch = async (_input, init = {}) => {
-                requests.push(init)
-                return requests.length === 1
-                    ? new Response('{"results":{"retry":{"result":"retry"}}}', { status: 200 })
-                    : new Response('{"results":{}}', { status: 200 })
-            }
-
-            const result = await sendCaptureV1Batch(
-                runtime(fetch),
-                [message({ uuid: 'accepted' }), message({ uuid: 'retry' })],
-                '1.2.3',
-                {
-                    compressionEnabled: true,
-                    compressionThresholdBytes: 0,
-                    compress,
-                    sleep: async () => {},
-                    random: () => 0.5,
-                    generateRequestId: () => 'stable-request',
+            await withFakeTimers(async () => {
+                const payloads: string[] = []
+                const requests: RequestInit[] = []
+                vi.spyOn(gzip, 'nativeGzip').mockImplementation(async (payload: string) => {
+                    payloads.push(payload)
+                    return new Blob([new Uint8Array([0])])
+                })
+                const fetch: BrowserFetch = async (_input, init = {}) => {
+                    requests.push(init)
+                    return requests.length === 1
+                        ? new Response('{"results":{"retry":{"result":"retry"}}}', { status: 200 })
+                        : new Response('{"results":{}}', { status: 200 })
                 }
-            )
 
-            expect(
-                payloads.map((payload) => JSON.parse(payload).batch.map(({ uuid }: CaptureV1Message) => uuid))
-            ).toEqual([['accepted', 'retry'], ['retry']])
-            expect(requests.map(({ headers }) => (headers as Record<string, string>)['PostHog-Request-Id'])).toEqual([
-                'stable-request',
-                'stable-request',
-            ])
-            expect(payloads.map((payload) => JSON.parse(payload).created_at)).toEqual([
-                JSON.parse(payloads[0]!).created_at,
-                JSON.parse(payloads[0]!).created_at,
-            ])
-            expect(result).toMatchObject({ statusCode: 200, retry: [], drops: [] })
+                const pad = 'x'.repeat(1_200)
+                const delivery = sendCaptureV1Batches(
+                    runtime(fetch),
+                    [
+                        message({ uuid: 'accepted', properties: { pad } }),
+                        message({ uuid: 'retry', properties: { pad } }),
+                    ],
+                    '1.2.3',
+                    { compressionEnabled: true }
+                )
+                await vi.advanceTimersByTimeAsync(3_000)
+                const result = await delivery
+
+                expect(
+                    payloads.map((payload) => JSON.parse(payload).batch.map(({ uuid }: CaptureV1Message) => uuid))
+                ).toEqual([['accepted', 'retry'], ['retry']])
+                const requestIds = requests.map(
+                    ({ headers }) => (headers as Record<string, string>)['PostHog-Request-Id']
+                )
+                expect(requestIds[0]).toBeTruthy()
+                expect(requestIds[1]).toBe(requestIds[0])
+                expect(payloads.map((payload) => JSON.parse(payload).created_at)).toEqual([
+                    JSON.parse(payloads[0]!).created_at,
+                    JSON.parse(payloads[0]!).created_at,
+                ])
+                expect(result).toMatchObject({ statusCode: 200, retry: [], drops: [] })
+            })
         })
     })
 
@@ -599,7 +594,7 @@ describe('Capture Analytics V1', () => {
         const fetch: BrowserFetch = async () =>
             new Response(JSON.stringify({ results: { 'event-uuid': { result: code } } }), { status: 200 })
 
-        const result = await sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3')
+        const result = await sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
 
         expect(result).toMatchObject({ statusCode: 200, retry: [], drops: [] })
         expect(result).not.toHaveProperty('error')
@@ -611,47 +606,52 @@ describe('Capture Analytics V1', () => {
     ])('accepts %s', async (_label, body) => {
         const fetch: BrowserFetch = async () => new Response(JSON.stringify(body), { status: 200 })
 
-        const result = await sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3')
+        const result = await sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
 
         expect(result).toMatchObject({ statusCode: 200, retry: [], drops: [] })
         expect(result).not.toHaveProperty('error')
     })
 
     it('classifies retry and drop results without throwing', async () => {
-        const fetch: BrowserFetch = async () =>
-            new Response(
-                JSON.stringify({
-                    results: {
-                        retry: { result: 'retry' },
-                        drop: { result: 'drop', details: 'invalid event' },
-                    },
-                }),
-                { status: 200 }
+        await withFakeTimers(async () => {
+            const fetch: BrowserFetch = async () =>
+                new Response(
+                    JSON.stringify({
+                        results: {
+                            retry: { result: 'retry' },
+                            drop: { result: 'drop', details: 'invalid event' },
+                        },
+                    }),
+                    { status: 200 }
+                )
+
+            const delivery = sendCaptureV1Batches(
+                runtime(fetch),
+                [message({ uuid: 'accepted' }), message({ uuid: 'retry' }), message({ uuid: 'drop' })],
+                '1.2.3'
             )
+            await vi.advanceTimersByTimeAsync(25_000)
+            const result = await delivery
 
-        const result = await sendCaptureV1Batch(
-            runtime(fetch),
-            [message({ uuid: 'accepted' }), message({ uuid: 'retry' }), message({ uuid: 'drop' })],
-            '1.2.3',
-            { maxAttempts: 1 }
-        )
-
-        expect(result.retry).toEqual(['retry'])
-        expect(result.drops).toEqual([{ uuid: 'drop', details: 'invalid event' }])
-        expect(result.error).toBeInstanceOf(Error)
+            expect(result.retry).toEqual(['retry'])
+            expect(result.drops).toEqual([{ uuid: 'drop', details: 'invalid event' }])
+            expect(result.error).toBeInstanceOf(Error)
+        })
     })
 
     it.each([
         ['missing Fetch', undefined],
         ['a rejected Fetch', (() => Promise.reject(new Error('offline'))) as BrowserFetch],
     ])('contains %s failures', async (_label, fetch) => {
-        await expect(
-            sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3', { maxAttempts: 1 })
-        ).resolves.toMatchObject({
-            statusCode: 0,
-            retry: ['event-uuid'],
-            drops: [],
-            error: expect.anything(),
+        await withFakeTimers(async () => {
+            const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
+            await vi.advanceTimersByTimeAsync(25_000)
+            await expect(delivery).resolves.toMatchObject({
+                statusCode: 0,
+                retry: ['event-uuid'],
+                drops: [],
+                error: expect.anything(),
+            })
         })
     })
 
@@ -662,7 +662,7 @@ describe('Capture Analytics V1', () => {
     ])('treats %s in a 2xx response as a terminal failure', async (_label, body) => {
         const fetch: BrowserFetch = async () => new Response(body, { status: 200 })
 
-        await expect(sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3')).resolves.toMatchObject({
+        await expect(sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')).resolves.toMatchObject({
             statusCode: 200,
             retry: [],
             drops: [],
@@ -670,15 +670,20 @@ describe('Capture Analytics V1', () => {
         })
     })
 
-    it.each([408, 500, 502, 503, 504])('classifies HTTP %s as retryable without retrying yet', async (status) => {
-        const fetch: BrowserFetch = async () => new Response('{}', { status })
+    it.each([408, 500, 502, 503, 504])('classifies HTTP %s as retryable and exhausts retries', async (status) => {
+        await withFakeTimers(async () => {
+            const fetch = vi.fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>(
+                async () => new Response('{}', { status })
+            )
+            const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
+            await vi.advanceTimersByTimeAsync(25_000)
 
-        await expect(
-            sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3', { maxAttempts: 1 })
-        ).resolves.toMatchObject({
-            statusCode: status,
-            retry: ['event-uuid'],
-            drops: [],
+            await expect(delivery).resolves.toMatchObject({
+                statusCode: status,
+                retry: ['event-uuid'],
+                drops: [],
+            })
+            expect(fetch).toHaveBeenCalledTimes(4)
         })
     })
 
@@ -687,7 +692,7 @@ describe('Capture Analytics V1', () => {
             .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
             .mockResolvedValue(new Response('{}', { status }))
 
-        await expect(sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3')).resolves.toMatchObject({
+        await expect(sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')).resolves.toMatchObject({
             statusCode: status,
             retry: [],
             drops: [],
@@ -700,147 +705,142 @@ describe('Capture Analytics V1', () => {
         [429, []],
         [503, ['event-uuid']],
     ])('preserves HTTP %s classification when reading its body fails', async (status, retry) => {
-        const fetch: BrowserFetch = async () =>
-            ({
-                ok: false,
-                status,
-                text: () => Promise.reject(new Error('body stream failed')),
-            }) as Response
+        await withFakeTimers(async () => {
+            const fetch: BrowserFetch = async () =>
+                ({
+                    ok: false,
+                    status,
+                    headers: new Headers(),
+                    text: () => Promise.reject(new Error('body stream failed')),
+                }) as Response
 
-        await expect(
-            sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3', { maxAttempts: 1 })
-        ).resolves.toMatchObject({
-            statusCode: status,
-            retry,
-            drops: [],
-            error: expect.anything(),
+            const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
+            await vi.advanceTimersByTimeAsync(25_000)
+            await expect(delivery).resolves.toMatchObject({
+                statusCode: status,
+                retry,
+                drops: [],
+                error: expect.anything(),
+            })
         })
     })
 
     it.each([200, 503])('retries HTTP %s when reading its body fails', async (status) => {
-        const failedBodyResponse = {
-            status,
-            headers: new Headers(),
-            text: () => Promise.reject(new Error('body stream failed')),
-        } as Response
-        const fetch = vi
-            .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
-            .mockResolvedValueOnce(failedBodyResponse)
-            .mockResolvedValueOnce(new Response('{"results":{}}', { status: 200 }))
-        const sleep = vi.fn().mockResolvedValue(undefined)
+        await withFakeTimers(async () => {
+            const failedBodyResponse = {
+                status,
+                headers: new Headers(),
+                text: () => Promise.reject(new Error('body stream failed')),
+            } as Response
+            const fetch = vi
+                .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
+                .mockResolvedValueOnce(failedBodyResponse)
+                .mockResolvedValueOnce(new Response('{"results":{}}', { status: 200 }))
 
-        const result = await sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3', {
-            maxAttempts: 2,
-            sleep,
-            random: () => 0.5,
+            const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
+            await vi.advanceTimersByTimeAsync(2_999)
+            expect(fetch).toHaveBeenCalledTimes(1)
+            await vi.advanceTimersByTimeAsync(1)
+            const result = await delivery
+
+            expect(fetch).toHaveBeenCalledTimes(2)
+            expect(result).toMatchObject({ statusCode: 200, retry: [], drops: [] })
         })
-
-        expect(fetch).toHaveBeenCalledTimes(2)
-        expect(sleep).toHaveBeenCalledWith(3_000)
-        expect(result).toMatchObject({ statusCode: 200, retry: [], drops: [] })
     })
 
     it('retries only instructed events while preserving logical batch metadata', async () => {
-        const requests: RequestInit[] = []
-        const fetch: BrowserFetch = async (_input, init = {}) => {
-            requests.push(init)
-            return requests.length === 1
-                ? new Response(
-                      JSON.stringify({
-                          results: {
-                              accepted: { result: 'ok' },
-                              retry: { result: 'retry' },
-                              drop: { result: 'drop', details: 'invalid event' },
-                          },
-                      }),
-                      { status: 200 }
-                  )
-                : new Response(JSON.stringify({ results: { retry: { result: 'ok' } } }), { status: 200 })
-        }
-        const times = [
-            Date.parse('2026-01-01T00:00:00.000Z'),
-            Date.parse('2026-01-01T00:00:01.000Z'),
-            Date.parse('2026-01-01T00:00:02.000Z'),
-        ]
-        const sleep = vi.fn().mockResolvedValue(undefined)
+        await withFakeTimers(
+            async () => {
+                const requests: RequestInit[] = []
+                const fetch: BrowserFetch = async (_input, init = {}) => {
+                    requests.push(init)
+                    return requests.length === 1
+                        ? new Response(
+                              JSON.stringify({
+                                  results: {
+                                      accepted: { result: 'ok' },
+                                      retry: { result: 'retry' },
+                                      drop: { result: 'drop', details: 'invalid event' },
+                                  },
+                              }),
+                              { status: 200 }
+                          )
+                        : new Response(JSON.stringify({ results: { retry: { result: 'ok' } } }), { status: 200 })
+                }
 
-        const result = await sendCaptureV1Batch(
-            runtime(fetch),
-            [message({ uuid: 'accepted' }), message({ uuid: 'retry' }), message({ uuid: 'drop' })],
-            '1.2.3',
-            {
-                now: () => times.shift() ?? 0,
-                random: () => 0.5,
-                sleep,
-                generateRequestId: () => 'request-id',
-            }
+                const delivery = sendCaptureV1Batches(
+                    runtime(fetch),
+                    [message({ uuid: 'accepted' }), message({ uuid: 'retry' }), message({ uuid: 'drop' })],
+                    '1.2.3'
+                )
+                await vi.advanceTimersByTimeAsync(2_999)
+                expect(requests).toHaveLength(1)
+                await vi.advanceTimersByTimeAsync(1)
+                const result = await delivery
+
+                expect(requests).toHaveLength(2)
+                const firstBody = JSON.parse(String(requests[0]?.body)) as {
+                    created_at: string
+                    batch: CaptureV1Message[]
+                }
+                const secondBody = JSON.parse(String(requests[1]?.body)) as typeof firstBody
+                expect(firstBody.batch.map(({ uuid }) => uuid)).toEqual(['accepted', 'retry', 'drop'])
+                expect(secondBody.batch.map(({ uuid }) => uuid)).toEqual(['retry'])
+                expect(secondBody.created_at).toBe(firstBody.created_at)
+                expect(secondBody.batch[0]).toMatchObject(firstBody.batch[1] ?? {})
+
+                const firstHeaders = requests[0]?.headers as Record<string, string>
+                const secondHeaders = requests[1]?.headers as Record<string, string>
+                expect(firstHeaders['PostHog-Request-Id']).toBeTruthy()
+                expect(secondHeaders['PostHog-Request-Id']).toBe(firstHeaders['PostHog-Request-Id'])
+                expect(firstHeaders['PostHog-Attempt']).toBe('1')
+                expect(secondHeaders['PostHog-Attempt']).toBe('2')
+                expect(firstHeaders['PostHog-Request-Timestamp']).not.toBe(secondHeaders['PostHog-Request-Timestamp'])
+                expect(result.retry).toEqual([])
+                expect(result.drops).toEqual([{ uuid: 'drop', details: 'invalid event' }])
+                expect(result.outcomes).toEqual({
+                    accepted: { result: 'ok' },
+                    retry: { result: 'ok' },
+                    drop: { result: 'drop', details: 'invalid event' },
+                })
+                expect(result.error).toBeInstanceOf(Error)
+                expect(result.terminalError).toBeUndefined()
+            },
+            { now: Date.parse('2026-01-01T00:00:00.000Z') }
         )
-
-        expect(requests).toHaveLength(2)
-        const firstBody = JSON.parse(String(requests[0]?.body)) as {
-            created_at: string
-            batch: CaptureV1Message[]
-        }
-        const secondBody = JSON.parse(String(requests[1]?.body)) as typeof firstBody
-        expect(firstBody.batch.map(({ uuid }) => uuid)).toEqual(['accepted', 'retry', 'drop'])
-        expect(secondBody.batch.map(({ uuid }) => uuid)).toEqual(['retry'])
-        expect(secondBody.created_at).toBe(firstBody.created_at)
-        expect(secondBody.batch[0]).toMatchObject(firstBody.batch[1] ?? {})
-
-        const firstHeaders = requests[0]?.headers as Record<string, string>
-        const secondHeaders = requests[1]?.headers as Record<string, string>
-        expect(firstHeaders['PostHog-Request-Id']).toBe('request-id')
-        expect(secondHeaders['PostHog-Request-Id']).toBe('request-id')
-        expect(firstHeaders['PostHog-Attempt']).toBe('1')
-        expect(secondHeaders['PostHog-Attempt']).toBe('2')
-        expect(firstHeaders['PostHog-Request-Timestamp']).not.toBe(secondHeaders['PostHog-Request-Timestamp'])
-        expect(sleep).toHaveBeenCalledWith(3_000)
-        expect(result.retry).toEqual([])
-        expect(result.drops).toEqual([{ uuid: 'drop', details: 'invalid event' }])
-        expect(result.outcomes).toEqual({
-            accepted: { result: 'ok' },
-            retry: { result: 'ok' },
-            drop: { result: 'drop', details: 'invalid event' },
-        })
-        expect(result.error).toBeInstanceOf(Error)
-        expect(result.terminalError).toBeUndefined()
     })
 
     it.each([408, 500, 502, 503, 504])('retries transient HTTP %s and then succeeds', async (status) => {
-        const fetch = vi
-            .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
-            .mockResolvedValueOnce(new Response('{}', { status }))
-            .mockResolvedValueOnce(new Response('{"results":{}}', { status: 200 }))
-        const sleep = vi.fn().mockResolvedValue(undefined)
+        await withFakeTimers(async () => {
+            const fetch = vi
+                .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
+                .mockResolvedValueOnce(new Response('{}', { status }))
+                .mockResolvedValueOnce(new Response('{"results":{}}', { status: 200 }))
 
-        const result = await sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3', {
-            maxAttempts: 2,
-            sleep,
-            random: () => 0.5,
+            const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
+            await vi.advanceTimersByTimeAsync(3_000)
+            const result = await delivery
+
+            expect(fetch).toHaveBeenCalledTimes(2)
+            expect(result).toMatchObject({ statusCode: 200, retry: [], drops: [] })
+            expect(result).not.toHaveProperty('error')
         })
-
-        expect(fetch).toHaveBeenCalledTimes(2)
-        expect(sleep).toHaveBeenCalledWith(3_000)
-        expect(result).toMatchObject({ statusCode: 200, retry: [], drops: [] })
-        expect(result).not.toHaveProperty('error')
     })
 
     it('retries a transport failure and then succeeds', async () => {
-        const fetch = vi
-            .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
-            .mockRejectedValueOnce(new Error('offline'))
-            .mockResolvedValueOnce(new Response('{"results":{}}', { status: 200 }))
-        const sleep = vi.fn().mockResolvedValue(undefined)
+        await withFakeTimers(async () => {
+            const fetch = vi
+                .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
+                .mockRejectedValueOnce(new Error('offline'))
+                .mockResolvedValueOnce(new Response('{"results":{}}', { status: 200 }))
 
-        const result = await sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3', {
-            maxAttempts: 2,
-            sleep,
-            random: () => 0.5,
+            const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
+            await vi.advanceTimersByTimeAsync(3_000)
+            const result = await delivery
+
+            expect(fetch).toHaveBeenCalledTimes(2)
+            expect(result).toMatchObject({ statusCode: 200, retry: [], drops: [] })
         })
-
-        expect(fetch).toHaveBeenCalledTimes(2)
-        expect(sleep).toHaveBeenCalledWith(3_000)
-        expect(result).toMatchObject({ statusCode: 200, retry: [], drops: [] })
     })
 
     it.each([
@@ -848,19 +848,22 @@ describe('Capture Analytics V1', () => {
         [0.5, 3_000],
         [1, 4_500],
     ])('applies bounded jitter for random value %s', async (randomValue, expectedDelay) => {
-        const fetch = vi
-            .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
-            .mockResolvedValueOnce(new Response('{}', { status: 503 }))
-            .mockResolvedValueOnce(new Response('{"results":{}}', { status: 200 }))
-        const sleep = vi.fn().mockResolvedValue(undefined)
+        await withFakeTimers(
+            async () => {
+                const fetch = vi
+                    .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
+                    .mockResolvedValueOnce(new Response('{}', { status: 503 }))
+                    .mockResolvedValueOnce(new Response('{"results":{}}', { status: 200 }))
 
-        await sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3', {
-            maxAttempts: 2,
-            sleep,
-            random: () => randomValue,
-        })
-
-        expect(sleep).toHaveBeenCalledWith(expectedDelay)
+                const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
+                await vi.advanceTimersByTimeAsync(expectedDelay - 1)
+                expect(fetch).toHaveBeenCalledTimes(1)
+                await vi.advanceTimersByTimeAsync(1)
+                await delivery
+                expect(fetch).toHaveBeenCalledTimes(2)
+            },
+            { random: randomValue }
+        )
     })
 
     it.each([
@@ -885,196 +888,168 @@ describe('Capture Analytics V1', () => {
             20_000,
         ],
     ] as const)('honors %s', async (_label, firstResponse, now, expectedDelay) => {
-        const fetch = vi
-            .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
-            .mockResolvedValueOnce(firstResponse())
-            .mockResolvedValueOnce(new Response('{"results":{}}', { status: 200 }))
-        const sleep = vi.fn().mockResolvedValue(undefined)
+        await withFakeTimers(
+            async () => {
+                const fetch = vi
+                    .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
+                    .mockResolvedValueOnce(firstResponse())
+                    .mockResolvedValueOnce(new Response('{"results":{}}', { status: 200 }))
 
-        await sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3', {
-            maxAttempts: 2,
-            now: () => now,
-            sleep,
-            random: () => 0.5,
-        })
-
-        expect(sleep).toHaveBeenCalledWith(expectedDelay)
+                const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
+                await vi.advanceTimersByTimeAsync(expectedDelay - 1)
+                expect(fetch).toHaveBeenCalledTimes(1)
+                await vi.advanceTimersByTimeAsync(1)
+                await delivery
+                expect(fetch).toHaveBeenCalledTimes(2)
+            },
+            { now }
+        )
     })
 
     it('ignores an overflowing Retry-After value', async () => {
-        const fetch = vi
-            .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
-            .mockResolvedValueOnce(
-                new Response('{}', { status: 503, headers: { 'Retry-After': `9${'0'.repeat(305)}` } })
+        await withFakeTimers(async () => {
+            const fetch = vi
+                .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
+                .mockResolvedValueOnce(
+                    new Response('{}', { status: 503, headers: { 'Retry-After': `9${'0'.repeat(305)}` } })
+                )
+                .mockResolvedValueOnce(new Response('{"results":{}}', { status: 200 }))
+
+            const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
+            await vi.advanceTimersByTimeAsync(2_999)
+            expect(fetch).toHaveBeenCalledTimes(1)
+            await vi.advanceTimersByTimeAsync(1)
+            await delivery
+            expect(fetch).toHaveBeenCalledTimes(2)
+        })
+    })
+
+    it('clamps Retry-After to the 30s maximum backoff', async () => {
+        await withFakeTimers(async () => {
+            const fetch = vi
+                .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
+                .mockResolvedValueOnce(new Response('{}', { status: 503, headers: { 'Retry-After': '120' } }))
+                .mockResolvedValueOnce(new Response('{"results":{}}', { status: 200 }))
+
+            const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
+            await vi.advanceTimersByTimeAsync(29_999)
+            expect(fetch).toHaveBeenCalledTimes(1)
+            await vi.advanceTimersByTimeAsync(1)
+            await delivery
+            expect(fetch).toHaveBeenCalledTimes(2)
+        })
+    })
+
+    it('surfaces only the remaining UUIDs after 4-attempt retry exhaustion with exponential backoff', async () => {
+        await withFakeTimers(async () => {
+            const timestamps: number[] = []
+            const requests: RequestInit[] = []
+            const fetch: BrowserFetch = async (_input, init = {}) => {
+                timestamps.push(Date.now())
+                requests.push(init)
+                return new Response('{"results":{"retry":{"result":"retry"}}}', { status: 200 })
+            }
+
+            const delivery = sendCaptureV1Batches(
+                runtime(fetch),
+                [message({ uuid: 'accepted' }), message({ uuid: 'retry' })],
+                '1.2.3'
             )
-            .mockResolvedValueOnce(new Response('{"results":{}}', { status: 200 }))
-        const sleep = vi.fn().mockResolvedValue(undefined)
+            await vi.advanceTimersByTimeAsync(3_000 + 6_000 + 12_000)
+            const result = await delivery
 
-        await sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3', {
-            maxAttempts: 2,
-            sleep,
-            random: () => 0.5,
+            expect(requests).toHaveLength(4)
+            expect(
+                requests.map(({ body }) =>
+                    (JSON.parse(String(body)) as { batch: CaptureV1Message[] }).batch.map(({ uuid }) => uuid)
+                )
+            ).toEqual([['accepted', 'retry'], ['retry'], ['retry'], ['retry']])
+            expect(timestamps.slice(1).map((t, i) => t - timestamps[i]!)).toEqual([3_000, 6_000, 12_000])
+            expect(result.retry).toEqual(['retry'])
+            expect(result.error).toBeInstanceOf(Error)
         })
-
-        expect(sleep).toHaveBeenCalledWith(3_000)
-    })
-
-    it('clamps Retry-After to the maximum backoff', async () => {
-        const fetch = vi
-            .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
-            .mockResolvedValueOnce(new Response('{}', { status: 503, headers: { 'Retry-After': '120' } }))
-            .mockResolvedValueOnce(new Response('{"results":{}}', { status: 200 }))
-        const sleep = vi.fn().mockResolvedValue(undefined)
-
-        await sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3', {
-            maxAttempts: 2,
-            maxBackoffMs: 30_000,
-            sleep,
-            random: () => 0.5,
-        })
-
-        expect(sleep).toHaveBeenCalledWith(30_000)
-    })
-
-    it('surfaces only the remaining UUIDs after retry exhaustion', async () => {
-        const requests: RequestInit[] = []
-        const fetch: BrowserFetch = async (_input, init = {}) => {
-            requests.push(init)
-            return new Response('{"results":{"retry":{"result":"retry"}}}', { status: 200 })
-        }
-        const sleep = vi.fn().mockResolvedValue(undefined)
-
-        const result = await sendCaptureV1Batch(
-            runtime(fetch),
-            [message({ uuid: 'accepted' }), message({ uuid: 'retry' })],
-            '1.2.3',
-            { maxAttempts: 3, initialRetryDelayMs: 100, sleep, random: () => 0.5 }
-        )
-
-        expect(requests).toHaveLength(3)
-        expect(
-            requests.map(({ body }) =>
-                (JSON.parse(String(body)) as { batch: CaptureV1Message[] }).batch.map(({ uuid }) => uuid)
-            )
-        ).toEqual([['accepted', 'retry'], ['retry'], ['retry']])
-        expect(sleep.mock.calls).toEqual([[100], [200]])
-        expect(result.retry).toEqual(['retry'])
-        expect(result.error).toBeInstanceOf(Error)
-    })
-
-    it.each([
-        [Number.NaN, 4],
-        [Number.POSITIVE_INFINITY, 4],
-        [-1, 1],
-        [2.9, 2],
-    ])('normalizes an attempt budget of %s to %s attempts', async (maxAttempts, expectedAttempts) => {
-        const fetch = vi
-            .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
-            .mockResolvedValue(new Response('{}', { status: 503 }))
-
-        await sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3', {
-            maxAttempts,
-            initialRetryDelayMs: 0,
-            maxBackoffMs: 0,
-            elapsedNow: () => 0,
-            sleep: async () => {},
-        })
-
-        expect(fetch).toHaveBeenCalledTimes(expectedAttempts)
-    })
-
-    it('always makes one attempt when the attempt budget is zero', async () => {
-        const fetch = vi
-            .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
-            .mockResolvedValue(new Response('{}', { status: 503 }))
-        const sleep = vi.fn().mockResolvedValue(undefined)
-
-        const result = await sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3', { maxAttempts: 0, sleep })
-
-        expect(fetch).toHaveBeenCalledTimes(1)
-        expect(sleep).not.toHaveBeenCalled()
-        expect(result.retry).toEqual(['event-uuid'])
     })
 
     it('stops before backoff when retry permission is revoked', async () => {
-        let canRetry = true
-        const fetch = vi.fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>().mockImplementation(async () => {
-            canRetry = false
-            return new Response('{}', { status: 503 })
-        })
-        const sleep = vi.fn().mockResolvedValue(undefined)
+        await withFakeTimers(async () => {
+            let canRetry = true
+            const fetch = vi.fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>().mockImplementation(async () => {
+                canRetry = false
+                return new Response('{}', { status: 503 })
+            })
 
-        const result = await sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3', {
-            sleep,
-            canRetry: () => canRetry,
-        })
+            const result = await sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3', {
+                canRetry: () => canRetry,
+            })
 
-        expect(fetch).toHaveBeenCalledTimes(1)
-        expect(sleep).not.toHaveBeenCalled()
-        expect(result.retry).toEqual(['event-uuid'])
-        expect(result.error).toBeInstanceOf(Error)
+            expect(fetch).toHaveBeenCalledTimes(1)
+            expect(vi.getTimerCount()).toBe(0)
+            expect(result.retry).toEqual(['event-uuid'])
+            expect(result.error).toBeInstanceOf(Error)
+        })
     })
 
     it('rechecks retry permission after backoff', async () => {
-        let canRetry = true
-        const fetch = vi
-            .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
-            .mockResolvedValue(new Response('{}', { status: 503 }))
-        const sleep = vi.fn().mockImplementation(async () => {
-            canRetry = false
-        })
+        await withFakeTimers(async () => {
+            let canRetry = true
+            const fetch = vi
+                .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
+                .mockResolvedValue(new Response('{}', { status: 503 }))
 
-        const result = await sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3', {
-            sleep,
-            canRetry: () => canRetry,
-        })
-
-        expect(fetch).toHaveBeenCalledTimes(1)
-        expect(sleep).toHaveBeenCalledTimes(1)
-        expect(result.retry).toEqual(['event-uuid'])
-        expect(result.error).toBeInstanceOf(Error)
-    })
-
-    it('aborts a request that stalls before response headers', async () => {
-        vi.useFakeTimers()
-        try {
-            let signal: AbortSignal | undefined
-            const fetch = vi.fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>().mockImplementation(
-                async (_input, init = {}) =>
-                    new Promise<Response>((_resolve, reject) => {
-                        signal = init.signal ?? undefined
-                        if (signal) {
-                            signal.onabort = () => reject(new Error('Fetch observed abort'))
-                        }
-                    })
-            )
-
-            const delivery = sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3', {
-                maxAttempts: 1,
-                requestTimeoutMs: 1_000,
-                maxElapsedMs: 5_000,
+            const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3', {
+                canRetry: () => canRetry,
             })
-            await vi.advanceTimersByTimeAsync(999)
-            expect(fetch).toHaveBeenCalledTimes(1)
-
-            await vi.advanceTimersByTimeAsync(1)
+            await vi.advanceTimersByTimeAsync(1_000)
+            canRetry = false
+            await vi.advanceTimersByTimeAsync(2_000)
             const result = await delivery
 
-            expect(signal?.aborted).toBe(true)
-            expect(result).toMatchObject({ statusCode: 0, retry: ['event-uuid'], error: expect.anything() })
-            expect(result.error).toMatchObject({
-                name: 'AbortError',
-                message: 'Capture V1 request timed out waiting for response headers after 1000ms',
-            })
-            expect(vi.getTimerCount()).toBe(0)
-        } finally {
-            vi.useRealTimers()
-        }
+            expect(fetch).toHaveBeenCalledTimes(1)
+            expect(result.retry).toEqual(['event-uuid'])
+            expect(result.error).toBeInstanceOf(Error)
+        })
+    })
+
+    it('aborts a request that stalls before response headers after 10s', async () => {
+        await withFakeTimers(
+            async () => {
+                let signal: AbortSignal | undefined
+                const fetch = vi.fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>().mockImplementation(
+                    async (_input, init = {}) =>
+                        new Promise<Response>((_resolve, reject) => {
+                            signal = init.signal ?? undefined
+                            if (signal) {
+                                signal.onabort = () => reject(new Error('Fetch observed abort'))
+                            }
+                        })
+                )
+
+                const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
+                await vi.advanceTimersByTimeAsync(9_999)
+                expect(fetch).toHaveBeenCalledTimes(1)
+                expect(signal?.aborted).toBe(false)
+
+                await vi.advanceTimersByTimeAsync(1)
+                expect(signal?.aborted).toBe(true)
+
+                // Exhaust remaining 3 attempts (random=0 -> 1.5s, 3s, 6s delays; 4*10s + 10.5s = 50.5s < 60s).
+                await vi.advanceTimersByTimeAsync(41_000)
+                const result = await delivery
+
+                expect(fetch).toHaveBeenCalledTimes(4)
+                expect(result).toMatchObject({ statusCode: 0, retry: ['event-uuid'], error: expect.anything() })
+                expect(result.error).toMatchObject({
+                    name: 'AbortError',
+                    message: 'Capture V1 request timed out waiting for response headers after 10000ms',
+                })
+                expect(vi.getTimerCount()).toBe(0)
+            },
+            { random: 0 }
+        )
     })
 
     it('cancels an active request when the owning lane aborts', async () => {
-        vi.useFakeTimers()
-        try {
+        await withFakeTimers(async () => {
             const controller = new AbortController()
             let requestSignal: AbortSignal | undefined
             const fetch = vi.fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>().mockImplementation(
@@ -1087,10 +1062,7 @@ describe('Capture Analytics V1', () => {
                     })
             )
 
-            const delivery = sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3', {
-                maxAttempts: 4,
-                requestTimeoutMs: 10_000,
-                maxElapsedMs: 60_000,
+            const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3', {
                 signal: controller.signal,
             })
             await vi.advanceTimersByTimeAsync(0)
@@ -1102,14 +1074,11 @@ describe('Capture Analytics V1', () => {
             expect(result.retry).toEqual(['event-uuid'])
             expect(result.error).toHaveProperty('message', 'Capture V1 retry was cancelled')
             expect(vi.getTimerCount()).toBe(0)
-        } finally {
-            vi.useRealTimers()
-        }
+        })
     })
 
     it('cancels the body when an injected Fetch resolves after its timeout', async () => {
-        vi.useFakeTimers()
-        try {
+        await withFakeTimers(async () => {
             let resolveFetch: ((response: Response) => void) | undefined
             const fetch = vi.fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>().mockImplementation(
                 () =>
@@ -1117,13 +1086,11 @@ describe('Capture Analytics V1', () => {
                         resolveFetch = resolve
                     })
             )
-
-            const delivery = sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3', {
-                maxAttempts: 1,
-                requestTimeoutMs: 1_000,
-                maxElapsedMs: 5_000,
+            let checks = 0
+            const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3', {
+                canRetry: () => ++checks <= 2,
             })
-            await vi.advanceTimersByTimeAsync(1_000)
+            await vi.advanceTimersByTimeAsync(10_000)
             await delivery
 
             const cancel = vi.fn().mockResolvedValue(undefined)
@@ -1132,14 +1099,11 @@ describe('Capture Analytics V1', () => {
 
             expect(cancel).toHaveBeenCalledTimes(1)
             expect(vi.getTimerCount()).toBe(0)
-        } finally {
-            vi.useRealTimers()
-        }
+        })
     })
 
-    it('retries when reading a successful response body times out', async () => {
-        vi.useFakeTimers()
-        try {
+    it('retries when reading a successful response body times out at 10s', async () => {
+        await withFakeTimers(async () => {
             const cancel = vi.fn().mockResolvedValue(undefined)
             const stalledResponse = {
                 status: 200,
@@ -1151,133 +1115,104 @@ describe('Capture Analytics V1', () => {
                 .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
                 .mockResolvedValueOnce(stalledResponse)
                 .mockResolvedValueOnce(new Response('{"results":{}}', { status: 200 }))
-            const sleep = vi.fn().mockResolvedValue(undefined)
 
-            const delivery = sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3', {
-                maxAttempts: 2,
-                requestTimeoutMs: 1_000,
-                maxElapsedMs: 5_000,
-                sleep,
-                random: () => 0.5,
-            })
-            await vi.advanceTimersByTimeAsync(1_000)
+            const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
+            await vi.advanceTimersByTimeAsync(10_000 + 3_000)
             const result = await delivery
 
             expect(cancel).toHaveBeenCalledTimes(1)
             expect(fetch).toHaveBeenCalledTimes(2)
-            expect(sleep).toHaveBeenCalledWith(3_000)
             expect(result).toMatchObject({ statusCode: 200, retry: [], drops: [] })
             expect(vi.getTimerCount()).toBe(0)
-        } finally {
-            vi.useRealTimers()
-        }
+        })
     })
 
-    it('clamps an attempt timeout to the remaining elapsed budget', async () => {
-        vi.useFakeTimers()
-        try {
+    it('clamps an attempt timeout to the remaining 60s elapsed budget', async () => {
+        await withFakeTimers(async () => {
+            // Two 29s Retry-After backoffs leave 2s of the 60s elapsed budget for attempt 3.
             const fetch = vi
                 .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
-                .mockImplementation(async () => new Promise<Response>(() => {}))
+                .mockResolvedValueOnce(new Response('{}', { status: 503, headers: { 'Retry-After': '29' } }))
+                .mockResolvedValueOnce(new Response('{}', { status: 503, headers: { 'Retry-After': '29' } }))
+                .mockImplementationOnce(async () => new Promise<Response>(() => {}))
 
-            const delivery = sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3', {
-                maxAttempts: 1,
-                requestTimeoutMs: 1_000,
-                maxElapsedMs: 500,
-            })
-            await vi.advanceTimersByTimeAsync(499)
-            expect(fetch).toHaveBeenCalledTimes(1)
-
+            const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
+            await vi.advanceTimersByTimeAsync(58_000)
+            expect(fetch).toHaveBeenCalledTimes(3)
+            await vi.advanceTimersByTimeAsync(1_999)
+            expect(vi.getTimerCount()).toBeGreaterThan(0)
             await vi.advanceTimersByTimeAsync(1)
             const result = await delivery
 
-            expect(result.error).toMatchObject({ name: 'AbortError' })
-            expect(result.error).toBeInstanceOf(Error)
-            expect((result.error as Error).message).toMatch(/after 49\d(?:\.\d+)?ms$/)
+            expect(result.retry).toEqual(['event-uuid'])
+            expect(result.error).toHaveProperty('message', 'Capture V1 exhausted its elapsed retry budget')
             expect(vi.getTimerCount()).toBe(0)
-        } finally {
-            vi.useRealTimers()
-        }
+        })
     })
 
-    it('does not start Fetch when request setup exhausts the elapsed budget', async () => {
-        let elapsed = 0
-        const fetch = vi.fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
-        const properties = {
-            nested: {
-                toJSON: () => {
-                    elapsed = 100
-                    return {}
-                },
-            },
-        }
-
-        const result = await sendCaptureV1Batch(runtime(fetch), [message({ properties })], '1.2.3', {
-            maxElapsedMs: 50,
-            elapsedNow: () => elapsed,
-        })
-
-        expect(fetch).not.toHaveBeenCalled()
-        expect(result.retry).toEqual(['event-uuid'])
-        expect(result.error).toHaveProperty('message', 'Capture V1 exhausted its elapsed retry budget')
-    })
-
-    it('does not start a backoff that would consume the remaining elapsed budget', async () => {
-        const fetch = vi
-            .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
-            .mockResolvedValue(new Response('{}', { status: 503, headers: { 'Retry-After': '10' } }))
-        const sleep = vi.fn().mockResolvedValue(undefined)
-
-        const result = await sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3', {
-            maxElapsedMs: 5_000,
-            elapsedNow: () => 0,
-            sleep,
-            random: () => 0.5,
-        })
-
-        expect(fetch).toHaveBeenCalledTimes(1)
-        expect(sleep).not.toHaveBeenCalled()
-        expect(result.retry).toEqual(['event-uuid'])
-        expect(result.error).toHaveProperty('message', 'Capture V1 exhausted its elapsed retry budget')
-    })
-
-    it('does not start another attempt after backoff exhausts the elapsed budget', async () => {
-        let elapsed = 0
-        const fetch = vi
-            .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
-            .mockResolvedValue(new Response('{}', { status: 503 }))
-        const sleep = vi.fn().mockImplementation(async () => {
-            elapsed = 5_000
-        })
-
-        const result = await sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3', {
-            maxElapsedMs: 4_000,
-            elapsedNow: () => elapsed,
-            sleep,
-            random: () => 0.5,
-        })
-
-        expect(sleep).toHaveBeenCalledWith(3_000)
-        expect(fetch).toHaveBeenCalledTimes(1)
-        expect(result.retry).toEqual(['event-uuid'])
-        expect(result.error).toHaveProperty('message', 'Capture V1 exhausted its elapsed retry budget')
-    })
-
-    it('contains backoff failures', async () => {
-        const fetch: BrowserFetch = async () => new Response('{}', { status: 503 })
-
-        await expect(
-            sendCaptureV1Batch(runtime(fetch), [message()], '1.2.3', {
-                sleep: () => Promise.reject(new Error('timer unavailable')),
+    it('does not start Fetch when request setup exhausts the 60s elapsed budget', async () => {
+        await withFakeTimers(async () => {
+            const fetch = vi.fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
+            vi.spyOn(gzip, 'nativeGzip').mockImplementation(async () => {
+                vi.setSystemTime(Date.now() + 61_000)
+                return new Blob([new Uint8Array([0])])
             })
-        ).resolves.toMatchObject({ retry: ['event-uuid'], error: expect.anything() })
+
+            const result = await sendCaptureV1Batches(
+                runtime(fetch),
+                [message({ properties: { value: 'x'.repeat(2_000) } })],
+                '1.2.3',
+                { compressionEnabled: true }
+            )
+
+            expect(fetch).not.toHaveBeenCalled()
+            expect(result.retry).toEqual(['event-uuid'])
+            expect(result.error).toHaveProperty('message', 'Capture V1 exhausted its elapsed retry budget')
+        })
+    })
+
+    it('does not start a backoff that would consume the remaining 60s elapsed budget', async () => {
+        await withFakeTimers(async () => {
+            const fetch = vi
+                .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
+                .mockResolvedValueOnce(new Response('{}', { status: 503, headers: { 'Retry-After': '30' } }))
+                .mockResolvedValueOnce(new Response('{}', { status: 503, headers: { 'Retry-After': '30' } }))
+
+            const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
+            await vi.advanceTimersByTimeAsync(30_000)
+            const result = await delivery
+
+            expect(fetch).toHaveBeenCalledTimes(2)
+            expect(vi.getTimerCount()).toBe(0)
+            expect(result.retry).toEqual(['event-uuid'])
+            expect(result.error).toHaveProperty('message', 'Capture V1 exhausted its elapsed retry budget')
+        })
+    })
+
+    it('does not start another attempt after backoff wakes past the 60s elapsed budget', async () => {
+        await withFakeTimers(async () => {
+            const fetch = vi
+                .fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
+                .mockResolvedValue(new Response('{}', { status: 503 }))
+
+            const delivery = sendCaptureV1Batches(runtime(fetch), [message()], '1.2.3')
+            await vi.advanceTimersByTimeAsync(1_000)
+            // Simulate system/tab sleep jumping the clock past the 60s budget before backoff finishes.
+            vi.setSystemTime(Date.now() + 60_000)
+            await vi.advanceTimersByTimeAsync(2_000)
+            const result = await delivery
+
+            expect(fetch).toHaveBeenCalledTimes(1)
+            expect(result.retry).toEqual(['event-uuid'])
+            expect(result.error).toHaveProperty('message', 'Capture V1 exhausted its elapsed retry budget')
+        })
     })
 
     it('contains serialization failures', async () => {
         const fetch = vi.fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>()
 
         await expect(
-            sendCaptureV1Batch(runtime(fetch), [message({ properties: { invalid: 1n } })], '1.2.3')
+            sendCaptureV1Batches(runtime(fetch), [message({ properties: { invalid: 1n } })], '1.2.3')
         ).resolves.toMatchObject({ statusCode: 0, retry: ['event-uuid'], error: expect.anything() })
         expect(fetch).not.toHaveBeenCalled()
     })
