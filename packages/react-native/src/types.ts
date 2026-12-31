@@ -291,9 +291,10 @@ export type PostHogSessionReplayConfig = {
    * launch's setting until this SDK sets the plugin up. After a launch that turned it off, a launch in which this SDK
    * never does that, such as one that stays on native screens, records no native requests.
    *
-   * If the native SDK still runs for another project when this client sets it up, `false` also turns off network
-   * recording in that project's replay (on iOS with `@posthog/react-native-plugin` `3.3.0` or later). A client only
-   * sets the native SDK up once the client that did so before has shut down, or after a JavaScript reload.
+   * On Android, if the native SDK still runs for another project when this client sets it up, `false` also turns off
+   * network recording in that project's replay, until a client of that project sets the native SDK up or the app
+   * restarts. A client only sets the native SDK up once the client that did so before has shut down, or after a
+   * JavaScript reload.
    *
    * @default true
    */
@@ -315,6 +316,8 @@ export type PostHogSessionReplayConfig = {
    * When enabled, JavaScript owns network request capture and native network recording is turned off at setup.
    * Requests that don't go through the global `fetch` or `XMLHttpRequest`, such as native image loads, are then
    * not recorded.
+   * After `reset()` or `resetSessionId()`, such as at logout, requests aren't recorded until the next captured event
+   * starts the new session.
    * On iOS this doesn't apply when app code sets up `PostHogSDK.shared` itself: native network recording
    * keeps the app's setting, and headers and bodies aren't captured. To turn native recording off, set
    * `sessionReplayConfig.captureNetworkTelemetry` to `false` in the app's `PostHogConfig`.
@@ -337,21 +340,25 @@ export type PostHogSessionReplayConfig = {
    * in this app launch. If they can't load, for example offline, no bodies are recorded unless a later load succeeds,
    * such as one from `reloadRemoteConfigAsync()`.
    * If your app decrypts responses in its own code, the decrypted body can be recorded, for example when a custom
-   * `fetch` returns its own kind of response object or `Response` subclass, or when the app replaces `clone()` or
-   * other response members. Use `maskCapturedNetworkRequest` to redact or drop it.
+   * `fetch` returns its own kind of response object or `Response` subclass, when a `Proxy` around a
+   * response gives another `body`, or when the app replaces `clone()` or other response members. Use
+   * `maskCapturedNetworkRequest` to redact or drop it.
    * Unless this client sets that callback, a body is redacted by default only if it seems to hold a card number, a US
    * SSN or a keyword from a fixed list, such as `password`, `secret`, `token` or `auth`. Other credential names,
    * such as `jwt` or `sessionId`, need the callback.
    * With `expo/fetch` and other fetches that don't use `XMLHttpRequest`, a request whose response body would be
    * captured is recorded only once your app reads or cancels that body. If it never does, nothing is recorded,
    * not even the URL, status or timing. With them, a body read with `json()` is recorded only if `json()` reads it
-   * through the response's own `text()`, as `expo/fetch` does. Response bodies of an `XMLHttpRequest` with
-   * `responseType` `'json'` aren't recorded.
+   * through the response's own `text()`, as `expo/fetch` does. If your app starts a second read of a response while
+   * another one is still in progress, its body isn't recorded, and `maskCapturedNetworkRequest` gets the request
+   * without it. Response bodies of an `XMLHttpRequest` with `responseType` `'json'` aren't recorded.
    * Request bodies are recorded only if they are a string, `URLSearchParams` or a buffer. `FormData`, `Blob`, file
    * and stream bodies aren't recorded.
    * When enabled, JavaScript owns network request capture and native network recording is turned off at setup.
    * Requests that don't go through the global `fetch` or `XMLHttpRequest`, such as native image loads, are then
    * not recorded.
+   * After `reset()` or `resetSessionId()`, such as at logout, requests aren't recorded until the next captured event
+   * starts the new session.
    * On iOS this doesn't apply when app code sets up `PostHogSDK.shared` itself: native network recording
    * keeps the app's setting, and headers and bodies aren't captured. To turn native recording off, set
    * `sessionReplayConfig.captureNetworkTelemetry` to `false` in the app's `PostHogConfig`.
@@ -370,15 +377,20 @@ export type PostHogSessionReplayConfig = {
    * Optional callback to sanitize or drop a captured replay network request before it crosses
    * the native bridge. Replaces the default body-content scrubber when supplied. Return `null`
    * or `undefined` to drop the record.
+   * Keep the types of `method`, `statusCode`, `duration` and `transferSize`. They aren't checked, so a wrong type,
+   * `NaN` or `Infinity` can show up as a wrong value in the replay.
+   * When too many bodies are waiting at once, a request whose body doesn't fit isn't recorded, and this callback doesn't
+   * get it.
    * It also applies to requests that another client of the same project records without a callback of its own. Their
    * bodies go through the default scrubber first.
    * When supplied, JavaScript owns network request capture and native network recording is turned off at setup.
    * Requests that don't go through the global `fetch` or `XMLHttpRequest`, such as native image loads, are then
    * not recorded.
-   * Native network recording is also turned off when the native SDK runs for another project, and stays off after this
-   * client shuts down, until a new client of that project sets the native SDK up. While a client with this callback is
-   * live, that new client must also set this option, `captureNetworkHeaders` or `captureNetworkBodies` for its replay to
-   * have network requests.
+   * After `reset()` or `resetSessionId()`, such as at logout, requests aren't recorded until the next captured event
+   * starts the new session.
+   * This callback covers only the replay of its own project. While the native SDK runs for another project, native
+   * network recording stays on there and this callback doesn't see its requests. The SDK then logs a warning. To turn
+   * native recording off, set `captureNetworkTelemetry` to `false` on the client of that project.
    * On iOS this doesn't apply when app code sets up `PostHogSDK.shared` itself: native network recording
    * keeps the app's setting, so this callback doesn't see those requests, and JavaScript headers and bodies
    * aren't captured. To turn native recording off, set `sessionReplayConfig.captureNetworkTelemetry` to
