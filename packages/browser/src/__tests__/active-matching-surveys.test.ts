@@ -168,6 +168,52 @@ describe('active matching survey subscriptions', () => {
         expect(callback).not.toHaveBeenCalled()
     })
 
+    it('keeps reporting surveys as not loaded when conditions change while a failed load backs off', async () => {
+        fixture(undefined)
+        delete state[SURVEYS]
+        const callback = vi.fn()
+        surveys.onActiveMatchingSurveysChanged(callback)
+        start()
+        await resolveRequest([], 500)
+        const failure = { isLoaded: false, error: 'Surveys API could not be loaded, status: 500' }
+        expect(callback.mock.calls).toEqual([[[], failure]])
+
+        surveys.markSurveyAsSeen('another-survey')
+        vi.advanceTimersByTime(0)
+        await flushRequests()
+
+        expect(requests).toHaveLength(0)
+        expect(callback.mock.calls).toEqual([[[], failure]])
+    })
+
+    it('does not replay the failure to late subscribers when conditions change while the load backs off', async () => {
+        fixture()
+        delete state[SURVEYS]
+        start()
+        surveys.getSurveys(() => {})
+        await resolveRequest([], 500)
+        const callback = vi.fn()
+        surveys.onActiveMatchingSurveysChanged(callback)
+
+        surveys.markSurveyAsSeen('another-survey')
+        vi.advanceTimersByTime(0)
+        await flushRequests()
+        expect(requests).toHaveLength(0)
+        expect(callback.mock.calls).toEqual([[[], { isLoaded: false }]])
+
+        // The callback subscribed before this failure, so it does get the error.
+        vi.advanceTimersByTime(5000)
+        surveys.getSurveys(() => {})
+        await resolveRequest([], 503)
+        surveys.markSurveyAsSeen('one-more-survey')
+        vi.advanceTimersByTime(0)
+        await flushRequests()
+        expect(callback.mock.calls).toEqual([
+            [[], { isLoaded: false }],
+            [[], { isLoaded: false, error: 'Surveys API could not be loaded, status: 503' }],
+        ])
+    })
+
     it('review regression: re-evaluates a repeated trigger after the URL changes', () => {
         const restricted = { ...eventSurvey, conditions: { ...eventSurvey.conditions, url: '/checkout' } }
         fixture([restricted])
