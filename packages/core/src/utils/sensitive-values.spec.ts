@@ -11,6 +11,20 @@ import {
 } from './sensitive-values'
 
 describe('sensitive-values', () => {
+  it('finds every number that anchoredCCRegex accepts in a text, for every four-digit prefix', () => {
+    for (let prefix = 0; prefix < 10000; prefix++) {
+      for (const length of [13, 14, 15, 16, 19]) {
+        const withoutCheckDigit = String(prefix)
+          .padStart(4, '0')
+          .padEnd(length - 1, '0')
+        const card = Array.from({ length: 10 }, (_, digit) => withoutCheckDigit + digit).find(passesLuhnCheck)!
+        if (anchoredCCRegex.test(card)) {
+          expect(containsCreditCardNumberInText(`pan=${card}`), card).toBe(true)
+        }
+      }
+    }
+  })
+
   describe('Mastercard 2-series (2221-2720)', () => {
     it.each([
       ['canonical 2223 sample', '2223003122003222'],

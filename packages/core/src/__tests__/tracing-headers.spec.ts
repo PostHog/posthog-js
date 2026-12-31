@@ -201,4 +201,60 @@ describe('patchFetchForTracingHeaders', () => {
     firstRestore()
     expect(globalAny.fetch).toBe(mockFetch)
   })
+
+  it('restore() stops the headers of a patch that another library wrapped, and unwraps it later', async () => {
+    const getDistinctId = vi.fn(() => 'd-1')
+    restore = patchFetchForTracingHeaders({ getDistinctId, getSessionId: () => 's-1' }, ['api.example.com'])
+    const patched = globalAny.fetch!
+    globalAny.fetch = (input, init) => patched(input, init)
+
+    restore()
+    await globalAny.fetch!('https://api.example.com/thing', { method: 'POST' })
+    expect(mockFetch.mock.calls).toEqual([['https://api.example.com/thing', { method: 'POST' }]])
+    expect(getDistinctId).not.toHaveBeenCalled()
+
+    globalAny.fetch = patched
+    restore()
+    expect(globalAny.fetch).toBe(mockFetch)
+  })
+
+  describe('when another library wraps fetch between two patches', () => {
+    let firstRestore: () => void
+    let thirdParty: typeof fetch
+
+    beforeEach(() => {
+      firstRestore = patchFetchForTracingHeaders(makeClient('d-old', 's-old'), ['api.example.com', 'old.example.com'])
+      const inner = globalAny.fetch!
+      thirdParty = (input, init) => inner(input, init)
+      globalAny.fetch = thirdParty
+      restore = patchFetchForTracingHeaders(makeClient('d-new', 's-new'), ['api.example.com'])
+    })
+
+    const sentDistinctId = async (url: string): Promise<string | null | undefined> => {
+      mockFetch.mockClear()
+      await globalAny.fetch!(url)
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+      return (mockFetch.mock.calls[0][1]?.headers as Headers | undefined)?.get('X-POSTHOG-DISTINCT-ID')
+    }
+
+    it.each([
+      ['a host both patches list', 'https://api.example.com/thing', 'd-new'],
+      ['a host only the earlier patch lists', 'https://old.example.com/thing', undefined],
+    ])('lets only the newest patch write headers for %s', async (_label, url, expected) => {
+      expect(await sentDistinctId(url)).toBe(expected)
+    })
+
+    it('keeps the newest patch when the earlier one is restored', async () => {
+      firstRestore()
+
+      expect(await sentDistinctId('https://api.example.com/thing')).toBe('d-new')
+    })
+
+    it('does not revive the earlier patch when the newest one is restored', async () => {
+      restore!()
+
+      expect(globalAny.fetch).toBe(thirdParty)
+      expect(await sentDistinctId('https://api.example.com/thing')).toBeUndefined()
+    })
+  })
 })

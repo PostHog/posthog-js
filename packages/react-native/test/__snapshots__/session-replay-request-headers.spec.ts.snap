@@ -30,6 +30,7 @@ exports[`PostHog RN session replay request headers > snapshots the complete nati
         "maskAllImages": false,
         "maskAllSandboxedViews": true,
         "maskAllTextInputs": true,
+        "networkCaptureOffLocally": true,
         "sampleRate": undefined,
         "throttleDelayMs": 250,
         "verifyScreenshotMaskAlignment": true,

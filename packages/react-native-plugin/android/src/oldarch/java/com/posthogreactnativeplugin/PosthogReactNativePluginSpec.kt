@@ -70,6 +70,15 @@ abstract class PosthogReactNativePluginSpec(
     promise: Promise,
   )
 
+  abstract fun captureNetworkEvent(
+    request: ReadableMap,
+    timestampMs: Double,
+    stateMeta: ReadableMap?,
+    promise: Promise,
+  )
+
+  abstract fun getSessionReplayNetworkState(promise: Promise)
+
   abstract fun setAppLanguage(
     language: String?,
     promise: Promise,

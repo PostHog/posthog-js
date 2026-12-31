@@ -1,5 +1,6 @@
 package com.posthogreactnativeplugin
 
+import android.content.Context
 import android.content.ContextWrapper
 import com.facebook.react.bridge.BridgeReactContext
 import com.facebook.react.bridge.JavaOnlyMap
@@ -73,6 +74,7 @@ class NetworkInstallTest {
     BuilderFields.customClientBuilder = null
     PostHog.close()
     PosthogReactNativePlugin.ownConfig = null
+    PosthogReactNativePlugin.appContext = null
     PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry = true
   }
 
@@ -247,8 +249,15 @@ class NetworkInstallTest {
         }
       NetworkingModule.setCustomClientBuilder(laterBuilder)
 
-      val module = PosthogReactNativePluginModule(BridgeReactContext(ContextWrapper(null)))
+      val appContext = ContextWrapper(null)
+      val reactContext =
+        object : BridgeReactContext(ContextWrapper(null)) {
+          override fun getApplicationContext(): Context = appContext
+        }
+      val module = PosthogReactNativePluginModule(reactContext)
       module.initialize()
+      // For apps that removed the plugin's initializer.
+      assertSame(appContext, PosthogReactNativePlugin.appContext)
       val wrapperB = builderField.get(null) as? CustomClientBuilder
       assertNotNull(wrapperB)
       assertNotSame(wrapperA, wrapperB)

@@ -1,30 +1,89 @@
 package com.posthogreactnativeplugin
 
+import android.util.Log
+import com.posthog.PostHogInterface
 import com.posthog.PostHogOkHttpInterceptor
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.Response
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The one interceptor the plugin puts on React Native's `NetworkingModule` OkHttp client and
- * returns from `PosthogReactNativePlugin.networkInterceptor()` for manually wired clients. It hands
- * each request to a posthog-android interceptor built with network capture on or off, so the JS
- * option applies without rebuilding the clients.
+ * returns from `PosthogReactNativePlugin.networkInterceptor()` for manually wired clients. It
+ * delegates to a single `PostHogOkHttpInterceptor` wired to live telemetry and off-generation
+ * providers, so turning capture off or toggling it mid-flight takes effect without rebuilding the
+ * clients.
  */
-internal class PostHogNetworkForwardingInterceptor(
-  internal val captureOn: Interceptor = PostHogOkHttpInterceptor(true),
-  internal val captureOff: Interceptor = PostHogOkHttpInterceptor(false),
+internal class PostHogNetworkForwardingInterceptor private constructor(
+  customDelegate: Interceptor?,
+  postHog: PostHogInterface?,
+  private val logInfo: (String) -> Unit = { Log.i(PosthogReactNativePluginModule.POSTHOG_TAG, it) },
 ) : Interceptor {
+  private val stateLock = Any()
+
+  // Null until JS decides in this process. Another project's setup() decides only when it turns capture off.
   @Volatile
-  internal var captureNetworkTelemetry: Boolean = true
+  private var jsCaptureNetworkTelemetry: Boolean? = null
+
+  private val captureOffGeneration = AtomicLong(0L)
+  private val hasLoggedStoredOff = AtomicBoolean(false)
+
+  internal val delegate: Interceptor =
+    customDelegate ?: PostHogOkHttpInterceptor(
+      captureNetworkTelemetryProvider = { captureNetworkTelemetry },
+      captureNetworkTelemetryOffGenerationProvider = { captureOffGeneration.get() },
+      postHog = postHog,
+    )
+
+  internal constructor(postHog: PostHogInterface? = null) : this(customDelegate = null, postHog = postHog)
+
+  internal constructor(postHog: PostHogInterface?, logInfo: (String) -> Unit) :
+    this(customDelegate = null, postHog = postHog, logInfo = logInfo)
+
+  internal constructor(delegate: Interceptor) : this(customDelegate = delegate, postHog = null)
+
+  /** What JS last decided. Until it does, the value stored by an earlier launch applies. Setting it stores it too. */
+  internal var captureNetworkTelemetry: Boolean
+    get() = jsCaptureNetworkTelemetry ?: readNetworkCaptureMirror()
+    set(value) {
+      decideForThisProcess(value)
+      writeNetworkCaptureMirror(value)
+    }
+
+  internal fun decideForThisProcess(value: Boolean) {
+    synchronized(stateLock) {
+      jsCaptureNetworkTelemetry = value
+      if (!value) {
+        captureOffGeneration.incrementAndGet()
+      }
+    }
+  }
+
+  internal fun resetForTesting() {
+    jsCaptureNetworkTelemetry = null
+  }
 
   override fun intercept(chain: Interceptor.Chain): Response {
     val request = chain.request()
     if (isExpoLocalFileUrl(request.url)) {
       return chain.proceed(request)
     }
-    val delegate = if (captureNetworkTelemetry) captureOn else captureOff
+    logStoredOffOnce()
     return delegate.intercept(chain)
+  }
+
+  private fun logStoredOffOnce() {
+    if (jsCaptureNetworkTelemetry != null || hasLoggedStoredOff.get() || readNetworkCaptureMirror()) {
+      return
+    }
+    if (hasLoggedStoredOff.compareAndSet(false, true)) {
+      logInfo(
+        "Native network recording is off, because posthog-react-native turned it off in an earlier launch. " +
+          "It stays off until posthog-react-native sets the plugin up for the project that runs natively.",
+      )
+    }
   }
 
   private companion object {

@@ -106,6 +106,18 @@ export const containsAnyCreditCardNumber = (value: string): boolean => {
 
 const networkCCLengths = [19, 16, 15, 14, 13]
 
+// Whether anchoredCCRegex can match a number with these first two digits. Skips most positions of a long digit run.
+function canStartCardNumber(first: number, second: number): boolean {
+  return (
+    first === 4 ||
+    (first === 5 && second >= 1 && second <= 5) ||
+    (first === 3 && (second === 0 || (second >= 4 && second <= 8))) ||
+    (first === 2 && second >= 1 && second <= 7) ||
+    (first === 6 && (second === 0 || second === 5)) ||
+    (first === 1 && second === 8)
+  )
+}
+
 function isAsciiDigit(code: number): boolean {
   return code >= 48 && code <= 57
 }
@@ -151,7 +163,10 @@ export function containsCreditCardNumberInText(value: string): boolean {
     if (lastValidEnd > i) {
       const candidate = value.slice(i, lastValidEnd + 1).replace(/[- ]/g, '')
 
-      for (let start = 0; start < candidate.length; start++) {
+      for (let start = 0; start < candidate.length - 1; start++) {
+        if (!canStartCardNumber(candidate.charCodeAt(start) - 48, candidate.charCodeAt(start + 1) - 48)) {
+          continue
+        }
         for (const length of networkCCLengths) {
           const end = start + length
           if (end <= candidate.length) {
