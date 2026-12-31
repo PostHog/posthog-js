@@ -55,7 +55,7 @@ export class LocalFeatureFlagEvaluator {
     const allGroupProperties = { ...groupProperties }
     for (const [groupType, groupKey] of Object.entries(groups)) {
       if ((typeof groupKey === 'string' && groupKey !== '') || Number.isFinite(groupKey)) {
-        usableGroups[groupType] = groupKey
+        usableGroups[groupType] = String(groupKey)
         allGroupProperties[groupType] = { $group_key: groupKey, ...groupProperties[groupType] }
       }
     }

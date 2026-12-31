@@ -482,6 +482,12 @@ describe('LocalFeatureFlagEvaluator', () => {
     ['an empty string', '', undefined],
     ['an empty string with group properties', '', { organization: {} }],
     ['undefined', undefined, undefined],
+    ['null', null, undefined],
+    ['a boolean', true, undefined],
+    ['NaN', Number.NaN, undefined],
+    ['Infinity', Number.POSITIVE_INFINITY, undefined],
+    ['an array', [], undefined],
+    ['an object', {}, undefined],
   ])('a group key that is %s counts as no group', async (_, groupKey, groupProperties) => {
     const flags = [rolloutOnlyGroupFlag, mixedFlag, keyIsSetFlag, keyIsNotFlag, groupPlanFlag, makeFlag('on')]
     const evaluator = new LocalFeatureFlagEvaluator(definitions(flags, organizationMapping))
