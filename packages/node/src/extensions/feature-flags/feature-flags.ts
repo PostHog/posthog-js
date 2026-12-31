@@ -458,6 +458,8 @@ class FeatureFlagsPoller {
     unresolved: Record<string, UnresolvedFlagReason>
     /** The `/flags?v=4` record of each config version 2 flag in `response`. */
     records: Record<string, ConfigV2LocalResult>
+    /** The definitions that gave `response`, by flag key. A reload during the evaluation does not change them. */
+    definitions: Record<string, PostHogFeatureFlag>
     fallbackToFlags: boolean
   }> {
     await this.loadFeatureFlags()
@@ -506,7 +508,8 @@ class FeatureFlagsPoller {
       })
     )
 
-    return { response, payloads, unresolved, records, fallbackToFlags }
+    const definitions = sharedEvaluationContext.definitions!.featureFlagsByKey
+    return { response, payloads, unresolved, records, definitions, fallbackToFlags }
   }
 
   async computeFlagAndPayloadLocally(
