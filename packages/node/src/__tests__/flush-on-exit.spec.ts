@@ -322,7 +322,7 @@ describe('flush on natural exit', () => {
 
       const result = await runChild(
         host,
-        `const posthog = new PostHog('phc_exit_flush_test', { ...options, fetchRetryCount: 3, traces: {} })
+        `const posthog = new PostHog('phc_exit_flush_test', { ...options, fetchRetryCount: 3, requestTimeout: 30000, traces: {} })
       ${capture}
       posthog.captureLog({ body: 'exit-log' })
       posthog.metrics.count('exit-metric')`
@@ -331,8 +331,9 @@ describe('flush on natural exit', () => {
       expect(result.code).toBe(0)
       const { exitFlushMs, ...summary } = JSON.parse(result.stdout)
       expect(exitFlushMs).toBeGreaterThanOrEqual(4000)
-      // Deadline is 5s (cancelling sends at 4.5s); allow CI scheduling jitter while staying well below the 10s requestTimeout.
-      expect(exitFlushMs).toBeLessThan(6000)
+      // The 5s deadline cancels sends at 4.5s. Without it, exit would wait for the 30s requestTimeout, so this
+      // bound proves the deadline fired while leaving a slow CI runner seconds of room.
+      expect(exitFlushMs).toBeLessThan(15000)
       expect(summary).toEqual({ beforeExits: 2, listeners: 2 })
     },
     20_000
