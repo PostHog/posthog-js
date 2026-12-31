@@ -369,14 +369,14 @@ Follow [RELEASING.md](./RELEASING.md) for changeset requirements and writing gui
 
 ### Key GitHub Actions Workflows
 
-| Workflow            | Purpose                                                  | Trigger                                                   |
-| ------------------- | -------------------------------------------------------- | --------------------------------------------------------- |
-| `library-ci.yml`    | Main testing pipeline (unit + E2E tests)                 | PR + Push to main                                         |
-| `release.yml`       | Publishes browser assets and npm packages after approval | Push to main affecting `.changeset/**`; workflow dispatch |
-| `integration.yml`   | Playwright tests across browsers                         | PR                                                        |
-| `lint-pr.yml`       | Validates PR titles (Conventional Commits)               | PR events                                                 |
-| `es-check.yml`      | Validates ES5/ES6 bundle compatibility                   | PR + Push to main                                         |
-| `bundled-size.yaml` | Monitors bundle size changes                             | PR                                                        |
+| Workflow            | Purpose                                                              | Trigger                                                   |
+| ------------------- | -------------------------------------------------------------------- | --------------------------------------------------------- |
+| `library-ci.yml`    | Main testing pipeline (unit + E2E tests)                             | PR + Push to main                                         |
+| `release.yml`       | Publishes browser assets and npm packages after approval             | Push to main affecting `.changeset/**`; workflow dispatch |
+| `integration.yml`   | Playwright tests across browsers                                     | PR                                                        |
+| `lint-pr.yml`       | Validates PR titles (Conventional Commits)                           | PR events                                                 |
+| `es-check.yml`      | Validates ES5/ES6 bundle compatibility                               | PR + Push to main                                         |
+| `bundled-size.yaml` | Monitors bundle size changes and gates posthog-js core bundle growth | PR                                                        |
 
 ### CI credentials and restricted PRs
 
