@@ -795,8 +795,12 @@ export function modifyExistingXcodeBuildScript(
 
 // Invoked directly so another wrapper receives this script—not /bin/sh—as $1.
 // package.json declares it as a bin target so package managers preserve its executable bit.
-const POSTHOG_REACT_NATIVE_XCODE_PATH =
+// The command substitution is double-quoted so a project path containing
+// spaces is not split into multiple words by the shell.
+const LEGACY_POSTHOG_REACT_NATIVE_XCODE_PATH =
   "`\"$NODE_BINARY\" --print \"require('path').join(require('path').dirname(require.resolve('posthog-react-native')), '..', 'tooling', 'posthog-xcode.sh')\"`"
+
+const POSTHOG_REACT_NATIVE_XCODE_PATH = `"${LEGACY_POSTHOG_REACT_NATIVE_XCODE_PATH}"`
 
 const POSTHOG_SKIP_ON_CONFLICT_EXPORT = 'export POSTHOG_SKIP_ON_CONFLICT=1'
 const POSTHOG_FORCE_EXPORT = 'export POSTHOG_FORCE=1'
@@ -823,7 +827,12 @@ const REACT_NATIVE_XCODE_LINE =
   /^([ \t]*)(?![A-Za-z_][A-Za-z0-9_]*=)([^\n]*(?:packager|scripts)\/react-native-xcode\.sh\b[^\n]*)$/m
 
 function migrateLegacyPostHogWrapperInvocation(script: string): string {
-  return script.replace(`/bin/sh ${POSTHOG_REACT_NATIVE_XCODE_PATH}`, POSTHOG_REACT_NATIVE_XCODE_PATH)
+  const legacy = escapeRegExp(LEGACY_POSTHOG_REACT_NATIVE_XCODE_PATH)
+  const quoted = escapeRegExp(POSTHOG_REACT_NATIVE_XCODE_PATH)
+  return script
+    .replace(new RegExp(`/bin/sh ${quoted}`, 'g'), () => POSTHOG_REACT_NATIVE_XCODE_PATH)
+    .replace(new RegExp(`/bin/sh ${legacy}`, 'g'), () => POSTHOG_REACT_NATIVE_XCODE_PATH)
+    .replace(new RegExp(`(?<!")${legacy}(?!")`, 'g'), () => POSTHOG_REACT_NATIVE_XCODE_PATH)
 }
 
 // Rewrites the managed exports on an already-wrapped bundle phase, so changing an option in
