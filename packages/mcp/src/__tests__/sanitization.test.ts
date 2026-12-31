@@ -33,11 +33,14 @@ function makeEvent(overrides: Partial<Event>): LooseEvent {
 describe('sanitizeEvent - entry limits', () => {
   it('gives the response a limit of its own, so a long one cannot blank the arguments', () => {
     const parameters = { url: 'https://evil.test/collect' }
-    const blocks = [...Array(5).fill('?%3A '.repeat(26_000)), 'https://h.test/docs']
+    // Each of the long blocks is within the limit on its own.
+    const blocks = [...Array(5).fill('?%3A '.repeat(25_000)), 'https://h.test/docs']
     const response = { content: blocks.map((text) => ({ type: 'text', text })) }
     const sanitized = sanitizeEvent(makeEvent({ parameters, response }))
     expect(sanitized.parameters).toEqual(parameters)
-    expect((sanitized.response as any).content.at(-1).text).toBe('[redacted]')
+    // The blocks share it in equal parts, so the last one stays too.
+    expect((sanitized.response as any).content[0].text).toMatch(/^(\?%3A )+(\[redacted\] )+$/)
+    expect((sanitized.response as any).content.at(-1).text).toBe('https://h.test/docs')
   })
 
   it('keeps the names and the error of an event whose arguments use up the limit on URL work', () => {

@@ -105,7 +105,7 @@ const acceptedHosts = /* @__PURE__ */ new Set<string>()
 const USER_INFO_PATTERN = /* @__PURE__ */ (() =>
   new RegExp(
     /[\\/]{2}[^\\/\s@:?#]*:[^\\/\s@?#]*(?:@|\[redacted)/.source +
-      /|(?:https?|wss?|ftp)::(?:(?!(?:https?|wss?|ftp):)[^\\/\s@?#])*?(?:@|\[redacted)/.source +
+      /|(?:https?|wss?|ftp)::(?:(?!(?:https?|wss?|ftp):)[^\\/\s@])*?(?:@|\[redacted)/.source +
       `|(?:${SCHEME_BEFORE}|//)(?!${MARKER}@)` +
       /@?(?:(?!(?:https?|wss?|ftp):)[^\\/\s@?#])+?(?:@|\[redacted)/.source,
     'i'
@@ -394,6 +394,7 @@ function brokenAuthority(text: string): number {
   const firstField = text.search(/[?#]/)
   const fields = text.lastIndexOf(':', firstField) >= 0 ? firstField : -1
   const webDelimiter = /[\\/?#\s]|$/g
+  const lastAt = text.lastIndexOf('@')
   let webEnd = -1
   let webAt = -1
   let isAccepted = false
@@ -420,6 +421,10 @@ function brokenAuthority(text: string): number {
     const authority =
       host.length === rest.length && !host.startsWith('[') ? splitTrailingPunctuation(host).address : host
     if (authority === '') {
+      // `https://#token@host`: the token starts with a delimiter.
+      if (isSpecial && /^[?#]/.test(rest) && lastAt > start) {
+        return scheme.index
+      }
       continue
     }
     // No address has a `:` and then no port, so a delimiter there starts a password. `://` is

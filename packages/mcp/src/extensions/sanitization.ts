@@ -119,7 +119,9 @@ function sanitizeResponse(response: unknown): unknown {
   // Sanitize each kept block on its own, so the pass never scans the data of replaced blocks.
   if (isRecord(response) && Array.isArray(response.content)) {
     const result = sanitizeCapturedValue({ ...response, content: [] }) as SanitizedRecord
-    result.content = response.content.map(sanitizeContentBlock)
+    result.content = response.content.map((block, index, blocks) =>
+      withSharedUrlWork(() => sanitizeContentBlock(block), blocks.length - index)
+    )
     return result
   }
   return sanitizeCapturedValue(response)
