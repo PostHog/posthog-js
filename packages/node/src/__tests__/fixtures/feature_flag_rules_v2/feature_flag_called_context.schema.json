@@ -288,18 +288,23 @@
             "properties": {
               "$feature_flag_reason_code": {
                 "const": "holdout"
-              },
-              "$feature_flag_rule_type": {
-                "const": "experiment"
               }
             },
             "required": [
-              "$feature_flag_reason_code",
-              "$feature_flag_rule_type",
-              "$feature_flag_rule_id"
+              "$feature_flag_reason_code"
             ],
             "not": {
               "anyOf": [
+                {
+                  "required": [
+                    "$feature_flag_rule_type"
+                  ]
+                },
+                {
+                  "required": [
+                    "$feature_flag_rule_id"
+                  ]
+                },
                 {
                   "required": [
                     "$feature_flag_experiment_id"
@@ -555,40 +560,6 @@
             "properties": {
               "$feature_flag_reason_code": {
                 "const": "experiment_paused"
-              }
-            },
-            "required": [
-              "$feature_flag_reason_code"
-            ],
-            "not": {
-              "anyOf": [
-                {
-                  "required": [
-                    "$feature_flag_rule_type"
-                  ]
-                },
-                {
-                  "required": [
-                    "$feature_flag_rule_id"
-                  ]
-                },
-                {
-                  "required": [
-                    "$feature_flag_experiment_id"
-                  ]
-                },
-                {
-                  "required": [
-                    "$feature_flag_variant_key"
-                  ]
-                }
-              ]
-            }
-          },
-          {
-            "properties": {
-              "$feature_flag_reason_code": {
-                "const": "holdout"
               }
             },
             "required": [

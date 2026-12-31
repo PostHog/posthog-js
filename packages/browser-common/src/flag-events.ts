@@ -30,7 +30,6 @@ const RULE_TYPES_BY_REASON_CODE: Record<string, readonly string[]> = {
     [EXPERIMENT_SPLIT_REASON]: [EXPERIMENT_RULE_TYPE],
     rollout_miss: ['percentage_rollout', EXPERIMENT_RULE_TYPE],
     experiment_paused: [EXPERIMENT_RULE_TYPE],
-    holdout: [EXPERIMENT_RULE_TYPE],
 }
 
 const CONFIG_VERSION = '$feature_flag_config_version'
@@ -94,12 +93,13 @@ export type RuleAttribution = {
  * an older SDK version store.
  *
  * The config version and reason code are always reported. The rule ID and rule type are reported
- * together or not at all, only for a targeting match, a rollout miss, a paused experiment, a
- * holdout and a complete experiment split, and only with a rule type the reason code allows. A
- * record with no rule ID, no rule type or another rule type, such as a targeting match that names
- * an experiment rule, reports neither. A rule ID that is not a UUID counts as missing. A failed
- * record, any other reason code (including one this SDK does not know) and a record without a
- * reason code report neither. The variant key is reported only for a complete experiment split:
+ * together or not at all, only for a targeting match, a rollout miss, a paused experiment and a
+ * complete experiment split, and only with a rule type the reason code allows. A record with no
+ * rule ID, no rule type or another rule type, such as a targeting match that names an experiment
+ * rule, reports neither. A rule ID that is not a UUID counts as missing. A failed record, any other
+ * reason code (including a holdout, which belongs to the flag, and one this SDK does not know) and a
+ * record without a reason code report neither. The variant key is reported only for a complete
+ * experiment split:
  * reason `experiment_split`, rule type `experiment`, a rule ID and a variant key (any string,
  * including an empty one). A split without all of them is malformed: it reports its reason but no
  * rule ID, rule type or variant, and sends no exposure. The SDK never guesses the missing fields
@@ -156,7 +156,7 @@ export const ruleAttribution = (record: FeatureFlagDetail | undefined): RuleAttr
  * `$feature_flag_called` gets the record's attribution in place of the human-readable
  * `$feature_flag_reason`. Its dedupe key is the response, the groups, the config version and the
  * attribution, so equal-valued A/A variants, successive experiments of one flag and a holdout
- * followed by a split of the same rule are each reported. `$experiment_exposure` is built for a
+ * followed by a split are each reported. `$experiment_exposure` is built for a
  * complete experiment split only. Its dedupe key is the event name, the groups, the config
  * version, the rule ID and the variant key, so one assignment sends one exposure however often it
  * is read. The value, request ID and evaluation time are left out of it. Both keys are stored per

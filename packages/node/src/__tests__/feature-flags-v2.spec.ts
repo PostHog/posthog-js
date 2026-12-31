@@ -229,9 +229,9 @@ describe('the config version 2 evaluator', () => {
       [`${BOOLEAN_CORPUS} omitted`]: 3,
       [`${VALUE_CORPUS} success`]: 38,
       [`${VALUE_CORPUS} parse_error`]: 11,
-      [`${EXPERIMENT_CORPUS} success`]: 59,
+      [`${EXPERIMENT_CORPUS} success`]: 60,
       [`${EXPERIMENT_CORPUS} parse_error`]: 13,
-      [`${LOCAL_CORPUS} success`]: 11,
+      [`${LOCAL_CORPUS} success`]: 12,
       [`${LOCAL_CORPUS} error`]: 4,
     })
     expect(
@@ -242,7 +242,7 @@ describe('the config version 2 evaluator', () => {
         })
       )
     ).toEqual({
-      conclusive: 226,
+      conclusive: 228,
       'inconclusive missing_context': 10,
       'inconclusive unsupported_definition': 41,
       [NOT_APPLICABLE]: 3,
@@ -263,13 +263,14 @@ describe('the config version 2 evaluator', () => {
       [`${VALUE_CORPUS} ordering`]: 27,
       [`${VALUE_CORPUS} values`]: 11,
       [`${VALUE_CORPUS} parser`]: 11,
-      [`${EXPERIMENT_CORPUS} ordering`]: 20,
-      [`${EXPERIMENT_CORPUS} assignment`]: 21,
+      [`${EXPERIMENT_CORPUS} holdout`]: 7,
+      [`${EXPERIMENT_CORPUS} ordering`]: 16,
+      [`${EXPERIMENT_CORPUS} assignment`]: 19,
       [`${EXPERIMENT_CORPUS} values`]: 8,
       [`${EXPERIMENT_CORPUS} white_box`]: 10,
       [`${EXPERIMENT_CORPUS} parser`]: 13,
       [`${LOCAL_CORPUS} flag_disabled`]: 6,
-      [`${LOCAL_CORPUS} context`]: 9,
+      [`${LOCAL_CORPUS} context`]: 10,
     })
   })
 
@@ -430,10 +431,10 @@ describe('the config version 2 parser, on the config fixtures', () => {
       .filter((sourcePath: string) => sourcePath.startsWith('fixtures/config/'))
     expect(vendored.sort()).toEqual(CONFIG_FIXTURES.map((fixture) => fixture.path).sort())
 
-    expect(INVALID_CONFIGS).toHaveLength(52)
+    expect(INVALID_CONFIGS).toHaveLength(54)
     expect(VALID_PERSON_CONFIGS).toHaveLength(8)
     expect(VALID_GROUP_CONFIGS).toHaveLength(2)
-    expect(CONFIG_FIXTURES).toHaveLength(62)
+    expect(CONFIG_FIXTURES).toHaveLength(64)
   })
 })
 
@@ -536,12 +537,9 @@ async function match(
 
 /** A valid document that uses every part of the format, with one member set. */
 function documentWith(path: (string | number)[], value: unknown): Case {
-  const document = filters([
-    experiment({
-      targeting: { properties: [person('plan', 'exact', 'pro')] },
-      holdout: { seed: 'layout-holdout', exclusion_percentage: 5 },
-    }),
-  ])
+  const document = filters([experiment({ targeting: { properties: [person('plan', 'exact', 'pro')] } })], {
+    holdout: { seed: 'layout-holdout', exclusion_percentage: 5 },
+  })
   let target: any = document
   for (const step of path.slice(0, -1)) {
     target = target[step]
@@ -553,7 +551,7 @@ function documentWith(path: (string | number)[], value: unknown): Case {
 const RULE = ['rules', 0]
 const PROPERTY = [...RULE, 'targeting', 'properties', 0]
 const VARIANT = [...RULE, 'variants', 0]
-const HOLDOUT = [...RULE, 'holdout']
+const HOLDOUT = ['holdout']
 
 class Plan {
   name = 'pro'
@@ -575,6 +573,8 @@ describe('the config version 2 parser', () => {
     // A field of config version 1, or of another rule type.
     [['groups'], [], 'malformed'],
     [[...RULE, 'value'], true, 'malformed'],
+    // A field of the flag, not of a rule.
+    [[...RULE, 'holdout'], { seed: 'layout-holdout', exclusion_percentage: 5 }, 'malformed'],
     // An unknown literal.
     [['return_type'], 'integer', 'malformed'],
     [[...RULE, 'rule_type'], 'variant_rollout', 'malformed'],
@@ -614,7 +614,7 @@ describe('the config version 2 parser', () => {
     [[...RULE, 'metadata'], { ratio: Infinity }, 'malformed'],
     [[...RULE, 'metadata'], { when: NOW }, 'malformed'],
     [[...RULE, 'metadata'], { nested: nested(200) }, 'malformed'],
-    [[...RULE, 'holdout'], null, 'malformed'],
+    [HOLDOUT, null, 'malformed'],
     [[...RULE, 'variants'], [], 'malformed'],
     [[...VARIANT, 'key'], 'con trol', 'malformed'],
     [[...VARIANT, 'value'], 1, 'malformed'],
@@ -891,6 +891,29 @@ describe('the config version 2 evaluator, beyond the corpora', () => {
     expect(before).toMatchObject({ outcome: 'inconclusive', reason: 'missing_context' })
     expect(after).toMatchObject({ outcome: 'inconclusive', reason: 'missing_context' })
     expect(notHashed).toMatchObject({ outcome: 'evaluated' })
+  })
+
+  it('leaves an identifier with a lone surrogate undecided when the holdout must hash it', async () => {
+    const heldOut = (exclusion_percentage: number): Promise<v2.ConfigV2Outcome> =>
+      evaluate(
+        filters([targeted()], { holdout: { seed: 'layout-holdout', exclusion_percentage } }),
+        {},
+        { identifier: '\ud800' }
+      )
+
+    expect(await heldOut(5)).toMatchObject({ outcome: 'inconclusive', reason: 'missing_context' })
+    // A full percentage holds everyone out without a hash.
+    expect(await heldOut(100)).toEqual({ outcome: 'evaluated', value: false, reason: 'holdout' })
+  })
+
+  it('disables an inactive flag before its holdout', async () => {
+    const document = filters([targeted()], { holdout: { seed: 'layout-holdout', exclusion_percentage: 100 } })
+
+    expect(await evaluate(document, {}, { active: false })).toEqual({
+      outcome: 'evaluated',
+      value: null,
+      reason: 'flag_disabled',
+    })
   })
 
   it('returns an object value as configured', async () => {
@@ -1364,7 +1387,7 @@ describe('the config version 2 evaluator, beyond the corpora', () => {
 
   it('draws the holdout, rollout and variant hashes of an experiment in order', async () => {
     const holdout = { seed: 'layout-holdout', exclusion_percentage: 10 }
-    const document = filters([experiment({ rollout_percentage: 50, holdout })])
+    const document = filters([experiment({ rollout_percentage: 50 })], { holdout })
     // 250 scalar values, each two UTF-16 code units.
     const identifier = '\u{1F600}'.repeat(250)
     const truncated = '\u{1F600}'.repeat(200)
@@ -1379,7 +1402,7 @@ describe('the config version 2 evaluator, beyond the corpora', () => {
   it('decides a full percentage and an empty identifier without a hash', async () => {
     const holdout = { seed: 'layout-holdout', exclusion_percentage: 100 }
 
-    expect(await hashesDrawn(filters([experiment({ holdout })]), 'visitor-42')).toEqual([])
+    expect(await hashesDrawn(filters([experiment()], { holdout }), 'visitor-42')).toEqual([])
     expect(await hashesDrawn(filters([experiment({ rollout_percentage: 50 })]), '')).toEqual([])
     expect(await hashesDrawn(filters([experiment()]), 'visitor-42')).toEqual([['variant', 'layout-test', 'visitor-42']])
   })

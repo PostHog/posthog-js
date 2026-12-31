@@ -154,16 +154,14 @@
           "value": false,
           "reason": {
             "code": "holdout",
-            "condition_index": 0
+            "condition_index": null
           },
           "metadata": {
             "id": 201,
             "version": 7,
             "config_version": 2,
             "has_experiment": true,
-            "payload": null,
-            "rule_type": "experiment",
-            "rule_id": "10000000-0000-4000-8000-000000000001"
+            "payload": null
           }
         }
       },
@@ -455,6 +453,20 @@
       "expected": "valid"
     },
     {
+      "id": "responses.experiment_paused_missing_rule_id",
+      "template": "experiment_paused",
+      "remove": [
+        "/flags/garden-layout/metadata/rule_id"
+      ],
+      "expected": "invalid",
+      "expected_failure": {
+        "layer": "presence",
+        "keyword": "required",
+        "instance_path": "/flags/garden-layout/metadata",
+        "message_contains": "rule_id"
+      }
+    },
+    {
       "id": "responses.experiment_paused_forbidden_failed",
       "template": "experiment_paused",
       "set": {
@@ -475,21 +487,7 @@
       "expected": "valid"
     },
     {
-      "id": "responses.holdout_missing_rule_id",
-      "template": "holdout",
-      "remove": [
-        "/flags/garden-layout/metadata/rule_id"
-      ],
-      "expected": "invalid",
-      "expected_failure": {
-        "layer": "presence",
-        "keyword": "required",
-        "instance_path": "/flags/garden-layout/metadata",
-        "message_contains": "rule_id"
-      }
-    },
-    {
-      "id": "responses.holdout_forbidden_failed",
+      "id": "responses.flag_holdout_forbidden_failed",
       "template": "holdout",
       "set": {
         "/flags/garden-layout/failed": true,
@@ -498,9 +496,9 @@
       },
       "expected": "invalid",
       "expected_failure": {
-        "layer": "schema",
+        "layer": "presence",
         "keyword": "not",
-        "instance_path": "/flags/garden-layout/metadata"
+        "instance_path": "/flags/garden-layout"
       }
     },
     {
@@ -908,19 +906,6 @@
     {
       "id": "responses.experiment_paused_wrong_rule_type",
       "template": "experiment_paused",
-      "set": {
-        "/flags/garden-layout/metadata/rule_type": "percentage_rollout"
-      },
-      "expected": "invalid",
-      "expected_failure": {
-        "layer": "presence",
-        "keyword": "const",
-        "instance_path": "/flags/garden-layout/metadata/rule_type"
-      }
-    },
-    {
-      "id": "responses.holdout_wrong_rule_type",
-      "template": "holdout",
       "set": {
         "/flags/garden-layout/metadata/rule_type": "percentage_rollout"
       },

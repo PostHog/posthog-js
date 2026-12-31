@@ -18,7 +18,7 @@
           }
         ]
       },
-      "description": "Split checkout layouts with a holdout that belongs to this rule.",
+      "description": "Split checkout layouts with a holdout on the rule instead of on the flag.",
       "paused": false,
       "rollout_percentage": 80.5,
       "on_rollout_miss": "return_default",

@@ -97,6 +97,11 @@ const filters = (rules: Json[], returnType = 'boolean', defaultValue: unknown = 
   rules,
 })
 
+const withHoldout = (flagFilters: unknown, exclusion_percentage: number): Json => ({
+  ...(flagFilters as Json),
+  holdout: { seed: 'quiet-shelf', exclusion_percentage },
+})
+
 function definition(key: string, flagFilters: unknown, fields: Partial<Json> = {}): PostHogFeatureFlag {
   return {
     id: 42,
@@ -626,7 +631,20 @@ const UNDECIDED: Record<string, [PostHogFeatureFlag, Json, string]> = {
     {},
     'unsupported_definition',
   ],
+  'a holdout on a rule': [
+    definition(
+      'future-format',
+      filters([{ ...experiment(), holdout: { seed: 'quiet-shelf', exclusion_percentage: 5 } }], 'string', 'title')
+    ),
+    {},
+    'unsupported_definition',
+  ],
   'a property the read did not pass': [NEEDS_PLAN, {}, 'missing_context'],
+  'a property the read did not pass, for a person the holdout leaves in': [
+    definition('pro-reader', withHoldout(NEEDS_PLAN.filters, 0)),
+    {},
+    'missing_context',
+  ],
   'a property that is not a number': [
     definition('future-format', filters([targeted(true, [person('age', 'gt', 30)])])),
     { age: 'thirty' },
@@ -1083,6 +1101,33 @@ describe('flag events of a local config version 2 result', () => {
       $feature_flag_rule_type: 'targeted_release',
     })
     expect(called.properties.locally_evaluated).toBe(true)
+    expect(named(events, EXPOSURE, 'shelf-order')).toEqual([])
+  })
+
+  it.each(
+    Object.keys(READS).flatMap((name) => [
+      [name, 'whose rule needs a property the read did not pass', [experiment([person('plan', 'exact', 'pro')])]],
+      [name, 'whose rule matches everyone', [targeted('title')]],
+      [name, 'without rules', []],
+    ])
+  )('name no rule for a person held out (%s read) of a flag %s', async (name, _case, rules) => {
+    const flag = definition('shelf-order', withHoldout(filters(rules as Json[], 'string', 'date'), 100), {
+      has_experiment: true,
+    })
+    const { client, events, remoteCalls } = setUp({ definitions: definitionsBody([flag]) })
+
+    const value = await READS[name as string](client)
+    await client.shutdown()
+
+    expect(value).toBe('date')
+    expect(remoteCalls()).toBe(0)
+    const [called] = named(events, FLAG_CALLED, 'shelf-order')
+    expect(called.properties.$feature_flag_response).toBe('date')
+    expect(called.properties.locally_evaluated).toBe(true)
+    expect(attribution(called.properties)).toEqual({
+      $feature_flag_config_version: 2,
+      $feature_flag_reason_code: 'holdout',
+    })
     expect(named(events, EXPOSURE, 'shelf-order')).toEqual([])
   })
 
@@ -1667,7 +1712,7 @@ const CASES = [
 ].flatMap(corpusCases)
 const REPLAYED = CASES.filter((testCase) => localOutcome(testCase.expected).local_evaluation !== 'not_applicable')
 
-const RULE_REASONS = new Set(['targeting_match', 'experiment_split', 'rollout_miss', 'experiment_paused', 'holdout'])
+const RULE_REASONS = new Set(['targeting_match', 'experiment_split', 'rollout_miss', 'experiment_paused'])
 
 // A white-box case draws its hash through the SHA-1 digest the client hashes with. A hash that no
 // 60-bit digest gives, such as the smallest subnormal number, cannot be drawn this way and is
@@ -1838,7 +1883,7 @@ describe('the corpora through the client', () => {
 
     // Results through the client; results it cannot reproduce; errors and parse errors.
     expect([reached.length, succeeding.length - reached.length, REPLAYED.length - succeeding.length]).toEqual([
-      218, 8, 51,
+      220, 8, 51,
     ])
     // The cases in another timezone than UTC run with the timezone the feed names, and the cases
     // with a null timezone with a feed that names none.

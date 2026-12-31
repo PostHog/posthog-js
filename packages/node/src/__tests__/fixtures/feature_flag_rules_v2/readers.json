@@ -154,16 +154,14 @@
           "value": false,
           "reason": {
             "code": "holdout",
-            "condition_index": 0
+            "condition_index": null
           },
           "metadata": {
             "id": 201,
             "version": 7,
             "config_version": 2,
             "has_experiment": true,
-            "payload": null,
-            "rule_type": "experiment",
-            "rule_id": "10000000-0000-4000-8000-000000000001"
+            "payload": null
           }
         }
       },

@@ -353,6 +353,78 @@
       }
     },
     {
+      "id": "v2_local.context.holdout_before_missing",
+      "family": "context",
+      "flag": {
+        "key": "example-display-key",
+        "active": true
+      },
+      "config": {
+        "version": 2,
+        "return_type": "string",
+        "default_value": "default",
+        "holdout": {
+          "seed": "example-holdout",
+          "exclusion_percentage": 20
+        },
+        "rules": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "rule_type": "targeted_release",
+            "targeting": {
+              "properties": [
+                {
+                  "key": "plan",
+                  "type": "person",
+                  "operator": "exact",
+                  "value": [
+                    "pro"
+                  ],
+                  "negation": false
+                }
+              ]
+            },
+            "value": "first"
+          },
+          {
+            "id": "22222222-2222-4222-8222-222222222222",
+            "rule_type": "targeted_release",
+            "targeting": {
+              "properties": [
+                {
+                  "key": "color",
+                  "type": "person",
+                  "operator": "exact",
+                  "value": [
+                    "blue"
+                  ],
+                  "negation": false
+                }
+              ]
+            },
+            "value": "second"
+          },
+          {
+            "id": "33333333-3333-4333-8333-333333333333",
+            "rule_type": "targeted_release",
+            "targeting": {
+              "properties": []
+            },
+            "value": "third"
+          }
+        ]
+      },
+      "context": {
+        "identifier": "person-12",
+        "properties": {}
+      },
+      "expected": {
+        "status": "success",
+        "value": "default",
+        "reason": "holdout"
+      }
+    },
+    {
       "id": "v2_local.context.unknown_timezone_naive_filter",
       "family": "context",
       "flag": {

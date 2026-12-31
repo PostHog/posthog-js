@@ -1,7 +1,7 @@
 {
   "contract": {
     "name": "feature_flag_rules_v2",
-    "version": "13.1.0",
+    "version": "14.0.0",
     "config_version": 2
   },
   "artifacts": [
@@ -532,9 +532,9 @@
       }
     },
     {
-      "path": "fixtures/config/valid/experiment_rule_local_holdout.json",
+      "path": "fixtures/config/valid/flag_holdout.json",
       "kind": "fixture",
-      "fixture_id": "config.valid.experiment_rule_local_holdout",
+      "fixture_id": "config.valid.flag_holdout",
       "expected": "valid"
     },
     {
@@ -549,14 +549,35 @@
       }
     },
     {
-      "path": "fixtures/config/invalid/holdout_with_id.json",
+      "path": "fixtures/config/invalid/flag_holdout_with_id.json",
       "kind": "fixture",
-      "fixture_id": "config.invalid.holdout_with_id",
+      "fixture_id": "config.invalid.flag_holdout_with_id",
       "expected": "invalid",
       "expected_failure": {
         "keyword": "additionalProperties",
-        "instance_path": "/rules/0/holdout",
+        "instance_path": "/holdout",
         "message_contains": "id"
+      }
+    },
+    {
+      "path": "fixtures/config/invalid/null_flag_holdout.json",
+      "kind": "fixture",
+      "fixture_id": "config.invalid.null_flag_holdout",
+      "expected": "invalid",
+      "expected_failure": {
+        "keyword": "type",
+        "instance_path": "/holdout"
+      }
+    },
+    {
+      "path": "fixtures/config/invalid/rule_level_holdout.json",
+      "kind": "fixture",
+      "fixture_id": "config.invalid.rule_level_holdout",
+      "expected": "invalid",
+      "expected_failure": {
+        "keyword": "additionalProperties",
+        "instance_path": "/rules/0",
+        "message_contains": "holdout"
       }
     },
     {
