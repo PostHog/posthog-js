@@ -4,6 +4,42 @@ import { useContext } from 'preact/hooks'
 import { SurveyContext } from '../surveys-extension-utils'
 import { PostHogLogo } from './PostHogLogo'
 
+// The hosted template does not load the SDK survey stylesheet.
+const LINK_AS_BUTTON_STYLE = { display: 'inline-block', textAlign: 'center', textDecoration: 'none' }
+
+function SurveyLink({ link, text, submit }: { link: string; text: string; submit: () => void }) {
+    const { isHosted } = useContext(SurveyContext)
+    const activate = () => {
+        if (!isHosted) {
+            // Never attach the destination to a page that Replay could capture.
+            const anchor = document.createElement('a')
+            anchor.href = link
+            anchor.target = '_blank'
+            anchor.rel = 'noopener noreferrer'
+            anchor.click()
+        }
+        submit()
+    }
+    const props = {
+        className: 'form-submit ph-no-capture',
+        onClick: activate,
+        onAuxClick: (event: MouseEvent) => {
+            if (event.button === 1) {
+                activate()
+            }
+        },
+    }
+    return isHosted ? (
+        <a {...props} href={link} target="_blank" rel="noopener noreferrer" style={LINK_AS_BUTTON_STYLE}>
+            {text}
+        </a>
+    ) : (
+        <button {...props} type="button">
+            {text}
+        </button>
+    )
+}
+
 export function BottomSection({
     text,
     submitDisabled,
@@ -31,22 +67,11 @@ export function BottomSection({
 }) {
     const { isPreviewMode } = useContext(SurveyContext)
     const showBackButton = !!canGoBack && !!onBack
-    const submitButton = !skipSubmitButton && (
-        <button
-            className="form-submit"
-            disabled={submitDisabled}
-            type="button"
-            onClick={() => {
-                if (link) {
-                    window?.open(link)
-                }
-                if (isPreviewMode) {
-                    onPreviewSubmit?.()
-                } else {
-                    onSubmit()
-                }
-            }}
-        >
+    const submit = () => (isPreviewMode ? onPreviewSubmit?.() : onSubmit())
+    const submitButton = skipSubmitButton ? null : link ? (
+        <SurveyLink link={link} text={text} submit={submit} />
+    ) : (
+        <button className="form-submit" disabled={submitDisabled} type="button" onClick={submit}>
             {text}
         </button>
     )

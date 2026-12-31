@@ -15,6 +15,7 @@ export const LOAD_EXT_NOT_FOUND = 'PostHog loadExternalDependency extension not 
 
 export interface SurveysConfig {
     disableSurveys: boolean
+    disableSessionRecording?: boolean | undefined
     cookielessMode: boolean
     advancedEnableSurveys: boolean
     requestTimeoutMs: number
@@ -33,7 +34,7 @@ export interface SurveysManager {
     getActiveMatchingSurveys(callback: SurveyCallback, forceReload?: boolean): void
     checkSurveyEligibility(survey: Survey): { eligible: boolean; reason?: string | undefined }
     checkSurveyRenderability(survey: Survey): { eligible: boolean; reason?: string | undefined }
-    renderSurvey(survey: Survey, element: Element, properties?: Properties): void
+    renderSurvey(survey: Survey, element: Element, properties?: Properties, surface?: 'hosted'): void
     handlePopoverSurvey(survey: Survey, options?: DisplaySurveyPopoverOptions): void
     cancelSurvey(surveyId: string): void
     handlePageUnload?(): void
