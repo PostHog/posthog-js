@@ -92,6 +92,23 @@ const bothMajors = [
   { client: 'posthog-node 5', node6: false },
 ]
 
+describe('McpEventSink tool metadata limits', () => {
+  it.each(bothMajors)('on $client, limits metadata on tool calls and exception siblings', async ({ node6 }) => {
+    const { posthog, calls } = fakeClient(node6)
+    const event = { ...anonymousError, toolDescription: 'd'.repeat(3000), toolCategory: 'c'.repeat(3000) }
+
+    await new McpEventSink(posthog).capture(event, { enableExceptionAutocapture: true })
+
+    expect(calls.map((call) => call.event)).toEqual(['$mcp_tool_call', '$exception'])
+    for (const call of calls) {
+      expect(call.properties?.$mcp_tool_description).toBe('d'.repeat(2045) + '...')
+      expect(call.properties?.$mcp_tool_category).toBe('c'.repeat(2045) + '...')
+    }
+    expect(event.toolDescription).toHaveLength(3000)
+    expect(event.toolCategory).toHaveLength(3000)
+  })
+})
+
 describe('McpEventSink person processing', () => {
   it.each([
     { client: 'posthog-node 6', node6: true, identity: undefined, option: false, property: undefined },
