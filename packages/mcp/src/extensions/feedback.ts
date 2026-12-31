@@ -11,7 +11,7 @@ import type {
 } from '../types'
 import { PostHogMCPAnalyticsProperty } from './constants'
 import { log, type LoggerFn } from './logger'
-import { sanitizeFreeText, sanitizeFreeTextValue } from './mcp-payloads'
+import { sanitizeFreeText, sanitizeFreeTextValue, withSharedBudget } from './mcp-payloads'
 import { VIRTUAL_TOOL_ANNOTATIONS } from './tools'
 import { TRUNCATION_SUFFIX } from './truncation'
 
@@ -266,6 +266,10 @@ function captureExtraValue(value: unknown): unknown {
 
 /** The `$mcp_feedback_*` event properties for one report, declared extras included. */
 export function buildFeedbackEventProperties(report: FeedbackReport): JsonRecord {
+  return withSharedBudget(() => feedbackProperties(report))
+}
+
+function feedbackProperties(report: FeedbackReport): JsonRecord {
   const properties: JsonRecord = {
     [PostHogMCPAnalyticsProperty.FeedbackType]: report.feedbackType,
   }

@@ -1,6 +1,6 @@
 import type { JsonRecord } from '../types'
 import type { LoggerFn } from './logger'
-import { sanitizeHostValue } from './mcp-payloads'
+import { sanitizeHostValue, withSharedBudget } from './mcp-payloads'
 import { sanitizeName } from './round-sanitization'
 import { limitEntries, normalize, resolveToJSON } from './truncation'
 
@@ -61,7 +61,7 @@ export function captureHostProperties(callbackName: string, returned: unknown, l
     // The string limit comes last, so the credential passes see each value whole.
     const limited = limitEntries(hostOwned) as JsonRecord
     delete limited['...']
-    return normalize(sanitizeHostValue(limited)) as JsonRecord
+    return normalize(withSharedBudget(() => sanitizeHostValue(limited))) as JsonRecord
   } catch (e) {
     logger(`${callbackName} callback error: ${e}`)
     return null
