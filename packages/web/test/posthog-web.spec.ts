@@ -167,6 +167,42 @@ describe('PostHogWeb', () => {
       expect(batchRequests().map((r) => r.events)).toEqual([['earlier', 'page_close']])
     })
 
+    it('hands events to fetch before returning from an explicit unload flush while visible', async () => {
+      const posthog = newClient({ persistence: 'memory', disableCompression: true })
+      setVisibility('visible')
+      let finishFirstRequest!: () => void
+      fetch.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishFirstRequest = () => resolve({ status: 200 })
+        })
+      )
+      posthog.capture('earlier')
+      const ordinaryFlush = posthog.flush()
+      try {
+        await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+        posthog.capture('reload_requested')
+
+        const unloadFlush = posthog.flush({ unload: true })
+
+        expect(batchRequests()[1]).toEqual({
+          init: expect.objectContaining({ keepalive: true, headers: { 'Content-Type': 'application/json' } }),
+          events: ['earlier', 'reload_requested'],
+        })
+        await unloadFlush
+        hidePage()
+        expect(fetch).toHaveBeenCalledTimes(2)
+      } finally {
+        finishFirstRequest()
+        await ordinaryFlush
+      }
+
+      showPage()
+      posthog.capture('continued')
+      await posthog.flush({ unload: false })
+      expect(batchRequests()[2].events).toEqual(['continued'])
+      expect(batchRequests()[2].init.keepalive).toBeUndefined()
+    })
+
     it('keeps events past the keepalive budget queued', () => {
       const posthog = newClient()
       for (let i = 0; i < 4; i++) {
