@@ -20,6 +20,7 @@ import {
     SURVEY_LOGGER as logger,
     SURVEY_IN_PROGRESS_PREFIX,
 } from '../utils/survey-utils'
+import { getSurveyStorage } from '../utils/survey-storage'
 import { isNullish, isUndefined, type SurveyResponses } from '@posthog/core'
 import {
     buildSurveyResponseEventProperties,
@@ -432,10 +433,11 @@ interface SendSurveyEventArgs {
     questionSnapshots?: Record<string, string> | undefined
 }
 
-const setSurveySeen = (survey: Survey): void => {
+const setSurveySeen = (survey: Survey, persistence?: string): void => {
     try {
         const key = getSurveySeenKey(survey)
-        if (!localStorage.getItem(key)) localStorage.setItem(key, 'true')
+        const storage = getSurveyStorage(persistence)
+        if (!storage.getItem(key)) storage.setItem(key, 'true')
     } catch (error) {
         logger.error('Failed to persist survey seen state', error)
     }
@@ -458,10 +460,11 @@ export const sendSurveyEvent = ({
     if (!posthog.client?.canCapture) {
         return
     }
-    setSurveySeen(survey)
+    const { persistence } = posthog.config
+    setSurveySeen(survey, persistence)
     if (isSurveyCompleted) {
         // Capture hooks must observe the completed survey's final eligibility state.
-        clearInProgressSurveyState(survey)
+        clearInProgressSurveyState(survey, persistence)
     }
     posthog.client?.capture(SurveyEventName.SENT, {
         [SurveyEventProperties.SURVEY_NAME]: survey.name,
@@ -532,7 +535,7 @@ export const dismissedSurveyEvent = (
         return
     }
 
-    const inProgressSurvey = getInProgressSurveyState(survey)
+    const inProgressSurvey = getInProgressSurveyState(survey, posthog.config.persistence)
     // Prefer the language snapshotted when the user last answered (answer-time language),
     // which is legitimately `null` when no translation matched at answer time — that must not
     // fall through to the current display language. Only fall back to the current display
@@ -546,8 +549,8 @@ export const dismissedSurveyEvent = (
             [getSurveyInteractionProperty(survey, 'dismissed')]: true,
         },
     }
-    clearInProgressSurveyState(survey)
-    setSurveySeen(survey)
+    clearInProgressSurveyState(survey, posthog.config.persistence)
+    setSurveySeen(survey, posthog.config.persistence)
     posthog.client?.capture(SurveyEventName.DISMISSED, properties)
     window.dispatchEvent(new CustomEvent('PHSurveyClosed', { detail: { surveyId: survey.id } }))
 }
@@ -564,7 +567,7 @@ export const sendSurveyAbandonedEvent = (survey: Survey, posthog?: SurveyRenderC
 
     const abandonedKey = getSurveyAbandonedKey(survey)
     try {
-        if (localStorage.getItem(abandonedKey) === 'true') {
+        if (getSurveyStorage(posthog.config.persistence).getItem(abandonedKey) === 'true') {
             return
         }
     } catch {
@@ -572,13 +575,13 @@ export const sendSurveyAbandonedEvent = (survey: Survey, posthog?: SurveyRenderC
         return
     }
 
-    const inProgressSurvey = getInProgressSurveyState(survey)
+    const inProgressSurvey = getInProgressSurveyState(survey, posthog.config.persistence)
     if (!inProgressSurvey) {
         return
     }
 
     try {
-        localStorage.setItem(abandonedKey, 'true')
+        getSurveyStorage(posthog.config.persistence).setItem(abandonedKey, 'true')
     } catch {
         // localStorage not available
     }
@@ -662,9 +665,10 @@ export const getDisplayOrderQuestions = (
 }
 
 export const canActivateRepeatedly = (
-    survey: Pick<Survey, 'schedule' | 'conditions' | 'id' | 'current_iteration'>
+    survey: Pick<Survey, 'schedule' | 'conditions' | 'id' | 'current_iteration'>,
+    persistence?: string
 ): boolean => {
-    return canSurveyActivateRepeatedly(survey) || isSurveyInProgress(survey)
+    return canSurveyActivateRepeatedly(survey) || isSurveyInProgress(survey, persistence)
 }
 
 /**
@@ -672,17 +676,17 @@ export const canActivateRepeatedly = (
  * and overrides this value if the survey can be repeatedly activated by its events.
  * @param survey
  */
-export const getSurveySeen = (survey: Survey): boolean => {
+export const getSurveySeen = (survey: Survey, persistence?: string): boolean => {
     let surveySeen: string | null = null
     try {
-        surveySeen = localStorage.getItem(getSurveySeenKey(survey))
+        surveySeen = getSurveyStorage(persistence).getItem(getSurveySeenKey(survey))
     } catch (error) {
         logger.error('localStorage error: ' + error)
     }
     if (surveySeen) {
         // if a survey has already been seen,
         // we will override it with the event repeated activation value.
-        return !canActivateRepeatedly(survey)
+        return !canActivateRepeatedly(survey, persistence)
     }
 
     return false
@@ -690,10 +694,10 @@ export const getSurveySeen = (survey: Survey): boolean => {
 
 const LAST_SEEN_SURVEY_DATE_KEY = 'lastSeenSurveyDate'
 
-export const hasWaitPeriodPassed = (waitPeriodInDays: number | undefined): boolean => {
+export const hasWaitPeriodPassed = (waitPeriodInDays: number | undefined, persistence?: string): boolean => {
     let lastSeenSurveyDate: string | null = null
     try {
-        lastSeenSurveyDate = localStorage.getItem(LAST_SEEN_SURVEY_DATE_KEY)
+        lastSeenSurveyDate = getSurveyStorage(persistence).getItem(LAST_SEEN_SURVEY_DATE_KEY)
     } catch (error) {
         logger.error('localStorage error: ' + error)
     }
@@ -817,11 +821,12 @@ export const clearAllInMemoryInProgressSurveyState = (): void => {
 
 export const setInProgressSurveyState = (
     survey: Pick<Survey, 'id' | 'current_iteration'>,
-    state: InProgressSurveyState
+    state: InProgressSurveyState,
+    persistence?: string
 ): void => {
     const key = getInProgressSurveyStateKey(survey)
     try {
-        localStorage.setItem(key, JSON.stringify(state))
+        getSurveyStorage(persistence).setItem(key, JSON.stringify(state))
         // The write landed, so drop any copy left by an earlier failed one.
         delete inMemoryInProgressSurveyState[key]
     } catch (e) {
@@ -831,7 +836,8 @@ export const setInProgressSurveyState = (
 }
 
 export const getInProgressSurveyState = (
-    survey: Pick<Survey, 'id' | 'current_iteration'>
+    survey: Pick<Survey, 'id' | 'current_iteration'>,
+    persistence?: string
 ): InProgressSurveyState | null => {
     const key = getInProgressSurveyStateKey(survey)
     // Preferred when set, because storage refused that write and so holds nothing newer. Covers
@@ -841,7 +847,7 @@ export const getInProgressSurveyState = (
         return inMemoryState
     }
     try {
-        const stateString = localStorage.getItem(key)
+        const stateString = getSurveyStorage(persistence).getItem(key)
         if (stateString) {
             return JSON.parse(stateString) as InProgressSurveyState
         }
@@ -851,16 +857,19 @@ export const getInProgressSurveyState = (
     return null
 }
 
-export const isSurveyInProgress = (survey: Pick<Survey, 'id' | 'current_iteration'>): boolean => {
-    const state = getInProgressSurveyState(survey)
+export const isSurveyInProgress = (survey: Pick<Survey, 'id' | 'current_iteration'>, persistence?: string): boolean => {
+    const state = getInProgressSurveyState(survey, persistence)
     return !isNullish(state?.surveySubmissionId)
 }
 
-export const clearInProgressSurveyState = (survey: Pick<Survey, 'id' | 'current_iteration'>): void => {
+export const clearInProgressSurveyState = (
+    survey: Pick<Survey, 'id' | 'current_iteration'>,
+    persistence?: string
+): void => {
     const key = getInProgressSurveyStateKey(survey)
     delete inMemoryInProgressSurveyState[key]
     try {
-        localStorage.removeItem(key)
+        getSurveyStorage(persistence).removeItem(key)
     } catch (e) {
         logger.error('Error clearing in-progress survey state from localStorage', e)
     }

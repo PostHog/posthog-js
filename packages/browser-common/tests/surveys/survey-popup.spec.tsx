@@ -241,7 +241,7 @@ describe('SurveyPopup', () => {
         )
         expect(screen.getByText('Question 1')).toBeVisible()
         expect(screen.getByRole('textbox')).toHaveValue('')
-        expect(mockedGetInProgressSurveyState).toHaveBeenCalledWith(mockSurvey)
+        expect(mockedGetInProgressSurveyState).toHaveBeenCalledWith(mockSurvey, host.config.persistence)
         expect(mockedUuidv7).toHaveBeenCalledTimes(1)
     })
 
@@ -261,7 +261,7 @@ describe('SurveyPopup', () => {
         )
         expect(screen.getByText('Question 1')).toBeVisible()
         expect(screen.getByRole('textbox')).toHaveValue('Previous answer')
-        expect(mockedGetInProgressSurveyState).toHaveBeenCalledWith(mockSurvey)
+        expect(mockedGetInProgressSurveyState).toHaveBeenCalledWith(mockSurvey, host.config.persistence)
         expect(mockedUuidv7).not.toHaveBeenCalled()
     })
 

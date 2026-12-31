@@ -16,6 +16,7 @@ class BrowserSurveysConfigSource implements SurveysConfigSource {
         return {
             disableSurveys: !!config?.disable_surveys,
             cookielessMode: !!config?.cookieless_mode,
+            persistence: config?.persistence,
             advancedEnableSurveys: !!config?.advanced_enable_surveys,
             requestTimeoutMs: config?.surveys_request_timeout_ms ?? 10000,
             prefillFromUrl: !!config?.surveys?.prefillFromUrl,
@@ -104,7 +105,7 @@ export function getSurveyRenderContext(instance?: PostHog): SurveyRenderContext 
         context = {
             client: new BrowserClientAdapter(instance),
             get config() {
-                return config.get()
+                return { ...config.get(), persistence: undefined }
             },
             surveys: instance.surveys,
         }
