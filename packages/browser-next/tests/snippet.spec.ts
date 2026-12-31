@@ -21,11 +21,12 @@ describe('snippet query configuration', () => {
         expect(
             parseSnippetOptions(
                 url +
-                    '&apiHost=https%3A%2F%2Fproxy.example%2Fph&capturePageview=false&optOutByDefault=true&debug=true&disableBotDetection=false&storage=false&flags=false&logs=false&surveys=false&autocapture=false&webVitals=false&errorTracking=false&toolbar=false&conversations=false&sessionRecording=false'
+                    '&apiHost=https%3A%2F%2Fproxy.example%2Fph&uiHost=https%3A%2F%2Fus.posthog.com&capturePageview=false&optOutByDefault=true&debug=true&disableBotDetection=false&storage=false&flags=false&logs=false&surveys=false&autocapture=false&webVitals=false&errorTracking=false&toolbar=false&conversations=false&sessionRecording=false'
             )
         ).toEqual({
             projectToken: 'phc_fixture',
             apiHost: 'https://proxy.example/ph',
+            uiHost: 'https://us.posthog.com',
             capturePageview: false,
             optOutByDefault: true,
             debug: true,
@@ -44,11 +45,64 @@ describe('snippet query configuration', () => {
     })
 
     it.each([
+        ['EU Cloud app host with proxy', 'https://proxy.example/ph', 'https://eu.posthog.com'],
+        ['US Cloud app host with proxy', 'https://proxy.example', 'https://us.posthog.com'],
+        ['US Cloud app host with trailing slash', 'https://proxy.example/ph', 'https://us.posthog.com/'],
+        ['self-hosted UI host with base path', 'https://proxy.example/ph', 'https://selfhosted.example/posthog'],
+        ['self-hosted HTTP UI host', 'http://localhost:8010/ingest', 'http://localhost:8000'],
+    ])('accepts valid uiHost (%s)', (_label, apiHost, uiHost) => {
+        const params = new URLSearchParams({ projectToken: 'phc_fixture', apiHost, uiHost })
+        expect(parseSnippetOptions(`https://cdn.example/nested/script.js?${params}`)).toEqual({
+            projectToken: 'phc_fixture',
+            apiHost,
+            uiHost,
+        })
+    })
+
+    it('trims leading and trailing whitespace on apiHost and uiHost', () => {
+        const params = new URLSearchParams({
+            projectToken: 'phc_fixture',
+            apiHost: '  https://proxy.example/ph\t',
+            uiHost: '\n https://us.posthog.com/posthog  ',
+        })
+        expect(parseSnippetOptions(`https://cdn.example/nested/script.js?${params}`)).toEqual({
+            projectToken: 'phc_fixture',
+            apiHost: 'https://proxy.example/ph',
+            uiHost: 'https://us.posthog.com/posthog',
+        })
+    })
+
+    it.each([
         'https://cdn.example/script.js',
         'https://cdn.example/script.js?projectToken=%20',
+        url + '&apiHost=%20',
         url + '&apiHost=javascript:bad',
+        url + '&apiHost=https:proxy.example',
+        url + '&apiHost=https:///path',
+        url + '&apiHost=https://@proxy.example',
         url + '&apiHost=https://user:password@proxy.example',
+        url + '&apiHost=https://proxy.example?',
         url + '&apiHost=https://proxy.example?token=bad',
+        url + '&apiHost=https://proxy.example%23',
+        url + '&apiHost=https://proxy.example%23fragment',
+        url + '&apiHost=https://proxy.example/my%20path',
+        url + '&apiHost=https://proxy.example%09/ph',
+        url + '&apiHost=https://proxy.example\\ph',
+        url + '&uiHost=',
+        url + '&uiHost=%20',
+        url + '&uiHost=javascript:bad',
+        url + '&uiHost=https:us.posthog.com',
+        url + '&uiHost=https:///path',
+        url + '&uiHost=https://@us.posthog.com',
+        url + '&uiHost=https://user:password@us.posthog.com',
+        url + '&uiHost=https://us.posthog.com?',
+        url + '&uiHost=https://us.posthog.com?token=bad',
+        url + '&uiHost=https://us.posthog.com%23',
+        url + '&uiHost=https://us.posthog.com/%23',
+        url + '&uiHost=https://us.posthog.com%23fragment',
+        url + '&uiHost=https://us.posthog.com/my%20path',
+        url + '&uiHost=https://us.posthog.com%0a/app',
+        url + '&uiHost=https://us.posthog.com\\app',
         url + '&capturePageview=1',
         url + '&storage=true',
         url + '&flags=true',
@@ -60,8 +114,21 @@ describe('snippet query configuration', () => {
 describe('snippet installation', () => {
     it('creates the client from the parsed script options', async () => {
         create.mockResolvedValueOnce(client())
-        await startSnippet(url + '&flags=false', target())
-        expect(create).toHaveBeenCalledWith({ projectToken: 'phc_fixture', flags: false })
+        await startSnippet(url + '&uiHost=https%3A%2F%2Feu.posthog.com&flags=false', target())
+        expect(create).toHaveBeenCalledWith({
+            projectToken: 'phc_fixture',
+            uiHost: 'https://eu.posthog.com',
+            flags: false,
+        })
+    })
+
+    it('contains invalid uiHost without leaking query values', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+        const window = target()
+        await expect(startSnippet(url + '&uiHost=javascript:bad', window)).resolves.toBeUndefined()
+        expect(create).not.toHaveBeenCalled()
+        expect(window.posthog).toBeUndefined()
+        expect(error).toHaveBeenCalledWith('PostHog script', 'initialization failed')
     })
 
     it('publishes only after factory readiness, with one winner across concurrent tags', async () => {
