@@ -1625,6 +1625,56 @@ describe('posthog core', () => {
             expect(posthog.capture).not.toHaveBeenCalled()
         })
 
+        describe('device ID of an identified user across page loads', () => {
+            const bootstrap = { distinctID: 'user-123', isIdentifiedID: true }
+            const deviceIdAfterLoad = (config: Partial<PostHogConfig>) => posthogWith(config).get_property('$device_id')
+
+            it.each<[string, Partial<PostHogConfig>]>([
+                ['bootstrap', { bootstrap }],
+                ['identity_distinct_id', { identity_distinct_id: 'user-123', identity_hash: 'hash' }],
+            ])('stays the ID of the anonymous visitor with %s', (_, config) => {
+                const token = 'device-id-reload-' + uuidv7()
+                const anonymousDeviceId = deviceIdAfterLoad({ token })
+
+                const deviceIds = [1, 2, 3].map(() => deviceIdAfterLoad({ token, ...config }))
+
+                expect(deviceIds).toEqual([anonymousDeviceId, anonymousDeviceId, anonymousDeviceId])
+            })
+
+            it('stays the ID that reset(true) created', () => {
+                const token = 'device-id-reset-' + uuidv7()
+                const posthog = posthogWith({ token, bootstrap })
+                const originalDeviceId = posthog.get_property('$device_id')
+                posthog.reset(true)
+                const newDeviceId = posthog.get_property('$device_id')
+
+                const deviceIds = [1, 2].map(() => deviceIdAfterLoad({ token, bootstrap }))
+
+                expect(newDeviceId).not.toBe(originalDeviceId)
+                expect(deviceIds).toEqual([newDeviceId, newDeviceId])
+            })
+
+            it('stays the first ID from a get_device_id that returns a new one each time', () => {
+                const token = 'device-id-custom-' + uuidv7()
+                let calls = 0
+                const get_device_id = () => `custom-${++calls}`
+
+                const deviceIds = [1, 2].map(() => deviceIdAfterLoad({ token, bootstrap, get_device_id }))
+
+                expect(deviceIds).toEqual(['custom-1', 'custom-1'])
+            })
+
+            it('is replaced once if an earlier bootstrap without isIdentifiedID stored the ID of the user', () => {
+                const token = 'device-id-same-' + uuidv7()
+                expect(deviceIdAfterLoad({ token, bootstrap: { distinctID: 'user-123' } })).toBe('user-123')
+
+                const [deviceId, ...nextDeviceIds] = [1, 2, 3].map(() => deviceIdAfterLoad({ token, bootstrap }))
+
+                expect(deviceId).toMatch(/^[0-9a-f-]{36}$/)
+                expect(nextDeviceIds).toEqual([deviceId, deviceId])
+            })
+        })
+
         it('sets the right feature flags', () => {
             const posthog = posthogWith({
                 bootstrap: {
