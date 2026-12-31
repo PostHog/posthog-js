@@ -105,6 +105,7 @@ const acceptedHosts = /* @__PURE__ */ new Set<string>()
 const USER_INFO_PATTERN = /* @__PURE__ */ (() =>
   new RegExp(
     /[\\/]{2}[^\\/\s@:?#]*:[^\\/\s@?#]*(?:@|\[redacted)/.source +
+      /|(?:https?|wss?|ftp)::[^\\/\s@:?#]*(?:@|\[redacted)/.source +
       `|(?:${SCHEME_BEFORE}|//)(?!${MARKER}@)` +
       /@?(?:(?!(?:https?|wss?|ftp):)[^\\/\s@?#])+?(?:@|\[redacted)/.source,
     'i'
@@ -893,9 +894,12 @@ export function withSharedUrlWork<T>(sanitize: () => T): T {
   }
 }
 
-/** What a word costs: its length, and what each word costs. A long `data:` URI is only scanned. */
+/**
+ * What a word costs: its length, and what each word costs. A long `data:` URI is only
+ * scanned. With a `?` or `#` it is not, because a parser adds escapes to what follows.
+ */
 function urlWork(word: string): number {
-  const isScanned = word.length > MAX_URL_LENGTH && !/[%\\]/.test(word) && word.indexOf(':') === word.lastIndexOf(':')
+  const isScanned = word.length > MAX_URL_LENGTH && !/[?#%\\]/.test(word) && word.indexOf(':') === word.lastIndexOf(':')
   return 16 + (isScanned ? word.length / 32 : word.length)
 }
 
@@ -908,8 +912,11 @@ function redactUrls(text: string, work: { left: number }): string {
       }
       work.left -= urlWork(word)
       if (work.left < 0) {
-        // Long input must not hide which host was called. A bare name holds no user info or port.
-        const host = /[@%\\]/.test(word) ? null : /^https?:\/\/[a-z0-9.-]{1,253}(?=[/?#]|$)/i.exec(word)
+        // Long input must not hide which host was called. With an `@` after it, the name can be
+        // the start of a password.
+        const host = /@|\\|%(?:25)*40/.test(word)
+          ? null
+          : /^https?:\/\/[a-z0-9.-]{1,253}(?=(?::\d{1,5})?(?:[/?#]|$))/i.exec(word)
         return host ? `${host[0]}/${REDACTED_VALUE}` : REDACTED_VALUE
       }
       const isText = word.length === text.length

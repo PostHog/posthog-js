@@ -837,6 +837,8 @@ describe('URL credential redaction', () => {
     ['//fakeuser:/fakepass@h.test/x', '[redacted]'],
     ['https://fakeuser:?fakepass@h.test/x', '[redacted]'],
     ['https://a.test/x,sftp://h.test/b', 'https://a.test/x,sftp://h.test/b'],
+    ['//h.test/f/https::fakepass@h.test/x', '//h.test/[redacted]'],
+    ['https://h.test/#https::fakepass@h.test/x', 'https://h.test/#[redacted]'],
     ['https://h.test/?u=https://b.test/a%3Db', 'https://h.test/?u=%5Bredacted%5D'],
     ['https://h.test/?u=https://b.test/a%3Bb', 'https://h.test/?u=%5Bredacted%5D'],
     ['https://h.test/?u=s3://svc:12\\/fakepass...', 'https://h.test/?u=%5Bredacted%5D'],
@@ -1119,6 +1121,9 @@ describe('URL credential redaction', () => {
     ['https://fakeuser:fakepass@evil.test/', '[redacted]'],
     ['https://fakeuser:fakepass', '[redacted]'],
     ['https://fakepass/x@evil.test/', '[redacted]'],
+    ['https://fakepass/x%40evil.test/', '[redacted]'],
+    ['https://evil.test:8443/collect?a=b%20c', 'https://evil.test/[redacted]'],
+    ['https://fakeuser:123456/x', '[redacted]'],
   ])('keeps no more than the host of %s past the limit on URL work', (value, expected) => {
     const args = { list: [...Array(20).fill('?%3A '.repeat(25_000)), value] }
     const captured = buildCapturedMcpParameters({ params: { arguments: args } }) as any
@@ -1141,8 +1146,9 @@ describe('URL credential redaction', () => {
 
   it.each([
     ['a tiny word costs more than its length', '?%3A '.repeat(26_000), /^(\?%3A ){25000}(\[redacted\] ){1000}$/],
-    ['a long word with escapes costs all of it', `resource:x?q=${'%25'.repeat(200_000)}`, /^\[redacted\]$/],
-    ['a long word with schemes costs all of it', `x@${'?ws:#'.repeat(120_000)}`, /^\[redacted\]$/],
+    ['a long word with escapes costs all of it', `resource:x/${'%25'.repeat(200_000)}`, /^\[redacted\]$/],
+    ['a long word that a parser escapes costs all of it', `x:?${"'".repeat(600_000)}`, /^\[redacted\]$/],
+    ['a long word with schemes costs all of it', `x@${'ws:a@'.repeat(120_000)}`, /^\[redacted\]$/],
   ])('counts the work: %s', (_label, value, expected) => {
     expect(sanitizeCapturedValue(value)).toMatch(expected)
   })
@@ -1155,6 +1161,12 @@ describe('URL credential redaction', () => {
     ],
   ])('does not count a head twice when the whole string is read again: %s', (_label, value, expected) => {
     expect(sanitizeCapturedValue(value)).toMatch(expected)
+  })
+
+  it('charges a word that is not long in full', () => {
+    const args = { list: [...Array(5).fill(`https://h.test/${'a'.repeat(1_000)} `.repeat(120)), 'https://h.test/docs'] }
+    const captured = buildCapturedMcpParameters({ params: { arguments: args } }) as any
+    expect(captured.request.params.arguments.list.at(-1)).toBe('https://h.test/[redacted]')
   })
 
   it('shares the work between the strings of an event, but not between events', () => {
