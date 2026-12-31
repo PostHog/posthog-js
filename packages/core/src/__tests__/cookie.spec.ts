@@ -349,24 +349,88 @@ describe('cookieStoreFromHeader', () => {
     expect(firstWins.get('constructor')).toEqual({ value: 'one' })
   })
 
+  it('exposes all duplicate values via getAll in header order', () => {
+    const store = cookieStoreFromHeader('foo=first; bar=only; foo=second; foo=third', {
+      duplicatePrecedence: 'first',
+    })
+    expect(store.getAll?.('foo')).toEqual([
+      { name: 'foo', value: 'first' },
+      { name: 'foo', value: 'second' },
+      { name: 'foo', value: 'third' },
+    ])
+    expect(store.getAll?.('bar')).toEqual([{ name: 'bar', value: 'only' }])
+    expect(store.getAll?.('missing')).toEqual([])
+    expect(store.getAll?.('toString')).toEqual([])
+  })
+
   it.each([
-    ['opt-out before stale opt-in', '__ph_opt_in_out_phc_test=0; __ph_opt_in_out_phc_test=1', undefined, true],
-    ['opt-in before stale opt-out', '__ph_opt_in_out_phc_test=1; __ph_opt_in_out_phc_test=0', undefined, false],
+    ['opt-out before opt-in', '__ph_opt_in_out_phc_test=0; __ph_opt_in_out_phc_test=1', undefined, true],
+    ['opt-in before opt-out', '__ph_opt_in_out_phc_test=1; __ph_opt_in_out_phc_test=0', undefined, true],
     [
-      'empty consent before stale opt-in with opt-out default',
+      'opt-in before opt-out with opt-out default',
+      '__ph_opt_in_out_phc_test=1; __ph_opt_in_out_phc_test=0',
+      { opt_out_capturing_by_default: true },
+      true,
+    ],
+    ['unanimous duplicate opt-in', '__ph_opt_in_out_phc_test=1; __ph_opt_in_out_phc_test=true', undefined, false],
+    [
+      'unanimous duplicate opt-in with opt-out default',
+      '__ph_opt_in_out_phc_test=1; __ph_opt_in_out_phc_test=yes',
+      { opt_out_capturing_by_default: true },
+      false,
+    ],
+    [
+      'empty consent before opt-in with opt-out default',
       '__ph_opt_in_out_phc_test=; __ph_opt_in_out_phc_test=1',
       { opt_out_capturing_by_default: true },
       true,
     ],
     [
-      'unrecognized consent before stale opt-in with opt-out default',
+      'opt-in before empty consent with opt-out default',
+      '__ph_opt_in_out_phc_test=1; __ph_opt_in_out_phc_test=',
+      { opt_out_capturing_by_default: true },
+      true,
+    ],
+    [
+      'unrecognized consent before opt-in with opt-out default',
       '__ph_opt_in_out_phc_test=pending; __ph_opt_in_out_phc_test=1',
       { opt_out_capturing_by_default: true },
       true,
     ],
-  ])('matches browser first-wins precedence in isOptedOut (%s)', (_label, header, config, expected) => {
+    ['empty consent before opt-out', '__ph_opt_in_out_phc_test=; __ph_opt_in_out_phc_test=0', undefined, true],
+  ])('fails closed on conflicting duplicate consent cookies in isOptedOut (%s)', (_label, header, config, expected) => {
     const store = cookieStoreFromHeader(header, { duplicatePrecedence: 'first' })
     expect(isOptedOut(store, 'phc_test', config)).toBe(expected)
+  })
+
+  it('ignores unrelated cookies returned by a getAll implementation that does not filter by name', () => {
+    const store = {
+      get: (name: string) => (name === '__ph_opt_in_out_phc_test' ? { value: '1' } : undefined),
+      getAll: () => [
+        { name: 'unrelated', value: '0' },
+        { name: '__ph_opt_in_out_phc_test', value: '1' },
+      ],
+    }
+    expect(isOptedOut(store, 'phc_test')).toBe(false)
+  })
+
+  it('supports getAll entries without name and falls back to get() when getAll returns no matching entries', () => {
+    const valueOnlyStore = {
+      get: () => ({ value: '1' }),
+      getAll: () => [{ value: '1' }, { value: '0' }],
+    }
+    expect(isOptedOut(valueOnlyStore, 'phc_test')).toBe(true)
+
+    const emptyGetAllStore = {
+      get: (name: string) => (name === '__ph_opt_in_out_phc_test' ? { value: '0' } : undefined),
+      getAll: () => [],
+    }
+    expect(isOptedOut(emptyGetAllStore, 'phc_test')).toBe(true)
+  })
+
+  it('fails closed on conflicting duplicate consent cookies in default last-wins mode as well', () => {
+    const store = cookieStoreFromHeader('__ph_opt_in_out_phc_test=0; __ph_opt_in_out_phc_test=1')
+    expect(isOptedOut(store, 'phc_test')).toBe(true)
   })
 })
 

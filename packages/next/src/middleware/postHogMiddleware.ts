@@ -2,6 +2,7 @@ import { isFunction } from '@posthog/core'
 import { NextResponse } from 'next/server.js'
 import type { NextRequest } from 'next/server.js'
 import {
+    createRequestCookieStore,
     getPostHogCookieName,
     readPostHogCookie,
     serializePostHogCookie,
@@ -373,11 +374,12 @@ export function postHogMiddleware(config: PostHogMiddlewareOptions = {}) {
         }
 
         const cookieName = getPostHogCookieName(projectToken)
-        const state = readPostHogCookie(request.cookies, projectToken)
-        const optedOut = isOptedOut(request.cookies, projectToken, config.consent)
+        const cookieStore = createRequestCookieStore(request.headers?.get?.('cookie'), request.cookies)
+        const state = readPostHogCookie(cookieStore, projectToken)
+        const optedOut = isOptedOut(cookieStore, projectToken, config.consent)
 
         if (optedOut) {
-            if (state || request.cookies.get(cookieName)) {
+            if (cookieStore.get(cookieName)) {
                 response.cookies.delete(cookieName)
             }
             return response

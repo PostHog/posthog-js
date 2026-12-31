@@ -1,8 +1,8 @@
 import React from 'react'
 import type { BootstrapConfig, PostHogConfig } from 'posthog-js'
-import { isUndefined } from '@posthog/core'
+import { isFunction, isUndefined } from '@posthog/core'
 import { ClientPostHogProvider } from '../client/ClientPostHogProvider.js'
-import { cookies } from 'next/headers.js'
+import * as nextHeaders from 'next/headers.js'
 import type { PostHogOptions } from 'posthog-node'
 import { getOrCreateNodeClient } from '../server/clientCache.node.js'
 import { awaitRequestIO } from '../server/requestIO.js'
@@ -15,7 +15,7 @@ import {
     resolveUiHost,
     type ProjectTokenOptions,
 } from '../shared/config.js'
-import { readPostHogCookie, isOptedOut } from '../shared/cookie.js'
+import { createRequestCookieStore, readPostHogCookie, isOptedOut, type CookieStore } from '../shared/cookie.js'
 
 type AllFlagsOptions = {
     groups?: Record<string, string>
@@ -45,7 +45,7 @@ export interface PostHogProviderProps extends ProjectTokenOptions {
     /**
      * Enable server-side feature flag evaluation for bootstrap.
      *
-     * When enabled, the provider calls `cookies()` to read the user's
+     * When enabled, the provider calls `cookies()` and `headers()` to read the user's
      * identity and evaluates flags via `posthog-node`. This opts the
      * route into **dynamic rendering** (incompatible with static
      * generation / ISR).
@@ -96,9 +96,12 @@ export async function PostHogProvider({
 
     if (bootstrapFlags) {
         // Keep Next.js dynamic-rendering control flow outside our error handler.
-        // During static generation, cookies() throws a framework signal that must reach Next.js.
-        const cookieStore = await cookies()
+        // During static generation, cookies()/headers() throw a framework signal that must reach Next.js.
+        const nextCookies = await nextHeaders.cookies()
         await awaitRequestIO()
+        const headerStore = isFunction(nextHeaders.headers) ? await nextHeaders.headers() : undefined
+
+        const cookieStore = createRequestCookieStore(headerStore?.get?.('cookie'), nextCookies)
 
         try {
             bootstrap = await evaluateFlags(cookieStore, projectToken, resolvedOptions, bootstrapFlags, serverOptions)
@@ -158,7 +161,7 @@ function mergeBootstrap(
 }
 
 async function evaluateFlags(
-    cookieStore: Awaited<ReturnType<typeof cookies>>,
+    cookieStore: CookieStore,
     projectToken: string,
     options: Partial<PostHogConfig> | undefined,
     bootstrapFlags: boolean | BootstrapFlagsConfig,

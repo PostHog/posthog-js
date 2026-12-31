@@ -3,7 +3,7 @@ import { cookies, headers } from 'next/headers.js'
 import { getOrCreateNodeClient } from './clientCache.node.js'
 import { createOptedOutPostHogProxy, withRequestContext } from './getPostHog.js'
 import { awaitRequestIO } from './requestIO.js'
-import { readPostHogCookie, isOptedOut, type ConsentConfig } from '../shared/cookie.js'
+import { createRequestCookieStore, readPostHogCookie, isOptedOut, type ConsentConfig } from '../shared/cookie.js'
 import { resolveProjectToken, resolveHostOrDefault } from '../shared/config.js'
 import { readTracingHeaders, buildContextData } from '../shared/tracing-headers.js'
 import { resolveServerDistinctId, type PostHogDistinctIdResolver } from '../shared/identity.js'
@@ -64,15 +64,17 @@ export async function resolvePostHogRequest(
         return { client }
     }
 
-    const cookieStore = await cookies()
+    const nextCookies = await cookies()
     await awaitRequestIO()
+    const headerStore = await headers()
+
+    const cookieStore = createRequestCookieStore(headerStore?.get?.('cookie'), nextCookies)
 
     if (isOptedOut(cookieStore, resolvedProjectToken, consent)) {
         return { client, optedOut: true }
     }
 
     const state = readPostHogCookie(cookieStore, resolvedProjectToken)
-    const headerStore = await headers()
     const tracing = readTracingHeaders(headerStore)
     const contextData = buildContextData(tracing, state)
 

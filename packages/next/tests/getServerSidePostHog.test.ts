@@ -313,29 +313,34 @@ describe('getServerSidePostHog', () => {
             expect(mockGetAllFlags).not.toHaveBeenCalled()
         })
 
-        it('uses the first consent cookie when duplicate consent cookies are present', async () => {
+        it('treats conflicting duplicate consent cookies as opted out regardless of order', async () => {
             const phCookie = encodeURIComponent(JSON.stringify({ distinct_id: 'cookie-user' }))
-            const optedOutFirstCtx = createMockContext(
+            for (const consentCookies of [
+                '__ph_opt_in_out_phc_test123=0; __ph_opt_in_out_phc_test123=1',
+                '__ph_opt_in_out_phc_test123=1; __ph_opt_in_out_phc_test123=0',
+            ]) {
+                const ctx = createMockContext(
+                    {},
+                    {
+                        cookie: `ph_phc_test123_posthog=${phCookie}; ${consentCookies}`,
+                    }
+                )
+
+                const client = await getServerSidePostHog(ctx, 'phc_test123')
+                client.capture({ event: 'should_not_send' })
+                expect(await client.getAllFlags()).toEqual({})
+                expect(mockWithContext).not.toHaveBeenCalled()
+                expect(mockGetAllFlags).not.toHaveBeenCalled()
+            }
+
+            const unanimousOptInCtx = createMockContext(
                 {},
                 {
-                    cookie: `ph_phc_test123_posthog=${phCookie}; __ph_opt_in_out_phc_test123=0; __ph_opt_in_out_phc_test123=1`,
+                    cookie: `ph_phc_test123_posthog=${phCookie}; __ph_opt_in_out_phc_test123=1; __ph_opt_in_out_phc_test123=1`,
                 }
             )
 
-            const optedOutClient = await getServerSidePostHog(optedOutFirstCtx, 'phc_test123')
-            optedOutClient.capture({ event: 'should_not_send' })
-            expect(await optedOutClient.getAllFlags()).toEqual({})
-            expect(mockWithContext).not.toHaveBeenCalled()
-            expect(mockGetAllFlags).not.toHaveBeenCalled()
-
-            const optedInFirstCtx = createMockContext(
-                {},
-                {
-                    cookie: `ph_phc_test123_posthog=${phCookie}; __ph_opt_in_out_phc_test123=1; __ph_opt_in_out_phc_test123=0`,
-                }
-            )
-
-            const optedInClient = await getServerSidePostHog(optedInFirstCtx, 'phc_test123')
+            const optedInClient = await getServerSidePostHog(unanimousOptInCtx, 'phc_test123')
             await optedInClient.getAllFlags()
             expect(mockWithContext).toHaveBeenCalledWith(
                 expect.objectContaining({ distinctId: 'cookie-user' }),

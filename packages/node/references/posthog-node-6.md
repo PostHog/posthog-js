@@ -3853,6 +3853,20 @@ Minimal cookie-reading interface compatible with Next.js `cookies()`,
 
 \{ `value`: `string`; \} \| `undefined`
 
+##### getAll()?
+
+> `optional` **getAll**(`name`): readonly `object`[]
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `name` | `string` |
+
+###### Returns
+
+readonly `object`[]
+
 ### `CookieStoreFromHeaderOptions`
 
 Options for cookieStoreFromHeader.
@@ -3861,7 +3875,7 @@ Options for cookieStoreFromHeader.
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="property-duplicateprecedence"></a> `duplicatePrecedence?` | `"first"` \| `"last"` | Which value to keep when the same cookie name appears more than once in a `Cookie` header. - `'first'` matches RFC 6265 §5.4 and browser `document.cookie` ordering, where more-specific paths appear first. - `'last'` preserves the existing last-wins default for backwards compatibility. **Default** `'last'` |
+| <a id="property-duplicateprecedence"></a> `duplicatePrecedence?` | `"first"` \| `"last"` | Which value `get()` returns when the same cookie name appears more than once in a `Cookie` header. - `'first'` matches RFC 6265 §5.4 and browser `document.cookie` ordering, where more-specific paths appear first. - `'last'` preserves the existing last-wins default for backwards compatibility. `getAll()` always returns every occurrence in header order regardless of this setting. **Default** `'last'` |
 
 ### `EmailReactRenderer`
 

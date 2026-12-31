@@ -1,7 +1,7 @@
 import { isUndefined } from '@posthog/core'
 import React from 'react'
 import { render, screen } from '@testing-library/react'
-import { cookies } from 'next/headers.js'
+import { cookies, headers } from 'next/headers.js'
 import { PostHogProvider } from '../src/app/PostHogProvider'
 
 // Mock ClientPostHogProvider
@@ -13,6 +13,7 @@ vi.mock('../src/client/ClientPostHogProvider', () => ({
 // Mock next/headers
 vi.mock('next/headers.js', () => ({
     cookies: vi.fn(),
+    headers: vi.fn(),
 }))
 
 const nextCache = vi.hoisted(() => ({ io: undefined as undefined | (() => Promise<void>) }))
@@ -43,6 +44,7 @@ describe('PostHogProvider', () => {
         mockClientProvider.mockImplementation(({ children }: { children: React.ReactNode }) => (
             <div data-testid="client-provider">{children}</div>
         ))
+        ;(headers as vi.Mock).mockResolvedValue({ get: vi.fn(() => null) })
         process.env = { ...originalEnv }
         delete process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN
         delete process.env.NEXT_PUBLIC_POSTHOG_KEY
@@ -726,6 +728,57 @@ describe('PostHogProvider', () => {
             render(element)
 
             expect(mockGetAllFlagsAndPayloads).toHaveBeenCalledWith('user_abc', {})
+        })
+
+        it('skips flag evaluation when the raw Cookie header has conflicting duplicate consent cookies in either order', async () => {
+            const encodedIdentity = encodeURIComponent(identifiedCookieValue)
+            for (const [consentCookies, lastConsentValue] of [
+                ['__ph_opt_in_out_phc_test123=0; __ph_opt_in_out_phc_test123=1', '1'],
+                ['__ph_opt_in_out_phc_test123=1; __ph_opt_in_out_phc_test123=0', '0'],
+            ] as const) {
+                setupCookiesWithConsent({
+                    ph_phc_test123_posthog: identifiedCookieValue,
+                    __ph_opt_in_out_phc_test123: lastConsentValue,
+                })
+                ;(headers as vi.Mock).mockResolvedValue({
+                    get: vi.fn((name: string) =>
+                        name === 'cookie' ? `ph_phc_test123_posthog=${encodedIdentity}; ${consentCookies}` : null
+                    ),
+                })
+
+                const element = await PostHogProvider({
+                    projectToken: 'phc_test123',
+                    bootstrapFlags: true,
+                    children: <div>Child</div>,
+                })
+                render(element)
+
+                expect(mockGetAllFlagsAndPayloads).not.toHaveBeenCalled()
+            }
+        })
+
+        it('uses the first duplicate identity cookie from the raw Cookie header when bootstrapping flags', async () => {
+            const firstIdentity = JSON.stringify({ distinct_id: 'first_user', $user_state: 'identified' })
+            const secondIdentity = JSON.stringify({ distinct_id: 'second_user', $user_state: 'identified' })
+            setupCookiesWithConsent({
+                ph_phc_test123_posthog: secondIdentity,
+            })
+            ;(headers as vi.Mock).mockResolvedValue({
+                get: vi.fn((name: string) =>
+                    name === 'cookie'
+                        ? `ph_phc_test123_posthog=${encodeURIComponent(firstIdentity)}; ph_phc_test123_posthog=${encodeURIComponent(secondIdentity)}`
+                        : null
+                ),
+            })
+
+            const element = await PostHogProvider({
+                projectToken: 'phc_test123',
+                bootstrapFlags: true,
+                children: <div>Child</div>,
+            })
+            render(element)
+
+            expect(mockGetAllFlagsAndPayloads).toHaveBeenCalledWith('first_user', {})
         })
     })
 })

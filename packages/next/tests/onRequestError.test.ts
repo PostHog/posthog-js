@@ -612,11 +612,21 @@ describe('Next.js onRequestError', () => {
             },
         },
         {
-            name: 'a newer opt-out cookie precedes a stale opt-in cookie',
+            name: 'the first of two consent cookies is an opt-out',
             run: async () => {
                 await onRequestError(
                     new Error('opted out'),
                     { headers: { cookie: '__ph_opt_in_out_phc_test123=0; __ph_opt_in_out_phc_test123=1' } },
+                    {}
+                )
+            },
+        },
+        {
+            name: 'the second of two consent cookies is an opt-out',
+            run: async () => {
+                await onRequestError(
+                    new Error('opted out'),
+                    { headers: { cookie: '__ph_opt_in_out_phc_test123=1; __ph_opt_in_out_phc_test123=0' } },
                     {}
                 )
             },

@@ -1,5 +1,5 @@
 import type { IncomingHttpHeaders } from 'node:http'
-import { cookieStoreFromHeader, getConsentCookieName, getPostHogCookieName, isNoLike, isYesLike } from '@posthog/core'
+import { cookieStoreFromHeader, getPostHogCookieName, isOptedOut } from '@posthog/core'
 
 const TRACING_HEADER_MAX_LENGTH = 1000
 // posthog-js defaults. The browser starts a new session after this much inactivity or session length.
@@ -151,8 +151,7 @@ function isOptedOutByCookie(
   apiKey: string,
   optOutCapturingByDefault: boolean
 ): boolean {
-  const consent = cookies.get(getConsentCookieName(apiKey))?.value ?? ''
-  return isNoLike(consent) || (optOutCapturingByDefault && !isYesLike(consent))
+  return isOptedOut(cookies, apiKey, { opt_out_capturing_by_default: optOutCapturingByDefault })
 }
 
 /**
