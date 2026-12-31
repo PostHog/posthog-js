@@ -208,49 +208,25 @@ export class CanvasManager {
           )
         : 1;
 
+    // WebGPU discards the current texture on presentation. An independent
+    // rAF can run before the app draws and overwrite a good frame with blank
+    // pixels. Sample in a microtask after getCurrentTexture() so synchronous
+    // draws and direct queue writes are captured before presentation, without
+    // patching window.ResizeObserver or GPUQueue.submit.
+    // Known limitation: async awaits between getCurrentTexture() and
+    // queue.submit() are not captured in the same frame.
     let workerErrored = false;
     const timeBetweenSnapshots = 1000 / fps;
     const webGPUFrames = new WeakMap<HTMLCanvasElement, number | null>();
     const pending = new Set<HTMLCanvasElement>();
-    const OriginalResizeObserver =
-      typeof win.ResizeObserver === 'function' ? win.ResizeObserver : undefined;
-    let frameObserver: ResizeObserver | undefined;
     let microtaskScheduled = false;
-    let inResizeObserver = 0;
-
-    let restoreResizeObserver: (() => void) | undefined;
-    if (OriginalResizeObserver) {
-      const PatchedResizeObserver = class extends OriginalResizeObserver {
-        constructor(callback: ResizeObserverCallback) {
-          super((entries, observer) => {
-            inResizeObserver += 1;
-            try {
-              callback(entries, observer);
-            } finally {
-              inResizeObserver -= 1;
-            }
-          });
-        }
-      };
-      try {
-        win.ResizeObserver = PatchedResizeObserver;
-        restoreResizeObserver = () => {
-          if (win.ResizeObserver === PatchedResizeObserver) {
-            win.ResizeObserver = OriginalResizeObserver;
-          }
-        };
-      } catch {
-        // Non-writable ResizeObserver global; fall back to unpatched behavior.
-      }
-    }
 
     const cancelPendingFrames = () => {
-      frameObserver?.disconnect();
       pending.clear();
       microtaskScheduled = false;
     };
 
-    const flushBeforePaint = () => {
+    const flushWebGPUFrames = () => {
       const canvases = Array.from(pending);
       cancelPendingFrames();
       if (this.torndown || workerErrored || win.document.hidden) return;
@@ -260,40 +236,25 @@ export class CanvasManager {
           continue;
         }
         if (isBlockedIncludingShadowHosts(canvas, blockClass, blockSelector)) {
-          if (webGPUFrames.has(canvas)) webGPUFrames.set(canvas, now);
+          webGPUFrames.set(canvas, now);
           continue;
         }
-        if (webGPUFrames.has(canvas)) {
-          const id = this.mirror.getId(canvas);
-          if (id === -1 || snapshotInProgressMap.get(id)) continue;
+        const id = this.mirror.getId(canvas);
+        if (id === -1 || snapshotInProgressMap.get(id)) {
           webGPUFrames.set(canvas, now);
+          continue;
         }
+        webGPUFrames.set(canvas, now);
         void captureCanvas(canvas);
       }
     };
 
-    // A fresh observation delivers the root's initial size after animation
-    // callbacks and their microtasks, before WebGPU discards the texture.
-    // A queue submission can be unrelated, or bypass a patched submit entirely.
-    // Inside a ResizeObserver callback, animation callbacks have already run
-    // and observing documentElement would trigger a resize-loop error, so
-    // flush in a microtask before paint instead.
-    const scheduleBeforePaint = (canvas: HTMLCanvasElement) => {
-      if (
-        inResizeObserver > 0 ||
-        !OriginalResizeObserver ||
-        !win.document.documentElement
-      ) {
-        if (!microtaskScheduled) {
-          microtaskScheduled = true;
-          queueMicrotask(flushBeforePaint);
+    const hasWebGPUTextureHook =
+      typeof (
+        win as IWindow & {
+          GPUCanvasContext?: { prototype?: { getCurrentTexture?: unknown } };
         }
-      } else if (!pending.size) {
-        frameObserver ??= new OriginalResizeObserver(flushBeforePaint);
-        frameObserver.observe(win.document.documentElement);
-      }
-      pending.add(canvas);
-    };
+      ).GPUCanvasContext?.prototype?.getCurrentTexture === 'function';
 
     const canvasContextReset = initCanvasContextObserver(
       win,
@@ -321,13 +282,16 @@ export class CanvasManager {
         }
         if (isBlockedIncludingShadowHosts(canvas, blockClass, blockSelector)) {
           pending.delete(canvas);
-          if (!pending.size) frameObserver?.disconnect();
           webGPUFrames.set(canvas, now);
           return;
         }
         // Mark the canvas immediately so the polling loop cannot race the draw.
         if (last === undefined) webGPUFrames.set(canvas, null);
-        scheduleBeforePaint(canvas);
+        pending.add(canvas);
+        if (!microtaskScheduled) {
+          microtaskScheduled = true;
+          queueMicrotask(flushWebGPUFrames);
+        }
       },
     );
 
@@ -345,7 +309,6 @@ export class CanvasManager {
     } catch (error) {
       workerErrored = true;
       cancelPendingFrames();
-      restoreResizeObserver?.();
       warnCanvasCapture(
         `disabled because the encode worker did not start. ${CSP_BLOB_HINT}`,
         error,
@@ -567,16 +530,13 @@ export class CanvasManager {
       lastSnapshotTime = timestamp;
 
       getCanvas().forEach((canvas) => {
-        if (webGPUFrames.has(canvas)) return;
-        // The first poll may run before the first getCurrentTexture(). A
-        // pre-existing context may also have no tag. Coalesce that poll with
-        // the draw so a blank bitmap cannot occupy the encode worker first.
-        const context = (canvas as ICanvas).__context;
-        if (context === 'webgpu' || (!context && 'GPUCanvasContext' in win)) {
-          scheduleBeforePaint(canvas);
-        } else {
-          void captureCanvas(canvas);
+        if (
+          webGPUFrames.has(canvas) ||
+          (hasWebGPUTextureHook && (canvas as ICanvas).__context === 'webgpu')
+        ) {
+          return;
         }
+        void captureCanvas(canvas);
       });
       rafId = requestAnimationFrame(takeCanvasSnapshots);
     };
@@ -585,7 +545,6 @@ export class CanvasManager {
 
     this.resetObservers = () => {
       cancelPendingFrames();
-      restoreResizeObserver?.();
       canvasContextReset();
       cancelAnimationFrame(rafId);
       // a dedicated worker is not terminated by becoming unreachable; without

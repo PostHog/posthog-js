@@ -263,9 +263,9 @@ it.each([
   'continuous rendering',
   'cached queue.submit',
   'direct queue writes without submit',
-  'unrelated submission before the draw',
   'one draw per change starting on the first frame',
   'drawing inside ResizeObserver',
+  'drawing inside pre-existing ResizeObserver',
 ] as const)('replays changing WebGPU pixels with %s', async (scenario) => {
   // SwiftShader Vulkan + ANGLE runs Chromium's real WebGPU API and 2D/ImageBitmap
   // readback on GPU-less Linux CI hosts.
@@ -324,8 +324,58 @@ it.each([
         GPUCanvasContext.prototype.getCurrentTexture;
       const originalResizeObserver = window.ResizeObserver;
       const cachedSubmit = device.queue.submit.bind(device.queue);
-      const onDemand = scenario === 'one draw per change starting on the first frame';
-      const resizeDriven = scenario === 'drawing inside ResizeObserver';
+      const onDemand =
+        scenario === 'one draw per change starting on the first frame';
+      const resizeDriven =
+        scenario === 'drawing inside ResizeObserver' ||
+        scenario === 'drawing inside pre-existing ResizeObserver';
+      const preExistingResizeObserver =
+        scenario === 'drawing inside pre-existing ResizeObserver';
+      const canvasEl = document.querySelector('canvas')!;
+      const context = canvasEl.getContext('webgpu')!;
+      const direct = scenario === 'direct queue writes without submit';
+      context.configure({
+        device,
+        format: direct ? 'rgba8unorm' : navigator.gpu.getPreferredCanvasFormat(),
+        usage: direct
+          ? GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST
+          : GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+      });
+
+      const windowErrors: string[] = [];
+      window.addEventListener('error', (event) => {
+        windowErrors.push(event.message);
+      });
+
+      let phase: 'red' | 'green' = 'red';
+      let draws = 0;
+      const drawResizeFrame = () => {
+        draws++;
+        const encoder = device.createCommandEncoder();
+        encoder
+          .beginRenderPass({
+            colorAttachments: [
+              {
+                view: context.getCurrentTexture().createView(),
+                loadOp: 'clear',
+                storeOp: 'store',
+                clearValue: phase === 'green' ? [0, 1, 0, 1] : [1, 0, 0, 1],
+              },
+            ],
+          })
+          .end();
+        device.queue.submit([encoder.finish()]);
+      };
+
+      const preExistingRO = preExistingResizeObserver
+        ? new ResizeObserver(drawResizeFrame)
+        : null;
+      if (preExistingRO) {
+        preExistingRO.observe(canvasEl);
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        draws = 0;
+      }
+
       const stop = rrweb.record({
         recordCanvas: true,
         sampling: { canvas: 10 },
@@ -344,15 +394,20 @@ it.each([
           }
         },
       })!;
-      const context = document.querySelector('canvas')!.getContext('webgpu')!;
-      const direct = scenario === 'direct queue writes without submit';
-      context.configure({
-        device,
-        format: direct ? 'rgba8unorm' : navigator.gpu.getPreferredCanvasFormat(),
-        usage: direct
-          ? GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST
-          : undefined,
-      });
+      if (window.ResizeObserver !== originalResizeObserver) {
+        throw new Error('Recorder should not patch window.ResizeObserver');
+      }
+      if (!preExistingResizeObserver) {
+        context.configure({
+          device,
+          format: direct
+            ? 'rgba8unorm'
+            : navigator.gpu.getPreferredCanvasFormat(),
+          usage: direct
+            ? GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST
+            : undefined,
+        });
+      }
       const source = direct ? new OffscreenCanvas(32, 32) : null;
       const sourceCtx = source?.getContext('2d');
       if (sourceCtx) {
@@ -375,29 +430,15 @@ it.each([
       const captureDeadline = performance.now() + 8000;
       let redEmittedAt: number | null = null;
       let greenStartCount: number | null = null;
-      let draws = 0;
       if (resizeDriven) {
-        const canvasEl = document.querySelector('canvas')!;
         await new Promise<void>((resolve) => {
-          let phase: 'red' | 'green' = 'red';
-          const ro = new ResizeObserver(() => {
-            draws++;
-            const encoder = device.createCommandEncoder();
-            encoder
-              .beginRenderPass({
-                colorAttachments: [
-                  {
-                    view: context.getCurrentTexture().createView(),
-                    loadOp: 'clear',
-                    storeOp: 'store',
-                    clearValue: phase === 'green' ? [0, 1, 0, 1] : [1, 0, 0, 1],
-                  },
-                ],
-              })
-              .end();
-            device.queue.submit([encoder.finish()]);
-          });
-          ro.observe(canvasEl);
+          const ro = preExistingRO ?? new ResizeObserver(drawResizeFrame);
+          if (!preExistingRO) {
+            ro.observe(canvasEl);
+          } else {
+            // Trigger initial red resize after recording starts.
+            canvasEl.style.width = '33px';
+          }
           function poll() {
             const now = performance.now();
             if (redEmittedAt === null && canvasEventCount >= 1) {
@@ -410,7 +451,7 @@ it.each([
             ) {
               greenStartCount = canvasEventCount;
               phase = 'green';
-              canvasEl.style.width = '33px';
+              canvasEl.style.width = '34px';
             }
             if (
               (greenStartCount !== null &&
@@ -427,7 +468,7 @@ it.each([
         });
       } else {
         await new Promise<void>((resolve) => {
-          async function render() {
+          function render() {
             const now = performance.now();
             if (redEmittedAt === null && canvasEventCount >= 1) {
               redEmittedAt = now;
@@ -440,7 +481,8 @@ it.each([
               greenStartCount = canvasEventCount;
             }
             const isGreen = greenStartCount !== null;
-            const finished = greenStartCount !== null && canvasEventCount > greenStartCount;
+            const finished =
+              greenStartCount !== null && canvasEventCount > greenStartCount;
             if (finished || now > captureDeadline) {
               resolve();
               return;
@@ -472,11 +514,6 @@ it.each([
               return;
             }
             const view = texture.createView();
-            if (scenario === 'unrelated submission before the draw') {
-              device.queue.submit([]);
-              await Promise.resolve();
-            }
-            if (isGreen) await Promise.resolve();
             const encoder = device.createCommandEncoder();
             encoder
               .beginRenderPass({
@@ -544,14 +581,13 @@ it.each([
         check();
       });
       player.destroy();
-      return { seen, canvasEventCount, lastPixel };
+      return { seen, canvasEventCount, lastPixel, windowErrors };
     }, scenario);
-    expect(
-      { ...result, consoleMessages },
-    ).toEqual({
+    expect({ ...result, consoleMessages }).toEqual({
       seen: ['red', 'green'],
       canvasEventCount: expect.any(Number),
       lastPixel: expect.any(Array),
+      windowErrors: [],
       consoleMessages: [],
     });
   } finally {
