@@ -361,7 +361,8 @@ export interface ToolErrorContext {
   errorMessage: string
   /**
    * What the tool threw, or the `isError` result it returned. Also the result when the MCP SDK
-   * built it from an error it does not expose, such as rejected arguments.
+   * built it from an error it does not expose, such as rejected arguments. The client gets that same
+   * object, so treat it as read-only.
    */
   error: unknown
 }
@@ -371,7 +372,8 @@ export interface ToolErrorClassification {
   /**
    * A low-cardinality label → `$mcp_error_type`. Prefer `validation`, `permission`,
    * `missing_context`, `not_found`, `timeout`, `rate_limited`, `api_4xx`, `api_5xx`, `cancelled`,
-   * `input_required` or `internal`, so failures group the same way across servers.
+   * `input_required` or `internal`, so failures group the same way across servers. Do not pass the
+   * error's own text, which can hold a secret.
    */
   errorType?: string
   /** Whether the server returns this error by design → `$mcp_error_expected`. */

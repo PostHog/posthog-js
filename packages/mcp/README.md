@@ -621,7 +621,8 @@ It runs once for each tool call that throws or returns an `isError` result. `err
 threw, or else the `isError` result. `errorType` sets `$mcp_error_type`, and `expected` sets
 `$mcp_error_expected`. An expected error keeps `$mcp_is_error: true` and is still sent to error
 tracking, so you can still find it. The callback must return synchronously. If it throws, the event is
-sent as if there were no classifier, and the tool's response never changes.
+sent as if there were no classifier, and the client still gets the tool's response. Treat `error` as
+read-only: the client gets that same object.
 
 With `PostHogMCP`, pass `errorType` and `errorExpected` to `captureToolCall()` instead.
 

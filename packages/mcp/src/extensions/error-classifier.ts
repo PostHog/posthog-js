@@ -1,6 +1,7 @@
 import type { MCPAnalyticsData, McpEvent } from '../types'
 import { MCPAnalyticsEventType } from './event-types'
 import { INPUT_REQUIRED_ERROR_TYPE } from './input-required'
+import { warn } from './logger'
 import { getErrorDetails, isErrorType, withoutErrorText } from './posthog-events'
 import { sanitizeEvent } from './sanitization'
 import { truncateEvent } from './truncation'
@@ -28,7 +29,7 @@ export function classifyToolError(event: McpEvent, data: MCPAnalyticsData, error
       // Not awaited, so the response isn't held back. A rejection must not reach the host as an
       // unhandled rejection, which ends a Node.js process by default.
       ;(classification as PromiseLike<unknown>).then(undefined, () => {})
-      data.logger('classifyError returned a promise; it must return synchronously, so its value is ignored')
+      report(data, 'classifyError returned a promise; it must return synchronously, so its value is ignored')
       return
     }
     // Both are read before either is applied, so a getter that throws leaves no half classification.
@@ -41,7 +42,16 @@ export function classifyToolError(event: McpEvent, data: MCPAnalyticsData, error
     }
   } catch {
     // Not what it threw, which can repeat the tool's failure text.
-    data.logger('classifyError threw, so its value is ignored')
+    report(data, 'classifyError threw, so its value is ignored')
+  }
+}
+
+/** A classifier that fails is invisible in the events, so it is reported without a `logger` option too. */
+function report(data: MCPAnalyticsData, message: string): void {
+  if (data.options.logger) {
+    data.logger(message)
+  } else {
+    warn(message)
   }
 }
 

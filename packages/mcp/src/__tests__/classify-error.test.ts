@@ -130,6 +130,12 @@ describe('classifyError', () => {
     ['null', null, 'RecordNotFoundError', undefined],
     ['a type with personal data', { errorType: 'not_found jane@example.com' }, 'not_found [redacted]', undefined],
     ['a type name shaped like a key', { errorType: 'OAuth2TokenExpiredError' }, 'OAuth2TokenExpiredError', undefined],
+    [
+      'a sentence with a random key',
+      { errorType: 'rejected key q7Zt_X2vLm9-RbK4wPc8Hs1N' },
+      'rejected key [redacted]',
+      undefined,
+    ],
     ['a very long type', { errorType: 'not found '.repeat(100) }, expect.stringMatching(/^.{200,256}$/), undefined],
   ])('applies a classification that says %s', async (_case, classification, type, expected) => {
     const server = createServer({ classifyError: () => classification }, () =>
@@ -186,6 +192,22 @@ describe('classifyError', () => {
       expect(unhandled).toEqual([])
     } finally {
       process.off('unhandledRejection', onUnhandled)
+    }
+  })
+
+  it('reports a classifier that fails when no logger is set', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const classifyError = (): never => {
+        throw new Error('classifier bug')
+      }
+
+      await callTool(createServer({ classifyError }, async () => notFoundResult))
+
+      const reports = warn.mock.calls.map(([message]) => String(message)).filter((m) => m.includes('classifyError'))
+      expect(reports).toEqual(['[PostHog] classifyError threw, so its value is ignored'])
+    } finally {
+      warn.mockRestore()
     }
   })
 
