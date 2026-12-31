@@ -30,6 +30,12 @@ type pendingCanvasMutationsMap = Map<
   canvasMutationWithType[]
 >;
 
+// Deeper than any realistic page so observing this detached node from inside
+// a host ResizeObserver callback still delivers in the same frame (after rAF,
+// host ResizeObserver callbacks, and their microtasks, before presentation)
+// without triggering a "ResizeObserver loop" error.
+const WEBGPU_SENTINEL_DEPTH = 256;
+
 // lower bound for resolutionScale, so a misconfiguration can't capture at a degenerate
 // resolution. matches the floor the PostHog SDK applies before passing the option in.
 const MIN_CANVAS_RESOLUTION_SCALE = 0.1;
@@ -210,20 +216,26 @@ export class CanvasManager {
 
     // WebGPU discards the current texture on presentation. An independent
     // rAF can run before the app draws and overwrite a good frame with blank
-    // pixels. Sample in a microtask after getCurrentTexture() so synchronous
-    // draws and direct queue writes are captured before presentation, without
+    // pixels. Schedule capture on a detached, deeply nested ResizeObserver
+    // sentinel so it runs after animation callbacks, host ResizeObserver
+    // callbacks, and their microtasks — right before presentation — without
     // patching window.ResizeObserver or GPUQueue.submit.
-    // Known limitation: async awaits between getCurrentTexture() and
-    // queue.submit() are not captured in the same frame.
     let workerErrored = false;
     const timeBetweenSnapshots = 1000 / fps;
     const webGPUFrames = new WeakMap<HTMLCanvasElement, number | null>();
     const pending = new Set<HTMLCanvasElement>();
+    let frameObserver: ResizeObserver | undefined;
+    let sentinel: HTMLDivElement | undefined;
     let microtaskScheduled = false;
 
-    const cancelPendingFrames = () => {
+    const cancelPendingFrames = (releaseObserver = false) => {
+      frameObserver?.disconnect();
       pending.clear();
       microtaskScheduled = false;
+      if (releaseObserver) {
+        frameObserver = undefined;
+        sentinel = undefined;
+      }
     };
 
     const flushWebGPUFrames = () => {
@@ -246,6 +258,26 @@ export class CanvasManager {
         }
         webGPUFrames.set(canvas, now);
         void captureCanvas(canvas);
+      }
+    };
+
+    const scheduleWebGPUFlush = () => {
+      if (
+        typeof win.ResizeObserver === 'function' &&
+        typeof win.document.createElement === 'function'
+      ) {
+        if (!frameObserver) {
+          let node = win.document.createElement('div');
+          for (let i = 0; i < WEBGPU_SENTINEL_DEPTH; i++) {
+            node = node.appendChild(win.document.createElement('div'));
+          }
+          sentinel = node;
+          frameObserver = new win.ResizeObserver(flushWebGPUFrames);
+        }
+        frameObserver.observe(sentinel!);
+      } else if (!microtaskScheduled) {
+        microtaskScheduled = true;
+        queueMicrotask(flushWebGPUFrames);
       }
     };
 
@@ -282,15 +314,16 @@ export class CanvasManager {
         }
         if (isBlockedIncludingShadowHosts(canvas, blockClass, blockSelector)) {
           pending.delete(canvas);
+          if (!pending.size) cancelPendingFrames();
           webGPUFrames.set(canvas, now);
           return;
         }
         // Mark the canvas immediately so the polling loop cannot race the draw.
         if (last === undefined) webGPUFrames.set(canvas, null);
+        const wasEmpty = pending.size === 0;
         pending.add(canvas);
-        if (!microtaskScheduled) {
-          microtaskScheduled = true;
-          queueMicrotask(flushWebGPUFrames);
+        if (wasEmpty) {
+          scheduleWebGPUFlush();
         }
       },
     );
@@ -308,7 +341,7 @@ export class CanvasManager {
       worker = new ImageBitmapDataURLWorker() as ImageBitmapDataURLRequestWorker;
     } catch (error) {
       workerErrored = true;
-      cancelPendingFrames();
+      cancelPendingFrames(true);
       warnCanvasCapture(
         `disabled because the encode worker did not start. ${CSP_BLOB_HINT}`,
         error,
@@ -322,7 +355,7 @@ export class CanvasManager {
 
     worker.onerror = (error) => {
       workerErrored = true;
-      cancelPendingFrames();
+      cancelPendingFrames(true);
       warnCanvasCapture(
         `stopped because the encode worker failed. ${CSP_BLOB_HINT}`,
         error,
@@ -544,7 +577,7 @@ export class CanvasManager {
     rafId = requestAnimationFrame(takeCanvasSnapshots);
 
     this.resetObservers = () => {
-      cancelPendingFrames();
+      cancelPendingFrames(true);
       canvasContextReset();
       cancelAnimationFrame(rafId);
       // a dedicated worker is not terminated by becoming unreachable; without

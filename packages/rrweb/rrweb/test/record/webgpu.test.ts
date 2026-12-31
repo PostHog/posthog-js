@@ -263,6 +263,7 @@ it.each([
   'continuous rendering',
   'cached queue.submit',
   'direct queue writes without submit',
+  'unrelated submission before the draw',
   'one draw per change starting on the first frame',
   'drawing inside ResizeObserver',
   'drawing inside pre-existing ResizeObserver',
@@ -349,17 +350,22 @@ it.each([
 
       let phase: 'red' | 'green' = 'red';
       let draws = 0;
-      const drawResizeFrame = () => {
+      const drawResizeFrame = async () => {
         draws++;
+        const isGreen = phase === 'green';
+        const view = context.getCurrentTexture().createView();
+        // Verify async microtask continuation inside ResizeObserver still
+        // completes before the detached depth-256 sentinel captures the frame.
+        if (isGreen) await Promise.resolve();
         const encoder = device.createCommandEncoder();
         encoder
           .beginRenderPass({
             colorAttachments: [
               {
-                view: context.getCurrentTexture().createView(),
+                view,
                 loadOp: 'clear',
                 storeOp: 'store',
-                clearValue: phase === 'green' ? [0, 1, 0, 1] : [1, 0, 0, 1],
+                clearValue: isGreen ? [0, 1, 0, 1] : [1, 0, 0, 1],
               },
             ],
           })
@@ -468,7 +474,7 @@ it.each([
         });
       } else {
         await new Promise<void>((resolve) => {
-          function render() {
+          async function render() {
             const now = performance.now();
             if (redEmittedAt === null && canvasEventCount >= 1) {
               redEmittedAt = now;
@@ -514,6 +520,11 @@ it.each([
               return;
             }
             const view = texture.createView();
+            if (scenario === 'unrelated submission before the draw') {
+              device.queue.submit([]);
+              await Promise.resolve();
+            }
+            if (isGreen) await Promise.resolve();
             const encoder = device.createCommandEncoder();
             encoder
               .beginRenderPass({
@@ -594,3 +605,66 @@ it.each([
     await browser.close();
   }
 }, 25000);
+
+it('preserves host ResizeObserver this binding and constructor validation while recording canvases', async () => {
+  const browser = await launchPuppeteer({
+    args: ['--no-sandbox'],
+  });
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<div id="box" style="width:10px;height:10px"></div>');
+    await page.addScriptTag({
+      path: path.resolve(__dirname, '../../dist/rrweb.umd.cjs'),
+    });
+    const outcome = await page.evaluate(async () => {
+      const { rrweb } = window as unknown as IWindow;
+      const stop = rrweb.record({
+        recordCanvas: true,
+        sampling: { canvas: 10 },
+        emit: () => {},
+      })!;
+      let threwSyncOnNull = false;
+      try {
+        // @ts-expect-error testing native WebIDL validation
+        new ResizeObserver(null);
+      } catch (err) {
+        threwSyncOnNull = err instanceof TypeError;
+      }
+      const box = document.getElementById('box')!;
+      const result = await new Promise<{
+        seenThisIsObserver: boolean;
+        disconnectedViaThis: boolean;
+        caughtError: string | null;
+      }>((resolve) => {
+        const ro = new ResizeObserver(function (this: ResizeObserver) {
+          try {
+            const seenThisIsObserver = this === ro;
+            this.disconnect();
+            resolve({
+              seenThisIsObserver,
+              disconnectedViaThis: true,
+              caughtError: null,
+            });
+          } catch (err) {
+            resolve({
+              seenThisIsObserver: false,
+              disconnectedViaThis: false,
+              caughtError: String(err),
+            });
+          }
+        });
+        ro.observe(box);
+      });
+      stop();
+      return { threwSyncOnNull, ...result };
+    });
+    expect(outcome).toEqual({
+      threwSyncOnNull: true,
+      seenThisIsObserver: true,
+      disconnectedViaThis: true,
+      caughtError: null,
+    });
+  } finally {
+    await browser.close();
+  }
+}, 20000);

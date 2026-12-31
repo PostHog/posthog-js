@@ -864,11 +864,34 @@ describe('CanvasManager WebGPU capture guards', () => {
     expect(workerControl.instances[0].postMessage).not.toHaveBeenCalled();
   });
 
-  it('coalesces texture reads in one microtask, drops detached canvases, and cancels on teardown', async () => {
-    const doc = { hidden: false, querySelectorAll: vi.fn(() => []) };
-    const ResizeObserverSpy = vi.fn();
+  it('coalesces texture reads via a detached depth-256 ResizeObserver sentinel without patching window.ResizeObserver', async () => {
+    const createDetachedNode = () => {
+      const node: { parent: unknown; appendChild: (child: any) => any } = {
+        parent: null,
+        appendChild(child: any) {
+          child.parent = node;
+          return child;
+        },
+      };
+      return node;
+    };
+    const doc = {
+      hidden: false,
+      createElement: vi.fn(createDetachedNode),
+      querySelectorAll: vi.fn(() => []),
+    };
+    let deliver!: () => void;
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    class FakeResizeObserver {
+      constructor(callback: () => void) {
+        deliver = callback;
+      }
+      observe = observe;
+      disconnect = disconnect;
+    }
     const win = {
-      ResizeObserver: ResizeObserverSpy,
+      ResizeObserver: FakeResizeObserver,
       document: doc,
       OffscreenCanvas: class {},
     };
@@ -887,29 +910,50 @@ describe('CanvasManager WebGPU capture guards', () => {
       dataURLOptions: {},
     });
 
-    // Does not patch or construct window.ResizeObserver.
-    expect(win.ResizeObserver).toBe(ResizeObserverSpy);
-    expect(ResizeObserverSpy).not.toHaveBeenCalled();
+    // Does not patch window.ResizeObserver or allocate sentinel elements until WebGPU draws.
+    expect(win.ResizeObserver).toBe(FakeResizeObserver);
+    expect(doc.createElement).not.toHaveBeenCalled();
 
     contextObserverControl.onWebGPUTexture!(canvas);
     contextObserverControl.onWebGPUTexture!(canvas);
+    expect(observe).toHaveBeenCalledTimes(1);
+    // Sentinel is detached and nested 256 levels deep.
+    let depth = 0;
+    let cursor = observe.mock.calls[0][0];
+    while (cursor?.parent) {
+      depth += 1;
+      cursor = cursor.parent;
+    }
+    expect(depth).toBe(256);
+
     await flushMicrotasks();
+    expect(createImageBitmap).not.toHaveBeenCalled();
+
+    deliver();
+    await flushMicrotasks();
+    expect(disconnect).toHaveBeenCalledTimes(1);
     expect(createImageBitmap).toHaveBeenCalledTimes(1);
     expect(workerControl.instances[0].postMessage).toHaveBeenCalledTimes(1);
 
     const second = makeWebGPUCanvas(doc);
     mirror.add(second, { id: 8, type: 2, tagName: 'canvas', attributes: {}, childNodes: [] });
     contextObserverControl.onWebGPUTexture!(second);
+    expect(observe).toHaveBeenCalledTimes(2);
 
-    // Removing the canvas before the microtask flushes drops this acquisition.
+    // Removing the canvas before sentinel delivery drops this acquisition.
     let connected = false;
     Object.defineProperty(second, 'isConnected', { get: () => connected });
+    deliver();
+    expect(disconnect).toHaveBeenCalledTimes(2);
     await flushMicrotasks();
     expect(createImageBitmap).toHaveBeenCalledTimes(1);
 
     connected = true;
     contextObserverControl.onWebGPUTexture!(second);
+    disconnect.mockClear();
     manager.reset();
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    deliver();
     await flushMicrotasks();
     expect(createImageBitmap).toHaveBeenCalledTimes(1);
   });
