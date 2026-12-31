@@ -26,6 +26,33 @@ const toApiResponse = async (response: Response): Promise<ApiResponse> => {
     }
 }
 
+// `location.origin` differs from the document's real origin in `srcdoc` and sandboxed frames, and opaque documents
+// (such as `data:` and some `about:blank` frames) report `'null'` for both. In document contexts, check
+// `document.domain` rather than the replaceable `globalThis.origin` so a page with a global `var origin = ...` still
+// sends its origin (while sandboxed and opaque frames report `""`). Suppress the referrer otherwise so Fetch never
+// resolves `"null/"` or overrides a document's `no-referrer` policy.
+const getReferrerOptions = (): Pick<RequestInit, 'referrer'> => {
+    try {
+        const origin = globalThis.location?.origin
+        const hasRealOrigin =
+            typeof globalThis.document?.domain === 'string'
+                ? !!globalThis.document.domain
+                : origin === globalThis.origin
+        return { referrer: origin && origin !== 'null' && hasRealOrigin ? `${origin}/` : '' }
+    } catch {
+        return { referrer: '' }
+    }
+}
+
+/**
+ * Sends at most the page's origin as the referrer, never its path or query. Setting `referrer` and not
+ * `referrerPolicy` leaves the page's own policy, such as `no-referrer`, in charge of whether it is sent.
+ */
+export const withOriginReferrer =
+    (fetch: BrowserFetch): BrowserFetch =>
+    (input, init) =>
+        fetch(input, { ...getReferrerOptions(), ...init })
+
 /** The client's share of the browser's 64 KiB keepalive quota at unload, as posthog-js budgets it. */
 export const KEEPALIVE_BUDGET_BYTES = Math.floor(64 * 1024 * 0.8)
 

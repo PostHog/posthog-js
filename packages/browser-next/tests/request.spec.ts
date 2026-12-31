@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { sendRequest, type RequestRuntime } from '../src/platform/request'
+import { sendRequest, withOriginReferrer, type RequestRuntime } from '../src/platform/request'
+import { createPostHog } from '../src/composition/npm/core'
 import type { BrowserFetch } from '../src/core/types'
 
 const runtime = (fetch: BrowserFetch): RequestRuntime => [
@@ -31,6 +32,79 @@ const abortableFetch = () =>
 afterEach(() => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
+})
+
+describe('request referrers', () => {
+    const send = (
+        location: { origin: string } | undefined,
+        origin: string | undefined,
+        init?: RequestInit,
+        document?: { domain: string }
+    ) => {
+        vi.stubGlobal('location', location)
+        vi.stubGlobal('origin', origin)
+        vi.stubGlobal('document', document)
+        const fetch = vi.fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>(async () => new Response('{}'))
+        void withOriginReferrer(fetch)('https://api.example.com', init)
+        return fetch.mock.calls[0]![1]
+    }
+
+    it('sends only the page origin and leaves the policy to the page', () => {
+        const page = 'https://example.com'
+        expect(send({ origin: page }, page, { method: 'POST' }, { domain: 'example.com' })).toEqual({
+            method: 'POST',
+            referrer: `${page}/`,
+        })
+    })
+
+    it('still sends the page origin when a document shadows globalThis.origin', () => {
+        const page = 'https://example.com'
+        expect(send({ origin: page }, 'LHR', undefined, { domain: 'example.com' })).toEqual({
+            referrer: `${page}/`,
+        })
+    })
+
+    it.each([
+        ['a srcdoc frame', { origin: 'null' }, 'https://example.com', { domain: 'example.com' }],
+        ['a sandboxed frame', { origin: 'https://example.com' }, 'null', { domain: '' }],
+        ['a sandboxed worker-like context', { origin: 'https://example.com' }, 'null', undefined],
+        ['a data: document', { origin: 'null' }, 'null', { domain: '' }],
+        ['no document', undefined, undefined, undefined],
+    ])('suppresses the referrer for %s', (_, location, origin, document) => {
+        expect(send(location, origin, undefined, document)).toEqual({ referrer: '' })
+    })
+
+    it('falls back to an empty referrer when reading location throws', () => {
+        vi.stubGlobal('location', {
+            get origin() {
+                throw new Error('blocked')
+            },
+        })
+        const fetch = vi.fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>(async () => new Response('{}'))
+        void withOriginReferrer(fetch)('https://api.example.com', { method: 'POST' })
+        expect(fetch.mock.calls[0]![1]).toEqual({ method: 'POST', referrer: '' })
+    })
+
+    it('applies to a custom fetch passed to the client', async () => {
+        vi.stubGlobal('location', { origin: 'https://example.com' })
+        vi.stubGlobal('origin', 'https://example.com')
+        const fetch = vi.fn<Parameters<BrowserFetch>, ReturnType<BrowserFetch>>(async () => new Response('{}'))
+        const posthog = await createPostHog({
+            projectToken: 'ph_test',
+            storage: false,
+            navigator: false,
+            capturePageview: false,
+            fetch,
+        })
+        try {
+            posthog.capture('event')
+            await posthog.flush()
+            expect(fetch).toHaveBeenCalled()
+            for (const [, init] of fetch.mock.calls) expect(init).toMatchObject({ referrer: 'https://example.com/' })
+        } finally {
+            await posthog.dispose()
+        }
+    })
 })
 
 describe('control-plane requests', () => {

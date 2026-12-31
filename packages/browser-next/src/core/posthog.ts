@@ -24,7 +24,7 @@ import { ExtensionRegistry, type AutomaticExtension, type ExtensionLoader } from
 import { deepFreeze } from '../primitives/immutable'
 import { createLogger, type LogState } from '../platform/logger'
 import { snapshotPersonProfileMode } from '../products/analytics/properties/person-processing'
-import { KEEPALIVE_BUDGET_BYTES, sendRequest, type RequestRuntime } from '../platform/request'
+import { KEEPALIVE_BUDGET_BYTES, sendRequest, withOriginReferrer, type RequestRuntime } from '../platform/request'
 import { BrowserState, CLIENT_KV_NAMESPACE, getDefaultSessionStorage, getDefaultStorage } from './state/state'
 import type {
     BrowserFetch,
@@ -201,8 +201,8 @@ class PostHog implements IPostHog {
 
         const browserNavigator: BrowserNavigator | undefined =
             options.navigator === false ? undefined : (options.navigator ?? getDefaultNavigator())
-        const browserFetch: BrowserFetch | undefined =
-            options.fetch === false ? undefined : (options.fetch ?? getDefaultFetch())
+        const fetch = options.fetch === false ? undefined : (options.fetch ?? getDefaultFetch())
+        const browserFetch = fetch && withOriginReferrer(fetch)
         this._blocked =
             !projectToken ||
             (!(options.disableBotDetection ?? false) && isLikelyBot(browserNavigator, options.blockedUserAgents ?? []))
