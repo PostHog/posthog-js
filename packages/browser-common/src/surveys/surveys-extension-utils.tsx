@@ -401,6 +401,11 @@ export const retrieveSurveyShadow = (
     // If it doesn't exist, create it
     const div = document.createElement('div')
     addSurveyCSSVariablesToElement(div, survey.type, survey.appearance)
+    // Modal dialogs built on Radix (shadcn/ui and others) set `pointer-events: none` on <body>
+    // while open. The survey host is a child of <body>, so without this it inherits that value:
+    // the survey still draws on top, but every click passes straight through it, the close
+    // button included, so the survey can never be dismissed.
+    div.style.pointerEvents = 'auto'
     div.className = widgetClassName
     const shadow = div.attachShadow({ mode: 'open' })
     const stylesheet = getSurveyStylesheet(posthog)
@@ -415,6 +420,101 @@ export const retrieveSurveyShadow = (
     return {
         shadow,
         isNewlyCreated: true,
+    }
+}
+
+const isInViewport = (rect: DOMRect): boolean =>
+    rect.width > 0 &&
+    rect.height > 0 &&
+    rect.bottom > 0 &&
+    rect.right > 0 &&
+    rect.top < window.innerHeight &&
+    rect.left < window.innerWidth
+
+// Opacity isn't inherited, so a modal faded out through a wrapper still reports its own opacity as 1
+const isHiddenByOpacity = (element: Element): boolean => {
+    for (let node: Element | null = element; node; node = node.parentElement) {
+        if (parseFloat(window.getComputedStyle(node).opacity) === 0) {
+            return true
+        }
+    }
+    return false
+}
+
+/**
+ * Whether an `aria-modal` element is open on screen. Many apps keep a closed modal mounted and hide
+ * it without `display: none`: faded out with `opacity: 0`, moved off-screen, collapsed to nothing,
+ * or inside an `inert` or `aria-hidden` subtree. Counting those as open would hold popovers back
+ * for as long as the page stays open.
+ */
+const isShownOnPage = (element: Element): boolean => {
+    if (element.closest('[inert], [aria-hidden="true"]')) {
+        return false
+    }
+    if (!Array.from(element.getClientRects()).some(isInViewport)) {
+        return false
+    }
+    const { visibility } = window.getComputedStyle(element)
+    if (visibility === 'hidden' || visibility === 'collapse') {
+        return false
+    }
+    return !isHiddenByOpacity(element)
+}
+
+const hasOpenNativeModalDialog = (): boolean => {
+    try {
+        return Array.from(document.querySelectorAll('dialog[open]')).some((dialog) => dialog.matches(':modal'))
+    } catch {
+        // `:modal` is not supported in older browsers; nothing more we can detect there
+        return false
+    }
+}
+
+/**
+ * Whether the page has a modal dialog open that blocks the rest of the page.
+ *
+ * A popover survey shown while one is open is visible but can't be used: Radix-based dialogs
+ * (shadcn/ui and others) set `pointer-events: none` on <body>, most modal libraries trap focus
+ * inside the dialog so the survey's text inputs can't be typed into, a click on the survey can
+ * close the dialog, and a native `<dialog>` opened with `showModal()` renders above the survey
+ * and makes it inert.
+ */
+export const isPageBlockedByModal = (): boolean => {
+    try {
+        if (document.body && window.getComputedStyle(document.body).pointerEvents === 'none') {
+            return true
+        }
+        if (Array.from(document.querySelectorAll('[aria-modal="true"]')).some(isShownOnPage)) {
+            return true
+        }
+        return hasOpenNativeModalDialog()
+    } catch (error) {
+        logger.warn('Failed to check for an open modal dialog:', error)
+        return false
+    }
+}
+
+// Elements that hold a dialog's content. Radix marks its dialog content with `role="dialog"` (or
+// `alertdialog`) but doesn't set `aria-modal`.
+const DIALOG_CONTENT_SELECTOR = '[aria-modal="true"], [role="dialog"], [role="alertdialog"], dialog[open]'
+
+/**
+ * Whether the survey's CSS selector condition only matches elements inside a dialog, for example a
+ * survey that targets the content of a billing dialog. Such a survey only qualifies while the dialog
+ * is open, so holding it back until the dialog closes (see isPageBlockedByModal) would mean it never
+ * shows. It shows over the dialog instead, as its targeting asks.
+ */
+export const isSurveyTargetedInsideDialog = (survey: Pick<Survey, 'conditions'>): boolean => {
+    const selector = survey.conditions?.selector
+    if (!selector) {
+        return false
+    }
+    try {
+        const matches = Array.from(document.querySelectorAll(selector))
+        return matches.length > 0 && matches.every((element) => !!element.closest(DIALOG_CONTENT_SELECTOR))
+    } catch {
+        // an invalid selector matches nothing, so the survey isn't tied to a dialog
+        return false
     }
 }
 
