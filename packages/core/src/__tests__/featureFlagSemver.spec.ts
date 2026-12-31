@@ -1,7 +1,7 @@
 import { InconclusiveMatchError, matchFeatureFlagProperty } from '../featureFlagLocalEvaluation'
 import { matchSemverOperand, parseSemverVersion, readSemverOperand, SEMVER_OPERATORS } from '../featureFlagSemver'
 
-const matches = (operator: string, filter: string, version: string): boolean =>
+const matches = (operator: string, filter: string, version: string | number): boolean =>
   matchFeatureFlagProperty({ key: 'version', operator, value: filter }, { version })
 
 describe('feature flag semver matching', () => {
@@ -23,6 +23,9 @@ describe('feature flag semver matching', () => {
     ['semver_eq', 'v 1.02', '1.2.0', true],
     ['semver_eq', '1.2.0', ' 1.02 ', true],
     ['semver_eq', '3.8.0', '3.08', true],
+    ['semver_eq', '1.2.0', ' v1.02 ', false],
+    ['semver_eq', '1.2.0', 1.2, true],
+    ['semver_tilde', '1.2.0', 1.2, true],
     // Tilde and caret pad a short filter value with zeros.
     ['semver_tilde', '1', '1.0.9', true],
     ['semver_tilde', '1', '1.1.0', false],
@@ -35,11 +38,14 @@ describe('feature flag semver matching', () => {
     ['semver_caret', '1.2.3', '1.3.0-alpha', false],
     ['semver_caret', '1.2.3-alpha', '1.2.3-beta', true],
     ['semver_caret', '1.2.3-alpha', '1.2.4-beta', false],
+    ['semver_tilde', '1.2.3-beta.1', '1.2.3-beta.2', true],
+    ['semver_tilde', '1.2.3-beta.1', '1.2.4-beta.1', false],
     // Without a wildcard, a wildcard filter is a caret range.
     ['semver_wildcard', '1.2', '1.9.0', true],
     ['semver_wildcard', '1.2', '1.1.0', false],
     ['semver_wildcard', '1.2.*', '1.3.0', false],
     ['semver_wildcard', '1.X', '1.9.0', true],
+    ['semver_wildcard', '1.*.*', '1.9.0', true],
     ['semver_wildcard', '1.*', '1.2.3-alpha', false],
     // Numbers go up to the largest u64.
     ['semver_eq', '18446744073709551615.0.0', '18446744073709551615.0.0', true],
@@ -63,6 +69,10 @@ describe('feature flag semver matching', () => {
     }
   )
 
+  test('an empty pre-release in the filter is inconclusive', () => {
+    expect(() => matches('semver_eq', '1.2.3-', '1.2.3')).toThrow(InconclusiveMatchError)
+  })
+
   test.each(SEMVER_OPERATORS)('%s does not match a property that is not a version', (operator) => {
     for (const version of ['not-semver', '1.2.3.4', 'V1.2.3', '', '1..3', '1.2.3-01']) {
       expect(matches(operator, '1.2.3', version)).toBe(false)
@@ -75,5 +85,20 @@ describe('feature flag semver matching', () => {
 
     expect(readSemverOperand('unknown', '1.2.3')).toBeNull()
     expect(matchSemverOperand('unknown', version, operand)).toBe(false)
+  })
+
+  test.each([
+    ['semver_tilde', '1.2.3', ['semver_tilde']],
+    ['semver_caret', '1.2.3', ['semver_caret', 'semver_wildcard']],
+    ['semver_wildcard', '1.2.*', ['semver_wildcard']],
+    // Read as a caret range.
+    ['semver_wildcard', '1.2', ['semver_caret', 'semver_wildcard']],
+  ])('a range read by %s from %j matches only with an operator of that range', (reader, filter, expected) => {
+    const version = parseSemverVersion('1.2.3')!
+    const operand = readSemverOperand(reader, filter)!
+
+    expect(
+      [...SEMVER_OPERATORS, 'unknown'].filter((operator) => matchSemverOperand(operator, version, operand))
+    ).toEqual(expected)
   })
 })

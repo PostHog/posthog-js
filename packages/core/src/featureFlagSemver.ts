@@ -181,7 +181,10 @@ export function readSemverOperand(operator: string, text: string): SemverOperand
 /** Compares a version with what {@link readSemverOperand} returned for the same operator. */
 export function matchSemverOperand(operator: string, version: SemverVersion, operand: SemverOperand): boolean {
   if (operand.kind !== 'version') {
-    return satisfies(version, operand)
+    // A `semver_wildcard` filter without a wildcard is read as a caret range.
+    const readsKind =
+      operator === `semver_${operand.kind}` || (operator === 'semver_wildcard' && operand.kind === 'caret')
+    return readsKind && satisfies(version, operand)
   }
   const order = compareKeys(versionKey(version), operand.key)
   switch (operator) {
