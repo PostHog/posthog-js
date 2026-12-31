@@ -19,7 +19,7 @@ URLs are sanitized one word at a time, where a word is a run of characters witho
 - A URL inside a query or fragment value stays only when it is a plain address: scheme, host and path. Anything more, such as a query of its own, drops the whole value.
 - An address whose host and port no parser accepts counts as a credential, because that is how a password reads that was cut off before its `@`, or that holds a `/`, `?` or `#`. `https://name:12` does not, because it reads as a host and a port.
 - In a database's address, such as `postgres://` or `redis://`, an `@` after the host counts as the end of a password that holds a `/`, `?`, `#` or `@` of its own.
-- The work on hostile text is bounded. A word with four or more layers of encoding is dropped where a check reads it. An event has 500,000 characters of words that can hold a URL checked, and such a word after that becomes `[redacted]`. Other words stay.
+- The work on hostile text is bounded. A word with four or more layers of encoding is dropped where a check reads it. An event has 500,000 characters of words that can hold a URL checked, and its response as many, so that a long response cannot blank the arguments. Such a word after that becomes `[redacted]`. Other words stay.
 - Text that shows no credential keeps its bytes. When these rules cannot tell, the text is dropped, except in the cases below.
 
 Some text means two things, and these stay on purpose:
