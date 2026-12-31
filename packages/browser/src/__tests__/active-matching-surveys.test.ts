@@ -9,6 +9,7 @@ import type { CaptureResult } from '../types'
 import { assignableWindow } from '../utils/globals'
 import { createMockConfig, createMockPersistence, createMockPostHog } from './helpers/posthog-instance'
 import { createSurveysClient } from './helpers/surveys-client'
+import { createSurveyEventReceiver } from './helpers/survey-event-receiver'
 
 const eventSurvey: Survey = {
     id: 'subscription-survey',
@@ -118,6 +119,7 @@ describe('active matching survey subscriptions', () => {
         posthog.cancelPendingSurvey = vi.fn()
         assignableWindow.__PosthogExtensions__ = {
             generateSurveys: () => new SurveyManager(getSurveyRenderContext(posthog)!),
+            createSurveyEventReceiver,
         }
         surveys.setup(createSurveysClient(posthog))
     }
@@ -333,6 +335,7 @@ describe('active matching survey subscriptions', () => {
         })
         assignableWindow.__PosthogExtensions__ = {
             generateSurveys: () => new SurveyManager(getSurveyRenderContext(posthog)!),
+            createSurveyEventReceiver,
         }
         surveys.loadIfEnabled()
         expect(callback).toHaveBeenLastCalledWith([], { isLoaded: true })
@@ -349,6 +352,7 @@ describe('active matching survey subscriptions', () => {
         expect(callback.mock.calls).toEqual([[[], { isLoaded: false }]])
         assignableWindow.__PosthogExtensions__ = {
             generateSurveys: () => new SurveyManager(getSurveyRenderContext(posthog)!),
+            createSurveyEventReceiver,
         }
         surveys.loadIfEnabled()
         expect(callback).toHaveBeenLastCalledWith([], { isLoaded: true })

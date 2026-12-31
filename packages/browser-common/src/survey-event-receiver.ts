@@ -9,7 +9,7 @@ import type { Extension } from './extension'
 import type { SurveyCapturedEvent as CaptureResult } from './survey-event-host'
 import { SURVEY_LOGGER as logger } from './utils/survey-utils'
 import { type ActivationOutcome, EventReceiver } from './survey-event-receiver-base'
-import { createLogger } from './utils/logger'
+import type { createLogger, PosthogJsLogger } from './utils/logger'
 
 export interface SurveyTriggerHost {
     getSurveys(callback: (surveys: Survey[]) => void): void
@@ -21,7 +21,8 @@ export class SurveyEventReceiver extends EventReceiver<Survey> {
         private readonly _client: Client,
         private readonly _surveys: SurveyTriggerHost,
         actions?: Pick<SurveyActionHost, 'getActionUrl' | 'setElementSelectors'>,
-        onActivationChanged?: () => void
+        onActivationChanged?: () => void,
+        private readonly _logger: PosthogJsLogger = logger
     ) {
         super(
             {
@@ -99,7 +100,7 @@ export class SurveyEventReceiver extends EventReceiver<Survey> {
     }
 
     protected _getLogger(): ReturnType<typeof createLogger> {
-        return logger
+        return this._logger
     }
 
     protected _setActivatedItems(eligibleItems: string[]): void {

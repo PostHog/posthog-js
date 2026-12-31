@@ -70,6 +70,29 @@ export default defineConfig({
             },
         },
         {
+            name: 'chromium-legacy-surveys-core',
+            // A core that still bundles its own survey event receiver, with a newly built surveys.js.
+            testMatch: ['**/surveys/event-trigger-reload.spec.ts', '**/surveys/event-property-filtering.spec.ts'],
+            use: {
+                ...devices['Desktop Chrome'],
+                staticOverrides: {
+                    'array.js': 'array.npm-legacy-surveys.js',
+                    'array.full.js': 'array.full.npm-legacy-surveys.js',
+                },
+            },
+        },
+        {
+            name: 'chromium-legacy-surveys-bundle',
+            // The inverse boundary: a newly built core with a cached surveys.js that has no event receiver.
+            testMatch: '**/surveys/version-skew.spec.ts',
+            use: {
+                ...devices['Desktop Chrome'],
+                staticOverrides: {
+                    'surveys.js': 'surveys.npm-legacy.js',
+                },
+            },
+        },
+        {
             name: 'chromium-legacy-exception-autocapture',
             testMatch: '**/error-tracking/legacy-autocapture.spec.ts',
             use: {

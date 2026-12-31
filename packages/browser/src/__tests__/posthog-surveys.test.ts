@@ -21,6 +21,7 @@ import { FlagsResponse } from '../types'
 import { assignableWindow } from '../utils/globals'
 import { DEFAULT_DISPLAY_SURVEY_OPTIONS, SURVEY_SEEN_PREFIX } from '@posthog/browser-common/utils/survey-utils'
 import { createSurveysClient } from './helpers/surveys-client'
+import { createSurveyEventReceiver } from './helpers/survey-event-receiver'
 
 const flushPromises = async (): Promise<void> => {
     for (let i = 0; i < 8; i++) await Promise.resolve()
@@ -104,6 +105,7 @@ describe('posthog-surveys', () => {
             mockLoadExternalDependency = vi.fn()
             assignableWindow.__PosthogExtensions__ = {
                 generateSurveys: mockGenerateSurveys,
+                createSurveyEventReceiver,
                 loadExternalDependency: mockLoadExternalDependency,
             }
             surveys.setup(createSurveysClient(mockPostHog))
