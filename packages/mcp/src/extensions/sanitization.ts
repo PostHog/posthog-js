@@ -31,15 +31,17 @@ function isRecord(value: unknown): value is SanitizedRecord {
  * It should run after customer redaction in the event pipeline.
  */
 export function sanitizeEvent<T extends Event | McpEvent>(event: T): T {
-  return withSharedBudget(() => sanitizeEventFields(event))
+  const sanitized = withSharedBudget(() => sanitizeEventFields(event))
+  // A server the agent called writes the response. With a limit of its own, a long one
+  // cannot blank the address in the arguments.
+  if (event.response != null) {
+    sanitized.response = withSharedBudget(() => sanitizeResponse(limitEntries(event.response)))
+  }
+  return sanitized
 }
 
 function sanitizeEventFields<T extends Event | McpEvent>(event: T): T {
   const result = { ...event }
-
-  if (result.response != null) {
-    result.response = sanitizeResponse(limitEntries(result.response))
-  }
 
   if (result.parameters != null) {
     result.parameters = sanitizeParameters(limitEntries(result.parameters))

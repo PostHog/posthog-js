@@ -112,19 +112,20 @@ const USER_INFO_PATTERN = /* @__PURE__ */ (() =>
  * `https://h.test/@scope/pkg`.
  */
 const DATABASE_PATTERN =
-  /(?:postgres|pgsql|mysql|mariadb|mongodb|redis|amqp|mssql|sqlserver|sqlsrv|oracle|snowflake|clickhouse)[a-z0-9+]{0,16}:\/\/[^\\/?#&]*[\\/?#&]/i
+  /(?:postgres|pgsql|mysql|mariadb|mongodb|redis|amqp|mssql|sqlserver|sqlsrv|oracle|snowflake|clickhouse|cockroach|neo4j|bolt|valkey|cassandra|couchbase|couchdb|db2|trino|vertica|redshift|databricks|libsql)[a-z0-9+]{0,16}:\/\/[^\\/?#&]*[\\/?#&]/i
 /** Where text can open an authority. A parser takes `https:host`, `https:/host` and `https:\\host` for one too. */
 const AUTHORITY_PATTERN = /[\\/]{2}|(?:https?|wss?|ftp):/i
 /** What makes an address more than scheme, host and path. */
 const NOT_PLAIN_PATTERN = /[?#;&=@]|\[redacted/
 /**
  * A field with a value that is not masked yet: its name stands after a separator, a
- * delimiter, or the legacy `;`. The marker has to be all of the value, up to punctuation
- * after it, because a password can start with one. In a fragment, a `?` and a second
- * marker can follow; see `sanitizeFragment`.
+ * delimiter, the legacy `;`, or the `=` of a field that holds another
+ * (`state=token=x`). The marker has to be all of the value, up to punctuation after it,
+ * because a password can start with one. In a fragment, a `?` and a second marker can
+ * follow; see `sanitizeFragment`.
  */
 const FIELD_PATTERN = /* @__PURE__ */ (() =>
-  new RegExp(`(?:^|[?#&;])([^=?#&;]*)=(?!${MARKER}(?:\\?(?:${MARKER})?)?[)\\]}.,;:!'"\\\\]*(?:[&#]|$))`, 'gi'))()
+  new RegExp(`(?:^|[?#&;=])([^=?#&;]+)(?==(?!${MARKER}(?:\\?(?:${MARKER})?)?[)\\]}.,;:!'"\\\\]*(?:[&#]|$)))`, 'gi'))()
 const ENCODED_ASCII_PATTERN = /%([0-7][0-9a-f])/gi
 /** What JSON writes for a `/` and for any ASCII character. The bound keeps a long run of backslashes linear. */
 const JSON_ESCAPE_PATTERN = /\\{1,8}(?:\/|u00([0-7][0-9a-f]))/gi
@@ -792,12 +793,14 @@ function isAddress(head: string): boolean {
 function dropCredential(word: string, start: number, isText: boolean): string {
   const fields = word.slice(start).search(/[?#]/)
   const head = word.slice(0, fields < 0 ? start : start + fields + 1)
+  // Without an `@` behind it, a password that starts like `6),` reads as a port in prose.
+  const judged = `${head}@`
   if (
     fields >= 0 &&
     isAddress(head.slice(start)) &&
-    !hidesCredential(head) &&
+    !hidesCredential(judged) &&
     !readsAs(head, (text) => DATABASE_PATTERN.test(text)) &&
-    !readsAs(head, holdsBrokenAuthority)
+    !readsAs(judged, holdsBrokenAuthority)
   ) {
     return head + REDACTED_VALUE
   }
