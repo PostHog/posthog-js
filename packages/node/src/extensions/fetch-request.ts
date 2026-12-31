@@ -282,11 +282,22 @@ function holdUntilBodySettles(response: Response, inContext: <T>(fn: () => T) =>
 }
 
 /** The slice of a Hono `Context` the middleware uses, so `hono` is not a dependency. */
-interface HonoContextLike {
-  req: { raw: Request; routePath: string }
+export interface HonoContextLike {
+  req: { raw: Request; routePath?: string }
   res: Response
   /** Set by Hono when a handler threw and its error handler produced the response. */
   error?: unknown
+}
+
+export interface HonoMiddlewareOptions<TContext extends HonoContextLike = HonoContextLike> extends Omit<
+  InstrumentRequestOptions,
+  'getRoute'
+> {
+  /**
+   * Resolves the matched route pattern after `next()` runs. Defaults to `c.req.routePath` (Hono 4).
+   * On Hono 5 (which removed `c.req.routePath`), pass `getRoute: (c) => routePath(c, -1)` from `hono/route`.
+   */
+  getRoute?: (c: TContext) => string | undefined
 }
 
 /**
@@ -299,11 +310,19 @@ interface HonoContextLike {
  * ```ts
  * app.use('*', posthogHonoMiddleware(posthog))
  * ```
+ *
+ * @example Hono 5
+ * ```ts
+ * import { routePath } from 'hono/route'
+ * app.use('*', posthogHonoMiddleware(posthog, { getRoute: (c) => routePath(c, -1) }))
+ * ```
  */
-export function posthogHonoMiddleware(
+export function posthogHonoMiddleware<TContext extends HonoContextLike = HonoContextLike>(
   posthog: PostHogForRequests,
-  options: Omit<InstrumentRequestOptions, 'getRoute'> = {}
-): (c: HonoContextLike, next: () => Promise<void>) => Promise<void> {
+  options: HonoMiddlewareOptions<TContext> = {}
+): (c: TContext, next: () => Promise<void>) => Promise<void> {
+  const { getRoute: resolveRoute, ...requestOptions } = options
+
   return async (c, next) => {
     // Hono's `next()` resolves with the response on `c.res` (error handlers set it too), so wrap that.
     // A streamed body is wrapped, so the wrapper has to replace `c.res` for Hono to send the live stream.
@@ -315,9 +334,13 @@ export function posthogHonoMiddleware(
         return c.res
       },
       {
-        ...options,
-        // routePath is the last matched route; the catch-all `/*` means nothing matched.
-        getRoute: () => (c.req.routePath && c.req.routePath !== '/*' ? c.req.routePath : undefined),
+        ...requestOptions,
+        // Default to Hono 4's c.req.routePath; on Hono 5 callers supply getRoute via hono/route.
+        // The catch-all `/*` means nothing matched.
+        getRoute: () => {
+          const route = resolveRoute ? resolveRoute(c) : c.req.routePath
+          return route && route !== '/*' ? route : undefined
+        },
       },
       () => c.error
     )
