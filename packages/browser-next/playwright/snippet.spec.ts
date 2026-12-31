@@ -368,12 +368,14 @@ test('initializes from data-* attributes and data-config JSON without query para
             replayUrl: replay?.getSessionReplayUrl(),
             flagsDisabled: flags === undefined && client.featureFlags === undefined,
             webVitalsDisabled: webVitals === undefined && client.webVitals === undefined,
+            hasDataConfigAttribute: document.querySelector('script[data-config]') !== null,
         }
     })
     expect(result.distinctId).toBe('snippet-data-config-user')
     expect(result.replayUrl).toMatch(/^https:\/\/eu\.posthog\.com\/project\/phc_snippet_fixture\/replay\/.+$/)
     expect(result.flagsDisabled).toBe(true)
     expect(result.webVitalsDisabled).toBe(true)
+    expect(result.hasDataConfigAttribute).toBe(false)
     const scriptRequests = (await assetRequests()).filter((request) => request.path === `${assetPrefix}script.js`)
     expect(scriptRequests).toHaveLength(1)
     expect(scriptRequests[0]?.query).toEqual({})
@@ -471,6 +473,7 @@ test('invalid data-config is contained without leaking attribute values', async 
     )
     expect(await page.evaluate(() => window.posthog)).toBeUndefined()
     expect(await page.evaluate(() => window.snippetEvidence.readyCount)).toBe(0)
+    expect(await page.evaluate(() => document.querySelector('script[data-config]') !== null)).toBe(false)
     expect(messages).toContain('PostHog script initialization failed')
     expect(messages.join()).not.toContain('phc_secret_data_token')
     expect(errors).toEqual([])
