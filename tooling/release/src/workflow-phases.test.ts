@@ -445,6 +445,150 @@ test('the maintenance dry run has no approval, secrets or npm credentials', () =
     )
 })
 
+test('release state lists exactly the packages the publish jobs release', () => {
+    const root = new URL('../../../', import.meta.url)
+    const packages: Record<string, string>[] = JSON.parse(
+        readFileSync(new URL('scripts/release-state.json', root), 'utf8')
+    )
+    const published = ['publish', 'publish-posthog-js'].flatMap((id) =>
+        [...job(release, id).matchAll(/^ {20}- name: '?([^'\n]+)'?$/gm)].map((match) => match[1])
+    )
+    assert.ok(published.includes('posthog-js') && published.includes('posthog-node'))
+    assert.deepEqual(packages.map(({ name }) => name).sort(), published.sort())
+    for (const { name, versionFile, versionPattern, tagPrefix, changelog } of packages) {
+        const manifest = readFileSync(new URL(versionFile, root), 'utf8')
+        const { name: manifestName, version } = JSON.parse(manifest)
+        assert.equal(manifestName, name)
+        assert.equal(new RegExp(versionPattern, 'm').exec(manifest)?.[1], version, name)
+        assert.equal(tagPrefix, `${name}@`)
+        assert.equal(changelog, versionFile.replace('package.json', 'CHANGELOG.md'))
+        assert.ok(existsSync(new URL(changelog, root)), changelog)
+    }
+})
+
+test('unfinished releases and packaging failures stop a release before approval', () => {
+    const check = job(release, 'check-changesets')
+    const unfinished = check.indexOf('name: Require earlier releases to be finished')
+    assert.notEqual(unfinished, -1)
+    assert.ok(unfinished < check.indexOf('- name: Check for changesets'))
+
+    const candidates = job(release, 'package-candidates')
+    assert.match(candidates, /permissions:\n {12}contents: read\n {8}steps:/)
+    assert.doesNotMatch(candidates, /environment:|id-token|secrets\./)
+    assert.ok(dependencies(job(release, 'notify-approval-needed')).includes('package-candidates'))
+    const bump = job(release, 'version-bump')
+    assert.ok(dependencies(bump).includes('package-candidates'))
+    assert.match(bump, /needs\.package-candidates\.result == 'success'/)
+    const recheck = bump.indexOf('- *unfinished-release-check')
+    assert.notEqual(recheck, -1)
+    assert.ok(recheck < bump.indexOf('- name: Update versions and changelogs'))
+    assert.ok(
+        bump.indexOf('- name: Update versions and changelogs') <
+            bump.indexOf('- name: Require abandoned versions to be bumped') &&
+            bump.indexOf('- name: Require abandoned versions to be bumped') <
+                bump.indexOf('- name: Commit version bump and lockfile')
+    )
+})
+
+test('a maintenance branch only checks its own package for unfinished releases', () => {
+    const run = stepScript(job(release, 'check-changesets'), 'Require earlier releases to be finished')
+    const root = mkdtempSync(path.join(os.tmpdir(), 'unfinished-'))
+    try {
+        const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' })
+        git('init', '--quiet', '--initial-branch=main')
+        git('config', 'user.name', 'Test')
+        git('config', 'user.email', 'test@example.com')
+        git('config', 'commit.gpgsign', 'false')
+        git('config', 'tag.gpgsign', 'false')
+        git('commit', '--quiet', '--allow-empty', '-m', 'release')
+        mkdirSync(path.join(root, 'scripts'))
+        writeFileSync(
+            path.join(root, 'scripts/release-state.cjs'),
+            readFileSync(new URL('../../../scripts/release-state.cjs', import.meta.url))
+        )
+        const names = ['posthog-node', '@posthog/core']
+        for (const name of names) {
+            writeFileSync(path.join(root, `${path.basename(name)}.json`), '{ "version": "1.1.0" }')
+            git('tag', `${name}@1.0.0`)
+        }
+        const check = (env: Record<string, string>) => {
+            writeFileSync(
+                path.join(root, 'scripts/release-state.json'),
+                JSON.stringify(
+                    names.map((name) => ({
+                        name,
+                        versionFile: `${path.basename(name)}.json`,
+                        versionPattern: '"version": "(.+)"',
+                        tagPrefix: `${name}@`,
+                    }))
+                )
+            )
+            const packages = readFileSync(path.join(root, 'scripts/release-state.json'), 'utf8')
+            const child = runScript(run, { ALLOW_UNTAGGED: 'false', RUNNER_TEMP: root, ...env }, root)
+            assert.equal(readFileSync(path.join(root, 'scripts/release-state.json'), 'utf8'), packages)
+            return child
+        }
+        git('tag', 'posthog-node@1.1.0')
+        assert.equal(check({ RELEASE_PACKAGE: 'posthog-node' }).status, 0)
+        assert.notEqual(check({ RELEASE_PACKAGE: 'missing' }).status, 0)
+        const blocked = check({ RELEASE_PACKAGE: '' })
+        assert.equal(blocked.status, 1)
+        assert.match(blocked.stdout, /Unfinished release\(s\) on main: @posthog\/core@1\.1\.0/)
+        const abandoned = check({ RELEASE_PACKAGE: '', ALLOW_UNTAGGED: 'true' })
+        assert.equal(abandoned.status, 0, abandoned.stdout + abandoned.stderr)
+        assert.equal(readFileSync(path.join(root, 'unfinished.json'), 'utf8'), '{"@posthog/core":"1.1.0"}')
+    } finally {
+        rmSync(root, { recursive: true, force: true })
+    }
+})
+
+test('a rerun finishes a version that this release published without a tag or GitHub release', () => {
+    const publish = job(release, 'publish')
+    const run = stepScript(publish, 'Check whether an earlier attempt published')
+    const root = mkdtempSync(path.join(os.tmpdir(), 'earlier-attempt-'))
+    try {
+        const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' })
+        git('init', '--quiet', '--initial-branch=main')
+        git('config', 'user.name', 'Test')
+        git('config', 'user.email', 'test@example.com')
+        git('config', 'commit.gpgsign', 'false')
+        git('config', 'tag.gpgsign', 'false')
+        const cwd = path.join(root, 'packages/core')
+        mkdirSync(cwd, { recursive: true })
+        const commit = (version: string) => {
+            writeFileSync(path.join(cwd, 'package.json'), JSON.stringify({ version }))
+            git('add', '.')
+            git('commit', '--quiet', '--allow-empty', '-m', version)
+        }
+        const published = (version: string) => {
+            const output = path.join(root, 'output')
+            writeFileSync(output, '')
+            const child = runScript(
+                run,
+                { PACKAGE_NAME: '@posthog/core', PACKAGE_VERSION: version, GITHUB_OUTPUT: output },
+                cwd
+            )
+            assert.equal(child.status, 0, child.stdout + child.stderr)
+            return readFileSync(output, 'utf8')
+        }
+        commit('1.0.0')
+        commit('1.1.0')
+        assert.equal(published('1.1.0'), 'published=true\n')
+        git('tag', '@posthog/core@1.1.0')
+        assert.equal(published('1.1.0'), 'published=true\n')
+        git('tag', '--force', '@posthog/core@1.1.0', 'HEAD^')
+        assert.equal(published('1.1.0'), 'published=false\n')
+        commit('1.1.0')
+        assert.equal(published('1.1.0'), 'published=false\n')
+    } finally {
+        rmSync(root, { recursive: true, force: true })
+    }
+    for (const name of ['Create or verify package tag', 'Create GitHub release if missing']) {
+        const step = publish.slice(publish.indexOf(`- name: ${name}`))
+        assert.match(step.slice(0, step.indexOf('env:')), /steps\.earlier-attempt\.outputs\.published == 'true'/)
+    }
+})
+
 test('main publishes with its original argv and a maintenance branch publishes under its dist-tag', () => {
     const script = stepScript(job(release, 'publish'), 'Publish ${{ matrix.package.name }} to NPM').replaceAll(
         '${{ matrix.package.name }}',
@@ -483,15 +627,17 @@ test('main publishes with its original argv and a maintenance branch publishes u
 test('a maintenance release fails when its package version is already on npm', () => {
     const publish = job(release, 'publish')
     const run = stepScript(publish, 'Require unpublished maintenance release')
-    for (const [isNewVersion, status] of [
-        ['true', 0],
-        ['false', 1],
-        ['', 1],
+    for (const [isNewVersion, publishedEarlier, status] of [
+        ['true', '', 0],
+        ['false', 'false', 1],
+        ['false', 'true', 0],
+        ['', '', 1],
     ] as const) {
         const child = runScript(run, {
             IS_NEW_VERSION: isNewVersion,
             PACKAGE_NAME: 'posthog-node',
             PACKAGE_VERSION: '5.0.1',
+            PUBLISHED_EARLIER: publishedEarlier,
         })
         assert.equal(child.status, status, child.stdout + child.stderr)
     }

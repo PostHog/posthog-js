@@ -54,6 +54,11 @@ on:
                 required: true
                 default: false
                 type: boolean
+            allow_untagged:
+                description: 'Abandon unfinished versions on the branch and bump past them; see RELEASING.md first'
+                required: true
+                default: false
+                type: boolean
 
 # Concurrency control: only one release process can run at a time
 # This prevents race conditions if multiple releasable PRs merge simultaneously
@@ -209,6 +214,30 @@ jobs:
                   fi
                   echo "✓ Pending changesets release only $RELEASE_PACKAGE"
 
+            # Also runs without pending changesets, so re-running a half-published release fails
+            # instead of passing. A failure never sets has-changesets, as above.
+            - &unfinished-release-check
+              name: Require earlier releases to be finished
+              env:
+                  ALLOW_UNTAGGED: ${{ inputs.allow_untagged == true }}
+                  RELEASE_PACKAGE: ${{ needs.release-context.outputs.package }}
+              run: |
+                  set -euo pipefail
+                  # A maintenance branch only releases its own package. Restore the file afterwards,
+                  # so that the version bump doesn't commit the filtered list.
+                  cp scripts/release-state.json "$RUNNER_TEMP/release-state.json"
+                  trap 'cp "$RUNNER_TEMP/release-state.json" scripts/release-state.json' EXIT
+                  if [ -n "$RELEASE_PACKAGE" ]; then
+                      packages=$(jq -e --arg name "$RELEASE_PACKAGE" 'map(select(.name == $name)) | select(length > 0)' scripts/release-state.json)
+                      printf '%s\n' "$packages" > scripts/release-state.json
+                  fi
+
+                  options=(--state "$RUNNER_TEMP/unfinished.json")
+                  if [ "$ALLOW_UNTAGGED" = 'true' ]; then
+                      options+=(--allow-untagged)
+                  fi
+                  node scripts/release-state.cjs check-previous "${options[@]}"
+
             # The approval guard checks every PR since this commit, so PRs from a cancelled or
             # failed release are still checked when their changesets ship with the next one.
             # Runs before the check below, so a failure never sets has-changesets.
@@ -236,12 +265,70 @@ jobs:
                     echo "has-changesets=true" >> "$GITHUB_OUTPUT"
                   fi
 
+    # Applies the pending version bump and packs what it would publish, so packaging failures
+    # stop the release before approval and before the version bump reaches the branch.
+    package-candidates:
+        name: Package release candidates
+        needs: [release-context, check-changesets]
+        if: needs.check-changesets.outputs.has-changesets == 'true'
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        permissions:
+            contents: read
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  ref: ${{ needs.release-context.outputs.branch }}
+                  fetch-depth: 0
+                  persist-credentials: false
+
+            - name: Setup environment
+              uses: ./.github/actions/setup
+              with:
+                  build: false
+
+            - name: Build @posthog-tooling/changelog
+              run: pnpm turbo --filter=@posthog-tooling/changelog build
+
+            # Same commands as version-bump, without the commit.
+            - name: Update versions and changelogs
+              run: pnpm bump
+              env:
+                  GITHUB_TOKEN: ${{ github.token }}
+
+            - name: Update lockfile
+              run: pnpm install
+
+            - name: Package and check untagged versions
+              env:
+                  RELEASE_PACKAGE: ${{ needs.release-context.outputs.package }}
+              run: |
+                  set -euo pipefail
+                  packages=$(jq -r --arg name "$RELEASE_PACKAGE" \
+                      '.[] | select($name == "" or .name == $name) | [.name, .versionFile] | @tsv' scripts/release-state.json)
+                  filters=()
+                  while IFS=$'\t' read -r name version_file; do
+                      version=$(jq -r .version "$version_file")
+                      if ! git rev-parse --verify --quiet "refs/tags/$name@$version" >/dev/null; then
+                          echo "$name@$version"
+                          filters+=("--filter=$name")
+                      fi
+                  done <<< "$packages"
+
+                  if [ "${#filters[@]}" -eq 0 ]; then
+                      echo 'The pending changesets do not change any published package.'
+                      exit 0
+                  fi
+                  pnpm package "${filters[@]}"
+                  pnpm check:package-tarballs
+
     notify-approval-needed:
         permissions:
             contents: read
             pull-requests: read # lets the shared workflow list the PRs in the push and name excluded approvers
         name: Notify Slack - Approval Needed
-        needs: check-changesets
+        needs: [check-changesets, package-candidates]
         if: needs.check-changesets.outputs.has-changesets == 'true'
         uses: PostHog/.github/.github/workflows/notify-approval-needed.yml@1788e9b8df911b95fb20fab3ddfa5564f4441b0c # main
         with:
@@ -276,11 +363,14 @@ jobs:
 
     version-bump:
         name: Bump versions and commit to ${{ needs.release-context.outputs.branch }}
-        needs: [release-context, check-changesets, notify-approval-needed]
+        needs: [release-context, check-changesets, package-candidates, notify-approval-needed]
         runs-on: ubuntu-latest
         # Use `always()` to ensure the job runs even if the notify-approval-needed job fails
         # but still depend on it to be able to use `needs.notify-approval-needed.outputs.slack_ts`
-        if: always() && needs.check-changesets.outputs.has-changesets == 'true'
+        if: >-
+            always() &&
+            needs.check-changesets.outputs.has-changesets == 'true' &&
+            needs.package-candidates.result == 'success'
         environment: 'NPM Release' # This will require an approval from a maintainer, they are notified in Slack above
         permissions:
             contents: read
@@ -356,6 +446,9 @@ jobs:
             # The pull above can bring in changesets that check-changesets never saw.
             - *changeset-scope-guard
 
+            # A re-run of this job can start long after check-changesets passed.
+            - *unfinished-release-check
+
             - name: Setup environment
               uses: ./.github/actions/setup
               with:
@@ -369,6 +462,10 @@ jobs:
                   pnpm bump
               env:
                   GITHUB_TOKEN: ${{ github.token }}
+
+            - name: Require abandoned versions to be bumped
+              if: inputs.allow_untagged == true
+              run: node scripts/release-state.cjs check-abandoned --state "$RUNNER_TEMP/unfinished.json"
 
             - name: Generate Markdown SDK references
               env:
@@ -585,6 +682,28 @@ jobs:
               with:
                   path: ${{ steps.get-package-path.outputs.path }}
 
+            # npm publishing comes before the tag and the GitHub release, so an earlier attempt can
+            # leave a version on npm without them. Ignore versions released by another commit.
+            - name: Check whether an earlier attempt published ${{ matrix.package.name }}
+              id: earlier-attempt
+              if: steps.check-package-version.outputs.is-new-version == 'false'
+              working-directory: ${{ steps.get-package-path.outputs.path }}
+              env:
+                  PACKAGE_NAME: ${{ matrix.package.name }}
+                  PACKAGE_VERSION: ${{ steps.check-package-version.outputs.committed-version }}
+              run: |
+                  set -euo pipefail
+                  published=false
+                  head=$(git rev-parse HEAD)
+                  previous_version=$(git show HEAD^:./package.json | jq -r .version)
+                  if [ "$previous_version" != "$PACKAGE_VERSION" ]; then
+                      tag_sha=$(git rev-parse --verify --quiet "refs/tags/$PACKAGE_NAME@$PACKAGE_VERSION^{commit}" || true)
+                      if [ "${tag_sha:-$head}" = "$head" ]; then
+                          published=true
+                      fi
+                  fi
+                  echo "published=$published" >> "$GITHUB_OUTPUT"
+
             - name: Require unpublished npm target
               if: needs.recover-posthog-js-s3.result == 'success'
               env:
@@ -598,7 +717,8 @@ jobs:
                   fi
 
             # On main a package without a new version is skipped. A maintenance run
-            # exists to publish its package, so an existing version fails the run.
+            # exists to publish its package, so an existing version fails the run
+            # unless an earlier attempt of this release published it.
             - name: Require unpublished maintenance release
               if: >-
                   needs.release-context.outputs.maintenance == 'true' &&
@@ -607,8 +727,9 @@ jobs:
                   IS_NEW_VERSION: ${{ steps.check-package-version.outputs.is-new-version }}
                   PACKAGE_NAME: ${{ matrix.package.name }}
                   PACKAGE_VERSION: ${{ steps.check-package-version.outputs.committed-version }}
+                  PUBLISHED_EARLIER: ${{ steps.earlier-attempt.outputs.published }}
               run: |
-                  if [ "$IS_NEW_VERSION" != 'true' ]; then
+                  if [ "$IS_NEW_VERSION" != 'true' ] && [ "$PUBLISHED_EARLIER" != 'true' ]; then
                       echo "::error::$PACKAGE_NAME@$PACKAGE_VERSION already exists on npm, so this maintenance release has nothing to publish."
                       exit 1
                   fi
@@ -656,6 +777,7 @@ jobs:
             - name: Create or verify package tag
               if: >-
                   steps.check-package-version.outputs.is-new-version == 'true' ||
+                  steps.earlier-attempt.outputs.published == 'true' ||
                   needs.recover-posthog-js-s3.result == 'success'
               env:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -690,8 +812,8 @@ jobs:
             - name: Create GitHub release if missing
               if: >-
                   steps.check-package-version.outputs.is-new-version == 'true' ||
+                  steps.earlier-attempt.outputs.published == 'true' ||
                   needs.recover-posthog-js-s3.result == 'success'
-              working-directory: ${{ steps.get-package-path.outputs.path }}
               env:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   MAINTENANCE: ${{ needs.release-context.outputs.maintenance }}
@@ -708,14 +830,18 @@ jobs:
                       latest_option=(--latest=false)
                   fi
                   if ! gh release view "$tag" >/dev/null 2>&1; then
-                      # Read from the first until the second header in the changelog file.
-                      last_changelog_entry=$(awk -v defText="see CHANGELOG.md" '/^## /{if (flag) exit; flag=1} flag && /^##$/{exit} flag; END{if (!flag) print defText}' CHANGELOG.md)
+                      notes=$(node scripts/release-state.cjs notes --package "$PACKAGE_NAME" --version "$PACKAGE_VERSION")
+                      # The script leaves out the version heading when it returns a single section.
+                      heading="## $PACKAGE_VERSION"
+                      if [ "${notes%%$'\n'*}" != "$heading" ]; then
+                          notes="$heading"$'\n\n'"$notes"
+                      fi
                       create_error=$(mktemp)
                       gh release create "$tag" \
                           --target "$release_sha" \
                           --title "$tag" \
                           "${latest_option[@]}" \
-                          --notes "$last_changelog_entry" 2>"$create_error" || true
+                          --notes "$notes" 2>"$create_error" || true
                       if ! gh release view "$tag" >/dev/null 2>&1; then
                           cat "$create_error" >&2
                           rm -f "$create_error"

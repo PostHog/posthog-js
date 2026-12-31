@@ -27,6 +27,7 @@
         "test:nextjs-integration": "pnpm turbo run build --filter=@posthog/nextjs-config --filter=posthog-node --filter=posthog-js --concurrency=50% && pnpm --filter=@posthog/nextjs-config test:integration",
         "test:rrweb": "turbo test:rrweb",
         "test:electron-release": "node --test scripts/__tests__/electron-release.test.mjs",
+        "test:release-state": "node --test scripts/release-state.test.cjs",
         "test:dependency-cooldown": "node --test scripts/__tests__/dependency-cooldown.test.mjs",
         "test:build-graph": "node --test scripts/__tests__/build-graph.test.mjs",
         "test:package-declarations": "node --test scripts/__tests__/check-package-declarations.test.mjs scripts/__tests__/check-package-imports.test.mjs",

@@ -1,0 +1,163 @@
+[
+    {
+        "name": "posthog-react-native",
+        "versionFile": "packages/react-native/package.json",
+        "versionPattern": "^\\s+\"version\": \"(.+)\"",
+        "tagPrefix": "posthog-react-native@",
+        "changelog": "packages/react-native/CHANGELOG.md"
+    },
+    {
+        "name": "@posthog/react-native-plugin",
+        "versionFile": "packages/react-native-plugin/package.json",
+        "versionPattern": "^\\s+\"version\": \"(.+)\"",
+        "tagPrefix": "@posthog/react-native-plugin@",
+        "changelog": "packages/react-native-plugin/CHANGELOG.md"
+    },
+    {
+        "name": "posthog-node",
+        "versionFile": "packages/node/package.json",
+        "versionPattern": "^\\s+\"version\": \"(.+)\"",
+        "tagPrefix": "posthog-node@",
+        "changelog": "packages/node/CHANGELOG.md"
+    },
+    {
+        "name": "posthog-js-lite",
+        "versionFile": "packages/web/package.json",
+        "versionPattern": "^\\s+\"version\": \"(.+)\"",
+        "tagPrefix": "posthog-js-lite@",
+        "changelog": "packages/web/CHANGELOG.md"
+    },
+    {
+        "name": "posthog-docusaurus",
+        "versionFile": "packages/docusaurus/package.json",
+        "versionPattern": "^\\s+\"version\": \"(.+)\"",
+        "tagPrefix": "posthog-docusaurus@",
+        "changelog": "packages/docusaurus/CHANGELOG.md"
+    },
+    {
+        "name": "@posthog/browser",
+        "versionFile": "packages/browser-next/package.json",
+        "versionPattern": "^\\s+\"version\": \"(.+)\"",
+        "tagPrefix": "@posthog/browser@",
+        "changelog": "packages/browser-next/CHANGELOG.md"
+    },
+    {
+        "name": "@posthog/browser-common",
+        "versionFile": "packages/browser-common/package.json",
+        "versionPattern": "^\\s+\"version\": \"(.+)\"",
+        "tagPrefix": "@posthog/browser-common@",
+        "changelog": "packages/browser-common/CHANGELOG.md"
+    },
+    {
+        "name": "@posthog/core",
+        "versionFile": "packages/core/package.json",
+        "versionPattern": "^\\s+\"version\": \"(.+)\"",
+        "tagPrefix": "@posthog/core@",
+        "changelog": "packages/core/CHANGELOG.md"
+    },
+    {
+        "name": "@posthog/electron",
+        "versionFile": "packages/electron/package.json",
+        "versionPattern": "^\\s+\"version\": \"(.+)\"",
+        "tagPrefix": "@posthog/electron@",
+        "changelog": "packages/electron/CHANGELOG.md"
+    },
+    {
+        "name": "@posthog/react",
+        "versionFile": "packages/react/package.json",
+        "versionPattern": "^\\s+\"version\": \"(.+)\"",
+        "tagPrefix": "@posthog/react@",
+        "changelog": "packages/react/CHANGELOG.md"
+    },
+    {
+        "name": "@posthog/ai",
+        "versionFile": "packages/ai/package.json",
+        "versionPattern": "^\\s+\"version\": \"(.+)\"",
+        "tagPrefix": "@posthog/ai@",
+        "changelog": "packages/ai/CHANGELOG.md"
+    },
+    {
+        "name": "@posthog/convex",
+        "versionFile": "packages/convex/package.json",
+        "versionPattern": "^\\s+\"version\": \"(.+)\"",
+        "tagPrefix": "@posthog/convex@",
+        "changelog": "packages/convex/CHANGELOG.md"
+    },
+    {
+        "name": "@posthog/mcp",
+        "versionFile": "packages/mcp/package.json",
+        "versionPattern": "^\\s+\"version\": \"(.+)\"",
+        "tagPrefix": "@posthog/mcp@",
+        "changelog": "packages/mcp/CHANGELOG.md"
+    },
+    {
+        "name": "@posthog/next",
+        "versionFile": "packages/next/package.json",
+        "versionPattern": "^\\s+\"version\": \"(.+)\"",
+        "tagPrefix": "@posthog/next@",
+        "changelog": "packages/next/CHANGELOG.md"
+    },
+    {
+        "name": "@posthog/nextjs-config",
+        "versionFile": "packages/nextjs-config/package.json",
+        "versionPattern": "^\\s+\"version\": \"(.+)\"",
+        "tagPrefix": "@posthog/nextjs-config@",
+        "changelog": "packages/nextjs-config/CHANGELOG.md"
+    },
+    {
+        "name": "@posthog/nuxt",
+        "versionFile": "packages/nuxt/package.json",
+        "versionPattern": "^\\s+\"version\": \"(.+)\"",
+        "tagPrefix": "@posthog/nuxt@",
+        "changelog": "packages/nuxt/CHANGELOG.md"
+    },
+    {
+        "name": "@posthog/openfeature-node-provider",
+        "versionFile": "packages/openfeature-node-provider/package.json",
+        "versionPattern": "^\\s+\"version\": \"(.+)\"",
+        "tagPrefix": "@posthog/openfeature-node-provider@",
+        "changelog": "packages/openfeature-node-provider/CHANGELOG.md"
+    },
+    {
+        "name": "@posthog/openfeature-web-provider",
+        "versionFile": "packages/openfeature-web-provider/package.json",
+        "versionPattern": "^\\s+\"version\": \"(.+)\"",
+        "tagPrefix": "@posthog/openfeature-web-provider@",
+        "changelog": "packages/openfeature-web-provider/CHANGELOG.md"
+    },
+    {
+        "name": "@posthog/plugin-utils",
+        "versionFile": "packages/plugin-utils/package.json",
+        "versionPattern": "^\\s+\"version\": \"(.+)\"",
+        "tagPrefix": "@posthog/plugin-utils@",
+        "changelog": "packages/plugin-utils/CHANGELOG.md"
+    },
+    {
+        "name": "@posthog/rollup-plugin",
+        "versionFile": "packages/rollup-plugin/package.json",
+        "versionPattern": "^\\s+\"version\": \"(.+)\"",
+        "tagPrefix": "@posthog/rollup-plugin@",
+        "changelog": "packages/rollup-plugin/CHANGELOG.md"
+    },
+    {
+        "name": "@posthog/types",
+        "versionFile": "packages/types/package.json",
+        "versionPattern": "^\\s+\"version\": \"(.+)\"",
+        "tagPrefix": "@posthog/types@",
+        "changelog": "packages/types/CHANGELOG.md"
+    },
+    {
+        "name": "@posthog/webpack-plugin",
+        "versionFile": "packages/webpack-plugin/package.json",
+        "versionPattern": "^\\s+\"version\": \"(.+)\"",
+        "tagPrefix": "@posthog/webpack-plugin@",
+        "changelog": "packages/webpack-plugin/CHANGELOG.md"
+    },
+    {
+        "name": "posthog-js",
+        "versionFile": "packages/browser/package.json",
+        "versionPattern": "^\\s+\"version\": \"(.+)\"",
+        "tagPrefix": "posthog-js@",
+        "changelog": "packages/browser/CHANGELOG.md"
+    }
+]
