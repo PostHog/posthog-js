@@ -105,7 +105,7 @@ const acceptedHosts = /* @__PURE__ */ new Set<string>()
 const USER_INFO_PATTERN = /* @__PURE__ */ (() =>
   new RegExp(
     /[\\/]{2}[^\\/\s@:?#]*:[^\\/\s@?#]*(?:@|\[redacted)/.source +
-      /|(?:https?|wss?|ftp)::[^\\/\s@:?#]*(?:@|\[redacted)/.source +
+      /|(?:https?|wss?|ftp)::(?:(?!(?:https?|wss?|ftp):)[^\\/\s@?#])*?(?:@|\[redacted)/.source +
       `|(?:${SCHEME_BEFORE}|//)(?!${MARKER}@)` +
       /@?(?:(?!(?:https?|wss?|ftp):)[^\\/\s@?#])+?(?:@|\[redacted)/.source,
     'i'
@@ -880,17 +880,23 @@ function sanitizeEscapedWord(word: string, isText: boolean): string {
 
 /**
  * Runs `sanitize` with one limit on URL work for every string in it, as an event can
- * hold hundreds.
+ * hold hundreds. Inside another call it gets one of `parts` equal parts of what is left
+ * there, so that one long value cannot use up what the values after it need.
  *
  * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
  */
-export function withSharedUrlWork<T>(sanitize: () => T): T {
+export function withSharedUrlWork<T>(sanitize: () => T, parts = 1): T {
   const outer = sharedWork
-  sharedWork ??= { left: MAX_URL_WORK }
+  const share = outer ? outer.left / parts : MAX_URL_WORK
+  const work = { left: share }
+  sharedWork = work
   try {
     return sanitize()
   } finally {
     sharedWork = outer
+    if (outer) {
+      outer.left -= share - Math.max(work.left, 0)
+    }
   }
 }
 
@@ -912,12 +918,7 @@ function redactUrls(text: string, work: { left: number }): string {
       }
       work.left -= urlWork(word)
       if (work.left < 0) {
-        // Long input must not hide which host was called. With an `@` after it, the name can be
-        // the start of a password.
-        const host = /@|\\|%(?:25)*40/.test(word)
-          ? null
-          : /^https?:\/\/[a-z0-9.-]{1,253}(?=(?::\d{1,5})?(?:[/?#]|$))/i.exec(word)
-        return host ? `${host[0]}/${REDACTED_VALUE}` : REDACTED_VALUE
+        return REDACTED_VALUE
       }
       const isText = word.length === text.length
       return word.includes('\\') ? sanitizeEscapedWord(word, isText) : sanitizeWord(word, isText)

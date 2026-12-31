@@ -68,14 +68,17 @@ export function sanitizeHostValue(value: unknown): unknown {
 
 function sanitizeWith(value: unknown, options: TextSanitizationOptions): unknown {
   if (Array.isArray(value)) {
-    return value.map((item) => sanitizeWith(item, options))
+    return value.map((item, index) => withSharedUrlWork(() => sanitizeWith(item, options), value.length - index))
   }
   if (!isRecord(value) || value instanceof Date) {
     return sanitizeCoreCapturedValue(value, options)
   }
-  const sanitized = Object.entries(value).map(([key, nested]) => [
+  const entries = Object.entries(value)
+  const sanitized = entries.map(([key, nested], index) => [
     key,
-    shouldRedactKey(key) ? REDACTED_VALUE : sanitizeWith(nested, options),
+    shouldRedactKey(key)
+      ? REDACTED_VALUE
+      : withSharedUrlWork(() => sanitizeWith(nested, options), entries.length - index),
   ])
   return renameEntries(Object.fromEntries(sanitized), sanitizeName)
 }

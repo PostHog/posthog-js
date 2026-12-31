@@ -37,7 +37,7 @@ describe('sanitizeEvent - entry limits', () => {
     const response = { content: blocks.map((text) => ({ type: 'text', text })) }
     const sanitized = sanitizeEvent(makeEvent({ parameters, response }))
     expect(sanitized.parameters).toEqual(parameters)
-    expect((sanitized.response as any).content.at(-1).text).toBe('https://h.test/[redacted]')
+    expect((sanitized.response as any).content.at(-1).text).toBe('[redacted]')
   })
 
   it('keeps the names and the error of an event whose arguments use up the limit on URL work', () => {
@@ -54,7 +54,7 @@ describe('sanitizeEvent - entry limits', () => {
     const sanitized = sanitizeEvent(makeEvent({ ...fields, parameters } as Partial<Event>))
     expect(sanitized).toMatchObject(fields)
     expect((sanitized.parameters as any).request.params.name).toBe(name)
-    expect((sanitized.parameters as any).request.params.arguments.payload.at(-1)).toMatch(/^\[redacted\] /)
+    expect((sanitized.parameters as any).request.params.arguments.payload[0]).toMatch(/^(\?%3A )+(\[redacted\] )+$/)
   })
 
   it('masks a nested password with a `&` after a scheme with one slash', () => {
@@ -62,21 +62,30 @@ describe('sanitizeEvent - entry limits', () => {
     expect(sanitizeEvent(makeEvent({ resourceName })).resourceName).toBe('/r?[redacted]')
   })
 
+  it('shares one limit on URL work between the parameters of an event', () => {
+    // Each of these is within the limit on its own.
+    const pad = '?%3A '.repeat(25_000)
+    const { one, two } = sanitizeEvent(makeEvent({ parameters: { one: pad, two: pad } })).parameters as any
+    expect(one).toContain('[redacted]')
+    expect(two).toContain('[redacted]')
+  })
+
   it('counts a long argument once, so the ones after it stay', () => {
     const parameters = { half: `${': '.repeat(15_000)}${'a'.repeat(110_000)}`, url: 'https://h.test/target' }
     expect((sanitizeEvent(makeEvent({ parameters })).parameters as any).url).toBe(parameters.url)
   })
 
-  it('shares one limit on URL work between the names, the intent and the error of an event', () => {
-    const userIntent = `${'?%3A '.repeat(26_000)} https://h.test/docs`
-    const inputRequests = Object.fromEntries(
-      Array.from({ length: 100 }, (_, index) => [`${index}${'?%3A '.repeat(1_000)}`, { method: 'x' }])
-    )
-    const sanitized = sanitizeEvent(makeEvent({ userIntent, inputRequests } as Partial<Event>))
-    expect(sanitized.userIntent).not.toContain('?%3A')
-    expect(sanitizeEvent(makeEvent({ userIntent: 'see https://h.test/docs' })).userIntent).toBe(
-      'see https://h.test/docs'
-    )
+  it('reads the names and the error of an event before the text a client writes', () => {
+    const fields = { llmModel: 'anthropic:claude-sonnet-4', errorType: 'Http:Error' }
+    const error = { $exception_list: [{ type: 'Http:Error', value: 'connect ECONNREFUSED evil.test:4444' }] }
+    const inputResponses = { 'https://h.test/approve': { action: 'accept' } }
+    const userIntent = '?%3A '.repeat(26_000)
+    const event = makeEvent({ ...fields, error, inputResponses, userIntent } as Partial<Event>)
+    const sanitized = sanitizeEvent(event)
+    expect(sanitized).toMatchObject({ ...fields, error })
+    // The two share one limit with the rest.
+    expect(sanitized.userIntent).toMatch(/\[redacted\] $/)
+    expect(Object.keys(sanitized.inputResponses ?? {})).toEqual(['[redacted]'])
   })
 
   it.each(['response', 'parameters'])('reads only the entries of %s that the event can keep', (field) => {

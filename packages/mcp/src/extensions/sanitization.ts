@@ -56,23 +56,8 @@ function sanitizeEventFields<T extends Event | McpEvent>(event: T): T {
     result.inputRequests = sanitizeInputRequests(result.inputRequests)
   }
 
-  if (result.inputResponses != null) {
-    result.inputResponses = sanitizeInputResponses(result.inputResponses)
-  }
-
   if (result.inputRequestMethods != null) {
     result.inputRequestMethods = result.inputRequestMethods.map(sanitizeName)
-  }
-
-  // The intent comes straight from an agent-narrated `context` string, so it can
-  // contain a secret the LLM read aloud or personal data it narrated about the
-  // user. `sanitizeFreeText` adds structured PII redaction (emails, phone numbers,
-  // IPs, cards, SSNs) to the passes every captured value gets, in the one order
-  // that works — see its doc comment. PII redaction is scoped to the intent only:
-  // structured tool parameters and responses often hold the same shapes as
-  // legitimate data.
-  if (result.userIntent != null) {
-    result.userIntent = sanitizeFreeText(result.userIntent)
   }
 
   if (result.llmModel != null) {
@@ -85,6 +70,22 @@ function sanitizeEventFields<T extends Event | McpEvent>(event: T): T {
 
   if (result.error != null) {
     result.error = sanitizeExceptionValues(result.error)
+  }
+
+  // Last, as a client writes these two and they can use up the limit on URL work.
+  // The intent comes straight from an agent-narrated `context` string, so it can
+  // contain a secret the LLM read aloud or personal data it narrated about the
+  // user. `sanitizeFreeText` adds structured PII redaction (emails, phone numbers,
+  // IPs, cards, SSNs) to the passes every captured value gets, in the one order
+  // that works — see its doc comment. PII redaction is scoped to the intent only:
+  // structured tool parameters and responses often hold the same shapes as
+  // legitimate data.
+  if (result.userIntent != null) {
+    result.userIntent = sanitizeFreeText(result.userIntent)
+  }
+
+  if (result.inputResponses != null) {
+    result.inputResponses = sanitizeInputResponses(result.inputResponses)
   }
 
   return result
