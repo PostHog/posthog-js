@@ -419,6 +419,100 @@ describe('LocalFeatureFlagEvaluator', () => {
     expect(matched).toBe(true)
   })
 
+  const groupFlag = (key: string, property: FlagProperty) =>
+    makeFlag(key, {
+      filters: { aggregation_group_type_index: 0, groups: [{ properties: [property], rollout_percentage: 100 }] },
+    })
+  const groupPlanFlag = groupFlag('by-plan', { key: 'plan', value: 'enterprise', operator: 'exact', type: 'group' })
+  const groupKeyFlag = groupFlag('by-key', { key: '$group_key', value: 'acme', operator: 'exact', type: 'group' })
+  const organizationMapping = { groupTypeMapping: { '0': 'organization' } }
+
+  test.each<[string, Record<string, Record<string, any>> | undefined]>([
+    ['no group properties', undefined],
+    ['empty group properties', {}],
+    ['properties for another group type only', { project: { plan: 'enterprise' } }],
+  ])('group property condition is inconclusive with %s', async (_, groupProperties) => {
+    const evaluator = new LocalFeatureFlagEvaluator(definitions([groupPlanFlag], organizationMapping))
+    expect(
+      await evaluator.getFeatureFlag('by-plan', 'user', { organization: 'acme' }, {}, groupProperties)
+    ).toBeUndefined()
+  })
+
+  test('a group flag with missing properties does not drop the other flags', async () => {
+    const evaluator = new LocalFeatureFlagEvaluator(definitions([groupPlanFlag, makeFlag('on')], organizationMapping))
+    const { featureFlags } = await evaluator.getAllFlagsAndPayloads('user', { organization: 'acme' })
+    expect(featureFlags).toEqual({ on: true })
+  })
+
+  test.each<[string, Record<string, Record<string, any>> | undefined]>([
+    ['without group properties', undefined],
+    ['alongside other group properties', { organization: { plan: 'free' } }],
+  ])('matches a $group_key condition %s', async (_, groupProperties) => {
+    const evaluator = new LocalFeatureFlagEvaluator(definitions([groupKeyFlag], organizationMapping))
+    const groups = { organization: 'acme' }
+    expect(await evaluator.getFeatureFlag('by-key', 'user', groups, {}, groupProperties)).toBe(true)
+    const { featureFlags } = await evaluator.getAllFlagsAndPayloads('user', groups, {}, groupProperties)
+    expect(featureFlags).toEqual({ 'by-key': true })
+  })
+
+  test('matches a rollout-only group condition in a person flag without group properties', async () => {
+    const evaluator = new LocalFeatureFlagEvaluator(
+      definitions(
+        [
+          makeFlag('mixed', {
+            filters: { groups: [{ properties: [], rollout_percentage: 100, aggregation_group_type_index: 0 }] },
+          }),
+        ],
+        organizationMapping
+      )
+    )
+    expect(await evaluator.getFeatureFlag('mixed', 'user', { organization: 'acme' })).toBe(true)
+  })
+
+  const rolloutOnlyGroupFlag = makeFlag('rollout', {
+    filters: { aggregation_group_type_index: 0, groups: [{ properties: [], rollout_percentage: 100 }] },
+  })
+  const mixedFlag = makeFlag('mixed', {
+    filters: { groups: [{ properties: [], rollout_percentage: 100, aggregation_group_type_index: 0 }] },
+  })
+  const keyIsSetFlag = groupFlag('key-set', { key: '$group_key', value: 'is_set', operator: 'is_set', type: 'group' })
+  const keyIsNotFlag = groupFlag('key-not', { key: '$group_key', value: 'other', operator: 'is_not', type: 'group' })
+
+  test.each<[string, any, Record<string, Record<string, any>> | undefined]>([
+    ['an empty string', '', undefined],
+    ['an empty string with group properties', '', { organization: {} }],
+    ['undefined', undefined, undefined],
+    ['null', null, undefined],
+    ['a boolean', true, undefined],
+    ['NaN', Number.NaN, undefined],
+    ['Infinity', Number.POSITIVE_INFINITY, undefined],
+    ['an array', [], undefined],
+    ['an object', {}, undefined],
+  ])('a group key that is %s counts as no group', async (_, groupKey, groupProperties) => {
+    const flags = [rolloutOnlyGroupFlag, mixedFlag, keyIsSetFlag, keyIsNotFlag, groupPlanFlag, makeFlag('on')]
+    const evaluator = new LocalFeatureFlagEvaluator(definitions(flags, organizationMapping))
+    const groups = { organization: groupKey }
+    const { featureFlags } = await evaluator.getAllFlagsAndPayloads('user', groups, {}, groupProperties)
+    expect(featureFlags).toEqual({
+      rollout: false,
+      mixed: false,
+      'key-set': false,
+      'key-not': false,
+      'by-plan': false,
+      on: true,
+    })
+    expect(await evaluator.getFeatureFlag('mixed', 'user', groups, {}, groupProperties)).toBe(false)
+  })
+
+  test('a numeric group key still counts', async () => {
+    const evaluator = new LocalFeatureFlagEvaluator(
+      definitions([rolloutOnlyGroupFlag, keyIsSetFlag], organizationMapping)
+    )
+    const groups: any = { organization: 0 }
+    const { featureFlags } = await evaluator.getAllFlagsAndPayloads('user', groups)
+    expect(featureFlags).toEqual({ rollout: true, 'key-set': true })
+  })
+
   test('assigns multivariate variants by hash when the condition has no variant override', async () => {
     // The variant-override path (condition.variant set) is exercised elsewhere — this one walks
     // the hash-into-buckets fallback that `getMatchingVariant` runs when the condition matches
