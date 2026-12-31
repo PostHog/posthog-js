@@ -1,8 +1,15 @@
 import { PostHog } from './posthog-core'
 import { COOKIELESS_ALWAYS, COOKIELESS_ON_REJECT } from './constants'
-import { navigator } from '@posthog/browser-common/utils/globals'
+import { document, navigator } from '@posthog/browser-common/utils/globals'
 import { assignableWindow } from './utils/globals'
-import { cookieStore, localStore, memoryStore, parseCookieValue, readRawDocumentCookie } from './storage'
+import {
+    chooseCookieDomain,
+    cookieStore,
+    localStore,
+    memoryStore,
+    parseCookieValue,
+    readRawDocumentCookie,
+} from './storage'
 import { PersistentStore } from './types'
 import { isNoLike, isYesLike } from '@posthog/core'
 
@@ -13,6 +20,24 @@ const OPTED_OUT_AT_SUFFIX = '_out_at'
 // a rejection written in another tab or hook takes effect immediately.
 const readConsentStorage = (store: PersistentStore, key: string): any =>
     store === cookieStore ? parseCookieValue(readRawDocumentCookie(true), key) : store._get(key)
+
+/**
+ * Every value stored under `name`, in the order the browser lists them. A host-only cookie and a
+ * cross-subdomain one with the same name are separate cookies, so there can be more than one.
+ */
+const getAllCookieValues = (name: string): string[] => {
+    const values: string[] = []
+    try {
+        const nameEQ = name + '='
+        for (const part of document?.cookie.split(';') ?? []) {
+            const cookie = part.trim()
+            if (cookie.indexOf(nameEQ) === 0) {
+                values.push(decodeURIComponent(cookie.substring(nameEQ.length)))
+            }
+        }
+    } catch {}
+    return values
+}
 
 export const ConsentStatus = {
     PENDING: -1,
@@ -100,16 +125,40 @@ export class ConsentManager {
     // an opt-out that was cleared before it looked.
     public reset() {
         this._storage._remove(this._storageKey, this._config.cross_subdomain_cookie)
+        this._removeHostOnlyDuplicate(this._storageKey)
     }
 
     private _write(key: string, value: number): boolean {
-        return this._storage._set(
+        const stored = this._storage._set(
             key,
             value,
             this._config.cookie_expiration,
             this._config.cross_subdomain_cookie,
             this._config.secure_cookie
         )
+        if (stored) {
+            this._removeHostOnlyDuplicate(key)
+        }
+        return stored
+    }
+
+    /**
+     * After `cross_subdomain_cookie` is turned on, a host-only cookie written under the old setting would sit next
+     * to the cross-subdomain one and be read as a second, older value. It only exists on this host, so removing it
+     * does not touch other subdomains. The opposite direction is left alone: the cross-subdomain cookie is shared
+     * with other subdomains, and `_storedConsent` already lets an opt-out in either cookie win.
+     */
+    private _removeHostOnlyDuplicate(key: string) {
+        if (
+            this._storage !== cookieStore ||
+            !this._config.cross_subdomain_cookie ||
+            !document ||
+            // on a host with no cross-subdomain domain (localhost, an IP address) both are the same cookie
+            !chooseCookieDomain(document.location.hostname, true)
+        ) {
+            return
+        }
+        cookieStore._remove(key, false)
     }
 
     private get _storageKey() {
@@ -128,7 +177,13 @@ export class ConsentManager {
     }
 
     private get _storedConsent(): ConsentStatus {
-        const value = readConsentStorage(this._storage, this._storageKey)
+        let value = readConsentStorage(this._storage, this._storageKey)
+        if (this._storage === cookieStore) {
+            // cookies of the same name can exist at two scopes (see _removeHostOnlyDuplicate) and the browser lists
+            // the older first, so an opt-out in any of them has to win over what was found first
+            const optOut = getAllCookieValues(this._storageKey).find((v) => isNoLike(v))
+            value = optOut ?? value
+        }
         // be somewhat permissive in what we accept as yes/opt-in, to make it easier for people to migrate from other systems
         return isYesLike(value) ? ConsentStatus.GRANTED : isNoLike(value) ? ConsentStatus.DENIED : ConsentStatus.PENDING
     }
