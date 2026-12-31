@@ -23,7 +23,7 @@ internal class PostHogNetworkForwardingInterceptor private constructor(
 ) : Interceptor {
   private val stateLock = Any()
 
-  // Null until JS decides in this process. Another project's setup() that asks for capture decides nothing.
+  // Null until JS decides in this process. Another project's setup() decides only when it turns capture off.
   @Volatile
   private var jsCaptureNetworkTelemetry: Boolean? = null
 
@@ -44,25 +44,15 @@ internal class PostHogNetworkForwardingInterceptor private constructor(
 
   internal constructor(delegate: Interceptor) : this(customDelegate = delegate, postHog = null)
 
-  /** What the running project's JS last asked for. Until JS decides, the values stored by earlier launches apply. */
+  /** What JS last decided. Until it does, the value stored by an earlier launch applies. Setting it stores it too. */
   internal var captureNetworkTelemetry: Boolean
     get() = jsCaptureNetworkTelemetry ?: readNetworkCaptureMirror()
     set(value) {
-      decide(value)
+      decideForThisProcess(value)
       writeNetworkCaptureMirror(value)
     }
 
-  /** Turning capture on only undoes an off that another project stored in an earlier launch. */
-  internal fun setFromOtherProject(captureNetworkTelemetry: Boolean) {
-    if (!captureNetworkTelemetry) {
-      decide(false)
-    } else if (jsCaptureNetworkTelemetry == false) {
-      return
-    }
-    writeNetworkCaptureMirror(captureNetworkTelemetry, isOtherProject = true)
-  }
-
-  private fun decide(value: Boolean) {
+  internal fun decideForThisProcess(value: Boolean) {
     synchronized(stateLock) {
       jsCaptureNetworkTelemetry = value
       if (!value) {

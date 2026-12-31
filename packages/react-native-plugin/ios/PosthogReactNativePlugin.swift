@@ -603,12 +603,8 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
                 PosthogReactNativePlugin.pushInstance = nil
                 #if os(iOS)
                     PosthogReactNativePlugin.clearReplayNetworkStateSubscription()
-                    // Like the opt-out above, turning capture off in the app reaches the running instance even on
-                    // mismatch. The other project's remote config, which can also turn it off, doesn't.
-                    if sdkReplayConfig["networkCaptureOffLocally"] as? Bool == true {
-                        _ = Self.turnOffNetworkTelemetry()
-                    }
-                    // JS can't tell on its own, and a client's mask callback has to see what this instance records.
+                    // JS can't tell on its own, and has to warn a client whose mask callback doesn't see what this
+                    // instance records.
                     resolve([
                         "projectMismatch": true,
                         "recordsNetwork": Self.activeOwnConfig()?.sessionReplayConfig.captureNetworkTelemetry ?? false,
@@ -657,7 +653,11 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
                 pushConfig: pushConfig
             )
             #if os(iOS)
-                installReplayNetworkStateSubscription()
+                if adopted {
+                    installReplayNetworkStateSubscription()
+                } else {
+                    PosthogReactNativePlugin.clearReplayNetworkStateSubscription()
+                }
                 // Tells JS its network options have no effect here, so it can warn the app.
                 resolve(adopted ? nil : ["networkCaptureApplied": false])
             #else
@@ -898,17 +898,6 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             update(replayConfig, \.captureMethod, sdkReplayConfig["iOSCaptureMethod"] as? String == "gpu" ? .gpu : .standard)
         #endif
     }
-
-    #if os(iOS)
-        /// Turns native network recording off on the plugin's own instance, whichever project it runs. Returns `false`
-        /// without one. A restart of the recorder would drop the replay it still holds, and isn't needed: the recorder
-        /// reads the setting for each request and again before it keeps the record.
-        private static func turnOffNetworkTelemetry() -> Bool {
-            guard let config = activeOwnConfig() else { return false }
-            config.sessionReplayConfig.captureNetworkTelemetry = false
-            return true
-        }
-    #endif
 
     /// Mirrors JS state into a shared instance that was set up before this `setup()`. Returns
     /// `false` when app code owns the instance, so the JS replay settings weren't applied.
@@ -1183,21 +1172,6 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             resolve(PosthogReactNativePlugin.replayNetworkStateDict(state))
         #else
             resolve(NSNull())
-        #endif
-    }
-
-    /// Turns native network recording off for a JS client whose mask callback has to see every request, like
-    /// `networkCaptureOffLocally` in setup(). Resolves `false` on an app-owned instance, whose config posthog-ios
-    /// keeps private.
-    @objc(turnOffNetworkRecording:reject:)
-    func turnOffNetworkRecording(resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock) {
-        #if os(iOS)
-            Self.setupLock.lock()
-            defer { Self.setupLock.unlock() }
-            resolve(Self.turnOffNetworkTelemetry())
-        #else
-            // Session replay is unsupported on macOS.
-            resolve(false)
         #endif
     }
 

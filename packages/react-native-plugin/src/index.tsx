@@ -115,7 +115,11 @@ export function setup(
   sdkOptions: PostHogReactNativePluginMap,
   pluginConfig: PostHogReactNativePluginConfig = {}
 ): Promise<PostHogReactNativePluginSetupResult | void> {
-  return PosthogReactNativePlugin.setup(sessionId, sdkOptions, pluginConfig ?? {})
+  return PosthogReactNativePlugin.setup(
+    sessionId,
+    sdkOptions,
+    pluginConfig ?? {}
+  ) as Promise<PostHogReactNativePluginSetupResult | void>
 }
 
 export function startSession(sessionId: string): Promise<void> {
@@ -296,24 +300,6 @@ export async function getSessionReplayNetworkState(): Promise<PostHogSessionRepl
     return raw as PostHogSessionReplayNetworkState
   } catch {
     return null
-  }
-}
-
-/**
- * Turns native session replay network recording off, whichever project native runs, without starting or stopping the
- * recording. Resolves `true` when it is off. Resolves `false` when native is not set up (on Android it is then off for a
- * later setup by app code), on iOS when app code set PostHog up, when the build predates this method, and when unlinked.
- *
- * @internal Used by `posthog-react-native`'s JS network capture. Not part of the public API.
- */
-export async function turnOffNetworkRecording(): Promise<boolean> {
-  try {
-    if (typeof PosthogReactNativePlugin.turnOffNetworkRecording !== 'function') {
-      return false
-    }
-    return (await PosthogReactNativePlugin.turnOffNetworkRecording()) === true
-  } catch {
-    return false
   }
 }
 
@@ -511,8 +497,6 @@ export interface PostHogReactNativePluginModule {
 
   getSessionReplayNetworkState: () => Promise<PostHogSessionReplayNetworkState | null>
 
-  turnOffNetworkRecording: () => Promise<boolean>
-
   addSessionReplayNetworkStateListener: (listener: (state: PostHogSessionReplayNetworkState) => void) => () => void
 
   setAppLanguage: (language: string | null) => Promise<void>
@@ -549,7 +533,6 @@ const PostHogReactNativePlugin: PostHogReactNativePluginModule = {
   isReplayNetworkCaptureSupported,
   captureNetworkEvent,
   getSessionReplayNetworkState,
-  turnOffNetworkRecording,
   addSessionReplayNetworkStateListener,
   setAppLanguage,
   gzip,

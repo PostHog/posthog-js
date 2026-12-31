@@ -207,8 +207,6 @@ class PostHogNetworkForwardingInterceptorTest {
     return now to forwarder.captureNetworkTelemetry
   }
 
-  private fun turnOffNetworkRecording(): Any? = FakePromise().also { PosthogReactNativePluginModule(appContext).turnOffNetworkRecordingOnUiThread(it) }.value
-
   /** The URLs that [forwarder] hands to an app-owned instance that already records. */
   private fun recordedUrls(forwarder: (PostHogInterface) -> PostHogNetworkForwardingInterceptor = { PostHogNetworkForwardingInterceptor(postHog = it) }): List<String> =
     RecordedNetworkHarness().use { harness ->
@@ -306,75 +304,17 @@ class PostHogNetworkForwardingInterceptorTest {
   }
 
   @Test
-  fun `another project's setup() turns capture on over its own off of an earlier launch`() {
+  fun `another project's setup() turns capture off only until the process ends, and stores nothing`() {
     PostHogEarlySetupInitializer().create(appContext)
 
     for (isOlderJs in listOf(false, true)) {
-      setUpFromOtherProject(isOff = true, isOlderJs = isOlderJs)
+      val result = setUpFromOtherProject(isOff = true, isOlderJs = isOlderJs)
+      assertEquals(JavaOnlyMap.of("projectMismatch", true, "recordsNetwork", false), result)
       setUpFromOtherProject(isOff = false, isOlderJs = isOlderJs)
-      assertEquals(false to false, recordsNowAndNextLaunch())
-
-      val result = setUpFromOtherProject(isOff = false, isOlderJs = isOlderJs)
-      assertEquals(JavaOnlyMap.of("projectMismatch", true, "recordsNetwork", true), result)
-      assertEquals(true to true, recordsNowAndNextLaunch())
-    }
-  }
-
-  @Test
-  fun `capture stays off until both the running and the other project's stored off are gone`() {
-    PostHogEarlySetupInitializer().create(appContext)
-
-    fun turnOffFromBoth() {
-      setUpFromJs(captureNetworkTelemetry = false)
-      PosthogReactNativePlugin.networkForwarder.resetForTesting()
-      setUpFromOtherProject(isOff = true)
-      assertEquals(false to false, recordsNowAndNextLaunch())
+      assertEquals(false to true, recordsNowAndNextLaunch())
     }
 
-    turnOffFromBoth()
-    setUpFromOtherProject(isOff = false)
-    assertEquals(false to false, recordsNowAndNextLaunch())
-
-    // The running project's setup() already counts every live mask callback, so it decides alone.
-    turnOffFromBoth()
-    setUpFromJs(captureNetworkTelemetry = true)
-    assertEquals(true to true, recordsNowAndNextLaunch())
-  }
-
-  @Test
-  fun `turnOffNetworkRecording without a setup() of the running project doesn't keep capture off for good`() {
-    PostHogEarlySetupInitializer().create(appContext)
-    setUpFromAppCode()
-
-    assertEquals(true, turnOffNetworkRecording())
-    assertEquals(false to false, recordsNowAndNextLaunch())
-
-    setUpFromOtherProject(isOff = false)
-    assertEquals(true to true, recordsNowAndNextLaunch())
-  }
-
-  @Test
-  fun `turnOffNetworkRecording after a setup() of the running project holds against another project`() {
-    PostHogEarlySetupInitializer().create(appContext)
-    setUpFromJs(captureNetworkTelemetry = true)
-
-    assertEquals(true, turnOffNetworkRecording())
-    assertEquals(false to false, recordsNowAndNextLaunch())
-
-    setUpFromOtherProject(isOff = false)
-    assertEquals(false to false, recordsNowAndNextLaunch())
-  }
-
-  @Test
-  fun `turnOffNetworkRecording before app code sets PostHog up records no request`() {
-    PostHogEarlySetupInitializer().create(appContext)
-    PosthogReactNativePlugin.networkForwarder.resetForTesting()
-
-    assertEquals(false, turnOffNetworkRecording())
-    setUpFromAppCode()
-    assertEquals(false to false, recordsNowAndNextLaunch())
-    assertEquals(emptyList<String>(), recordedUrls())
-
+    setUpFromOtherProject(isOff = true)
     setUpFromJs(captureNetworkTelemetry = true)
     assertEquals(true to true, recordsNowAndNextLaunch())
   }

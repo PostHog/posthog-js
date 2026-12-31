@@ -5,7 +5,7 @@ import type { UnsafeObject } from 'react-native/Libraries/Types/CodegenTypes'
 // Codegen spec for the native module. On the old architecture `TurboModuleRegistry.get`
 // returns the bridge module from `NativeModules`.
 export interface Spec extends TurboModule {
-  setup(sessionId: string, sdkOptions: UnsafeObject, pluginConfig?: UnsafeObject): Promise<void>
+  setup(sessionId: string, sdkOptions: UnsafeObject, pluginConfig?: UnsafeObject): Promise<UnsafeObject | null>
   startSession(sessionId: string): Promise<void>
   endSession(): Promise<void>
   isEnabled(): Promise<boolean>
@@ -21,7 +21,6 @@ export interface Spec extends TurboModule {
   setSessionReplayMinimumDuration(options: UnsafeObject): Promise<void>
   captureNetworkEvent(request: UnsafeObject, timestampMs: number, stateMeta?: UnsafeObject): Promise<boolean>
   getSessionReplayNetworkState(): Promise<UnsafeObject | null>
-  turnOffNetworkRecording(): Promise<boolean>
   setAppLanguage(language: string | null): Promise<void>
   gzip(payload: string): Promise<string | null>
   registerPushNotificationToken(deviceToken: string, appId: string | null): Promise<void>

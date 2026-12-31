@@ -5169,8 +5169,9 @@ export class PostHog extends PostHogCoreBase {
     // On Android the native SDK applies the remote value itself.
     const networkTimingAllowed = Platform.OS === 'android' || remoteNetworkTimingEnabled
     const suppressNativeNetworkTelemetry = jsOwnsNetworkCapture || hasMaskNetworkRequestCallback
-    const networkCaptureOffLocally = hasMaskNetworkRequestCallback || !(localCaptureNetworkTelemetry ?? true)
-    const captureNetworkTelemetry = !jsOwnsNetworkCapture && !networkCaptureOffLocally && networkTimingAllowed
+    // Turns network recording off on Android even while native runs for another project, unlike the options above.
+    const networkCaptureOffLocally = !(localCaptureNetworkTelemetry ?? true)
+    const captureNetworkTelemetry = !suppressNativeNetworkTelemetry && !networkCaptureOffLocally && networkTimingAllowed
 
     const localSampleRateValid =
       localSampleRate === undefined ? undefined : isValidSampleRate(localSampleRate) ? localSampleRate : undefined
@@ -5330,9 +5331,8 @@ export class PostHog extends PostHogCoreBase {
       const nativeNetwork = onNativeSetup(this._replayNetworkClient, {
         startOrder: enableSessionReplay ? startOrder : undefined,
         captureNetworkTelemetry,
-        networkCaptureOffLocally,
       })
-      Object.assign(sdkReplayConfig, nativeNetwork.settings)
+      sdkReplayConfig.captureNetworkTelemetry = nativeNetwork.captureNetworkTelemetry
       const pluginConfig = {
         sessionReplay: {
           enabled: nativeAutoStart,

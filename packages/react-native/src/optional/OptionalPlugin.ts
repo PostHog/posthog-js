@@ -6,10 +6,7 @@ import type PostHogReactNativePlugin from '@posthog/react-native-plugin'
 /**
  * The `@posthog/react-native-plugin` 3.x API.
  */
-export type PostHogReactNativePluginExtended = typeof PostHogReactNativePlugin & {
-  // Added after 3.0, so an installed plugin can lack it.
-  turnOffNetworkRecording?: () => Promise<boolean>
-}
+export type PostHogReactNativePluginExtended = typeof PostHogReactNativePlugin
 
 export type OptionalPluginLoaders = {
   loadPrimary: () => PostHogReactNativePluginExtended

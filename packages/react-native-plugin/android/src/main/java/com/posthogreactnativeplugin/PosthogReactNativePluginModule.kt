@@ -193,13 +193,13 @@ class PosthogReactNativePluginModule(
           // Like the opt-out above, turning capture off in the app reaches the shared interceptor even on mismatch.
           // An older JS layer sends no networkCaptureOffLocally.
           val captureNetworkTelemetry = getBoolean(sdkReplayConfig, "captureNetworkTelemetry", true)
-          PosthogReactNativePlugin.networkForwarder.setFromOtherProject(
-            !getBoolean(sdkReplayConfig, "networkCaptureOffLocally", !captureNetworkTelemetry),
-          )
+          if (getBoolean(sdkReplayConfig, "networkCaptureOffLocally", !captureNetworkTelemetry)) {
+            PosthogReactNativePlugin.networkForwarder.decideForThisProcess(false)
+          }
           // The JS push identity provider now belongs to another project.
           pushModule = null
           clearReplayNetworkStateListener()
-          // JS can't tell on its own, and a client's mask callback has to see what the interceptor records.
+          // JS can't tell on its own, and has to warn a client whose mask callback doesn't see what the interceptor records.
           result =
             makeWritableMap(
               mapOf(
@@ -446,32 +446,6 @@ class PosthogReactNativePluginModule(
     } catch (e: Throwable) {
       logError("getSessionReplayNetworkState", e)
       promise.resolve(null)
-    }
-  }
-
-  /**
-   * Turns native network recording off for a JS client whose mask callback has to see every request. Changes only that
-   * setting, never the recorder. Runs on the UI thread like `setup()`, so a `setup()` that JS sent before can't turn
-   * it on again afterwards.
-   */
-  @ReactMethod
-  override fun turnOffNetworkRecording(promise: Promise) {
-    UiThreadUtil.runOnUiThread { turnOffNetworkRecordingOnUiThread(promise) }
-  }
-
-  // Also without an instance, as app code can still set one up. Stored as the running project's off only after a setup()
-  // of that project: without a JS client for it, nothing would turn capture on again.
-  internal fun turnOffNetworkRecordingOnUiThread(promise: Promise) {
-    try {
-      if (PosthogReactNativePlugin.runsJsProject()) {
-        PosthogReactNativePlugin.networkForwarder.captureNetworkTelemetry = false
-      } else {
-        PosthogReactNativePlugin.networkForwarder.setFromOtherProject(false)
-      }
-      promise.resolve(isSharedInstanceSetUp())
-    } catch (e: Throwable) {
-      logError("turnOffNetworkRecording", e)
-      promise.resolve(false)
     }
   }
 
