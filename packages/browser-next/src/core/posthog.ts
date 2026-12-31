@@ -22,6 +22,7 @@ import type { AnalyticsOptions } from '../products/analytics/analytics-options'
 import { isLikelyBot } from './state/bot-filter'
 import { ExtensionRegistry, type AutomaticExtension, type ExtensionLoader } from './extensions/registry'
 import { deepFreeze } from '../primitives/immutable'
+import { addGlobalListener } from '../platform/events'
 import { createLogger, type LogState } from '../platform/logger'
 import { snapshotPersonProfileMode } from '../products/analytics/properties/person-processing'
 import { KEEPALIVE_BUDGET_BYTES, sendRequest, type RequestRuntime } from '../platform/request'
@@ -84,21 +85,8 @@ export const getUiHost = (uiHost: string | undefined, apiHost: string): string =
     const host = normalizeHost(uiHost || apiHost.replace('.i.posthog.com', '.posthog.com'))
     return host === 'https://app.posthog.com' ? 'https://us.posthog.com' : host
 }
-const getDefaultFetch = (): BrowserFetch | undefined => {
-    try {
-        return globalThis.fetch?.bind(globalThis)
-    } catch {
-        return undefined
-    }
-}
-
-const getDefaultNavigator = (): BrowserNavigator | undefined => {
-    try {
-        return globalThis.navigator
-    } catch {
-        return undefined
-    }
-}
+const getDefaultFetch = (): BrowserFetch | undefined => globalThis.fetch?.bind(globalThis)
+const getDefaultNavigator = (): BrowserNavigator | undefined => globalThis.navigator
 
 /** The one browser client. Extensions receive this instance; the top-level factory owns its initialization. */
 class PostHog implements IPostHog {
@@ -543,22 +531,12 @@ class PostHog implements IPostHog {
             let cancelWait: (() => void) | undefined
             const timeoutResult = new Promise<undefined>((resolve) => {
                 cancelWait = () => {
-                    if (timeout !== undefined) {
-                        try {
-                            globalThis.clearTimeout(timeout)
-                        } catch {
-                            // Resolving the wait remains authoritative.
-                        }
-                        timeout = undefined
-                    }
+                    globalThis.clearTimeout(timeout)
+                    timeout = undefined
                     resolve(undefined)
                 }
                 this._cancelRemoteConfigWait = cancelWait
-                try {
-                    timeout = globalThis.setTimeout(cancelWait, this._remoteConfigTimeoutMs)
-                } catch {
-                    cancelWait()
-                }
+                timeout = globalThis.setTimeout(cancelWait, this._remoteConfigTimeoutMs)
             })
             this._remoteConfigPromise = Promise.race([
                 Promise.resolve().then(() => {
@@ -599,18 +577,8 @@ class PostHog implements IPostHog {
                     return undefined
                 })
                 .finally(() => {
-                    try {
-                        controller?.abort()
-                    } catch {
-                        // Settlement remains authoritative when cancellation is unavailable.
-                    }
-                    if (timeout !== undefined) {
-                        try {
-                            globalThis.clearTimeout(timeout)
-                        } catch {
-                            // Promise settlement remains authoritative.
-                        }
-                    }
+                    controller?.abort()
+                    globalThis.clearTimeout(timeout)
                     if (this._cancelRemoteConfigWait === cancelWait) {
                         this._cancelRemoteConfigWait = undefined
                     }
@@ -655,16 +623,8 @@ class PostHog implements IPostHog {
                 () => undefined
             )
             this._removePageviewListener()
-            try {
-                this._consentObservation.dispose()
-            } catch {
-                // Fresh consent reads remain authoritative while delivery finishes.
-            }
-            try {
-                this._cancelRemoteConfigWait?.()
-            } catch {
-                // Shutdown remains bounded when timer cleanup is hostile.
-            }
+            this._consentObservation.dispose()
+            this._cancelRemoteConfigWait?.()
             this._shutdownPromise = this._shutdown(shutdownTimeoutMs, extensionFlush)
         }
         return this._shutdownPromise
@@ -682,26 +642,17 @@ class PostHog implements IPostHog {
         let timer: ReturnType<typeof globalThis.setTimeout> | undefined
         let timedOut = false
         const timeout = new Promise<void>((resolve) => {
-            try {
-                timer = globalThis.setTimeout(() => {
-                    timedOut = true
-                    resolve()
-                }, timeoutMs)
-            } catch {
+            timer = globalThis.setTimeout(() => {
                 timedOut = true
                 resolve()
-            }
+            }, timeoutMs)
         })
 
         try {
             await Promise.race([extensionFlush, timeout])
 
             this._disposed = true
-            try {
-                this._state.dispose()
-            } catch (error) {
-                this.logger.error('Failed to dispose browser state', error)
-            }
+            this._state.dispose()
 
             const cleanup = Promise.all([this._registry.dispose(), this._analytics.dispose()]).catch((error) =>
                 this.logger.error('Failed to dispose extensions', error)
@@ -715,13 +666,7 @@ class PostHog implements IPostHog {
         } catch (error) {
             this.logger.error('PostHog shutdown failed', error)
         } finally {
-            if (timer !== undefined) {
-                try {
-                    globalThis.clearTimeout(timer)
-                } catch {
-                    // Detached cleanup remains inert after disposal.
-                }
-            }
+            globalThis.clearTimeout(timer)
         }
     }
 
@@ -809,71 +754,32 @@ class PostHog implements IPostHog {
             }
         }
         const storageListener = (event: Event): void => {
-            try {
-                const storageEvent = event as StorageEvent
-                if (
-                    storageEvent.storageArea === storage &&
-                    (storageEvent.key === null || storageEvent.key === this._state.consentKey)
-                ) {
-                    if (!this._disposed) {
-                        this._state.observeConsent(storageEvent.newValue)
-                    }
-                }
-            } catch {
-                // Malformed browser events do not change consent.
+            const storageEvent = event as StorageEvent
+            if (
+                storageEvent.storageArea === storage &&
+                (storageEvent.key === null || storageEvent.key === this._state.consentKey) &&
+                !this._disposed
+            ) {
+                this._state.observeConsent(storageEvent.newValue)
             }
         }
         const localListener = (event: Event): void => {
-            try {
-                if ((event as CustomEvent<unknown>).detail === this._state.consentKey) {
-                    refresh()
-                }
-            } catch {
-                // Malformed SDK events do not change consent.
+            if ((event as CustomEvent<unknown>).detail === this._state.consentKey) {
+                refresh()
             }
         }
+        const unlistenStorage = observeNativeStorage ? addGlobalListener('storage', storageListener) : undefined
+        const unlistenLocal = addGlobalListener(CONSENT_CHANGE_EVENT, localListener)
         let adapter: Disposable | undefined
-        let storageListening = false
-        let localListening = false
-        if (observeNativeStorage) {
-            try {
-                // oxlint-disable-next-line posthog-js/no-add-event-listener
-                globalThis.addEventListener('storage', storageListener)
-                storageListening = true
-            } catch {
-                // Fresh reads remain authoritative when event observation is unavailable.
-            }
-        }
         try {
-            // oxlint-disable-next-line posthog-js/no-add-event-listener
-            globalThis.addEventListener(CONSENT_CHANGE_EVENT, localListener)
-            localListening = true
-        } catch {
-            // Fresh reads remain authoritative when event observation is unavailable.
-        }
-        try {
-            adapter = storage?.subscribe?.(this._state.consentKey, refresh)
+            adapter = storage.subscribe?.(this._state.consentKey, refresh)
         } catch {
             // Plain and failing adapters fall back to fresh reads.
         }
         return {
             dispose: () => {
-                if (storageListening) {
-                    try {
-                        globalThis.removeEventListener('storage', storageListener)
-                    } catch {
-                        // Listener cleanup is best effort.
-                    }
-                    storageListening = false
-                }
-                if (localListening) {
-                    try {
-                        globalThis.removeEventListener(CONSENT_CHANGE_EVENT, localListener)
-                    } catch {
-                        // Listener cleanup is best effort.
-                    }
-                    localListening = false
-                }
+                unlistenStorage?.()
+                unlistenLocal?.()
                 try {
                     adapter?.dispose()
                 } catch {
@@ -884,10 +790,8 @@ class PostHog implements IPostHog {
     }
 
     private _dispatchConsentChange(): void {
-        try {
+        if (typeof globalThis.dispatchEvent === 'function' && typeof globalThis.CustomEvent === 'function') {
             globalThis.dispatchEvent(new CustomEvent(CONSENT_CHANGE_EVENT, { detail: this._state.consentKey }))
-        } catch {
-            // Fresh reads remain authoritative when same-document notification is unavailable.
         }
     }
 

@@ -7,6 +7,7 @@ import type {
     AnalyticsMessage,
 } from '../analytics-internal'
 import { Lane } from './lane'
+import { addGlobalListener } from '../../../platform/events'
 import { captureFailure } from '../admission/capture-summary'
 import type { CaptureOutcome, CaptureSummary } from '../../../core/types'
 import {
@@ -16,13 +17,7 @@ import {
     sendCaptureV1TeardownBatches,
 } from './capture-v1'
 
-const isOnline = (context: AnalyticsDeliveryContext): boolean => {
-    try {
-        return context.runtime[3]?.onLine !== false
-    } catch {
-        return true
-    }
-}
+const isOnline = (context: AnalyticsDeliveryContext): boolean => context.runtime[3]?.onLine !== false
 
 const summarizeCapture = (
     messages: readonly AnalyticsMessage[],
@@ -54,34 +49,18 @@ const observeLifecycle = (
     setOnline: (online: boolean) => void,
     beforeTeardown?: () => void
 ): Disposable => {
-    let teardownEvent: 'pagehide' | 'unload' = 'unload'
-    try {
-        if ('onpagehide' in globalThis) {
-            teardownEvent = 'pagehide'
-        }
-    } catch {
-        // Unload remains the compatibility fallback.
-    }
-    const listeners: Array<[string, EventListener]> = []
+    const teardownEvent = 'onpagehide' in globalThis ? 'pagehide' : 'unload'
+    const unlisteners: Array<() => void> = []
     const invoke = (callback: () => void): void => {
         try {
             callback()
         } catch (error) {
-            try {
-                context.reportFailure(error)
-            } catch {
-                // Lifecycle failures must not escape into the host page.
-            }
+            context.reportFailure(error)
         }
     }
     const register = (event: string, listener: EventListener): void => {
-        try {
-            // oxlint-disable-next-line posthog-js/no-add-event-listener
-            globalThis.addEventListener(event, listener)
-            listeners.push([event, listener])
-        } catch {
-            // Explicit flush and queue retention remain available without lifecycle events.
-        }
+        const unlisten = addGlobalListener(event, listener)
+        if (unlisten) unlisteners.push(unlisten)
     }
     register('online', () =>
         invoke(() => {
@@ -105,13 +84,7 @@ const observeLifecycle = (
     )
     return {
         dispose: () => {
-            for (const [event, listener] of listeners.splice(0)) {
-                try {
-                    globalThis.removeEventListener(event, listener)
-                } catch {
-                    // Listener cleanup is best effort.
-                }
-            }
+            for (const unlisten of unlisteners.splice(0)) unlisten()
         },
     }
 }
@@ -140,11 +113,7 @@ export const createAnalyticsDelivery: AnalyticsDeliveryFactory = (buffer, client
         compressionEnabled = false
         online = true
         for (const controller of immediateControllers) {
-            try {
-                controller.abort()
-            } catch {
-                // The client delivery gate still prevents future retries.
-            }
+            controller.abort()
         }
         immediateControllers.clear()
         lifecycleSubscription?.dispose()
@@ -154,24 +123,19 @@ export const createAnalyticsDelivery: AnalyticsDeliveryFactory = (buffer, client
         return disposal
     }
     remoteConfigSubscription = client.onRemoteConfig((result) => {
-        try {
-            compressionEnabled = result.ok && result.config.supportedCompression.includes('gzip-js')
-        } catch {
-            compressionEnabled = false
-        }
+        compressionEnabled =
+            result.ok &&
+            Array.isArray(result.config.supportedCompression) &&
+            result.config.supportedCompression.includes('gzip-js')
     })
-    try {
-        online = isOnline(context)
-        lifecycleSubscription = observeLifecycle(
-            context,
-            (value) => {
-                online = value
-            },
-            beforeTeardown
-        )
-    } catch (error) {
-        context.reportFailure(error)
-    }
+    online = isOnline(context)
+    lifecycleSubscription = observeLifecycle(
+        context,
+        (value) => {
+            online = value
+        },
+        beforeTeardown
+    )
     const delivery: AnalyticsDelivery = {
         batchSize: CAPTURE_V1_MAX_BATCH_EVENTS,
         flushAt: options.flushAt,
@@ -194,13 +158,8 @@ export const createAnalyticsDelivery: AnalyticsDeliveryFactory = (buffer, client
             return retry.length ? { retry } : undefined
         },
         async deliverImmediate(messages, immediateCanContinue) {
-            let controller: AbortController | undefined
-            try {
-                controller = new AbortController()
-                immediateControllers.add(controller)
-            } catch {
-                // Delivery still observes consent and disposal before each retry.
-            }
+            const controller = typeof globalThis.AbortController === 'function' ? new AbortController() : undefined
+            if (controller) immediateControllers.add(controller)
             try {
                 const canRetry = (): boolean =>
                     !controller?.signal.aborted && (immediateCanContinue?.() ?? true) && context.canRetry() && online

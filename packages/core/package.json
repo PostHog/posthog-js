@@ -5,6 +5,7 @@
     "url": "https://github.com/PostHog/posthog-js/issues"
   },
   "license": "MIT",
+  "sideEffects": false,
   "main": "dist/index.js",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",

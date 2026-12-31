@@ -187,44 +187,25 @@ const compressWithDeadline = async (
     signal: AbortSignal | undefined,
     compress: (payload: string) => Promise<Blob | undefined>
 ): Promise<Blob | undefined> => {
-    let timer: number | undefined
+    let timer: ReturnType<typeof globalThis.setTimeout> | undefined
     let onAbort: (() => void) | undefined
     const operation = Promise.resolve()
         .then(() => compress(payload))
         .catch(() => undefined)
     const interrupted = new Promise<undefined>((resolve) => {
-        try {
-            timer = globalThis.setTimeout(resolve, timeoutMs)
-        } catch {
-            resolve(undefined)
-            return
-        }
+        timer = globalThis.setTimeout(() => resolve(undefined), timeoutMs)
         if (signal) {
             onAbort = () => resolve(undefined)
-            try {
-                // oxlint-disable-next-line posthog-js/no-add-event-listener
-                signal.addEventListener('abort', onAbort, { once: true })
-                if (signal.aborted) {
-                    onAbort()
-                }
-            } catch {
-                onAbort = undefined
-            }
+            // oxlint-disable-next-line posthog-js/no-add-event-listener
+            signal.addEventListener('abort', onAbort, { once: true })
+            if (signal.aborted) onAbort()
         }
     })
     try {
         return await Promise.race([operation, interrupted])
     } finally {
-        if (timer !== undefined) {
-            globalThis.clearTimeout(timer)
-        }
-        if (onAbort) {
-            try {
-                signal?.removeEventListener('abort', onAbort)
-            } catch {
-                // Listener cleanup is best effort for injected signals.
-            }
-        }
+        globalThis.clearTimeout(timer)
+        if (onAbort) signal?.removeEventListener('abort', onAbort)
     }
 }
 
@@ -299,25 +280,13 @@ export const buildCaptureV1Event = (message: CaptureV1Message): CaptureV1Event =
     }
 }
 
-const isoNow = (now: () => number): string => {
-    try {
-        return new Date(safeNow(now)).toISOString()
-    } catch {
-        return '1970-01-01T00:00:00.000Z'
-    }
-}
+const isoNow = (now: () => number): string => new Date(safeNow(now)).toISOString()
 
 const numberOption = (value: number | undefined, fallback: number, minimum: number): number =>
     Math.max(minimum, Number.isFinite(value) ? value! : fallback)
 
 const cancellationError = (): Error => new Error('Capture V1 retry was cancelled')
-const canContinue = (check: (() => boolean) | undefined): boolean => {
-    try {
-        return check?.() ?? true
-    } catch {
-        return false
-    }
-}
+const canContinue = (check: (() => boolean) | undefined): boolean => check?.() ?? true
 
 const waitForRetry = async (
     delayMs: number,
@@ -344,31 +313,17 @@ const waitForRetry = async (
 
     const cancelled = new Promise<never>((_resolve, reject) => {
         onAbort = () => {
-            if (timer !== undefined) {
-                globalThis.clearTimeout(timer)
-            }
+            globalThis.clearTimeout(timer)
             reject(cancellationError())
         }
-        try {
-            // oxlint-disable-next-line posthog-js/no-add-event-listener
-            signal.addEventListener('abort', onAbort, { once: true })
-            if (signal.aborted) {
-                onAbort()
-            }
-        } catch {
-            onAbort = undefined
-        }
+        // oxlint-disable-next-line posthog-js/no-add-event-listener
+        signal.addEventListener('abort', onAbort, { once: true })
+        if (signal.aborted) onAbort()
     })
     try {
-        await (onAbort ? Promise.race([wait, cancelled]) : wait)
+        await Promise.race([wait, cancelled])
     } finally {
-        if (onAbort) {
-            try {
-                signal.removeEventListener('abort', onAbort)
-            } catch {
-                // Listener cleanup is best effort for injected signals.
-            }
-        }
+        if (onAbort) signal.removeEventListener('abort', onAbort)
     }
 }
 
@@ -418,12 +373,7 @@ const attemptOnce = async (
         }
     }
 
-    let controller: AbortController | undefined
-    try {
-        controller = new AbortController()
-    } catch {
-        // The deadline race still bounds injected Fetch implementations without AbortController.
-    }
+    const controller = typeof globalThis.AbortController === 'function' ? new AbortController() : undefined
 
     const requestInit: RequestInit = {
         method: 'POST',
@@ -451,11 +401,7 @@ const attemptOnce = async (
             defineErrorName(error, 'AbortError')
             // Reject first so this error wins if an abort-aware Fetch rejects synchronously.
             reject(error)
-            try {
-                controller?.abort(error)
-            } catch {
-                // The deadline race remains authoritative when abort throws.
-            }
+            controller?.abort(error)
             cancelResponseBody(response)
         }, attemptTimeoutMs)
     })
@@ -468,22 +414,12 @@ const attemptOnce = async (
             interrupted = true
             const error = cancellationError()
             reject(error)
-            try {
-                controller?.abort(error)
-            } catch {
-                // The cancellation race remains authoritative when abort throws.
-            }
+            controller?.abort(error)
             cancelResponseBody(response)
         }
-        try {
-            // oxlint-disable-next-line posthog-js/no-add-event-listener
-            signal.addEventListener('abort', onAbort, { once: true })
-            if (signal.aborted) {
-                onAbort()
-            }
-        } catch {
-            onAbort = undefined
-        }
+        // oxlint-disable-next-line posthog-js/no-add-event-listener
+        signal.addEventListener('abort', onAbort, { once: true })
+        if (signal.aborted) onAbort()
     })
 
     let text: string
@@ -506,16 +442,8 @@ const attemptOnce = async (
             !response || (status >= 200 && status < 300) || RETRYABLE_STATUSES.includes(status) ? events : []
         return [failedResult(retryEvents, error, status), retryEvents, response]
     } finally {
-        if (timer !== undefined) {
-            globalThis.clearTimeout(timer)
-        }
-        if (onAbort) {
-            try {
-                signal?.removeEventListener('abort', onAbort)
-            } catch {
-                // Listener cleanup is best effort for injected signals.
-            }
-        }
+        globalThis.clearTimeout(timer)
+        if (onAbort) signal?.removeEventListener('abort', onAbort)
     }
 
     const status = response.status
@@ -604,12 +532,7 @@ export const sendCaptureV1Batch = async (
     const elapsedNow = options.elapsedNow ?? (() => globalThis.performance?.now() ?? Date.now())
     const startedAt = safeNow(elapsedNow)
     const remainingTime = (): number => maxElapsedMs - Math.max(0, safeNow(elapsedNow) - startedAt)
-    let requestId: string
-    try {
-        requestId = (options.generateRequestId ?? createId)()
-    } catch {
-        requestId = `capture-${isoNow(now)}`
-    }
+    const requestId = (options.generateRequestId ?? createId)()
     const createdAt = options.createdAt ?? isoNow(now)
 
     let pending: PreparedCaptureV1Event[]
@@ -718,11 +641,7 @@ export const sendCaptureV1TeardownBatches = (
     }
     const fetch = runtime[2]
     if (!fetch) {
-        try {
-            options.onError?.(new Error('Fetch is not available'))
-        } catch {
-            // Reporting must not affect teardown.
-        }
+        options.onError?.(new Error('Fetch is not available'))
         return result
     }
 
@@ -735,11 +654,7 @@ export const sendCaptureV1TeardownBatches = (
     try {
         prepared = prepareEvents(messages)
     } catch (error) {
-        try {
-            options.onError?.(error)
-        } catch {
-            // Reporting must not affect teardown.
-        }
+        options.onError?.(error)
         return result
     }
 
@@ -771,12 +686,7 @@ export const sendCaptureV1TeardownBatches = (
         result.bytes += bodyBytes
         result.attempted.push(...batch.map(({ source }) => source))
         index += batch.length
-        let requestId: string
-        try {
-            requestId = (options.generateRequestId ?? createId)()
-        } catch {
-            requestId = `capture-${createdAt}`
-        }
+        const requestId = (options.generateRequestId ?? createId)()
         const headers: Record<string, string> = {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${runtime[1]}`,
@@ -799,21 +709,11 @@ export const sendCaptureV1TeardownBatches = (
                 keepalive: true,
             })
             void Promise.resolve(request)
-                .then(cancelResponseBody, (error) => {
-                    try {
-                        options.onError?.(error)
-                    } catch {
-                        // Reporting must not affect teardown.
-                    }
-                })
+                .then(cancelResponseBody, (error) => options.onError?.(error))
                 .then(release, release)
         } catch (error) {
             release()
-            try {
-                options.onError?.(error)
-            } catch {
-                // Reporting must not affect teardown.
-            }
+            options.onError?.(error)
         }
     }
 

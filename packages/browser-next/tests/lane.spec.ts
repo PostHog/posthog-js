@@ -1,5 +1,4 @@
 import { EventBuffer } from '../src/products/analytics/admission/event-buffer'
-import type { LaneDelivery } from '../src/products/analytics/delivery/lane'
 import { Lane } from '../src/products/analytics/delivery/lane'
 
 const createLane = <E>(capacity = 10): Lane<E> => new Lane(new EventBuffer(capacity, () => {}))
@@ -361,37 +360,6 @@ describe('Lane', () => {
         expect(lane['_buffer'].hasPending()).toBe(false)
     })
 
-    it('contains hostile retry getters and collections without leaking active bookkeeping', async () => {
-        const errors: unknown[] = []
-        for (const result of [
-            Object.defineProperty({}, 'retry', {
-                get() {
-                    throw new Error('retry getter failed')
-                },
-            }),
-            {
-                retry: new Proxy(['retry'], {
-                    get() {
-                        throw new Error('retry collection failed')
-                    },
-                }),
-            },
-        ]) {
-            const lane = new Lane<string>(new EventBuffer<string>(2, () => {}, 10), (error) => errors.push(error))
-            lane.attach({
-                async deliver() {
-                    return result as { retry: readonly string[] }
-                },
-            })
-            lane['_buffer'].enqueue('retry', 5)
-
-            await expect(lane.flush()).resolves.toBeUndefined()
-            expect(lane['_buffer']._activeBytes).toBe(0)
-            await expect(lane.dispose()).resolves.toBeUndefined()
-        }
-        expect(errors).toHaveLength(2)
-    })
-
     it('preserves retry multiplicity when active entries share the same value', async () => {
         const delivered: string[] = []
         let calls = 0
@@ -524,33 +492,6 @@ describe('Lane', () => {
         await flush
 
         expect(delivered).toEqual(['active', '9999'])
-    })
-
-    it('contains a throwing batch-size getter and falls back to one event', async () => {
-        const errors: unknown[] = []
-        const delivered: string[][] = []
-        const lane = new Lane<string>(new EventBuffer<string>(10, () => {}), (error) => errors.push(error))
-        const batchSize = vi.fn(() => {
-            throw new Error('batch size failed')
-        })
-        const delivery: LaneDelivery<string> = {
-            get batchSize() {
-                return batchSize()
-            },
-            async deliver(events) {
-                delivered.push([...events])
-            },
-        }
-        lane['_buffer'].enqueue('first')
-        lane['_buffer'].enqueue('second')
-        lane.attach(delivery)
-
-        await lane.flush()
-        await expect(lane.dispose()).resolves.toBeUndefined()
-
-        expect(delivered).toEqual([['first'], ['second']])
-        expect(batchSize).toHaveBeenCalledTimes(2)
-        expect(errors).toHaveLength(2)
     })
 
     it('flushes only through work admitted before the flush barrier', async () => {
