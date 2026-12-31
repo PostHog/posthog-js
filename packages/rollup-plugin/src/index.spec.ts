@@ -56,20 +56,28 @@ const testPlugin = (...args: Parameters<typeof posthogRollupPlugin>): TestPlugin
     posthogRollupPlugin(...args) as unknown as TestPlugin
 
 describe('posthogRollupPlugin', () => {
-    it('enables hidden sourcemaps in Vite and Rollup when maps are deleted after upload', () => {
+    it('enables hidden sourcemaps and registers worker plugins when maps are deleted after upload', () => {
         const plugin = testPlugin(options)
+        const viteConfig = plugin.config() as { build: { sourcemap: unknown }; worker: { plugins: () => TestPlugin[] } }
 
-        expect(plugin.config()).toEqual({ build: { sourcemap: 'hidden' } })
+        expect(viteConfig.build).toEqual({ sourcemap: 'hidden' })
+        expect(typeof viteConfig.worker.plugins).toBe('function')
+        const [workerPlugin] = viteConfig.worker.plugins()
+        expect(workerPlugin.name).toBe('posthog-rollup-plugin')
+        expect(workerPlugin.config).toBeUndefined()
+        expect(workerPlugin.writeBundle).toBeUndefined()
         expect(plugin.outputOptions.handler({} as OutputOptions)).toEqual({ sourcemap: 'hidden' })
     })
 
-    it('enables visible sourcemaps when maps are kept after upload', () => {
+    it('enables visible sourcemaps and registers worker plugins when maps are kept after upload', () => {
         const plugin = testPlugin({
             ...options,
             sourcemaps: { deleteAfterUpload: false },
         })
+        const viteConfig = plugin.config() as { build: { sourcemap: unknown }; worker: { plugins: () => TestPlugin[] } }
 
-        expect(plugin.config()).toEqual({ build: { sourcemap: true } })
+        expect(viteConfig.build).toEqual({ sourcemap: true })
+        expect(viteConfig.worker.plugins()).toHaveLength(1)
         expect(plugin.outputOptions.handler({} as OutputOptions)).toEqual({ sourcemap: true })
     })
 
@@ -561,6 +569,37 @@ describe('posthogRollupPlugin', () => {
             await expect(fs.access(path.join(dir, 'index.js.map'))).rejects.toThrow()
             await expect(fs.access(path.join(dir, 'index.css.map'))).rejects.toThrow()
         })
+
+        it.each([true, false])(
+            'uploads injected Vite worker assets and respects deleteAfterUpload: %s',
+            async (deleteAfterUpload) => {
+                const plugin = testPlugin({ ...options, sourcemaps: { deleteAfterUpload } })
+                const workerFile = path.join(dir, 'worker.js')
+                const workerMap = path.join(dir, 'worker.js.map')
+                const workerSource = 'self.postMessage(1)\n//# chunkId=worker-chunk-id\n'
+                await fs.writeFile(workerFile, workerSource)
+                await fs.writeFile(workerMap, '{}')
+
+                await plugin.writeBundle.handler({ dir } as OutputOptions, {
+                    ...bundle,
+                    'worker.js': { type: 'asset', source: workerSource },
+                    'worker.js.map': { type: 'asset', source: '{}' },
+                })
+
+                expect(runSourcemapCli).toHaveBeenCalledWith(
+                    expect.anything(),
+                    expect.objectContaining({
+                        command: 'upload',
+                        filePaths: [path.join(dir, 'index.js'), workerFile],
+                    })
+                )
+                if (deleteAfterUpload) {
+                    await expect(fs.access(workerMap)).rejects.toThrow()
+                } else {
+                    await expect(fs.access(workerMap)).resolves.toBeUndefined()
+                }
+            }
+        )
 
         it.each([true, false])('handles Vite worker maps with deleteAfterUpload: %s', async (deleteAfterUpload) => {
             const plugin = testPlugin({ ...options, sourcemaps: { deleteAfterUpload } })
