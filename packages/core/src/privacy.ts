@@ -76,23 +76,20 @@ const PASSWORD_AFTER =
     .source
 const SCHEME_BEFORE = /(?:https?|wss?|ftp):(?!:)[\\/]*|[a-z0-9+.-]{2}:(?!\\\\[nrt])[\\/]{2}|[a-z]:\/\//.source
 const PASSWORD_PATTERN = /* @__PURE__ */ (() => new RegExp(`(?:${SCHEME_BEFORE}|//)${PASSWORD_AFTER}`, 'i'))()
-/** A password that starts with a delimiter. No address has an empty port and an `@` after it, and `:#{` is code. */
-const EMPTY_PORT_PATTERN = /* @__PURE__ */ (() =>
-  new RegExp(`(?:${SCHEME_BEFORE}|//)[^\\\\/\\s@?#:]+:(?:[/?]|#(?!\\{))`, 'i'))()
+/** A password that starts with a delimiter, after `//` without a scheme. `:#{` is code. */
+const EMPTY_PORT_PATTERN = /\/\/[^\\/\s@?#:]+:(?:[\\/?]|#(?!\{))/
 /**
  * A `&` inside user info, where it reads as the start of the next field. Each try stops
  * at the next scheme and is lazy, like `PASSWORD_AFTER`.
  */
 const SPLIT_USER_INFO_PATTERN = /* @__PURE__ */ (() => {
-  const character = (delimiters: string): string => `(?:(?!(?:https?|wss?|ftp):)[^\\\\/\\s@?#${delimiters}])*?`
-  return new RegExp(`(?:${SCHEME_BEFORE}|//)${character('&')}&${character('')}@`, 'i')
+  const character = (delimiters: string): string => `(?:(?!(?:https?|wss?|ftp):)[^\\\\/\\s?#${delimiters}])*?`
+  return new RegExp(`(?:${SCHEME_BEFORE}|//)${character('&')}&${character('@')}@`, 'i')
 })()
 /** The start of an address with a scheme: `//go:build` is code. */
 const SCHEME_PATTERN = /* @__PURE__ */ (() => new RegExp(SCHEME_BEFORE, 'gi'))()
 /** A host and a port in front of the next field, which has a name and a `=`. */
 const PORT_PATTERN = /^(?:\[[^\]]*\]|[^@:]*):\d{1,5}(?=&[\w.%[\]-]+=)/
-/** What ends in the value of a field of an absolute address, which a parser splits at each `&`. */
-const FIELD_VALUE_PATTERN = /^[^?#]*:[^?#]*[?#](?:[^]*[?#&])?[^=?#&]*=$/i
 /** Longer than any host with its port. */
 const MAX_AUTHORITY_LENGTH = 300
 /** The hosts a parser accepted in the string at hand: each check reads them again on every layer. */
@@ -381,11 +378,6 @@ function holdsBrokenAuthority(text: string): boolean {
   return brokenAuthority(text) >= 0
 }
 
-/** Whether an address at `index` is the value of a field that a parser reads on its own. */
-function isFieldValue(text: string, index: number): boolean {
-  return FIELD_VALUE_PATTERN.test(text.slice(0, index))
-}
-
 /**
  * Where the first address starts whose host and port no parser accepts, or -1. A web
  * address needs no slashes, so in `@ws:@ws:…` each scheme starts one with the same
@@ -397,6 +389,9 @@ function brokenAuthority(text: string): number {
     return -1
   }
   const schemes = new RegExp(SCHEME_PATTERN)
+  // Where the fields of an absolute address start. A parser splits those at each `&`.
+  const firstField = text.search(/[?#]/)
+  const fields = text.lastIndexOf(':', firstField) >= 0 ? firstField : -1
   const webDelimiter = /[\\/?#\s]|$/g
   let webEnd = -1
   let webAt = -1
@@ -426,13 +421,18 @@ function brokenAuthority(text: string): number {
     if (authority === '') {
       continue
     }
-    if (host.length === MAX_AUTHORITY_LENGTH) {
+    // No address has a `:` and then no port, so a delimiter there starts a password. `://` is
+    // the next address, `:#{` and `:\\d` are code, and a last `\\` belongs to a quote.
+    const afterHost = rest.slice(host.length)
+    const hasEmptyPort =
+      host.endsWith(':') && afterHost !== '' && !/^(?:#\{|\\*\/\\*\/|\\+(?:[a-z]|$))/i.test(afterHost)
+    if (hasEmptyPort || host.length === MAX_AUTHORITY_LENGTH) {
       return scheme.index
     }
     // `https://a.test/?u=https://h.test:80&page=2`. Anywhere else, what follows a port is
     // the rest of a password, as in `https://user:12&pass`.
     const port = PORT_PATTERN.exec(authority)
-    const isPort = port !== null && isFieldValue(text, scheme.index)
+    const isPort = port !== null && fields >= 0 && scheme.index > fields && text[scheme.index - 1] === '='
     // The other patterns read a backslash as the end of the host. A password can hold one.
     if (/\\.*@/.test(authority)) {
       return scheme.index
@@ -655,15 +655,8 @@ function missingOrigin(address: string): string {
  * counts.
  */
 function isPlainRun(value: string): boolean {
-  const isRun = value.indexOf('://', value.indexOf('//') + 2) >= 0 && !/[?#]/.test(value)
-  return (
-    isRun &&
-    !readsAs(
-      value,
-      // A `:` without a port is where a password was cut off, or starts with a delimiter.
-      (layer) => holdsAuthorityThenEnd(layer) || /:(?:[?#]|[\\/](?![\\/]))/.test(layer)
-    )
-  )
+  const isRun = value.indexOf('://', value.indexOf('//') + 2) >= 0
+  return isRun && !/[?#]/.test(value) && !readsAs(value, holdsAuthorityThenEnd)
 }
 
 /**
@@ -915,7 +908,9 @@ function redactUrls(text: string, work: { left: number }): string {
       }
       work.left -= urlWork(word)
       if (work.left < 0) {
-        return REDACTED_VALUE
+        // Long input must not hide which host was called. A bare name holds no user info or port.
+        const host = /[@%\\]/.test(word) ? null : /^https?:\/\/[a-z0-9.-]{1,253}(?=[/?#]|$)/i.exec(word)
+        return host ? `${host[0]}/${REDACTED_VALUE}` : REDACTED_VALUE
       }
       const isText = word.length === text.length
       return word.includes('\\') ? sanitizeEscapedWord(word, isText) : sanitizeWord(word, isText)

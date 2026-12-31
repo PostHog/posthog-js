@@ -37,7 +37,7 @@ describe('sanitizeEvent - entry limits', () => {
     const response = { content: blocks.map((text) => ({ type: 'text', text })) }
     const sanitized = sanitizeEvent(makeEvent({ parameters, response }))
     expect(sanitized.parameters).toEqual(parameters)
-    expect((sanitized.response as any).content.at(-1).text).toBe('[redacted]')
+    expect((sanitized.response as any).content.at(-1).text).toBe('https://h.test/[redacted]')
   })
 
   it('keeps the names and the error of an event whose arguments use up the limit on URL work', () => {

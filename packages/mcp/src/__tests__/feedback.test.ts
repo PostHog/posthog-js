@@ -873,14 +873,14 @@ describe('the limit on URL work', () => {
 
   it('is shared by all fields of a feedback report', () => {
     const report = { feedbackType: 'issue', extras: { list, link: 'https://h.test/docs' } } as unknown as FeedbackReport
-    expect(buildFeedbackEventProperties(report).$mcp_feedback_link).toBe('[redacted]')
+    expect(buildFeedbackEventProperties(report).$mcp_feedback_link).toBe('https://h.test/[redacted]')
     const next = { feedbackType: 'issue', extras: { link: 'https://h.test/docs' } } as unknown as FeedbackReport
     expect(buildFeedbackEventProperties(next).$mcp_feedback_link).toBe('https://h.test/docs')
   })
 
   it('is shared by all properties a host callback returns', () => {
     const properties = captureHostProperties('eventProperties', { list }, () => {})
-    expect((properties?.list as string[]).slice(-2)).toEqual(['[redacted]', 'plain words'])
+    expect((properties?.list as string[]).slice(-2)).toEqual(['https://h.test/[redacted]', 'plain words'])
   })
 })
 

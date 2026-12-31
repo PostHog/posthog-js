@@ -837,6 +837,20 @@ describe('URL credential redaction', () => {
     ['//fakeuser:/fakepass@h.test/x', '[redacted]'],
     ['https://fakeuser:?fakepass@h.test/x', '[redacted]'],
     ['https://a.test/x,sftp://h.test/b', 'https://a.test/x,sftp://h.test/b'],
+    ['https://h.test/?u=https://b.test/a%3Db', 'https://h.test/?u=%5Bredacted%5D'],
+    ['https://h.test/?u=https://b.test/a%3Bb', 'https://h.test/?u=%5Bredacted%5D'],
+    ['https://h.test/?u=s3://svc:12\\/fakepass...', 'https://h.test/?u=%5Bredacted%5D'],
+    ['https://h.test/#//svc:12#fakepass@db.test:80/x', 'https://h.test/#[redacted]'],
+    ['{"u":"sftp://svc://fakepass\\u0023%40..."}', '{"u":"[redacted]..."}'],
+    ['https://h.test/f/s3://svc:1\\/fakepass...', '[redacted]'],
+    ['/r?url=https://fakeuser:/fakepass', '/r?url=%5Bredacted%5D'],
+    ['https://p.test/f/http%3A%2F%2Ffakeuser%3A%2Ffakepass', '[redacted]'],
+    ['https://p.test/f#postgres://fakeuser:\\/fakepass', 'https://p.test/f#[redacted]'],
+    ['https://h.test/r?a=1 //fakeuser:\\fakepass@h.test', 'https://h.test/r?a=1 [redacted]'],
+    ['/r?url=https://fakeuser:p@Xy&fakepass=z@h.test:8443/a', '/r?[redacted]'],
+    ["get('https://a.test')).to('https://b.test')", "get('https://a.test')).to('https://b.test')"],
+    ['listening on http://localhost:\\nNext', 'listening on http://localhost:\\nNext'],
+    ['/http:\\/\\/localhost:\\d+\\/a/', '/http:\\/\\/localhost:\\d+\\/a/'],
     ['https://h.test/f/s3://fakeuser:\\/fakepass...', '[redacted]'],
     ['a@b.test,https%3A%2F%2Ffakeuser%3Afakepass', '[redacted]'],
     ['\\"a host that starts with http://.\\",', '\\"a host that starts with http://.\\",'],
@@ -912,7 +926,7 @@ describe('URL credential redaction', () => {
     ['/r?a=1&u=ws:a@h.test/postgres://h.test:99999#fakepass', '/r?[redacted]'],
     [`/r?u=${'ws:u@'.repeat(80)}h.test:99999#fakepass`, '/r?[redacted]'],
     ['(/cb%3Fpassword=[REDACTED]).', '(/cb%3Fpassword=[REDACTED]).'],
-    ['/r#u=redis://root:\\/t&?!;3(fakepass...', '/r#u=%5Bredacted%5D?[redacted]'],
+    ['/r#u=redis://root:\\/t&?!;3(fakepass...', '/r#[redacted]'],
     ['https://p.test/f?https%3A/%2Ffakepass%3A12%26a%', 'https://p.test/f?[redacted]'],
     ['https://h.test/x/s3://svc:3348176%Hfakepass\\s@db.test/app', '[redacted]'],
     ['copy path:\\\\srv\\share', 'copy path:\\\\srv\\share'],
@@ -926,7 +940,7 @@ describe('URL credential redaction', () => {
     ['/r#u=https://root:\\*=x5fakepass:...', '/r#u=%5Bredacted%5D'],
     ['resource:g/%2F\\fakepass%40h.test%2Fx', '[redacted]'],
     ['redis://admin:#iPAi:gQ{fakepass@db.test:8443/x?y=1', '[redacted]'],
-    ['/r#u=s3://admin:#Lp}Dfakepass...', '/r#u=%5Bredacted%5D'],
+    ['/r#u=s3://admin:#Lp}Dfakepass...', '/r#[redacted]'],
     ['https://h.test/#s3://admin:#Lp}Dfakepass...', 'https://h.test/#[redacted]'],
     ['got https%3A%2F/fakeuser:12%2Fab%3Dfakepass@h.test%2Fd', 'got [redacted]'],
     ['https://h.test/?u=https://[::1]:80&p=/a@b', 'https://h.test/?u=https://[::1]:80&p=/a@b'],
@@ -1092,6 +1106,25 @@ describe('URL credential redaction', () => {
     expect(performance.now() - start).toBeLessThan(10_000)
   })
 
+  it('finds the field in front of an address without reading all of the text again', () => {
+    const value = `x%41${':'.repeat(120_000)}?${'a'.repeat(120_000)}&a=1https://h:80&b=1`
+    const start = performance.now()
+    sanitizeCapturedValue(value)
+    // About two minutes with a pattern that starts again at every `:`.
+    expect(performance.now() - start).toBeLessThan(2_000)
+  })
+
+  it.each([
+    ['https://evil.test/collect?a=1', 'https://evil.test/[redacted]'],
+    ['https://fakeuser:fakepass@evil.test/', '[redacted]'],
+    ['https://fakeuser:fakepass', '[redacted]'],
+    ['https://fakepass/x@evil.test/', '[redacted]'],
+  ])('keeps no more than the host of %s past the limit on URL work', (value, expected) => {
+    const args = { list: [...Array(20).fill('?%3A '.repeat(25_000)), value] }
+    const captured = buildCapturedMcpParameters({ params: { arguments: args } }) as any
+    expect(captured.request.params.arguments.list.at(-1)).toBe(expected)
+  })
+
   it('reads a long run of schemes in a field value once', () => {
     const start = performance.now()
     expect(sanitizeCapturedValue(`/x?q=${'https:%40ws:'.repeat(40_000)}`)).toBe('/x?q=%5Bredacted%5D')
@@ -1101,7 +1134,9 @@ describe('URL credential redaction', () => {
 
   it('masks URLs once the work for a string is spent, and keeps the words between them', () => {
     const sanitized = sanitizeCapturedValue(`see https://h.test/?token=${'a'.repeat(1_000)} `.repeat(3_000))
-    expect(sanitized).toMatch(/^(see https:\/\/h\.test\/\?token=%5Bredacted%5D ){300,500}(see \[redacted\] )+$/)
+    expect(sanitized).toMatch(
+      /^(see https:\/\/h\.test\/\?token=%5Bredacted%5D ){300,500}(see https:\/\/h\.test\/\[redacted\] )+$/
+    )
   })
 
   it.each([
@@ -1130,7 +1165,7 @@ describe('URL credential redaction', () => {
     }
     const hostile = list('?%3A '.repeat(25_000))
     expect(hostile[0].startsWith('?%3A ?%3A ')).toBe(true)
-    expect(hostile.slice(-2)).toEqual(['[redacted]', 'plain words'])
+    expect(hostile.slice(-2)).toEqual(['https://h.test/[redacted]', 'plain words'])
     expect(list('a').slice(-2)).toEqual([link, 'plain words'])
     expect(sanitizeCapturedValue(link)).toBe(link)
   })
