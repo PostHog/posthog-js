@@ -3,15 +3,10 @@
 // Copyright (c) 2025 AgentCat, Inc. (formerly MCPcat)
 // Licensed under the MIT License: https://github.com/agentcathq/agentcat-typescript-sdk/blob/main/LICENSE
 
+import { withSharedUrlWork } from '@posthog/core'
 import type { ErrorProperties, Event, McpEvent } from '../types'
 import { MCPAnalyticsEventType } from './event-types'
-import {
-  sanitizeCapturedValue,
-  sanitizeFreeText,
-  sanitizeNameText,
-  sanitizeParameters,
-  withSharedBudget,
-} from './mcp-payloads'
+import { sanitizeCapturedValue, sanitizeFreeText, sanitizeNameText, sanitizeParameters } from './mcp-payloads'
 import { sanitizeInputRequests, sanitizeInputResponses, sanitizeName } from './round-sanitization'
 import { limitEntries } from './truncation'
 
@@ -31,21 +26,20 @@ function isRecord(value: unknown): value is SanitizedRecord {
  * It should run after customer redaction in the event pipeline.
  */
 export function sanitizeEvent<T extends Event | McpEvent>(event: T): T {
-  const sanitized = withSharedBudget(() => sanitizeEventFields(event))
-  // A server the agent called writes the response. With a limit of its own, a long one
-  // cannot blank the address in the arguments.
+  const sanitized = withSharedUrlWork(() => sanitizeEventFields(event))
+  // These two are as long as a client or a server likes. With limits of their own, neither
+  // can blank the other, or the names and the error of the event.
+  if (event.parameters != null) {
+    sanitized.parameters = withSharedUrlWork(() => sanitizeParameters(limitEntries(event.parameters)))
+  }
   if (event.response != null) {
-    sanitized.response = withSharedBudget(() => sanitizeResponse(limitEntries(event.response)))
+    sanitized.response = withSharedUrlWork(() => sanitizeResponse(limitEntries(event.response)))
   }
   return sanitized
 }
 
 function sanitizeEventFields<T extends Event | McpEvent>(event: T): T {
   const result = { ...event }
-
-  if (result.parameters != null) {
-    result.parameters = sanitizeParameters(limitEntries(result.parameters))
-  }
 
   // Every event type, not just `resources/read`: the `$exception` sibling
   // carries the same name, and a tool or prompt name is free text an

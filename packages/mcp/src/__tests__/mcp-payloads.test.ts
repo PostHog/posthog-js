@@ -651,7 +651,7 @@ describe('URL credential redaction', () => {
     ['{"u":"\\/r?url=https:\\/\\/fakeuser:%25fakepass"}', '{"u":"/r?url=%5Bredacted%5D"}'],
     ['/r?url=https:\\\\fakeuser:fakepass', '/r?url=%5Bredacted%5D'],
     ['https://h.test/?url=https://fakeuser:fake&pass&page=2', 'https://h.test/?[redacted]'],
-    ['//h.test/f/https:/fakeuser:fakepass', '//h.test/[redacted]'],
+    ['//h.test/f/https:/fakeuser:fakepass', '[redacted]'],
     ['/r?url=https://fakeuser%25', '/r?url=%5Bredacted%5D'],
     ['/r?url=https://fakeuser:%2Ffakepass', '/r?url=%5Bredacted%5D'],
     ['/r#url=db://fakeuser:%5Cfakepass&page=2', '/r#[redacted]'],
@@ -693,11 +693,11 @@ describe('URL credential redaction', () => {
     ['web://api.test%2Fdoc%3Faccess_token%3Dfakesecret', '[redacted]'],
     ['myapp://callback%3Fcode%3Dfakesecret', '[redacted]'],
     // Cut off before the `@`, and an encoded token that runs into the next URL.
-    ['//h.test/f/https:\\\\fakeuser:fakepass', '//h.test/[redacted]'],
+    ['//h.test/f/https:\\\\fakeuser:fakepass', '[redacted]'],
     ['https://h.test/f/https%3A%2F%2Fa.test%2F%3Ftoken%3Dfakesecret...https://g.test/x', 'https://h.test/[redacted]'],
     // Nothing to redact.
     ['users://org%2Fname', 'users://org%2Fname'],
-    ['[http://a.test:80](http://a.test:80/x)', '[http://a.test:80](http://a.test:80/x)'],
+    ['[http://a.test:80](http://a.test:80/x)', '[[redacted]'],
     ['http://127.0.0.1:#{@port}/x', 'http://127.0.0.1:#{@port}/x'],
     ['https://h.test/?u=https://h.test:80#a@b', 'https://h.test/?u=https://h.test:80#a@b'],
     [
@@ -757,8 +757,8 @@ describe('URL credential redaction', () => {
     ['GET /r?url=https://fakeuser:123+fakepass', 'GET /r?url=%5Bredacted%5D'],
     ['/r#url=postgres://admin:12+fakepass', '/r#url=%5Bredacted%5D'],
     ['https://h.test/?url=https://fakeuser:+fakepass', 'https://h.test/?url=%5Bredacted%5D'],
-    ['https://h.test/x//a:b/https:/fakeuser:fakepass', 'https://h.test/[redacted]'],
-    ['//h.test/a//foo:bar/https:/fakeuser:fakepass', '//h.test/[redacted]'],
+    ['https://h.test/x//a:b/https:/fakeuser:fakepass', '[redacted]'],
+    ['//h.test/a//foo:bar/https:/fakeuser:fakepass', '[redacted]'],
     ['postgres://admin:123456//Qv/7fakepass@db.test:5432/app', '[redacted]'],
     ['postgres://admin:x8/https:/Qv/fakepass@db.test/app', '[redacted]'],
     ['/connect?dsn=postgres://admin:pa#fakepass%40db.test/app', '/connect?[redacted]'],
@@ -788,11 +788,11 @@ describe('URL credential redaction', () => {
     ['mount \\\\root:fakepass@db.test/x', 'mount [redacted]'],
     ['https://h.test/x/s3://123:\\fakepass@db.test', '[redacted]'],
     ['https://a.test/x,s3://svc:3)fakepass#x...', '[redacted]'],
-    ['/r?url=https://host.test:80&page=2', '/r?url=https://host.test:80&page=2'],
-    ['see [a](https://h.test:80),[b](https://x.test/?a=1)', 'see [a](https://h.test:80),[b](https://x.test/?a=1)'],
+    ['/r?url=https://host.test:80&page=2', '/r?[redacted]'],
+    ['see [a](https://h.test:80),[b](https://x.test/?a=1)', 'see [a]([redacted]'],
     ["'http://localhost:8000',", "'http://localhost:8000',"],
     ['https://[::1]:80/a?u=https://[::1]:90/b', 'https://[::1]:80/a?u=https://[::1]:90/b'],
-    ['at x (app:\\/\\/checkout.ts:42:7)', 'at x (app:\\/\\/checkout.ts:42:7)'],
+    ['at x (app:\\/\\/checkout.ts:42:7)', 'at x ([redacted])'],
     ['jdbc:postgresql://db.test:5432/app?x=1', 'jdbc:postgresql://db.test:5432/app?x=1'],
     ['{"u":"db:\\/\\/h.test\\/a","n":"a@b.test"}', '{"u":"db:\\/\\/h.test\\/a","n":"a@b.test"}'],
     ['https://h.test/redis://a.test/b?x=1', 'https://h.test/redis://a.test/b?x=1'],
@@ -837,6 +837,44 @@ describe('URL credential redaction', () => {
     ['//fakeuser:/fakepass@h.test/x', '[redacted]'],
     ['https://fakeuser:?fakepass@h.test/x', '[redacted]'],
     ['https://a.test/x,sftp://h.test/b', 'https://a.test/x,sftp://h.test/b'],
+    ['https://h.test/f/s3://fakeuser:\\/fakepass...', '[redacted]'],
+    ['a@b.test,https%3A%2F%2Ffakeuser%3Afakepass', '[redacted]'],
+    ['\\"a host that starts with http://.\\",', '\\"a host that starts with http://.\\",'],
+    [`https://a.test/${'a'.repeat(9_000)},https://b.test/%3Ftoken%3Dfakesecret`, '[redacted]'],
+    [`https://a.test/${'a'.repeat(9_000)},https://svc:/fakepass`, '[redacted]'],
+    ['https://h.test/?u=https://svc:12&fakepass', 'https://h.test/?[redacted]'],
+    ['https://h.test/?u=https://svc:12fakepass', 'https://h.test/?u=%5Bredacted%5D'],
+    ['https://h.test/?https://svc:80&fakepass=x', 'https://h.test/?[redacted]'],
+    ['https://a.test/x,https://admin:8)?fakepass&token=secret', '[redacted]'],
+    ['https://a.test/x,https://admin:8&a=1?fakepass&token=secret@h.test/y', '[redacted]'],
+    ['https://a.test/x,amqp://admin:8)?fakepass=val&token=secret', '[redacted]'],
+    ['https://h.test/#intro,https://svc:6),fakepass', 'https://h.test/#[redacted]'],
+    ['https://h.test/#https://svc:6),fakepass', 'https://h.test/#[redacted]'],
+    ['https://a.test/x,https://b.test/y,https://svc:6),fakepass', '[redacted]'],
+    ['https://a.test/x,https://b.test/y,amqp://admin:8)#fakepass', '[redacted]'],
+    ['https://a.test/item:1/amqp://admin:8)#fakepass', '[redacted]'],
+    ['https://h.test/?q=https://b.test/y,https://svc:6),fakepass', 'https://h.test/?q=%5Bredacted%5D'],
+    ['https:svc:6),fakepass,https://public.example/docs', '[redacted]'],
+    ['/r?url=https://admin:12)#fakepass', '/r?[redacted]'],
+    ['/r?url=https://admin:12](#fakepass', '/r?[redacted]'],
+    ['/r?url=https://admin:12)!#fakepass', '/r?[redacted]'],
+    ['/r?url=https://admin:12:34#fakepass', '/r?[redacted]'],
+    ['https://a.test/x,my-https://fakeuser:\\fakepass@h.test/x', '[redacted]'],
+    ['https://a.test/x,co.ftp://fakeuser:\\fakepass@h.test/x', '[redacted]'],
+    ['https://h.test/f/my.http://fakeuser:\\fakepass@h.test/x', '[redacted]'],
+    [`/r?url=https://${'a'.repeat(300)}:pa#fakepass`, '/r?[redacted]'],
+    [`see https%3A%2F%2F${'a'.repeat(300)}%3Afakepass`, 'see [redacted]'],
+    ['/r?url=s://fakeuser:pa#fakepass', '/r?[redacted]'],
+    [
+      `https://a.test/${'a'.repeat(9_000)}?next=https://app.test/cb?state=x`,
+      `https://a.test/${'a'.repeat(9_000)}?[redacted]`,
+    ],
+    ['/r?url=https://fakeuser:12&fakepass=a/b@h.test', '/r?[redacted]'],
+    ['/r?url=https:/fakeuser:Xy&fakepass=z@h.test:8443/a', '[redacted]'],
+    [
+      'https://h.test/?redirect_uri=http://localhost:3000&state=1',
+      'https://h.test/?redirect_uri=http://localhost:3000&state=1',
+    ],
     ['valkey://default:p@ss/fakepass@db.test/0', '[redacted]'],
     ['redis://fakepass#x@db.test/0', '[redacted]'],
     ['s3://app:&fakepass?x', '[redacted]'],
@@ -858,8 +896,8 @@ describe('URL credential redaction', () => {
     ['/r?url=https://fakeuser:12&fakepass/x@x.test', '/r?[redacted]'],
     ['/r?url=https://fakeuser:12&fakepass', '/r?[redacted]'],
     ['https://a.test/x,https://admin:7&?fakepass@h.test/y', '[redacted]'],
-    ['https://a.test/x,amqp://admin:8)#fakepass', 'https://a.test/[redacted]'],
-    ['https://a.test/x,ftp://admin:8)#fakepass', 'https://a.test/[redacted]'],
+    ['https://a.test/x,amqp://admin:8)#fakepass', '[redacted]'],
+    ['https://a.test/x,ftp://admin:8)#fakepass', '[redacted]'],
     ['/connect?dsn=postgres://app:Xy&fakepass=z@db.test:5432/main', '/connect?[redacted]'],
     ['/r?url=https://fakeuser:Xy&fakepass=z@h.test:8443/a', '/r?[redacted]'],
     ['postgres://app:#fakepass=z@db.test:5432/main', '[redacted]'],
@@ -876,7 +914,7 @@ describe('URL credential redaction', () => {
     ['(/cb%3Fpassword=[REDACTED]).', '(/cb%3Fpassword=[REDACTED]).'],
     ['/r#u=redis://root:\\/t&?!;3(fakepass...', '/r#u=%5Bredacted%5D?[redacted]'],
     ['https://p.test/f?https%3A/%2Ffakepass%3A12%26a%', 'https://p.test/f?[redacted]'],
-    ['https://h.test/x/s3://svc:3348176%Hfakepass\\s@db.test/app', 'https://h.test/[redacted]'],
+    ['https://h.test/x/s3://svc:3348176%Hfakepass\\s@db.test/app', '[redacted]'],
     ['copy path:\\\\srv\\share', 'copy path:\\\\srv\\share'],
     ['postgres://123:7)/f-9fakepass1!}T@db.test/app?sslmode=require', '[redacted]'],
     ['/r#u=https://123:./qvX$P):&fakepass7...', '/r#[redacted]'],
@@ -938,7 +976,7 @@ describe('URL credential redaction', () => {
     ['a class path', 'Net::HTTP::Post.new(uri) laravel::http::Request a?b=Net::HTTP::Get'],
     [
       'an image digest and a stack trace in JSON text',
-      '{"i":"ghcr.io\\/org\\/app:1.4.3@sha256:f637","s":"at x (app:\\/\\/checkout.ts:42:7)"}',
+      '{"i":"ghcr.io\\/org\\/app:1.4.3@sha256:f637","s":"at x (app:\\/\\/\\/checkout.ts:42:7)"}',
     ],
     [
       'a Windows path with a scope or an account',
@@ -1009,7 +1047,7 @@ describe('URL credential redaction', () => {
     [
       'addresses run together after a query opens',
       `https://a.test/?${'https://b.test/x,'.repeat(20_000)}`,
-      `https://a.test/?${'https://b.test/x,'.repeat(20_000)}`,
+      'https://a.test/?[redacted]',
     ],
     // One word is judged as a whole, so a credential in it takes the addresses before it along.
     [
@@ -1054,6 +1092,13 @@ describe('URL credential redaction', () => {
     expect(performance.now() - start).toBeLessThan(10_000)
   })
 
+  it('reads a long run of schemes in a field value once', () => {
+    const start = performance.now()
+    expect(sanitizeCapturedValue(`/x?q=${'https:%40ws:'.repeat(40_000)}`)).toBe('/x?q=%5Bredacted%5D')
+    // About 10 seconds with a pattern that reads on past the next scheme.
+    expect(performance.now() - start).toBeLessThan(2_000)
+  })
+
   it('masks URLs once the work for a string is spent, and keeps the words between them', () => {
     const sanitized = sanitizeCapturedValue(`see https://h.test/?token=${'a'.repeat(1_000)} `.repeat(3_000))
     expect(sanitized).toMatch(/^(see https:\/\/h\.test\/\?token=%5Bredacted%5D ){300,500}(see \[redacted\] )+$/)
@@ -1064,6 +1109,16 @@ describe('URL credential redaction', () => {
     ['a long word with escapes costs all of it', `resource:x?q=${'%25'.repeat(200_000)}`, /^\[redacted\]$/],
     ['a long word with schemes costs all of it', `x@${'?ws:#'.repeat(120_000)}`, /^\[redacted\]$/],
   ])('counts the work: %s', (_label, value, expected) => {
+    expect(sanitizeCapturedValue(value)).toMatch(expected)
+  })
+
+  it.each([
+    [
+      'at the start',
+      `https://h.test/target ${': '.repeat(29_412)}${'a'.repeat(80_000)}`,
+      /^https:\/\/h\.test\/target : /,
+    ],
+  ])('does not count a head twice when the whole string is read again: %s', (_label, value, expected) => {
     expect(sanitizeCapturedValue(value)).toMatch(expected)
   })
 

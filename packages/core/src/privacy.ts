@@ -8,8 +8,6 @@ export interface TextSanitizationOptions {
   truncationSuffix: string
   /** Further credentials to redact, run on the text the URL pass has not rewritten yet. */
   redactSecrets?: (text: string) => string
-  /** What is left of `MAX_URL_WORK` for all strings that share it. Each string has its own by default. */
-  budget?: { left: number }
 }
 
 const REDACTED_VALUE = '[redacted]'
@@ -74,19 +72,27 @@ const MASKED_PATTERN = /* @__PURE__ */ (() => new RegExp(`(^|[/=?#&])${MARKER}(?
  * `Net::HTTP::Post` is code, so `http::` is no scheme.
  */
 const PASSWORD_AFTER =
-  /(?!\[[\da-f:.]+\](?::\d*)?(?:[\\/\s&]|$))(?:(?!(?:https?|wss?|ftp):)[^\\/\s@])*?(?:https?|wss?|ftp)?:(?!\d*(?:[\\/\s?#&\])]|$)|\d+%(?:25)*(?:2f|5c|3f|23))/
+  /(?!\[[\da-f:.]+\](?::\d*)?(?:[\\/\s&]|$))(?:(?!(?:https?|wss?|ftp):)[^\\/\s@])*?(?:https?|wss?|ftp)?:(?!\d*(?:[\\/\s?#&\])]|$))/
     .source
-const SCHEME_BEFORE = /(?:https?|wss?|ftp):(?!:)[\\/]*|[a-z0-9+.-]{2}:(?!\\\\[nrt])[\\/]{2}/.source
+const SCHEME_BEFORE = /(?:https?|wss?|ftp):(?!:)[\\/]*|[a-z0-9+.-]{2}:(?!\\\\[nrt])[\\/]{2}|[a-z]:\/\//.source
 const PASSWORD_PATTERN = /* @__PURE__ */ (() => new RegExp(`(?:${SCHEME_BEFORE}|//)${PASSWORD_AFTER}`, 'i'))()
 /** A password that starts with a delimiter. No address has an empty port and an `@` after it, and `:#{` is code. */
-const EMPTY_PORT_PATTERN = /\/\/[^\\/\s@?#:]+:(?:[/?]|#(?!\{))/
+const EMPTY_PORT_PATTERN = /* @__PURE__ */ (() =>
+  new RegExp(`(?:${SCHEME_BEFORE}|//)[^\\\\/\\s@?#:]+:(?:[/?]|#(?!\\{))`, 'i'))()
+/**
+ * A `&` inside user info, where it reads as the start of the next field. Each try stops
+ * at the next scheme and is lazy, like `PASSWORD_AFTER`.
+ */
+const SPLIT_USER_INFO_PATTERN = /* @__PURE__ */ (() => {
+  const character = (delimiters: string): string => `(?:(?!(?:https?|wss?|ftp):)[^\\\\/\\s@?#${delimiters}])*?`
+  return new RegExp(`(?:${SCHEME_BEFORE}|//)${character('&')}&${character('')}@`, 'i')
+})()
 /** The start of an address with a scheme: `//go:build` is code. */
 const SCHEME_PATTERN = /* @__PURE__ */ (() => new RegExp(SCHEME_BEFORE, 'gi'))()
-/** A host and a port, with the next field after them. `12&pass` without a `=` is a password. */
+/** A host and a port in front of the next field, which has a name and a `=`. */
 const PORT_PATTERN = /^(?:\[[^\]]*\]|[^@:]*):\d{1,5}(?=&[\w.%[\]-]+=)/
-/** The same with the end of a Markdown link. */
-const PORT_IN_TEXT_PATTERN =
-  /^(?:\[[^\]]*\]|[^@:]*):\d{1,5}(?=&[\w.%[\]-]+=|\]\(|(?::\d{1,5})?[)\]]*(?:$|[)\]][.,;:!?'}]))/
+/** What ends in the value of a field of an absolute address, which a parser splits at each `&`. */
+const FIELD_VALUE_PATTERN = /^[^?#]*:[^?#]*[?#](?:[^]*[?#&])?[^=?#&]*=$/i
 /** Longer than any host with its port. */
 const MAX_AUTHORITY_LENGTH = 300
 /** The hosts a parser accepted in the string at hand: each check reads them again on every layer. */
@@ -139,7 +145,9 @@ const MAX_ENCODING_DEPTH = 4
  * How many characters of words that can hold a URL are checked. A check blocks the
  * server, and tool input is as long as its sender likes, so what comes after is masked.
  */
-export const MAX_URL_WORK = 500_000
+const MAX_URL_WORK = 500_000
+/** What is left of it for the strings in `withSharedUrlWork`. Each string has its own otherwise. */
+let sharedWork: { left: number } | undefined
 // The terminal class above also absorbs the prose punctuation that follows a URL
 // in a sentence, `'` included now that a URL can contain one. See
 // `splitTrailingPunctuation`.
@@ -360,9 +368,9 @@ function holdsAuthorityThenEnd(text: string): boolean {
   return authority >= 0 && endsUserInfo(text.slice(authority))
 }
 
-/** Whether an address was cut off in its password, before the `@`. */
+/** Whether text shows an address that no parser accepts, as one cut off in its password. */
 function showsOpenPassword(text: string): boolean {
-  return readsAs(text, holdsBrokenAuthority) && !readsAs(text, endsUserInfo)
+  return readsAs(text, holdsBrokenAuthority)
 }
 
 /**
@@ -371,6 +379,11 @@ function showsOpenPassword(text: string): boolean {
  */
 function holdsBrokenAuthority(text: string): boolean {
   return brokenAuthority(text) >= 0
+}
+
+/** Whether an address at `index` is the value of a field that a parser reads on its own. */
+function isFieldValue(text: string, index: number): boolean {
+  return FIELD_VALUE_PATTERN.test(text.slice(0, index))
 }
 
 /**
@@ -385,14 +398,15 @@ function brokenAuthority(text: string): number {
   }
   const schemes = new RegExp(SCHEME_PATTERN)
   const webDelimiter = /[\\/?#\s]|$/g
-  const lastAt = text.lastIndexOf('@')
   let webEnd = -1
   let webAt = -1
   let isAccepted = false
   for (let scheme = schemes.exec(text); scheme; scheme = schemes.exec(text)) {
     const start = schemes.lastIndex
-    // `sftp:` and `git+https:` end in the name of a web scheme. `${HOST:-https://…}` does not.
-    const isSpecial = /^(?:http|ws|ftp)/i.test(scheme[0]) && !/[a-z0-9+]/i.test(text.charAt(scheme.index - 1))
+    // `sftp:`, `git+https:` and `my-https:` end in the name of a web scheme.
+    // `${HOST:-https://…}` does not, because a scheme starts with a letter.
+    const isSpecial =
+      /^(?:http|ws|ftp)/i.test(scheme[0]) && schemeStart(text, scheme.index + scheme[0].indexOf(':')) === scheme.index
     if (isSpecial && start > webEnd) {
       webDelimiter.lastIndex = start
       webEnd = webDelimiter.exec(text)?.index ?? text.length
@@ -406,26 +420,25 @@ function brokenAuthority(text: string): number {
     const rest = text.slice(start, start + MAX_AUTHORITY_LENGTH)
     // Only a web address can use a backslash for a slash. `\\/` is a slash in JSON.
     const host = rest.split(isSpecial || scheme[0].endsWith('\\') ? /[\\/?#\s]/ : /[/?#\s]|\\\//, 1)[0]
-    // At the end, without an `@` after it, punctuation can end the sentence or a Markdown link.
-    const isText = lastAt < scheme.index
+    // At the end, punctuation can be the end of the sentence.
     const authority =
-      isText && host.length === rest.length && !host.startsWith('[') ? splitTrailingPunctuation(host).address : host
+      host.length === rest.length && !host.startsWith('[') ? splitTrailingPunctuation(host).address : host
     if (authority === '') {
       continue
     }
-    // `?u=https://h.test:80&page=2`, `app://a.ts:42:7`, `[a](https://h.test:80),b`
-    const port = (isText ? PORT_IN_TEXT_PATTERN : PORT_PATTERN).exec(authority)
+    if (host.length === MAX_AUTHORITY_LENGTH) {
+      return scheme.index
+    }
+    // `https://a.test/?u=https://h.test:80&page=2`. Anywhere else, what follows a port is
+    // the rest of a password, as in `https://user:12&pass`.
+    const port = PORT_PATTERN.exec(authority)
+    const isPort = port !== null && isFieldValue(text, scheme.index)
     // The other patterns read a backslash as the end of the host. A password can hold one.
     if (/\\.*@/.test(authority)) {
       return scheme.index
     }
-    const parsed = port
-      ? port[0]
-      : hasUserInfo
-        ? `x${text.slice(webAt, webEnd).slice(0, MAX_AUTHORITY_LENGTH)}`
-        : authority
     // A host with escapes is valid after an app's own scheme only.
-    const address = (isSpecial ? 'https://' : 'app://') + parsed
+    const address = (isSpecial ? 'https://' : 'app://') + (isPort ? port[0] : authority)
     if (!acceptedHosts.has(address)) {
       try {
         new URL(address)
@@ -434,7 +447,7 @@ function brokenAuthority(text: string): number {
       }
       acceptedHosts.add(address)
     }
-    isAccepted = hasUserInfo && !port
+    isAccepted = hasUserInfo && !isPort
   }
   return -1
 }
@@ -642,13 +655,13 @@ function missingOrigin(address: string): string {
  * counts.
  */
 function isPlainRun(value: string): boolean {
-  const isRun = value.indexOf('://', value.indexOf('//') + 2) >= 0
+  const isRun = value.indexOf('://', value.indexOf('//') + 2) >= 0 && !/[?#]/.test(value)
   return (
     isRun &&
     !readsAs(
       value,
       // A `:` without a port is where a password was cut off, or starts with a delimiter.
-      (layer) => namesCredential(layer) || holdsAuthorityThenEnd(layer) || /:(?:[?#]|[\\/](?![\\/]))/.test(layer)
+      (layer) => holdsAuthorityThenEnd(layer) || /:(?:[?#]|[\\/](?![\\/]))/.test(layer)
     )
   )
 }
@@ -675,9 +688,8 @@ function maskAddress(value: string, stripPunctuation: boolean): string | undefin
     url = new URL(origin + address)
   } catch {
     // Code often looks like a relative address: `//go:build`, `${name//[[:space:]]/}`. It
-    // stays unless it shows a credential, and so does a Markdown link with a URL as its
-    // text. After a scheme, an address that was cut off in its user info shows none.
-    const isCode = origin !== '' || !address.includes(':') || /\]\([a-z]+:\/\//i.test(address)
+    // stays unless it shows a credential.
+    const isCode = origin !== '' || !address.includes(':')
     return isCode && !readsAs(address, namesCredential) ? value : undefined
   }
 
@@ -688,7 +700,11 @@ function maskAddress(value: string, stripPunctuation: boolean): string | undefin
 
   // Read from the text, because the parser resolves `..` and forgets what it removed.
   const path = address.split(/[?#]/, 1)[0].replace(URL_ORIGIN_PATTERN, '')
-  const dropsPath = hidesCredential(path) || holdsBrokenAddress(path)
+  if (readsAs(path, holdsBrokenAuthority) || holdsBrokenAddress(path)) {
+    // The `?` or `#` that ended the path can be a part of the password in it.
+    return undefined
+  }
+  const dropsPath = hidesCredential(path)
   // A path without a leading `/` cannot be rewritten on its own.
   if (dropsPath && !url.pathname.startsWith('/')) {
     return undefined
@@ -698,11 +714,6 @@ function maskAddress(value: string, stripPunctuation: boolean): string | undefin
   if (dropsPath) {
     url.pathname = REDACTED_VALUE
     changed = true
-  }
-  if (holdsBrokenAddress(path)) {
-    // The `?` or `#` that ended the path can be a part of the password in it.
-    url.search = ''
-    url.hash = ''
   }
   if (url.username || url.password) {
     url.username = REDACTED_VALUE
@@ -747,7 +758,7 @@ function isSafe(masked: string, word: string): boolean {
   }
   // Masking a field can take the `@` along, and leave the start of the password as its name.
   const nested = withoutOwnUserInfo(word)
-  if (readsAs(nested, cutsDatabasePassword) || readsAs(nested, splitsUserInfo)) {
+  if (readsAs(nested, cutsDatabasePassword) || readsAs(nested, (text) => SPLIT_USER_INFO_PATTERN.test(text))) {
     return false
   }
   return !readsAs(nested, holdsUserInfo) || !readsAs(masked.replace(MASKED_PATTERN, '$1'), endsUserInfo)
@@ -763,11 +774,6 @@ function cutsBrokenAuthority(text: string): boolean {
 function cutsDatabasePassword(text: string): boolean {
   const database = DATABASE_PATTERN.exec(text)
   return database !== null && text.includes('@', database.index + database[0].length)
-}
-
-/** Whether a `&` stands inside user info, where it reads as the start of the next field. */
-function splitsUserInfo(text: string): boolean {
-  return /\/\/[^\\/\s@?#&]*&[^\\/\s?#@]*@/.test(text)
 }
 
 /** `text` without the user info of its first address, which the parser finds and masks. */
@@ -878,6 +884,22 @@ function sanitizeEscapedWord(word: string, isText: boolean): string {
   return sanitized === unescaped ? word : sanitized + word.slice(end)
 }
 
+/**
+ * Runs `sanitize` with one limit on URL work for every string in it, as an event can
+ * hold hundreds.
+ *
+ * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
+ */
+export function withSharedUrlWork<T>(sanitize: () => T): T {
+  const outer = sharedWork
+  sharedWork ??= { left: MAX_URL_WORK }
+  try {
+    return sanitize()
+  } finally {
+    sharedWork = outer
+  }
+}
+
 /** What a word costs: its length, and what each word costs. A long `data:` URI is only scanned. */
 function urlWork(word: string): number {
   const isScanned = word.length > MAX_URL_LENGTH && !/[%\\]/.test(word) && word.indexOf(':') === word.lastIndexOf(':')
@@ -885,20 +907,22 @@ function urlWork(word: string): number {
 }
 
 /** Sanitizes every URL in `text`, one word at a time. A URL never crosses the end of a word. */
-function redactUrls(text: string, budget = { left: MAX_URL_WORK }): string {
-  const redacted = text.replace(WORD_PATTERN, (word) => {
-    if (!/[:%\\]|\/\//.test(word) && !(word.includes('=') && /[?#]/.test(word))) {
-      return word
-    }
-    budget.left -= urlWork(word)
-    if (budget.left < 0) {
-      return REDACTED_VALUE
-    }
-    const isText = word.length === text.length
-    return word.includes('\\') ? sanitizeEscapedWord(word, isText) : sanitizeWord(word, isText)
-  })
-  acceptedHosts.clear()
-  return redacted
+function redactUrls(text: string, work: { left: number }): string {
+  try {
+    return text.replace(WORD_PATTERN, (word) => {
+      if (!/[:%\\]|\/\//.test(word) && !(word.includes('=') && /[?#]/.test(word))) {
+        return word
+      }
+      work.left -= urlWork(word)
+      if (work.left < 0) {
+        return REDACTED_VALUE
+      }
+      const isText = word.length === text.length
+      return word.includes('\\') ? sanitizeEscapedWord(word, isText) : sanitizeWord(word, isText)
+    })
+  } finally {
+    acceptedHosts.clear()
+  }
 }
 
 /** Whether a string is large enough, and shaped enough like base64, to be a blob. */
@@ -926,19 +950,22 @@ function redactCredentials(value: string): string {
  */
 function redactCapturedHead(
   value: string,
-  redact: (value: string) => string,
+  redact: (value: string, work: { left: number }) => string,
   options: TextSanitizationOptions
 ): string {
+  const work = sharedWork ?? { left: MAX_URL_WORK }
+  const { left } = work
   const scannedHeadLength = 4 * options.maxStringLength
   if (value.length > scannedHeadLength) {
-    const head = redact(value.slice(0, headLength(value, scannedHeadLength)))
+    const head = redact(value.slice(0, headLength(value, scannedHeadLength)), work)
     // Twice what truncation keeps, so a match split where the head was cut sits
     // past the part truncation keeps.
     if (head.length >= 2 * options.maxStringLength) {
       return head + options.truncationSuffix
     }
   }
-  return redact(value)
+  work.left = left
+  return redact(value, work)
 }
 
 /** The scanned head, shortened to end just after the last character that ends a URL. */
@@ -958,7 +985,7 @@ function redactSecrets(value: string, options: TextSanitizationOptions): string 
 function sanitizeString(value: string, options: TextSanitizationOptions): string {
   return isBinaryBlob(value)
     ? BINARY_REDACTED_VALUE
-    : redactCapturedHead(value, (head) => redactUrls(redactSecrets(head, options), options.budget), options)
+    : redactCapturedHead(value, (head, work) => redactUrls(redactSecrets(head, options), work), options)
 }
 
 /**
@@ -977,11 +1004,7 @@ export function sanitizeFreeText(value: string, options: TextSanitizationOptions
   if (isBinaryBlob(value)) {
     return BINARY_REDACTED_VALUE
   }
-  return redactCapturedHead(
-    value,
-    (head) => redactUrls(redactPii(redactSecrets(head, options)), options.budget),
-    options
-  )
+  return redactCapturedHead(value, (head, work) => redactUrls(redactPii(redactSecrets(head, options)), work), options)
 }
 
 function passesLuhn(digits: string): boolean {

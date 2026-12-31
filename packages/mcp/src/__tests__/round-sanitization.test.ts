@@ -39,6 +39,7 @@ describe('sanitizeName', () => {
     'https%3A%2F%2Ffakepass%5Cu0061',
     'x%3A%2F%2Ffakeuser%3Afakepass%5Cu002f',
     'x:\\u002f\\u002ffakeuser:fakepass%3F',
+    'https://fakepass\\/',
   ])('reads past a JSON escape in user info that goes on after the cut: %s', (start) => {
     expect(sanitizeName(`see ${start}${'p'.repeat(2000)}@h.test/x`)).toBe('see [redacted]...')
   })

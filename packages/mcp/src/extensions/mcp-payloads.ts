@@ -4,13 +4,13 @@
 // Licensed under the MIT License: https://github.com/agentcathq/agentcat-typescript-sdk/blob/main/LICENSE
 
 import {
-  MAX_URL_WORK,
   redactPii,
   shouldRedactKey,
   sanitizeCapturedValue as sanitizeCoreCapturedValue,
   sanitizeFreeText as sanitizeCoreFreeText,
   sanitizeFreeTextValue as sanitizeCoreFreeTextValue,
   type TextSanitizationOptions,
+  withSharedUrlWork,
 } from '@posthog/core'
 import { redactJsonMembers } from './json-members'
 import { redactKnownSecrets } from './known-secrets'
@@ -32,18 +32,6 @@ const VALUE_OPTIONS: TextSanitizationOptions = {
   redactSecrets: (text) => redactRandomSecrets(redactKnownSecrets(redactJsonMembers(text))),
 }
 
-let budget: TextSanitizationOptions['budget']
-
-/** Runs `sanitize` with one limit on URL work for every string in it, as an event can hold hundreds. */
-export function withSharedBudget<T>(sanitize: () => T): T {
-  budget = { left: MAX_URL_WORK }
-  try {
-    return sanitize()
-  } finally {
-    budget = undefined
-  }
-}
-
 type JsonRecord = Record<string, unknown>
 
 function isRecord(value: unknown): value is JsonRecord {
@@ -53,16 +41,16 @@ function isRecord(value: unknown): value is JsonRecord {
 export { redactPii }
 
 export function sanitizeFreeText(value: string): string {
-  return sanitizeCoreFreeText(value, { ...VALUE_OPTIONS, budget })
+  return sanitizeCoreFreeText(value, VALUE_OPTIONS)
 }
 
 export function sanitizeFreeTextValue(value: unknown): unknown {
-  return sanitizeCoreFreeTextValue(value, { ...VALUE_OPTIONS, budget })
+  return sanitizeCoreFreeTextValue(value, VALUE_OPTIONS)
 }
 
 /** A name's text: the credential passes without the random-key check. Leaves object keys as they are. */
 export function sanitizeNameText(value: unknown): unknown {
-  return sanitizeCoreCapturedValue(value, { ...NAME_OPTIONS, budget })
+  return sanitizeCoreCapturedValue(value, NAME_OPTIONS)
 }
 
 /** The credential passes over every string, and over every key, which is then cut like any name. */
@@ -83,7 +71,7 @@ function sanitizeWith(value: unknown, options: TextSanitizationOptions): unknown
     return value.map((item) => sanitizeWith(item, options))
   }
   if (!isRecord(value) || value instanceof Date) {
-    return sanitizeCoreCapturedValue(value, { ...options, budget })
+    return sanitizeCoreCapturedValue(value, options)
   }
   const sanitized = Object.entries(value).map(([key, nested]) => [
     key,
@@ -94,11 +82,13 @@ function sanitizeWith(value: unknown, options: TextSanitizationOptions): unknown
 
 /** Parameters as captured. The name of what was called is a name, not a value. */
 export function sanitizeParameters(parameters: unknown): unknown {
+  // The name first: long arguments can use up the limit on URL work.
+  const calledAs = calledName(parameters)
+  const name = calledAs === undefined ? undefined : sanitizeNameText(calledAs)
   const sanitized = sanitizeCapturedValue(parameters)
-  const name = calledName(parameters)
   const params = isRecord(sanitized) && isRecord(sanitized.request) ? sanitized.request.params : undefined
   if (name !== undefined && isRecord(params)) {
-    params.name = sanitizeNameText(name)
+    params.name = name
   }
   return sanitized
 }
@@ -117,7 +107,7 @@ function calledName(parameters: unknown): string | undefined {
  * call at those limits costs.
  */
 export function buildCapturedMcpParameters(request: unknown): JsonRecord {
-  return withSharedBudget(() =>
+  return withSharedUrlWork(() =>
     sanitizeParameters(limitEntries({ request: pickCapturedFields(request) }))
   ) as JsonRecord
 }

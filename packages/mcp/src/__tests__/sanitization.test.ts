@@ -40,11 +40,43 @@ describe('sanitizeEvent - entry limits', () => {
     expect((sanitized.response as any).content.at(-1).text).toBe('[redacted]')
   })
 
-  it('shares one limit on URL work between the other fields of an event', () => {
-    const userIntent = 'read https://h.test/docs'
-    const parameters = { list: Array(20).fill('?%3A '.repeat(25_000)) }
-    expect(sanitizeEvent(makeEvent({ parameters, userIntent })).userIntent).toBe('read [redacted]')
-    expect(sanitizeEvent(makeEvent({ userIntent })).userIntent).toBe(userIntent)
+  it('keeps the names and the error of an event whose arguments use up the limit on URL work', () => {
+    const name = 'github:delete_repo'
+    const fields = {
+      eventType: 'mcp:tools/call',
+      resourceName: name,
+      llmModel: 'anthropic:claude-sonnet-4',
+      errorType: 'Http:Error',
+      userIntent: 'read https://h.test/docs',
+    }
+    const payload = Array(20).fill('?%3A '.repeat(25_000))
+    const parameters = { request: { method: 'tools/call', params: { name, arguments: { payload } } } }
+    const sanitized = sanitizeEvent(makeEvent({ ...fields, parameters } as Partial<Event>))
+    expect(sanitized).toMatchObject(fields)
+    expect((sanitized.parameters as any).request.params.name).toBe(name)
+    expect((sanitized.parameters as any).request.params.arguments.payload.at(-1)).toMatch(/^\[redacted\] /)
+  })
+
+  it('masks a nested password with a `&` after a scheme with one slash', () => {
+    const resourceName = '/r?url=https:/fakeuser:Xy&fakepass=z@h.test:8443/a'
+    expect(sanitizeEvent(makeEvent({ resourceName })).resourceName).toBe('/r?[redacted]')
+  })
+
+  it('counts a long argument once, so the ones after it stay', () => {
+    const parameters = { half: `${': '.repeat(15_000)}${'a'.repeat(110_000)}`, url: 'https://h.test/target' }
+    expect((sanitizeEvent(makeEvent({ parameters })).parameters as any).url).toBe(parameters.url)
+  })
+
+  it('shares one limit on URL work between the names, the intent and the error of an event', () => {
+    const userIntent = `${'?%3A '.repeat(26_000)} https://h.test/docs`
+    const inputRequests = Object.fromEntries(
+      Array.from({ length: 100 }, (_, index) => [`${index}${'?%3A '.repeat(1_000)}`, { method: 'x' }])
+    )
+    const sanitized = sanitizeEvent(makeEvent({ userIntent, inputRequests } as Partial<Event>))
+    expect(sanitized.userIntent).not.toContain('?%3A')
+    expect(sanitizeEvent(makeEvent({ userIntent: 'see https://h.test/docs' })).userIntent).toBe(
+      'see https://h.test/docs'
+    )
   })
 
   it.each(['response', 'parameters'])('reads only the entries of %s that the event can keep', (field) => {
