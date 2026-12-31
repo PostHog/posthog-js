@@ -135,6 +135,7 @@ describe('posthogRollupPlugin', () => {
                 '"undefined"!=typeof window&&console.log(1);',
                 '"undefined"\n!=typeof window&&console.log(1);',
                 '"a"\n.charCodeAt(0);',
+                '"a" // continued expression\n.charCodeAt(0);',
                 '"a"\n+"b";',
             ]
 
@@ -155,6 +156,15 @@ describe('posthogRollupPlugin', () => {
 
             expect(result!.code.startsWith('"use strict"\n!function(){try{')).toBe(true)
             expect(() => new Function(result!.code)).not.toThrow()
+        })
+
+        it('preserves strict mode after a directive with a trailing line comment', () => {
+            const plugin = testPlugin(symbolSetOptions)
+            const banner = '"use strict" // library banner\r\n'
+            const result = plugin.renderChunk.handler(banner + 'return this === undefined;', { fileName: 'index.cjs' })
+
+            expect(result!.code.startsWith(banner + '!function(){try{')).toBe(true)
+            expect(new Function(result!.code)()).toBe(true)
         })
 
         it('injects after a full directive prologue like "use client"', () => {
@@ -399,6 +409,14 @@ describe('posthogRollupPlugin', () => {
             expect(hash).toBe(line)
             expect(final).toBe(`${line}\n${directiveCode}${createChunkIdComment(chunkId)}`)
             expect(() => new Function(final)).not.toThrow()
+        })
+
+        it('keeps a trailing line comment out of the copied directive line', async () => {
+            const source = '"use client" // "banner"\nconsole.log("app");'
+            const { code: final } = await renderUnderRolldown(testPlugin(options), {}, source)
+
+            expect(final.startsWith('"use client";!function(){try{')).toBe(true)
+            expect(final).toContain(source)
         })
 
         it('copies only the directives out of a prologue with a hashbang and comments', async () => {
