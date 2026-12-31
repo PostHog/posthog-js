@@ -305,7 +305,7 @@ type RegexTerm = {
   // The copies of atoms, and of atoms that are Unicode classes, that it compiles to.
   atoms: number
   unicodeClasses: number
-  // Whether it can consume input, and whether it holds a repetition of variable length.
+  // Whether it can consume input, and whether it holds a repetition of variable length or an alternation.
   consumes: boolean
   variable: boolean
   // Whether it holds an anchor or a group that consumes nothing, which repeating it would quantify.
@@ -415,6 +415,7 @@ function getPortableRegexClasses(pattern: string): string[] | null {
         term = newRegexTerm(0, 0, true)
       }
     } else if (character === '|') {
+      group.variable = true
       term = null
     } else if ('*+?{'.includes(character)) {
       const repetition = readRegexRepetition(pattern, index)
@@ -431,8 +432,8 @@ function getPortableRegexClasses(pattern: string): string[] | null {
       // JavaScript rejects a repeated anchor such as `^?`. Rust rejects a repeated empty group such
       // as `(?:)*`. Repeating a group that holds either, such as `(?:^)*`, quantifies an assertion.
       if (term.zeroWidthPart) return null
-      // A repeated group that holds a variable-length repetition, such as `(a+)+`, can backtrack
-      // exponentially in JavaScript, while the service matches it in linear time.
+      // A repeated group that holds a variable-length repetition or an alternation, such as `(a+)+` or
+      // `(a|a)+`, can backtrack exponentially in JavaScript, while the service matches it in linear time.
       if (repetition.max > 1 && term.variable) return null
       // A repetition compiles to as many copies as its maximum, or one more than its minimum.
       const copies = repetition.max === Infinity ? repetition.min + 1 : repetition.max
