@@ -82,16 +82,38 @@ describe('Rate Limiter', () => {
                 remainingTokens: 98,
             })
 
-            moveTimeForward(143_000)
-            expect(rateLimiter.clientRateLimitContext(true)).toEqual({
-                isRateLimited: false,
-                remainingTokens: 98,
-            })
-
             moveTimeForward(100)
             expect(rateLimiter.clientRateLimitContext(true)).toEqual({
                 isRateLimited: false,
                 remainingTokens: 99,
+            })
+
+            // back to the original time: the jump refills, but only up to the burst limit
+            moveTimeForward(142_900)
+            expect(rateLimiter.clientRateLimitContext(true)).toEqual({
+                isRateLimited: false,
+                remainingTokens: 100,
+            })
+        })
+
+        it('keeps refilling from the corrected clock after a backward clock change', () => {
+            range(100).forEach(() => {
+                expect(rateLimiter.clientRateLimitContext().isRateLimited).toBe(false)
+            })
+            expect(rateLimiter.clientRateLimitContext().isRateLimited).toBe(true)
+
+            moveTimeForward(-3_600_000)
+            // the first call after the rollback is still limited, and re-anchors the bucket
+            expect(rateLimiter.clientRateLimitContext()).toEqual({
+                isRateLimited: true,
+                remainingTokens: 0,
+            })
+            expect(persistedBucket['$capture_rate_limit'].last).toBe(systemTime)
+
+            // one event every 5 seconds is far below 10 per second
+            range(20).forEach(() => {
+                moveTimeForward(5000)
+                expect(rateLimiter.clientRateLimitContext().isRateLimited).toBe(false)
             })
         })
 

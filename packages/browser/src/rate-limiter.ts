@@ -90,7 +90,9 @@ export class RateLimiter {
         const bucket = stored ? { ...stored } : { tokens: captureEventsBurstLimit, last: now }
 
         bucket.tokens += (Math.max(0, now - bucket.last) / 1000) * captureEventsPerSecond
-        bucket.last = Math.max(bucket.last, now)
+        // Follow the clock even when it moves back, or a persisted future `last` stalls refilling until the
+        // clock catches up. If the clock then moves forward again, the burst limit caps the extra refill.
+        bucket.last = now
 
         if (bucket.tokens > captureEventsBurstLimit) {
             bucket.tokens = captureEventsBurstLimit
