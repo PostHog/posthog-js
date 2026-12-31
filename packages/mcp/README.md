@@ -599,6 +599,33 @@ and groups per request through `identify` (`properties`, `groups`), person proce
 credential redaction of `$mcp_response`, except its check for random-looking keys, so ids such as
 a Clerk `user_…` or an auth0 id are sent as returned.
 
+### Errors you expect (`classifyError`)
+
+Some errors are part of how a server works: a rate limit, a record that does not exist, arguments the
+agent must fix. `classifyError` marks them, so they stop counting as failures in PostHog:
+
+```ts
+instrument(server, posthog, {
+  classifyError: ({ errorType, error }) => {
+    if (error instanceof RecordNotFoundError) {
+      return { errorType: 'not_found', expected: true }
+    }
+    if (errorType === 'validation') {
+      return { expected: true }
+    }
+  },
+})
+```
+
+It runs once for each tool call that throws or returns an `isError` result. `error` is what the tool
+threw, or else the `isError` result. `errorType` sets `$mcp_error_type`, and `expected` sets
+`$mcp_error_expected`. An expected error keeps `$mcp_is_error: true` and is still sent to error
+tracking, so you can still find it. The callback must return synchronously. If it throws, the event is
+sent as if there were no classifier, and the client still gets the tool's response. Treat `error` as
+read-only: the client gets that same object.
+
+With `PostHogMCP`, pass `errorType` and `errorExpected` to `captureToolCall()` instead.
+
 ### What `$mcp_llm_model` records, and when it stays empty
 
 `captureModel` is **on** by default. The SDK records the best model id visible to the

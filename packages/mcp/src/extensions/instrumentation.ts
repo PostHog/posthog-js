@@ -39,6 +39,7 @@ import { stampTransportIdentity } from './transport-identity'
 import { addInstructionsToOutputSchemas, mirrorInstructionsIntoStructuredContent } from './output-instructions'
 import { captureEvent } from './capture'
 import { MCPAnalyticsEventType } from './event-types'
+import { classifyToolError } from './error-classifier'
 import { captureHostProperties } from './host-properties'
 import { clientErrorType, httpStatus, setEventError } from './exceptions'
 import {
@@ -57,7 +58,7 @@ import type { LoggerFn } from './logger'
 import { buildCapturedMcpParameters } from './mcp-payloads'
 import { readRequestHandlerMethod } from './mcp-sdk-compat'
 import { getRequestHeaders } from './request-headers'
-import { runInRequestScope, type PendingCustomEvents } from './request-scope'
+import { runInRequestScope, runInSettledScope, type PendingCustomEvents } from './request-scope'
 import {
   beginToolCall,
   deriveSessionIdFromMCPSession,
@@ -740,6 +741,7 @@ function publishSuccessfulToolEvent(
       setEventError(event, withholdsErrorText(data), capturedError ?? resultError, resultError)
       event.errorStatus = httpStatus(capturedError)
       event.errorType ??= clientErrorType(capturedError ?? resultError)
+      runInSettledScope(data, preparedEvent, () => classifyToolError(event, data, capturedError ?? resultError))
     } else {
       event.isError = false
     }
@@ -764,11 +766,13 @@ function publishFailedToolEvent(
   }
   const { event, requestAttribution } = preparedEvent
   try {
+    // Measured before classifyError runs, so the host's callback isn't counted as the tool's time.
+    event.duration = Date.now() - startTime.getTime()
     event.isError = true
     setEventError(event, withholdsErrorText(data), error)
     event.errorStatus = httpStatus(error)
     event.errorType ??= clientErrorType(error)
-    event.duration = Date.now() - startTime.getTime()
+    runInSettledScope(data, preparedEvent, () => classifyToolError(event, data, error))
     captureEvent(server, event, data.logger, requestAttribution)
   } catch (publishError) {
     data.logger(`Warning: PostHog MCP analytics failed to publish failed tool event - ${publishError}`)

@@ -102,6 +102,7 @@ export function captureEvent(
     // downstream in posthog-events.ts.
     error: eventInput.error,
     errorType: eventInput.errorType,
+    errorExpected: eventInput.errorExpected,
     errorStatus: eventInput.errorStatus,
     withholdErrorText: eventInput.withholdErrorText,
     conversationId: eventInput.conversationId,

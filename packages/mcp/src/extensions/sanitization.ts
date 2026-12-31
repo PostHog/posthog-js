@@ -5,7 +5,13 @@
 
 import type { ErrorProperties, Event, McpEvent } from '../types'
 import { MCPAnalyticsEventType } from './event-types'
-import { sanitizeCapturedValue, sanitizeFreeText, sanitizeNameText, sanitizeParameters } from './mcp-payloads'
+import {
+  sanitizeCapturedValue,
+  sanitizeFreeText,
+  sanitizeLabel,
+  sanitizeNameText,
+  sanitizeParameters,
+} from './mcp-payloads'
 import { sanitizeInputRequests, sanitizeInputResponses, sanitizeName } from './round-sanitization'
 import { limitEntries } from './truncation'
 
@@ -62,7 +68,7 @@ export function sanitizeEvent<T extends Event | McpEvent>(event: T): T {
   // contain a secret the LLM read aloud or personal data it narrated about the
   // user. `sanitizeFreeText` adds structured PII redaction (emails, phone numbers,
   // IPs, cards, SSNs) to the passes every captured value gets, in the one order
-  // that works — see its doc comment. PII redaction is scoped to the intent only:
+  // that works — see its doc comment. PII redaction is scoped to text like this:
   // structured tool parameters and responses often hold the same shapes as
   // legitimate data.
   if (result.userIntent != null) {
@@ -73,8 +79,9 @@ export function sanitizeEvent<T extends Event | McpEvent>(event: T): T {
     result.llmModel = sanitizeNameText(result.llmModel) as string
   }
 
+  // Written by the host, which can build it from the failure, so personal data is redacted too.
   if (result.errorType != null) {
-    result.errorType = sanitizeNameText(result.errorType) as string
+    result.errorType = sanitizeLabel(result.errorType)
   }
 
   if (result.error != null) {

@@ -49,6 +49,7 @@ export const PostHogMCPAnalyticsProperty = {
   ClientVersion: '$mcp_client_version',
   ConversationId: '$mcp_conversation_id',
   DurationMs: '$mcp_duration_ms',
+  ErrorExpected: '$mcp_error_expected',
   ErrorMessage: '$mcp_error_message',
   ErrorStatus: '$mcp_error_status',
   ErrorType: '$mcp_error_type',
