@@ -1076,6 +1076,55 @@ describe('memory leak prevention', () => {
       return { iframeManager, mirror };
     }
 
+    it('restores pagehide cleanup after a lost listener and keeps the relay mapping', () => {
+      const { iframeManager, mirror } = makeIframeManager();
+      const iframe = document.createElement('iframe');
+      document.body.appendChild(iframe);
+      const win = iframe.contentWindow!;
+      const doc = iframe.contentDocument!;
+      const onHide = vi.fn();
+      const addListener = vi.spyOn(win, 'addEventListener');
+      iframeManager.addPageHideListener(onHide);
+      mirror.add(iframe, {
+        type: 2,
+        tagName: 'iframe',
+        attributes: {},
+        childNodes: [],
+        id: 1400,
+      });
+      iframeManager.addIframe(iframe);
+      const attach = () =>
+        iframeManager.attachIframe(iframe, {
+          type: 0,
+          childNodes: [],
+          id: 1401,
+        });
+      attach();
+
+      // Simulate document.open() clearing Window listeners without pagehide.
+      const [, handler] = addListener.mock.calls.find(
+        ([name]) => name === 'pagehide',
+      )!;
+      win.removeEventListener('pagehide', handler);
+      addListener.mockRestore();
+
+      for (let i = 1; i <= 2; i++) {
+        mirror.add(doc, { type: 0, childNodes: [], id: 1401 });
+        attach();
+        // A checkout can attach the same document again.
+        attach();
+        const docs = iframeManager['attachedDocuments'].get(iframe)!;
+        expect(docs.has(doc)).toBe(true);
+        win.dispatchEvent(new window.Event('pagehide'));
+        expect(onHide).toHaveBeenCalledTimes(i);
+        expect(mirror.has(1401)).toBe(false);
+        expect(docs.has(doc)).toBe(false);
+        expect(iframeManager['crossOriginIframeMap'].get(win)).toBe(iframe);
+      }
+      iframeManager.destroy();
+      iframe.remove();
+    });
+
     it('walks the original contentDocument on detach, not the current one', () => {
       const { iframeManager, mirror } = makeIframeManager();
 

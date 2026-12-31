@@ -72,10 +72,9 @@ export class IframeManager {
   // Iframes asked for a snapshot since the last parent full snapshot.
   private requestedIframes = new WeakSet<HTMLIFrameElement>();
   private blockedRelayWindows: WeakSet<MessageEventSource> = new WeakSet();
-  // Set per element — same multi-load reasoning as loadListenerDisposers.
   private pageHideHandlers: WeakMap<
     HTMLIFrameElement,
-    Set<{ win: Window; handler: () => void }>
+    { win: Window; handler: () => void }
   > = new WeakMap();
 
   constructor(options: {
@@ -240,11 +239,9 @@ export class IframeManager {
   }
 
   private removePageHideListener(iframeEl: HTMLIFrameElement) {
-    const bucket = this.pageHideHandlers.get(iframeEl);
-    if (!bucket) return;
-    bucket.forEach(({ win, handler }) => {
-      removeEventListenerSafely(win, 'pagehide', handler);
-    });
+    const entry = this.pageHideHandlers.get(iframeEl);
+    if (!entry) return;
+    removeEventListenerSafely(entry.win, 'pagehide', entry.handler);
     this.pageHideHandlers.delete(iframeEl);
   }
 
@@ -283,7 +280,7 @@ export class IframeManager {
       return;
     }
     const iframeId = this.trackIframeContent(iframeEl, childSn);
-    // Accumulate every contentDocument across loads (blank → src → blank).
+    // Keep documents for detach cleanup if we miss their pagehide event.
     const iframeDoc = dom.iframeDocument(iframeEl);
     if (iframeDoc) {
       let docs = this.attachedDocuments.get(iframeEl);
@@ -334,30 +331,25 @@ export class IframeManager {
     callSafely(() => {
       const pageHideWindow = iframeEl.contentWindow;
       if (!pageHideWindow) return;
-      let bucket = this.pageHideHandlers.get(iframeEl);
-      // Reparented / re-attached iframes call attachIframe again on the same
-      // Window; skip if we already registered a handler for it.
-      if (bucket) {
-        for (const entry of bucket) {
-          if (entry.win === pageHideWindow) return;
-        }
-      }
+      // The WindowProxy survives navigation, and document.open() can clear
+      // listeners without firing pagehide. Refresh the listener on every attach.
+      this.removePageHideListener(iframeEl);
       const handler = () => {
-        this.pageHideListener?.(iframeEl);
-        const doc = dom.iframeDocument(iframeEl);
-        if (doc) {
-          this.mirror.removeNodeFromMap(doc);
+        try {
+          this.pageHideListener?.(iframeEl);
+          const doc = dom.iframeDocument(iframeEl);
+          if (doc) {
+            this.mirror.removeNodeFromMap(doc);
+            this.attachedDocuments.get(iframeEl)?.delete(doc);
+          }
+        } finally {
+          // Remove only the listener. The next document can still relay
+          // snapshots through the same WindowProxy in crossOriginIframeMap.
+          this.removePageHideListener(iframeEl);
         }
-        // The WindowProxy belongs to the iframe's browsing context and survives
-        // document navigations. Keep its mapping until the iframe is detached so
-        // a cross-origin destination can relay its new snapshot to this iframe.
       };
       pageHideWindow.addEventListener('pagehide', handler);
-      if (!bucket) {
-        bucket = new Set();
-        this.pageHideHandlers.set(iframeEl, bucket);
-      }
-      bucket.add({ win: pageHideWindow, handler });
+      this.pageHideHandlers.set(iframeEl, { win: pageHideWindow, handler });
     });
 
     this.loadListener?.(iframeEl);
