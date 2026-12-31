@@ -743,14 +743,22 @@ export class IframeManager {
   // Catches iframes removed inside a removed subtree (only the
   // ancestor's id appears in m.removes).
   public cleanupDetachedIframes(): void {
-    if (this.attachedIframes.size === 0) return;
-    const orphaned: number[] = [];
-    this.attachedIframes.forEach((_entry, iframeId) => {
-      if (!this.mirror.has(iframeId)) {
-        orphaned.push(iframeId);
+    if (!this.attachedIframes.size && !this.iframeElementsById.size) return;
+    // Releasing a captured document can remove another iframe from the
+    // mirror, even if we already checked that iframe earlier in the pass.
+    // A checkout can drop an attachment while the listener map still
+    // tracks the frame and its captured documents.
+    let removed: boolean;
+    do {
+      removed = false;
+      for (const frames of [this.attachedIframes, this.iframeElementsById]) {
+        for (const id of frames.keys()) {
+          if (this.mirror.has(id)) continue;
+          this.removeIframeById(id);
+          removed = true;
+        }
       }
-    });
-    orphaned.forEach((iframeId) => this.removeIframeById(iframeId));
+    } while (removed);
   }
 
   public reattachIframes(): void {

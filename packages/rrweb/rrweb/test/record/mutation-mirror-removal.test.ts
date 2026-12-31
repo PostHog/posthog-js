@@ -73,6 +73,39 @@ describe('mutation mirror removal queue', () => {
     ids.forEach((id) => expect(record.mirror.has(id)).toBe(false));
   });
 
+  it.each(['lock', 'freeze'] as const)(
+    'cleans up undelivered removals but keeps moved nodes on destroy (%s)',
+    async (pause) => {
+      stop = record({ emit: () => {} });
+      await settle();
+      const buffer = mutationBuffers.find(
+        (buffer) => buffer.bufferDoc() === document,
+      )!;
+      const root = document.getElementById('fixture')!;
+      const moved = root.firstElementChild!;
+      const queued = moved.nextElementSibling!;
+      const child = root.lastElementChild!;
+      const ids = [root, child, child.firstChild!].map((node) =>
+        record.mirror.getId(node),
+      );
+      const movedId = record.mirror.getId(moved);
+      const queuedId = record.mirror.getId(queued);
+      expect(ids.every((id) => id > 0)).toBe(true);
+
+      buffer[pause]();
+      queued.remove();
+      await settle(); // Queue the removal while the buffer is paused.
+      document.getElementById('destination')!.append(queued, moved);
+      root.remove();
+      // Tear down in the same task, before the observer callback can run.
+      buffer.destroy();
+
+      for (const id of ids) expect(record.mirror.has(id)).toBe(false);
+      expect(record.mirror.getNode(movedId)).toBe(moved);
+      expect(record.mirror.getNode(queuedId)).toBe(queued);
+    },
+  );
+
   it('consumes the current root before traversal and leaves later roots queued on error', async () => {
     stop = record({ emit: () => {} });
     await settle();

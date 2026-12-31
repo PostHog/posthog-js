@@ -1908,31 +1908,24 @@ export function initObservers(
   }
 
   mergeHooks(o, hooks);
-  let mutationObserver: MutationObserver | undefined;
   let mutationBuffer: MutationBuffer | undefined;
   const handlers: listenerHandler[] = [];
 
   const cleanup = callbackWrapper(() => {
     try {
-      // Clean up this observer's mutation buffer
-      if (mutationBuffer) {
-        try {
-          mutationBuffer.destroy();
-          mutationBuffer.reset();
-        } finally {
-          // Remove only this buffer from the global array. In a finally: a throw
-          // above would otherwise leave it pinned there, holding this document
-          // and its canvas manager alive.
+      try {
+        mutationBuffer?.destroy();
+      } finally {
+        // A failed mirror walk must not pin the document or its canvas manager.
+        if (mutationBuffer) {
           const index = mutationBuffers.indexOf(mutationBuffer);
           if (index !== -1) {
             mutationBuffers.splice(index, 1);
           }
+          mutationBuffer.reset();
         }
+        o.shadowDomManager.resetForDoc(o.doc);
       }
-      // Disconnect the shadow observers owned by this document (e.g. an iframe being
-      // torn down) without touching the rest of the page's shadow observation.
-      o.shadowDomManager.resetForDoc(o.doc);
-      mutationObserver?.disconnect();
     } finally {
       // Releasing this document's listeners and patched APIs is the whole point
       // of teardown, so it runs even when a step above throws.
@@ -1964,9 +1957,10 @@ export function initObservers(
   try {
     if (o.recordDOM) {
       startObserver('mutation', () => {
-        const result = initMutationObserver(o, o.doc);
-        mutationObserver = result.observer;
-        mutationBuffer = result.buffer;
+        const { observer, buffer } = initMutationObserver(o, o.doc);
+        mutationBuffer = buffer;
+        // The finally block runs this even if draining pending records throws.
+        return () => observer.disconnect();
       });
     }
     startObserver('move', () => initMoveObserver(o));

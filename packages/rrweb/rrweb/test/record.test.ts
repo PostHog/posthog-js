@@ -2839,7 +2839,7 @@ describe('record iframes', function (this: ISuite) {
     ).toHaveLength(1);
   });
 
-  it('captures iframe clicks after same-document rewrites and repeated checkouts', async () => {
+  it('releases old nodes and captures iframe clicks after same-document rewrites and repeated checkouts', async () => {
     await ctx.page.evaluate(() => {
       const { record } = (window as unknown as IWindow).rrweb;
       record({ emit: (window as unknown as IWindow).emit });
@@ -2850,20 +2850,41 @@ describe('record iframes', function (this: ISuite) {
       const result = await ctx.page.evaluate(async () => {
         const iframe = document.querySelector('iframe')!;
         const doc = iframe.contentDocument!;
+        const { mirror } = (
+          window as unknown as { rrweb: typeof import('../src') }
+        ).rrweb.record;
+        const moved = doc.querySelector('button')!;
+        const movedId = mirror.getId(moved);
+        document.body.append(moved);
+        const oldIds = mirror
+          .getIds()
+          .filter((id) => mirror.getNode(id)?.ownerDocument === doc);
         let pagehides = 0;
         iframe.contentWindow!.addEventListener('pagehide', () => pagehides++);
         const loaded = new Promise<void>((resolve) =>
           iframe.addEventListener('load', () => resolve(), { once: true }),
         );
         doc.open();
+        // A named control masks form.childNodes during the next rewrite.
         doc.write(
-          '<!DOCTYPE html><html><body><button>Rewritten</button></body></html>',
+          '<!DOCTYPE html><html><body><button>Rewritten</button>' +
+            '<form><input name="childNodes"></form></body></html>',
         );
         doc.close();
         await loaded;
-        return { sameDocument: doc === iframe.contentDocument, pagehides };
+        return {
+          sameDocument: doc === iframe.contentDocument,
+          pagehides,
+          movedButtonKept: mirror.getNode(movedId) === moved,
+          oldCount: oldIds.length,
+          retainedIds: oldIds.filter((id) => mirror.has(id)),
+        };
       });
-      expect(result).toEqual({ sameDocument: true, pagehides: 0 });
+      expect(result.sameDocument).toBe(true);
+      expect(result.pagehides).toBe(0);
+      expect(result.movedButtonKept).toBe(true);
+      expect(result.oldCount).toBeGreaterThan(0);
+      expect(result.retainedIds).toEqual([]);
       await waitForRAF(ctx.page);
       ctx.events = [];
       const frame = (await ctx.page.$('iframe'))!;

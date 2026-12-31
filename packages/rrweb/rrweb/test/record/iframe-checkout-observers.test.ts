@@ -76,6 +76,108 @@ describe('same-origin iframe observers across checkouts', () => {
     expect(textEvents).toHaveLength(1);
   });
 
+  function rewrite(iframe: HTMLIFrameElement) {
+    const doc = iframe.contentDocument!;
+    doc.open();
+    doc.write('<p>replacement</p>');
+    doc.close();
+    // Unlike Chrome, jsdom keeps the document listeners. Suppress the
+    // listener probe and fire load before the removal records are delivered.
+    vi.spyOn(doc, 'dispatchEvent').mockReturnValueOnce(true);
+    iframe.dispatchEvent(new Event('load'));
+  }
+
+  it('releases a nested iframe and its descendants in one rewrite', async () => {
+    const iframe = await start();
+    const doc = iframe.contentDocument!;
+    const nested = doc.createElement('iframe');
+    doc.body.appendChild(nested);
+    await vi.waitFor(() => expect(mutationBuffers).toHaveLength(3));
+    const childDoc = nested.contentDocument!;
+    const child = childDoc.createElement('iframe');
+    childDoc.body.appendChild(child);
+    await vi.waitFor(() => expect(mutationBuffers).toHaveLength(4));
+    const ids = [nested, child].map((frame) => record.mirror.getId(frame));
+    const remove = vi.spyOn(IframeManager.prototype, 'removeIframeById');
+
+    rewrite(iframe);
+
+    for (const id of ids) {
+      expect(id).toBeGreaterThan(0);
+      expect(remove).toHaveBeenCalledWith(id);
+      expect(record.mirror.has(id)).toBe(false);
+    }
+    expect(mutationBuffers).toHaveLength(2);
+  });
+
+  function crossOriginFrame(doc: Document) {
+    const nested = doc.createElement('iframe');
+    Object.defineProperty(nested, 'contentWindow', {
+      value: {
+        get document() {
+          throw new DOMException('Cross-origin frame', 'SecurityError');
+        },
+      },
+    });
+    return nested;
+  }
+
+  it('releases a cross-origin iframe when a mutation removes its container', async () => {
+    const iframe = await start();
+    const doc = iframe.contentDocument!;
+    const container = doc.createElement('div');
+    const nested = crossOriginFrame(doc);
+    container.appendChild(nested);
+    doc.body.appendChild(container);
+    await vi.waitFor(() =>
+      expect(record.mirror.getId(nested)).toBeGreaterThan(0),
+    );
+    const id = record.mirror.getId(nested);
+    const remove = vi.spyOn(IframeManager.prototype, 'removeIframeById');
+
+    container.remove();
+
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledWith(id));
+    expect(record.mirror.has(id)).toBe(false);
+    expect(record.mirror.getNode(record.mirror.getId(iframe))).toBe(iframe);
+  });
+
+  it('releases a nested iframe without a readable document on rewrite', async () => {
+    const iframe = await start();
+    const doc = iframe.contentDocument!;
+    const nested = crossOriginFrame(doc);
+    doc.body.appendChild(nested);
+    await vi.waitFor(() =>
+      expect(record.mirror.getId(nested)).toBeGreaterThan(0),
+    );
+    expect(mutationBuffers).toHaveLength(2);
+    const id = record.mirror.getId(nested);
+    const remove = vi.spyOn(IframeManager.prototype, 'removeIframeById');
+
+    rewrite(iframe);
+
+    expect(remove).toHaveBeenCalledWith(id);
+    expect(record.mirror.has(id)).toBe(false);
+  });
+
+  it('releases a removed shadow child before disconnecting on rewrite', async () => {
+    const iframe = await start();
+    const doc = iframe.contentDocument!;
+    const root = doc.querySelector('span')!.attachShadow({ mode: 'open' });
+    const child = doc.createElement('button');
+    root.appendChild(child);
+    await vi.waitFor(() =>
+      expect(record.mirror.getId(child)).toBeGreaterThan(0),
+    );
+    const id = record.mirror.getId(child);
+
+    child.remove();
+    rewrite(iframe);
+
+    expect(record.mirror.has(id)).toBe(false);
+    expect(mutationBuffers).toHaveLength(2);
+  });
+
   it('observes a document again after its pagehide cleanup', async () => {
     const iframe = await start();
     iframe.contentWindow!.dispatchEvent(new Event('pagehide'));

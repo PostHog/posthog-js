@@ -822,11 +822,8 @@ export class Mirror implements IMirror<Node> {
     const id = this.getId(n);
     this.idNodeMap.delete(id);
 
-    if (n.childNodes) {
-      n.childNodes.forEach((childNode) =>
-        this.removeNodeFromMap(childNode as unknown as Node),
-      );
-    }
+    // A form control named "childNodes" can hide the native getter.
+    dom.childNodes(n).forEach((child) => this.removeNodeFromMap(child));
 
     if (isElement(n)) {
       const shadowRootEl = dom.shadowRoot(n);
