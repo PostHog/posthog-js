@@ -2,7 +2,7 @@ import type { Logger, PostHogEventProperties } from '@posthog/core'
 
 import { CaptureLane, type CaptureLaneConfig } from '@/capture-lane/lane'
 import { AI_STARTING_MAX_EVENT_BYTES, CaptureError } from '@posthog/core/capture-v1'
-import type { V1SendOptions } from '@posthog/core/capture-v1'
+import type { V1SendDeferral, V1SendOptions } from '@posthog/core/capture-v1'
 import { type SerializedV1Event, serializeV1Event } from '@posthog/core/capture-v1'
 
 type SendBehavior = (events: SerializedV1Event[], options: V1SendOptions) => Promise<SerializedV1Event[]>
@@ -13,6 +13,19 @@ const accept: SendBehavior = (events, { onAccepted }) => {
 }
 const reject: SendBehavior = () => Promise.resolve([])
 const keepAll: SendBehavior = (events) => Promise.resolve(events)
+
+/** Hands the whole batch back the way the sender does when the server asks for it to be resent. */
+const deferAll =
+  (deferral: Partial<V1SendDeferral> = {}): SendBehavior =>
+  (events, { onDeferred }) => {
+    onDeferred?.({
+      reason: 'HTTP 503',
+      tooLarge: false,
+      request: { requestId: 'r1', createdAt: '2024-01-01T00:00:00.000Z', attempt: 1 },
+      ...deferral,
+    })
+    return Promise.resolve(events)
+  }
 
 function msg(id: string | number, properties: PostHogEventProperties = {}): PostHogEventProperties {
   return { event: 'e', distinct_id: 'd', uuid: `u${id}`, timestamp: '2024-01-01T00:00:00.000Z', properties }
@@ -555,6 +568,25 @@ describe('CaptureLane', () => {
       expect(batches.at(-1)).toEqual(['u3', 'u4', 'u5'])
     })
 
+    it('asks the sender to hand back a batch the server wants resent, and queues it again', async () => {
+      const { lane, send, batches, localDrops, errors, flushes, setBehavior } = makeLane()
+      setBehavior(deferAll())
+      lane.enqueue(msg(1))
+
+      await lane.flush()
+
+      expect(send.mock.calls[0][1]?.onDeferred).toBeDefined()
+      expect(lane.length).toBe(1)
+      expect(localDrops).toEqual([])
+      expect(errors).toEqual([])
+
+      setBehavior(accept)
+      await lane.flush()
+
+      expect(batches).toEqual([['u1'], ['u1']])
+      expect(flushes).toEqual([['u1']])
+    })
+
     it('reports an unexpected sender failure and drops that batch instead of requeueing it', async () => {
       const { lane, errors, flushes, setBehavior } = makeLane()
       setBehavior(() => Promise.reject(new Error('bug')))
@@ -565,6 +597,56 @@ describe('CaptureLane', () => {
       expect(errors).toEqual([new Error('bug')])
       expect(flushes).toEqual([])
       expect(lane.length).toBe(0)
+    })
+
+    it('halves the batch after a 413 and sends full batches again once one gets through', async () => {
+      const { lane, batches, setBehavior } = makeLane({ maxBatchSize: 4 })
+      setBehavior(deferAll({ reason: 'HTTP 413', tooLarge: true }))
+      for (let i = 1; i <= 4; i++) {
+        lane.enqueue(msg(i))
+      }
+
+      await lane.flush()
+      expect(batches).toEqual([ids(4)])
+
+      setBehavior(accept)
+      await lane.flush()
+
+      expect(batches.slice(1)).toEqual([
+        ['u1', 'u2'],
+        ['u3', 'u4'],
+      ])
+    })
+
+    it('never cuts the batch below one event', async () => {
+      const { lane, batches, setBehavior } = makeLane({ maxBatchSize: 4 })
+      setBehavior(deferAll({ reason: 'HTTP 413', tooLarge: true }))
+      lane.enqueue(msg(1))
+      lane.enqueue(msg(2))
+
+      await lane.flush()
+      await lane.flush()
+
+      expect(batches).toEqual([['u1', 'u2'], ['u1']])
+    })
+
+    it('waits the server Retry-After before the next timed flush', async () => {
+      const { lane, batches, backgroundFlushes, setBehavior } = makeLane({ flushIntervalMs: 1000 })
+      setBehavior(deferAll({ reason: 'HTTP 429', retryAfterMs: 5000 }))
+      lane.enqueue(msg(1))
+
+      await vi.advanceTimersByTimeAsync(1000)
+      await Promise.all(backgroundFlushes)
+      expect(batches).toEqual([['u1']])
+
+      setBehavior(accept)
+      await vi.advanceTimersByTimeAsync(1000)
+      await Promise.all(backgroundFlushes)
+      expect(batches).toEqual([['u1']])
+
+      await vi.advanceTimersByTimeAsync(4000)
+      await Promise.all(backgroundFlushes)
+      expect(batches).toEqual([['u1'], ['u1']])
     })
   })
 

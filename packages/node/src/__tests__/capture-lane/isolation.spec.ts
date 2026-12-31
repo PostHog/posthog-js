@@ -262,7 +262,7 @@ describe('capture lane isolation (Node SDK)', () => {
     expect(errors).toEqual([])
   })
 
-  it('drops and reports a batch whose retries end on HTTP 500, without resending it', async () => {
+  it('keeps a batch whose retries end on HTTP 500 and sends it once the endpoint recovers', async () => {
     harness.fetch.mockImplementation((url: any) =>
       Promise.resolve(String(url).includes(AI_CAPTURE_PATH) ? errorResponse(500) : routeByUrl(url))
     )
@@ -276,12 +276,12 @@ describe('capture lane isolation (Node SDK)', () => {
     await flush
 
     expect(harness.callsTo(AI_CAPTURE_PATH)).toHaveLength(2)
-    expect(errors).toHaveLength(1)
-    expect(errors[0]).toMatchObject({ endpoint: AI_CAPTURE_PATH, retryExhausted: [uuid] })
+    expect(errors).toEqual([])
 
     harness.useDefaultRouting()
     await posthog.flush()
-    expect(harness.callsTo(AI_CAPTURE_PATH)).toHaveLength(2)
+    expect(harness.callsTo(AI_CAPTURE_PATH)).toHaveLength(3)
+    expect(captureEvents(harness.fetch, AI_CAPTURE_PATH).at(-1)?.uuid).toBe(uuid)
   })
 
   it("emits 'flush' once per lane with that lane's messages", async () => {

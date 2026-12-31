@@ -72,6 +72,11 @@ describe('AI event cap learned from capture (Node SDK)', () => {
 
   const sentCopiesOf = (uuid: string): any[] => sentAiEvents().filter((event) => event.uuid === uuid)
 
+  const sentBatches = (): string[][] =>
+    harness
+      .callsTo(AI_CAPTURE_PATH)
+      .map(([, options]) => JSON.parse(options.body).batch.map((event: any) => event.uuid))
+
   const hasContent = (event: any): boolean => '$ai_input' in event.properties
 
   beforeEach(() => {
@@ -116,22 +121,31 @@ describe('AI event cap learned from capture (Node SDK)', () => {
     expect(sent.properties.$ai_event_bytes_before_removal).toBeGreaterThan(6_000_000)
   })
 
-  it.each([400, 402, 503])(
-    'learns the cap from an HTTP %s response and handles the error as before',
-    async (status) => {
-      const posthog = makeClient()
-      await learnFrom(posthog, aiResponse(status, { cap: '5000000' }))
+  it('learns the cap from an HTTP 503 response and keeps the batch for the next flush', async () => {
+    const posthog = makeClient()
+    await learnFrom(posthog, aiResponse(503, { cap: '5000000' }))
 
-      expect(onError).toHaveBeenCalledTimes(1)
-      const error = onError.mock.calls[0][0] as CaptureError
-      expect(error).toBeInstanceOf(CaptureError)
-      expect((error.cause as Error).message).toContain(`HTTP ${status}`)
+    // A retryable status now defers the batch instead of losing it, so nothing is reported.
+    expect(onError).not.toHaveBeenCalled()
 
-      const uuid = captureOfSize(posthog, 6_000_000)
-      await posthog.flush()
-      expect(sentCopiesOf(uuid).map(hasContent)).toEqual([false])
-    }
-  )
+    const uuid = captureOfSize(posthog, 6_000_000)
+    await posthog.flush()
+    expect(sentCopiesOf(uuid).map(hasContent)).toEqual([false])
+  })
+
+  it.each([400, 402])('learns the cap from an HTTP %s response and handles the error as before', async (status) => {
+    const posthog = makeClient()
+    await learnFrom(posthog, aiResponse(status, { cap: '5000000' }))
+
+    expect(onError).toHaveBeenCalledTimes(1)
+    const error = onError.mock.calls[0][0] as CaptureError
+    expect(error).toBeInstanceOf(CaptureError)
+    expect((error.cause as Error).message).toContain(`HTTP ${status}`)
+
+    const uuid = captureOfSize(posthog, 6_000_000)
+    await posthog.flush()
+    expect(sentCopiesOf(uuid).map(hasContent)).toEqual([false])
+  })
 
   it.each(['', '12MB', '-1', '0', '999999', '48000001', '1e7'])('ignores a malformed cap %j', async (cap) => {
     const posthog = makeClient()
@@ -383,14 +397,17 @@ describe('AI event cap learned from capture (Node SDK)', () => {
       expect(sentCopiesOf(next).map(hasContent)).toEqual([true])
     })
 
-    it('leaves a 413 for a request of several events terminal', async () => {
+    it('halves the batch after a 413 for a request of several events', async () => {
       const posthog = makeClient()
       const uuids = [captureOfSize(posthog, 1000), captureOfSize(posthog, 1000)]
       answerAi(v413Response())
       await posthog.flush()
 
       expect(harness.callsTo(AI_CAPTURE_PATH)).toHaveLength(1)
-      expect((onError.mock.calls[0][0] as CaptureError).retryExhausted).toEqual(uuids)
+      expect(onError).not.toHaveBeenCalled()
+
+      await posthog.flush()
+      expect(sentBatches()).toEqual([uuids, [uuids[0]], [uuids[1]]])
     })
 
     it('is resent with retries disabled', async () => {
@@ -418,7 +435,7 @@ describe('AI event cap learned from capture (Node SDK)', () => {
       expect(onError).not.toHaveBeenCalled()
     })
 
-    it('is resent even when the attempt budget is spent, leaving retry events to the budget', async () => {
+    it('is resent with the retry events the next flush takes, once the attempt budget is spent', async () => {
       const posthog = makeClient({ captureMaxRetries: 1 })
       const refused = captureOfSize(posthog, 1000)
       const retried = captureOfSize(posthog, 1000, '$ai_span')
@@ -430,13 +447,16 @@ describe('AI event cap learned from capture (Node SDK)', () => {
       await vi.advanceTimersByTimeAsync(1000)
       await flushing
 
-      const batches = harness
-        .callsTo(AI_CAPTURE_PATH)
-        .map(([, options]) => JSON.parse(options.body).batch.map((event: any) => event.uuid))
-      expect(batches).toEqual([[refused, retried], [refused, retried], [refused]])
+      // Neither is lost now: the spent budget hands both back for the next flush.
+      expect(onError).not.toHaveBeenCalled()
+      await posthog.flush()
+
+      expect(sentBatches()).toEqual([
+        [refused, retried],
+        [refused, retried],
+        [retried, refused],
+      ])
       expect(sentCopiesOf(refused).map(hasContent)).toEqual([true, true, false])
-      expect(onError).toHaveBeenCalledTimes(1)
-      expect(onError.mock.calls[0][0]).toMatchObject({ drops: [], retryExhausted: [retried] })
     })
 
     it('rides along with retry events on the next attempt', async () => {

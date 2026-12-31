@@ -78,12 +78,6 @@ describe('capture loss summary', () => {
       '2 event(s) were not delivered to /i/v1/analytics/events: 2 failed with HTTP 400',
     ],
     [
-      'exhausted retries',
-      [() => Promise.resolve(response(503, SERVER_TEXT)), () => Promise.resolve(response(503, SERVER_TEXT))],
-      '2 event(s) were not delivered to /i/v1/analytics/events: 2 failed with HTTP 503',
-      { captureMaxRetries: 1 },
-    ],
-    [
       'server drops and duplicates',
       [
         () =>
@@ -103,8 +97,8 @@ describe('capture loss summary', () => {
             response(200, JSON.stringify({ results: { '0198c0de-0000-7000-8000-000000000002': { result: 'retry' } } }))
           ),
       ],
-      '2 event(s) were not delivered to /i/v1/analytics/events: 1 dropped by the server (HTTP 200), ' +
-        '1 still marked for retry after 2 attempt(s) (HTTP 200)',
+      // The retry event is kept for the next flush, so only the server's drop is a loss.
+      '1 event(s) were not delivered to /i/v1/analytics/events: 1 dropped by the server (HTTP 200)',
       { captureMaxRetries: 1 },
     ],
     [
@@ -125,6 +119,24 @@ describe('capture loss summary', () => {
 
     expect(lines()).toEqual([`[PostHog] ${expected}`])
     expectContentFree(lines()[0])
+  })
+
+  it('logs nothing for exhausted retries, which are kept for the next flush', async () => {
+    answerCapture(
+      () => Promise.resolve(response(503, SERVER_TEXT)),
+      () => Promise.resolve(response(503, SERVER_TEXT))
+    )
+    const posthog = harness.makeClient({ captureMaxRetries: 1 })
+
+    const uuids = await captureTwo(posthog)
+
+    expect(lines()).toEqual([])
+
+    const flush = posthog.flush()
+    await vi.advanceTimersByTimeAsync(60_000)
+    await flush
+    const lastBatch = JSON.parse(harness.callsTo(ANALYTICS_CAPTURE_PATH).at(-1)![1].body).batch
+    expect(lastBatch.map((event: any) => event.uuid)).toEqual(uuids)
   })
 
   it('names duplicate drops', async () => {
