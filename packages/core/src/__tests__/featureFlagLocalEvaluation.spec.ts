@@ -337,6 +337,40 @@ describe('feature flag local evaluation primitives', () => {
       await expect(hashSHA1(input)).resolves.toBe(expected)
     })
 
+    describe('SHA-1 implementation', () => {
+      const inputs = [
+        '',
+        'flag.user',
+        'flag.jos\u00e9',
+        'flag.\u7528\u6237',
+        'flag.\u{1F469}\u200D\u{1F467}',
+        'flag.e\u0301',
+        'flag.\uD800',
+        'x'.repeat(10_000),
+      ]
+      const webCryptoSHA1 = async (text: string): Promise<string> =>
+        Buffer.from(await globalThis.crypto.subtle.digest('SHA-1', new TextEncoder().encode(text))).toString('hex')
+
+      afterEach(() => {
+        vi.restoreAllMocks()
+      })
+
+      test('uses node:crypto, not WebCrypto, when process.getBuiltinModule is available, with identical digests', async () => {
+        const expected = await Promise.all(inputs.map(webCryptoSHA1))
+        const digest = vi.spyOn(globalThis.crypto.subtle, 'digest')
+        await expect(Promise.all(inputs.map(hashSHA1))).resolves.toEqual(expected)
+        expect(digest).not.toHaveBeenCalled()
+      })
+
+      test('falls back to WebCrypto when process.getBuiltinModule is not available, with identical digests', async () => {
+        const expected = await Promise.all(inputs.map(webCryptoSHA1))
+        vi.spyOn(process, 'getBuiltinModule').mockReturnValue(undefined)
+        const digest = vi.spyOn(globalThis.crypto.subtle, 'digest')
+        await expect(Promise.all(inputs.map(hashSHA1))).resolves.toEqual(expected)
+        expect(digest).toHaveBeenCalledTimes(inputs.length)
+      })
+    })
+
     test.each([
       ['flag', 'user', '', 0.4357368498163313],
       ['flag', 'user', 'variant', 0.4727021985667222],
