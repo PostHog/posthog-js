@@ -111,6 +111,14 @@ export function errorToProperties(error: Error & { cause?: unknown; errors?: unk
     return copy
 }
 
+// Copying a repeated object again is what keeps it in the event, but on shared or cyclic graphs
+// (React fibers on DOM nodes, for example) the number of paths grows exponentially, and a single
+// repeated object can hold a lot of text. Everything copied inside a repeated object is counted
+// against these two per-call budgets. Once either is used up, a repeated object is dropped, as
+// it was before repeats were kept. First visits are never counted.
+const MAX_REPEATED_VALUES = 1_000
+const MAX_REPEATED_STRING_CHARS = 65_535
+
 /**
  * Deep copies an object.
  * It handles cycles by replacing all references to them with `undefined`
@@ -125,28 +133,52 @@ function deepCircularCopy<T extends Record<string, any> = Record<string, any>>(
     customizer?: <K extends keyof T = keyof T>(value: T[K], key?: K) => T[K]
 ): T | undefined {
     const COPY_IN_PROGRESS_SET = new Set()
+    const COPIED_SET = new Set()
+    let repeatedValuesLeft = MAX_REPEATED_VALUES
+    let repeatedCharsLeft = MAX_REPEATED_STRING_CHARS
+    // Above zero while copying the contents of an object that was already copied elsewhere.
+    let repeatedDepth = 0
+
+    // An ancestor is a cycle and is never copied. An object that was already copied elsewhere is
+    // copied again, so each reference gets its own copy, until a budget for this call runs out.
+    function shouldSkip(value: unknown): boolean {
+        if (COPY_IN_PROGRESS_SET.has(value)) return true
+        return COPIED_SET.has(value) && (repeatedValuesLeft <= 0 || repeatedCharsLeft <= 0)
+    }
 
     function internalDeepCircularCopy(value: T, key?: string): T | undefined {
-        if (value !== Object(value)) return customizer ? customizer(value as any, key) : value // primitive value
+        if (value !== Object(value)) {
+            const copied = customizer ? customizer(value as any, key) : value // primitive value
+            if (repeatedDepth > 0) {
+                repeatedValuesLeft--
+                if (isString(copied)) repeatedCharsLeft -= copied.length
+            }
+            return copied
+        }
 
-        if (COPY_IN_PROGRESS_SET.has(value)) return undefined
+        const isRepeat = COPIED_SET.has(value)
+        if (isRepeat) repeatedDepth++
+        if (repeatedDepth > 0) repeatedValuesLeft--
         COPY_IN_PROGRESS_SET.add(value)
+        COPIED_SET.add(value)
         let result: T
 
         if (isArray(value)) {
             result = [] as any as T
             eachArray(value, (it) => {
-                result.push(internalDeepCircularCopy(it))
+                result.push(shouldSkip(it) ? undefined : internalDeepCircularCopy(it))
             })
         } else {
             const copy: Record<string, any> = {}
             each(isError(value) ? errorToProperties(value) : value, (val, key) => {
-                if (!COPY_IN_PROGRESS_SET.has(val)) {
+                if (!shouldSkip(val)) {
                     copy[key] = internalDeepCircularCopy(val, key)
                 }
             })
             result = copy as T
         }
+        COPY_IN_PROGRESS_SET.delete(value)
+        if (isRepeat) repeatedDepth--
         return result
     }
     return internalDeepCircularCopy(value)
