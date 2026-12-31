@@ -170,6 +170,12 @@ async function setupLazyLoadedSessionRecording({ gzipSupported, gzipCompress, co
 }
 
 describe('LazyLoadedSessionRecording compression paths', () => {
+    // every test re-imports the recorder after vi.resetModules(); load it once here so the first
+    // test does not pay the cold transform inside its own timeout
+    beforeAll(async () => {
+        await import('../../../extensions/replay/external/lazy-loaded-session-recorder')
+    })
+
     afterEach(() => {
         vi.doUnmock('@posthog/core')
         vi.resetModules()
