@@ -133,15 +133,13 @@ const isReadOnly = (own: PropertyDescriptor | undefined): boolean => own?.writab
 
 type XhrBodyMember = 'responseText' | 'response'
 
-type OwnedDescriptor = PropertyDescriptor & { owner: object }
-
 /** Every definition of `prop` that `target` has, the one that applies first. */
-const findDescriptors = (target: object | null, prop: PropertyKey): OwnedDescriptor[] => {
-  const found: OwnedDescriptor[] = []
+const findDescriptors = (target: object | null, prop: PropertyKey): PropertyDescriptor[] => {
+  const found: PropertyDescriptor[] = []
   for (let owner = target; owner; owner = Object.getPrototypeOf(owner)) {
     const descriptor = Object.getOwnPropertyDescriptor(owner, prop)
     if (descriptor) {
-      found.push({ ...descriptor, owner })
+      found.push(descriptor)
     }
   }
   return found
@@ -170,64 +168,28 @@ class PlatformResponseMembers {
 }
 
 /**
- * Reads `body` once for the app. It is replaced when it is not the stream that the getter of the response's own class
- * gave: a subclass, a Proxy or a property of the response can give decrypted data. That getter is watched during the
- * read, because a second call can give another stream.
+ * Reads `body` once for the app. It is replaced when app code defined it on the response, in a subclass or on the global
+ * Response itself: that one can give decrypted data. Not detected are a Proxy that gives another `body`, and a getter
+ * that was replaced on another class, such as the one of expo/fetch.
  */
 const readBody = (
   response: Response,
   platform: PlatformResponseMembers | undefined
 ): { source: unknown; isReplaced: boolean } => {
-  // Goes through a Proxy to its target, so that the getter can tell this response from another one that it gets.
-  const mark = Symbol('posthog')
-  let classBody: unknown
-  const original = orUndefined(() => {
-    const classOfResponse: object | null = isPlatformResponse(response)
-      ? Response.prototype
-      : Object.getPrototypeOf(response)
-    return findDescriptors(classOfResponse, 'body')
-      .filter(({ get }) => get)
-      .pop()
-  })
-  const watchedGet = function (this: object): unknown {
-    const body: unknown = original!.get!.call(this)
-    if (this === response || orUndefined(() => Object.prototype.hasOwnProperty.call(this, mark))) {
-      classBody = body
-    }
-    return body
-  }
-  const redefine = (get: unknown, next: PropertyDescriptor): boolean =>
-    orUndefined(
-      () =>
-        original !== undefined &&
-        Object.getOwnPropertyDescriptor(original.owner, 'body')?.get === get &&
-        Reflect.defineProperty(original.owner, 'body', next)
-    ) === true
-
-  const isWatched = redefine(original?.get, { ...original, get: watchedGet })
-  let source: unknown
-  try {
-    orUndefined(() => isWatched && Reflect.defineProperty(response, mark, { configurable: true }))
-    source = response.body
-  } finally {
-    orUndefined(() => Reflect.deleteProperty(response, mark))
-    if (isWatched) {
-      redefine(watchedGet, original!)
-    }
-  }
+  // Before the read, because a getter can put the stream on the response.
   const isReplaced = orUndefined(
     () =>
       platform?.isChanged(response, 'body') ||
-      (isWatched
-        ? source !== classBody
-        : (!original && isPlatformResponse(response)) || findDescriptors(response, 'body').length > 1)
+      findDescriptors(response, 'body').length > 1 ||
+      (isPlatformResponse(response) && !findDescriptors(Response.prototype, 'body').some(({ get }) => get))
   )
-  return { source, isReplaced: isReplaced ?? true }
+  return { source: response.body, isReplaced: isReplaced ?? true }
 }
 
 /**
  * The same for the read methods. Compares functions, so it also finds a Proxy or a subclass of Response, and checks
- * all of them, because one can be built on another. A plain object has no class to compare with.
+ * all of them, because one can be built on another. A plain object has no class to compare with, and a method that was
+ * replaced on a class other than the global Response is not detected.
  */
 const hasReplacedBodyMethod = (response: object, platform: PlatformResponseMembers | undefined): boolean => {
   try {
@@ -252,6 +214,24 @@ const orUndefined = <T>(work: () => T): T | undefined => {
     return undefined
   }
 }
+
+/**
+ * False when the app's fetch returned a promise with methods of its own, such as cancel(), or no promise at all: the
+ * promise that capture gives the app instead would lack them. The state that a Promise polyfill keeps on a promise
+ * doesn't count.
+ */
+const isPlainPromise = (promise: unknown): boolean =>
+  orUndefined(() => {
+    for (let owner = promise as object | null; owner; owner = Object.getPrototypeOf(owner)) {
+      for (const key of Reflect.ownKeys(owner)) {
+        const { get, value } = Object.getOwnPropertyDescriptor(owner, key)!
+        if (typeof (get ?? value) === 'function' && (owner === promise || !(key in Promise.prototype))) {
+          return false
+        }
+      }
+    }
+    return typeof (promise as PromiseLike<unknown>).then === 'function'
+  }) === true
 
 const setHeaderProperty = (target: Record<string, string>, key: string, value: string): void => {
   if (key === '__proto__') {
@@ -387,16 +367,17 @@ type EmitResponse = (
   readSkipped?: boolean
 ) => void
 
-/** A captured request body until its record is queued. `payload` is cleared when the copy has to go before that. */
+/** A captured request body until its record is queued. When the copy has to go before that, `isEvicted` is set. */
 interface HeldRequestBody {
   payload?: CapturedBodyPayload
+  isEvicted?: boolean
   release: () => void
 }
 
 /**
  * Request bodies that were copied for requests that have not ended. Over the limit the oldest copies are dropped, and
- * their requests are recorded without a body. The references are weak, because a response that the app drops unread
- * never ends its request here.
+ * their requests are recorded without a body, or not at all when a mask callback applies. The references are weak,
+ * because a response that the app drops unread never ends its request here.
  */
 class RequestBodyCopies {
   private readonly _copies = new Set<{ held: { deref(): HeldRequestBody | undefined }; bytes: number }>()
@@ -442,6 +423,7 @@ class RequestBodyCopies {
       const held = copy.held.deref()
       if (held) {
         held.payload = undefined
+        held.isEvicted = true
       }
       this._copies.delete(copy)
       this._bytes -= copy.bytes
@@ -1437,12 +1419,18 @@ export class PostHogReplayNetworkCapture {
   /**
    * Drops a record that is over a limit. With `readSkipped` the response body is already left out because too much
    * was being read, so the request body goes as well when it does not fit, and the rest of the record is kept.
+   * A mask callback can filter by body, so it never gets a record that lost one to a limit: that is dropped too.
    */
   private _enqueueRecord(
     record: Omit<PendingNetworkRecord, 'carriesPayload' | 'enqueuedClearEpoch' | 'processing'>,
-    readSkipped = false
+    readSkipped = false,
+    isRequestBodyEvicted = false
   ): void {
     if (!this._isStartValidForProcessing(record.start)) {
+      return
+    }
+    const hasMaskCallback = typeof this._host.getConfig()?.maskCapturedNetworkRequest === 'function'
+    if (hasMaskCallback && (readSkipped || isRequestBodyEvicted)) {
       return
     }
     const kept =
@@ -1453,7 +1441,7 @@ export class PostHogReplayNetworkCapture {
       kept.requestBody !== undefined ||
       kept.responseBody !== undefined ||
       this._resolvedPayloadGates(kept.start).headers ||
-      typeof this._host.getConfig()?.maskCapturedNetworkRequest === 'function'
+      hasMaskCallback
     const hasRoom = carriesPayload
       ? this._hasPayloadRoom(kept.copiedBodyBytes)
       : this._waitingRecords.length - this._waitingPayloadRecords < MAX_PENDING_NETWORK_TIMING_RECORDS
@@ -1934,6 +1922,7 @@ export class PostHogReplayNetworkCapture {
     const endTime = Date.now()
     const duration = Math.max(0, endTime - startTime)
     const requestBody = state.requestBody?.payload
+    const isRequestBodyEvicted = state.requestBody?.isEvicted
     state.requestBody?.release()
     state.requestBody = undefined
 
@@ -1993,7 +1982,7 @@ export class PostHogReplayNetworkCapture {
         responseBody,
         copiedBodyBytes,
       }
-      this._enqueueRecord(record, readSkipped)
+      this._enqueueRecord(record, readSkipped, isRequestBodyEvicted)
     }
 
     if (incomplete || statusCode === undefined || !rawResponseHeaders || !this._canStillCopyBody(start)) {
@@ -2281,6 +2270,9 @@ export class PostHogReplayNetworkCapture {
       } finally {
         self._activeFetchFrames.pop()
       }
+      if (!isPlainPromise(fetchPromise)) {
+        return fetchPromise
+      }
 
       let urlInfo: CleanedUrlInfo | null = null
       let start: StartSnapshot | null = null
@@ -2388,7 +2380,7 @@ export class PostHogReplayNetworkCapture {
             const endTime = Date.now()
             // React Native's fetch rejects a used Request before it sends anything. expo/fetch does send its body.
             const requestBody = isUsedRequest ? undefined : capturedReqBody
-            self._enqueueRecord({
+            const record = {
               start: capturedStart,
               urlInfo: capturedUrlInfo,
               method,
@@ -2401,7 +2393,8 @@ export class PostHogReplayNetworkCapture {
               requestBody: requestBody?.payload,
               responseBody: undefined,
               copiedBodyBytes: bodyBytes(requestBody),
-            })
+            }
+            self._enqueueRecord(record, false, requestBody?.isEvicted)
           } catch {
             // Never swallow the app's fetch rejection.
           }
@@ -2467,7 +2460,7 @@ export class PostHogReplayNetworkCapture {
         responseBody,
         copiedBodyBytes: bodyBytes(requestBody) + (responseBody?.byteLength ?? 0),
       }
-      this._enqueueRecord(record, readSkipped)
+      this._enqueueRecord(record, readSkipped, requestBody?.isEvicted)
     }
 
     if (!this._canStillCopyBody(start)) {

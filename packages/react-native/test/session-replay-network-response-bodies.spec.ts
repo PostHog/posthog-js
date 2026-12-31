@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module'
 import { AppState, Linking, Platform } from 'react-native'
 import type { PostHogSessionReplayNetworkState } from '@posthog/react-native-plugin'
 import { PostHog, PostHogCustomStorage, PostHogSessionReplayConfig } from '../src'
@@ -87,7 +88,9 @@ interface XhrAnswer {
 // Like React Native's XMLHttpRequest: `response` is a getter that gives the same object each time, and abort() clears
 // the response before it dispatches the events.
 class FakeXMLHttpRequest {
+  static instances: FakeXMLHttpRequest[] = []
   static listenedTo = new Set<string>()
+  onload: (() => void) | null = null
   readyState = 0
   status = 0
   responseType: XMLHttpRequestResponseType = ''
@@ -95,6 +98,10 @@ class FakeXMLHttpRequest {
   private _response: unknown = ''
   private _headers: string | null = null
   private _listeners: Record<string, Array<() => void>> = {}
+
+  constructor() {
+    FakeXMLHttpRequest.instances.push(this)
+  }
 
   get response(): unknown {
     return this._response
@@ -158,10 +165,17 @@ class FakeXMLHttpRequest {
     for (const listener of this._listeners[event] ?? []) {
       listener()
     }
+    if (event === 'load') {
+      this.onload?.()
+    }
   }
 }
 
-const startXhr = (url = APP_URL, responseType: XMLHttpRequestResponseType = '', body?: string): FakeXMLHttpRequest => {
+const startXhr = (
+  url = APP_URL,
+  responseType: XMLHttpRequestResponseType = '',
+  body?: XMLHttpRequestBodyInit
+): FakeXMLHttpRequest => {
   const xhr = new XMLHttpRequest()
   xhr.responseType = responseType
   xhr.open(body === undefined ? 'GET' : 'POST', url)
@@ -289,6 +303,7 @@ describe('session replay network response bodies', () => {
     vi.clearAllMocks()
     stateListeners.clear()
     Platform.OS = 'ios'
+    FakeXMLHttpRequest.instances = []
     FakeXMLHttpRequest.listenedTo.clear()
     FakeFileReader.instances = []
     FakeFileReader.throwOnRead = false
@@ -1545,6 +1560,15 @@ describe('session replay network response bodies', () => {
           }
         }
         Object.freeze(FrozenResponse.prototype)
+        class CachingResponse {
+          readonly status = 200
+          readonly headers = new Headers(JSON_HEADERS)
+          get body(): any {
+            const value = streamOf(BODY)
+            Object.defineProperty(this, 'body', { value, configurable: true })
+            return value
+          }
+        }
         class DecryptingFrozenResponse extends FrozenResponse {
           get body(): any {
             return super.body.pipeThrough(upperCase())
@@ -1566,15 +1590,31 @@ describe('session replay network response bodies', () => {
 
         it.each<[string, () => any]>([
           ['a subclass of Response', () => new DecryptingResponse(BODY, { headers: JSON_HEADERS })],
-          ['a Proxy of a Response', () => proxyOf(respond(), decryptBody)],
-          ['a Proxy that gives the stream of another Response', () => proxyOf(respond(), () => streamOf(UPPER))],
           ['a subclass of an expo/fetch response', () => new DecryptingExpoResponse(BODY)],
-          ['a Proxy of an expo/fetch response', () => proxyOf(new ExpoLikeResponse(BODY), decryptBody)],
           ['a subclass of a class that is frozen', () => new DecryptingFrozenResponse()],
         ])('is not recorded from %s', async (_name, make) => {
           await createClient()
           const { seen, records } = await readOnce(make)
           expect(seen).toBe(UPPER)
+          expect(records[0]).not.toHaveProperty('responseBody')
+          expect(records[0].transferSize).toBe(100)
+        })
+
+        it.each<[string, () => any]>([
+          ['a Proxy of a Response', () => proxyOf(respond(), decryptBody)],
+          ['a Proxy that gives the stream of another Response', () => proxyOf(respond(), () => streamOf(UPPER))],
+          ['a Proxy of an expo/fetch response', () => proxyOf(new ExpoLikeResponse(BODY), decryptBody)],
+        ])('is recorded as the app reads it from %s, which capture cannot tell apart', async (_name, make) => {
+          await createClient()
+          const { seen, records } = await readOnce(make)
+          expect(seen).toBe(UPPER)
+          expect(records[0].responseBody).toBe(UPPER)
+        })
+
+        it('is not recorded from a subclass of Response that gives the received stream', async () => {
+          await createClient()
+          const { seen, records } = await readOnce(() => new PassThroughResponse(BODY, { headers: JSON_HEADERS }))
+          expect(seen).toBe(BODY)
           expect(records[0]).not.toHaveProperty('responseBody')
           expect(records[0].transferSize).toBe(100)
         })
@@ -1605,6 +1645,34 @@ describe('session replay network response bodies', () => {
           expect(recorded().map((item) => [item.responseStatus, item.responseBody])).toEqual([[200, undefined]])
         })
 
+        it.each<[string, PropertyDescriptor, (response: Response) => Promise<string>]>([
+          [
+            'body',
+            {
+              get() {
+                return streamOf(UPPER)
+              },
+            },
+            (response) => readText(response.body!),
+          ],
+          ['text', { value: async () => UPPER }, (response) => response.text()],
+        ])(
+          'is recorded as the app reads it from a %s that was put on another response class, which is not detected',
+          async (member, replacement, read) => {
+            await createClient()
+            const original = Object.getOwnPropertyDescriptor(ExpoLikeResponse.prototype, member)!
+            Object.defineProperty(ExpoLikeResponse.prototype, member, { configurable: true, ...replacement })
+            try {
+              appResponse = () => new ExpoLikeResponse(BODY) as unknown as Response
+              expect(await read(await fetch(APP_URL))).toBe(UPPER)
+              await drain()
+            } finally {
+              Object.defineProperty(ExpoLikeResponse.prototype, member, original)
+            }
+            expect(recorded().map((item) => item.responseBody)).toEqual([UPPER])
+          }
+        )
+
         it('is not recorded from a subclass of a Response class without a body', async () => {
           await createClient()
           const platformResponse = globalThis.Response
@@ -1626,11 +1694,11 @@ describe('session replay network response bodies', () => {
         })
 
         it.each<[string, () => any]>([
-          ['a subclass of Response', () => new PassThroughResponse(BODY, { headers: JSON_HEADERS })],
           ['a Proxy of a Response', () => proxyOf(respond(), (target) => target.body)],
           ['a Proxy of an expo/fetch response', () => proxyOf(new ExpoLikeResponse(BODY), (target) => target.body)],
           ['an expo/fetch response', () => new ExpoLikeResponse(BODY)],
           ['a class that is frozen', () => new FrozenResponse()],
+          ['a class that keeps it on the response', () => new CachingResponse()],
         ])('is recorded from %s that gives the received stream', async (_name, make) => {
           await createClient()
           const { records } = await readOnce(make)
@@ -2079,11 +2147,8 @@ describe('session replay network response bodies', () => {
       expect(recorded()).toHaveLength(32)
     })
 
-    it.each<[string, PostHogSessionReplayConfig]>([
-      ['headers', { captureNetworkHeaders: true }],
-      ['a mask callback', { maskCapturedNetworkRequest: (request) => ({ ...request, url: `${request.url}?masked` }) }],
-    ])('keeps the requests that finish while all blob reads are taken, with %s', async (_name, config) => {
-      await createClient(config)
+    it('keeps the requests that finish while all blob reads are taken, with headers', async () => {
+      await createClient({ captureNetworkHeaders: true })
       for (let i = 0; i < 40; i++) {
         sendXhr(`https://api.example.com/blob-${i}`, { responseType: 'blob', response: new Blob(['{"b":1}']) })
       }
@@ -2093,11 +2158,272 @@ describe('session replay network response bodies', () => {
       await drain()
       expect(recorded()).toHaveLength(40)
       expect(recorded().filter((item) => item.responseBody !== undefined)).toHaveLength(32)
-      if (config.maskCapturedNetworkRequest) {
-        expect(recorded().every((item) => item.name.endsWith('?masked'))).toBe(true)
-      } else {
-        expect(recorded().every((item) => item.responseHeaders !== undefined)).toBe(true)
+      expect(recorded().every((item) => item.responseHeaders !== undefined)).toBe(true)
+    })
+
+    describe('that costs a request one of its bodies', () => {
+      const LARGE = 'DROP_ME'.padEnd(1_000_000, 'b')
+      const SMALL = '{"v":"DROP_ME"}'
+      const urlOf = (i: number): string => `https://api.example.com/burst-${i}`
+      const loadBlobs = async (text: string): Promise<void> => {
+        await drain()
+        FakeFileReader.instances.forEach((reader) => reader.load(text))
+        await drain()
       }
+      const upload = async (): Promise<string[]> => {
+        const body = new TextEncoder().encode(LARGE)
+        const answers = Array.from({ length: 17 }, (_unused, i) =>
+          fetch(urlOf(i), { method: 'POST', headers: { 'content-type': 'text/plain' }, body }).then(
+            () => 'answered',
+            () => 'failed'
+          )
+        )
+        const outcomes = [...new Set(await Promise.all(answers))]
+        await drain()
+        return outcomes
+      }
+
+      // Each body has the text DROP_ME. The limits take one of them.
+      const bursts: Array<[string, number, () => Promise<void>]> = [
+        [
+          'large blob responses',
+          17,
+          async () => {
+            for (let i = 0; i < 17; i++) {
+              sendXhr(urlOf(i), { responseType: 'blob', response: new Blob([LARGE]) })
+            }
+            await loadBlobs(LARGE)
+          },
+        ],
+        [
+          "small responses of React Native's fetch",
+          33,
+          async () => {
+            const { fetch: whatwgFetch } = createRequire(require.resolve('react-native/package.json'))('whatwg-fetch')
+            const answers = Array.from({ length: 33 }, (_unused, i) => {
+              appResponse = () => whatwgFetch(urlOf(i))
+              return fetch(urlOf(i))
+            })
+            for (const xhr of FakeXMLHttpRequest.instances) {
+              xhr.receiveHeaders()
+              xhr.complete(new Blob([SMALL]))
+            }
+            await loadBlobs(SMALL)
+            expect((await Promise.all(answers)).map(({ status }) => status)).toEqual(Array(33).fill(200))
+          },
+        ],
+        [
+          'uploads by XMLHttpRequest',
+          17,
+          async () => {
+            const body = new TextEncoder().encode(LARGE)
+            const xhrs = Array.from({ length: 17 }, (_unused, i) => startXhr(urlOf(i), '', body))
+            for (const xhr of xhrs) {
+              // An image, so that no response body takes room.
+              xhr.receiveHeaders({ headers: 'content-type: image/png\r\n' })
+              xhr.complete('')
+            }
+            await drain()
+          },
+        ],
+        [
+          'uploads by a fetch that is answered',
+          17,
+          async () => {
+            appResponse = () => new Response(null, { status: 204 })
+            expect(await upload()).toEqual(['answered'])
+          },
+        ],
+        [
+          'uploads by a fetch that fails',
+          17,
+          async () => {
+            appResponse = () => {
+              throw new Error('offline')
+            }
+            expect(await upload()).toEqual(['failed'])
+          },
+        ],
+      ]
+      const hasBody = ({ requestBody, responseBody }: { requestBody?: string; responseBody?: string }): boolean =>
+        (requestBody ?? responseBody ?? '').includes('DROP_ME')
+
+      it.each(bursts)(
+        'does not let it past a mask callback that filters by body, for %s',
+        async (_name, count, run) => {
+          const seen: boolean[] = []
+          await createClient({
+            maskCapturedNetworkRequest: (request) => {
+              seen.push(hasBody(request))
+              return hasBody(request) ? null : request
+            },
+          })
+          await run()
+          expect(recorded()).toEqual([])
+          expect(seen).toEqual(Array(count - 1).fill(true))
+        }
+      )
+
+      it.each(bursts)('keeps its timing without a mask callback, for %s', async (_name, count, run) => {
+        await createClient()
+        await run()
+        expect(
+          recorded()
+            .map((item) => item.name)
+            .sort()
+        ).toEqual(Array.from({ length: count }, (_unused, i) => urlOf(i)).sort())
+        expect(recorded().filter((item) => !hasBody(item))).toHaveLength(1)
+      })
+
+      it('does not let it past the mask callback of another client', async () => {
+        const seen: boolean[] = []
+        await createClient({
+          maskCapturedNetworkRequest: (request) => {
+            seen.push(hasBody(request))
+            return request
+          },
+        })
+        await createClient()
+        for (let i = 0; i < 33; i++) {
+          sendXhr(urlOf(i), { responseType: 'blob', response: new Blob([SMALL]) })
+        }
+        await loadBlobs(SMALL)
+        expect(seen).toEqual(Array(32).fill(true))
+        expect(recorded()).toHaveLength(32)
+      })
+    })
+  })
+
+  describe('a fetch of the app that returns more than a promise', () => {
+    const OWN_URL = 'https://api.example.com/own'
+    const LARGE = new Uint8Array(1_000_000).fill(97)
+    // The rest still goes to the fetch below it.
+    const installFetch = (send: () => unknown): void => {
+      const otherFetch = globalThis.fetch
+      globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+        input === OWN_URL ? send() : otherFetch(input, init)) as typeof fetch
+    }
+    const expectOnlyNextRecorded = async (): Promise<void> => {
+      await drain()
+      expect(recorded()).toEqual([])
+      await (await fetch(APP_URL)).text()
+      await drain()
+      expect(recorded().map((item) => item.name)).toEqual([APP_URL])
+    }
+
+    const cancel = vi.fn()
+    const progress = vi.fn()
+    class Download extends Promise<Response> {
+      cancel(): void {
+        cancel()
+      }
+      progress(listener: () => void): void {
+        progress(listener)
+      }
+    }
+    it.each<[string, (response: Response) => Promise<Response>]>([
+      ['of its own', (response) => Object.assign(Promise.resolve(response), { cancel, progress })],
+      ['of a subclass', (response) => Download.resolve(response)],
+      [
+        'behind getters',
+        (response) =>
+          Object.defineProperties(Promise.resolve(response), {
+            cancel: { get: () => cancel },
+            progress: { get: () => progress },
+          }),
+      ],
+    ])('leaves the app its promise with methods %s, and does not record the request', async (_name, make) => {
+      const response = new Response('own')
+      const promise = make(response)
+      installFetch(() => promise)
+      await createClient()
+      const returned = fetch(OWN_URL) as Download
+      expect(returned).toBe(promise)
+      const listener = (): void => undefined
+      returned.cancel()
+      returned.progress(listener)
+      expect(cancel).toHaveBeenCalledTimes(1)
+      expect(progress).toHaveBeenCalledWith(listener)
+      expect(await returned).toBe(response)
+      expect(await response.text()).toBe('own')
+      await expectOnlyNextRecorded()
+    })
+
+    it.each<[string, unknown]>([
+      ['undefined', undefined],
+      ['null', null],
+      ['a string', 'own'],
+      ['a response', new Response('own')],
+      ['an object with a then() that returns nothing', { then: () => undefined }],
+      [
+        'an object that cannot be inspected',
+        new Proxy(Promise.resolve(), {
+          ownKeys: () => {
+            throw new Error('No keys')
+          },
+        }),
+      ],
+    ])('gives the app %s as it is', async (_name, value) => {
+      installFetch(() => value)
+      await createClient()
+      // Not awaited: that would call then().
+      expect((fetch(OWN_URL) as unknown) === value).toBe(true)
+      await expectOnlyNextRecorded()
+    })
+
+    it('does not count such a request as in flight', async () => {
+      const answers: unknown[] = [
+        Object.assign(Promise.resolve(), { cancel }),
+        // Like the one of React Native's fetch, which an XMLHttpRequest for the same URL can have recorded.
+        Promise.resolve({ ok: true, status: 204, headers: new Headers(), _bodyInit: '' }),
+      ]
+      installFetch(() => answers.shift())
+      await createClient()
+      void fetch(OWN_URL)
+      sendXhr(OWN_URL)
+      await fetch(OWN_URL)
+      await drain()
+      expect(recorded()).toHaveLength(2)
+    })
+
+    it('does not keep the body of such a request, which would cost another upload its own', async () => {
+      installFetch(() => Object.assign(Promise.resolve(), { cancel }))
+      await createClient({ maskCapturedNetworkRequest: (request) => request })
+      const upload = startXhr(APP_URL, '', LARGE)
+      for (let i = 0; i < 16; i++) {
+        void fetch(OWN_URL, { method: 'POST', body: LARGE })
+      }
+      upload.receiveHeaders({ headers: 'content-type: image/png\r\n' })
+      upload.complete('')
+      await drain()
+      expect(recorded().map((item) => item.requestBody?.length)).toEqual([LARGE.length])
+    })
+
+    it("records a request whose promise comes from React Native's Promise polyfill", async () => {
+      const requirePolyfill = createRequire(createRequire(import.meta.url).resolve('react-native/package.json'))
+      const PolyfillPromise = requirePolyfill('promise/setimmediate/es6-extensions') as PromiseConstructor
+      requirePolyfill('promise/setimmediate/done')
+      requirePolyfill('promise/setimmediate/finally')
+      installFetch(() => {
+        const promise = new PolyfillPromise((resolve) => setTimeout(() => resolve(new Response('own')), 0))
+        void promise.then(() => undefined)
+        return promise
+      })
+      await createClient()
+      const nativePromise = globalThis.Promise
+      let returned: Promise<Response>
+      globalThis.Promise = PolyfillPromise
+      try {
+        returned = fetch(OWN_URL)
+      } finally {
+        globalThis.Promise = nativePromise
+      }
+      // The polyfill settles in timers.
+      const text = (async () => (await returned).text())()
+      await vi.advanceTimersByTimeAsync(10)
+      expect(await text).toBe('own')
+      await drain()
+      expect(recorded()).toMatchObject([{ name: OWN_URL, responseStatus: 200, responseBody: 'own' }])
     })
   })
 

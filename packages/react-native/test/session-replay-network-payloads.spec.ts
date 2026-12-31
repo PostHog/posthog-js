@@ -2133,12 +2133,13 @@ describe('React Native JS network headers & bodies capture', () => {
             startUpload(`upload-${i}`, makeBody())
           }
           expect(await countCopies()).toBe(makeBody() === LARGE ? 16 : 0)
-          const hasBody: boolean[] = []
           for (const [i, xhr] of xhrs.entries()) {
             finish(xhr)
-            hasBody.push((await recordedItem(`upload-${i}`)).requestBody !== undefined)
+            if (i >= dropped) {
+              expect((await recordedItem(`upload-${i}`)).requestBody).toBeDefined()
+            }
           }
-          expect(hasBody).toEqual(Array.from({ length: 20 }, (_unused, i) => i >= dropped))
+          expect(pluginMock.captureNetworkEvent).toHaveBeenCalledTimes(20 - dropped)
         },
         20_000
       )
