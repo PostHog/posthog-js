@@ -37,8 +37,22 @@ const server = (origin: string) => ({
 const backend = server(pageOrigin)
 const assets = server(assetOrigin)
 const assetRequests = async () => (await assets.inspect()).requests.filter((request) => request.path.endsWith('.js'))
-const location = (options: Record<string, string | null> = {}, mode = 'async', copies = 1, occupied = false) =>
-    `${pageOrigin}/nested/page?${new URLSearchParams({ options: JSON.stringify(options), mode, copies: String(copies), occupied: String(occupied) })}`
+const location = (
+    options: Record<string, string | null> = {},
+    mode = 'async',
+    copies = 1,
+    occupied = false,
+    attrs: Record<string, string | null> = {},
+    omitQuery = false
+) =>
+    `${pageOrigin}/nested/page?${new URLSearchParams({
+        options: JSON.stringify(options),
+        attrs: JSON.stringify(attrs),
+        omitQuery: String(omitQuery),
+        mode,
+        copies: String(copies),
+        occupied: String(occupied),
+    })}`
 
 test.beforeEach(async ({ context }) => {
     await Promise.all([backend.reset(), assets.reset()])
@@ -310,6 +324,159 @@ test('passes uiHost through to the initialized client for replay links', async (
         return replay?.getSessionReplayUrl()
     })
     expect(replayUrl).toMatch(/^https:\/\/eu\.posthog\.com\/project\/phc_snippet_fixture\/replay\/.+$/)
+})
+
+test('initializes from data-* attributes and data-config JSON without query parameters', async ({ page }) => {
+    await page.goto(
+        location(
+            {},
+            'async',
+            1,
+            false,
+            {
+                'data-project-token': 'phc_snippet_fixture',
+                'data-api-host': pageOrigin,
+                'data-ui-host': 'https://eu.posthog.com',
+                'data-capture-pageview': 'false',
+                'data-disable-bot-detection': 'true',
+                'data-flags': 'false',
+                'data-web-vitals': 'false',
+                'data-config': JSON.stringify({
+                    apiHost: 'https://overridden.example',
+                    logs: false,
+                    surveys: false,
+                    autocapture: false,
+                    errorTracking: false,
+                    toolbar: false,
+                    conversations: false,
+                    bootstrap: { distinctId: 'snippet-data-config-user', isIdentifiedId: true },
+                }),
+            },
+            true
+        )
+    )
+    await expect.poll(() => page.evaluate(() => window.snippetEvidence)).toMatchObject({ readyCount: 1, flushed: true })
+    const result = await page.evaluate(async () => {
+        const client = window.posthog as IPostHog
+        const [replay, flags, webVitals] = await Promise.all([
+            client.resolveExtension('sessionRecording'),
+            client.resolveExtension('featureFlags'),
+            client.resolveExtension('webVitals'),
+        ])
+        return {
+            distinctId: client.distinctId,
+            replayUrl: replay?.getSessionReplayUrl(),
+            flagsDisabled: flags === undefined && client.featureFlags === undefined,
+            webVitalsDisabled: webVitals === undefined && client.webVitals === undefined,
+            hasDataConfigAttribute: document.querySelector('script[data-config]') !== null,
+        }
+    })
+    expect(result.distinctId).toBe('snippet-data-config-user')
+    expect(result.replayUrl).toMatch(/^https:\/\/eu\.posthog\.com\/project\/phc_snippet_fixture\/replay\/.+$/)
+    expect(result.flagsDisabled).toBe(true)
+    expect(result.webVitalsDisabled).toBe(true)
+    expect(result.hasDataConfigAttribute).toBe(false)
+    const scriptRequests = (await assetRequests()).filter((request) => request.path === `${assetPrefix}script.js`)
+    expect(scriptRequests).toHaveLength(1)
+    expect(scriptRequests[0]?.query).toEqual({})
+    expect((await backend.inspect()).events).toEqual([
+        expect.objectContaining({ event: 'snippet_early', distinct_id: 'snippet-data-config-user' }),
+    ])
+})
+
+test('applies 3-way precedence (data-* > data-config > query param) through HTMLScriptElement.dataset', async ({
+    page,
+}) => {
+    await page.goto(
+        location(
+            {
+                projectToken: 'phc_query_overridden',
+                apiHost: 'https://query.example',
+                uiHost: 'https://query-ui.example',
+                capturePageview: 'true',
+                disableBotDetection: 'true',
+            },
+            'async',
+            1,
+            false,
+            {
+                'data-project-token': 'phc_snippet_fixture',
+                'data-api-host': pageOrigin,
+                'data-capture-pageview': 'false',
+                'data-flags': 'false',
+                'data-web-vitals': 'false',
+                'data-config': JSON.stringify({
+                    projectToken: 'phc_json_overridden',
+                    apiHost: 'https://json.example',
+                    uiHost: 'https://eu.posthog.com',
+                    capturePageview: true,
+                    flags: { evaluationContexts: ['web'] },
+                    webVitals: { enabled: true },
+                    logs: false,
+                    surveys: false,
+                    autocapture: false,
+                    errorTracking: false,
+                    toolbar: false,
+                    conversations: false,
+                    bootstrap: { distinctId: 'precedence-user', isIdentifiedId: true },
+                }),
+            },
+            true
+        )
+    )
+    await expect.poll(() => page.evaluate(() => window.snippetEvidence)).toMatchObject({ readyCount: 1, flushed: true })
+    const result = await page.evaluate(async () => {
+        const client = window.posthog as IPostHog
+        const [replay, flags, webVitals] = await Promise.all([
+            client.resolveExtension('sessionRecording'),
+            client.resolveExtension('featureFlags'),
+            client.resolveExtension('webVitals'),
+        ])
+        return {
+            distinctId: client.distinctId,
+            replayUrl: replay?.getSessionReplayUrl(),
+            flagsDisabled: flags === undefined && client.featureFlags === undefined,
+            webVitalsDisabled: webVitals === undefined && client.webVitals === undefined,
+        }
+    })
+    expect(result.distinctId).toBe('precedence-user')
+    expect(result.replayUrl).toMatch(/^https:\/\/eu\.posthog\.com\/project\/phc_snippet_fixture\/replay\/.+$/)
+    expect(result.flagsDisabled).toBe(true)
+    expect(result.webVitalsDisabled).toBe(true)
+    const captures = (await backend.inspect()).requests.filter((request) => request.path === '/i/v1/analytics/events')
+    expect(captures).toHaveLength(1)
+    expect(captures[0]?.headers['authorization']).toBe('Bearer phc_snippet_fixture')
+    expect((await backend.inspect()).events).toEqual([
+        expect.objectContaining({ event: 'snippet_early', distinct_id: 'precedence-user' }),
+    ])
+})
+
+test('invalid data-config is contained without leaking attribute values', async ({ page }) => {
+    const messages: string[] = []
+    const errors: string[] = []
+    page.on('console', (message) => {
+        if (message.type() === 'error') messages.push(message.text())
+    })
+    page.on('pageerror', (error) => errors.push(error.message))
+    await page.goto(
+        location(
+            {},
+            'sync',
+            1,
+            false,
+            {
+                'data-project-token': 'phc_secret_data_token',
+                'data-config': '{invalid-json',
+            },
+            true
+        )
+    )
+    expect(await page.evaluate(() => window.posthog)).toBeUndefined()
+    expect(await page.evaluate(() => window.snippetEvidence.readyCount)).toBe(0)
+    expect(await page.evaluate(() => document.querySelector('script[data-config]') !== null)).toBe(false)
+    expect(messages).toContain('PostHog script initialization failed')
+    expect(messages.join()).not.toContain('phc_secret_data_token')
+    expect(errors).toEqual([])
 })
 
 test('failed optional chunks leave embedded analytics usable and optional acquisition can retry', async ({ page }) => {

@@ -111,6 +111,141 @@ describe('snippet query configuration', () => {
     })
 })
 
+describe('snippet data-* attribute and data-config configuration', () => {
+    const bareUrl = 'https://cdn.example/nested/script.js'
+
+    it('accepts primary data-* attributes without query parameters and ignores unknown attributes', () => {
+        expect(
+            parseSnippetOptions(bareUrl, {
+                projectToken: '  phc_attr  ',
+                apiHost: 'https://proxy.example/ph',
+                uiHost: 'https://us.posthog.com',
+                capturePageview: 'false',
+                optOutByDefault: 'true',
+                debug: 'true',
+                disableBotDetection: 'false',
+                storage: 'false',
+                flags: 'false',
+                logs: 'false',
+                surveys: 'false',
+                autocapture: 'false',
+                webVitals: 'false',
+                errorTracking: 'false',
+                toolbar: 'false',
+                conversations: 'false',
+                sessionRecording: 'false',
+                cfasync: 'false',
+                testid: 'posthog-script',
+            })
+        ).toEqual({
+            projectToken: 'phc_attr',
+            apiHost: 'https://proxy.example/ph',
+            uiHost: 'https://us.posthog.com',
+            capturePageview: false,
+            optOutByDefault: true,
+            debug: true,
+            disableBotDetection: false,
+            storage: false,
+            flags: false,
+            logs: false,
+            surveys: false,
+            autocapture: false,
+            webVitals: false,
+            errorTracking: false,
+            toolbar: false,
+            conversations: false,
+            sessionRecording: false,
+        })
+    })
+
+    it('accepts structured JSON options via data-config including projectToken', () => {
+        expect(
+            parseSnippetOptions(bareUrl, {
+                config: JSON.stringify({
+                    projectToken: ' phc_json ',
+                    apiHost: 'https://proxy.example/ph',
+                    uiHost: 'https://eu.posthog.com',
+                    capturePageview: false,
+                    analytics: { personProfiles: 'always', flushAt: 10 },
+                    bootstrap: { distinctId: 'user-1', isIdentifiedId: true },
+                    flags: { evaluationContexts: ['web'] },
+                }),
+            })
+        ).toEqual({
+            projectToken: 'phc_json',
+            apiHost: 'https://proxy.example/ph',
+            uiHost: 'https://eu.posthog.com',
+            capturePageview: false,
+            analytics: { personProfiles: 'always', flushAt: 10 },
+            bootstrap: { distinctId: 'user-1', isIdentifiedId: true },
+            flags: { evaluationContexts: ['web'] },
+        })
+    })
+
+    it('applies precedence: explicit data-* attribute > data-config JSON > query parameter', () => {
+        expect(
+            parseSnippetOptions(
+                'https://cdn.example/nested/script.js?projectToken=phc_query&apiHost=https%3A%2F%2Fquery.example&uiHost=https%3A%2F%2Fus.posthog.com&capturePageview=true&debug=true&flags=false',
+                {
+                    config: JSON.stringify({
+                        projectToken: 'phc_json',
+                        apiHost: 'https://json.example',
+                        uiHost: 'https://eu.posthog.com',
+                        capturePageview: false,
+                        flags: { evaluationContexts: ['web'] },
+                        bootstrap: { distinctId: 'bootstrapped' },
+                    }),
+                    projectToken: 'phc_attr',
+                    apiHost: 'https://attr.example',
+                }
+            )
+        ).toEqual({
+            projectToken: 'phc_attr',
+            apiHost: 'https://attr.example',
+            uiHost: 'https://eu.posthog.com',
+            capturePageview: false,
+            debug: true,
+            flags: { evaluationContexts: ['web'] },
+            bootstrap: { distinctId: 'bootstrapped' },
+        })
+    })
+
+    it('allows explicit data-* disable attributes to override data-config objects', () => {
+        expect(
+            parseSnippetOptions(bareUrl, {
+                projectToken: 'phc_attr',
+                config: JSON.stringify({ flags: { evaluationContexts: ['web'] } }),
+                flags: 'false',
+            })
+        ).toEqual({
+            projectToken: 'phc_attr',
+            flags: false,
+        })
+    })
+
+    it.each([
+        ['empty projectToken attribute', bareUrl, { projectToken: '   ' }],
+        ['invalid apiHost attribute', bareUrl, { projectToken: 'phc_attr', apiHost: 'javascript:bad' }],
+        ['invalid uiHost attribute', bareUrl, { projectToken: 'phc_attr', uiHost: 'https://us.posthog.com?' }],
+        ['invalid boolean attribute', bareUrl, { projectToken: 'phc_attr', debug: '1' }],
+        ['invalid disable attribute', bareUrl, { projectToken: 'phc_attr', flags: 'true' }],
+        ['empty data-config', bareUrl, { projectToken: 'phc_attr', config: '' }],
+        ['malformed data-config JSON', bareUrl, { projectToken: 'phc_attr', config: '{' }],
+        ['null data-config', bareUrl, { projectToken: 'phc_attr', config: 'null' }],
+        ['array data-config', bareUrl, { projectToken: 'phc_attr', config: '[]' }],
+        ['primitive data-config', bareUrl, { projectToken: 'phc_attr', config: '"string"' }],
+        ['blank projectToken in data-config', bareUrl, { config: '{"projectToken":"   "}' }],
+        ['non-string projectToken in data-config', bareUrl, { config: '{"projectToken":123}' }],
+        [
+            'invalid query param even when data attribute is valid',
+            url + '&uiHost=javascript:bad',
+            { projectToken: 'phc_attr', uiHost: 'https://us.posthog.com' },
+        ],
+    ])('rejects %s', (_label, inputUrl, attributes) => {
+        expect(() => parseSnippetOptions(inputUrl, attributes)).toThrow()
+    })
+})
+
 describe('snippet installation', () => {
     it('creates the client from the parsed script options', async () => {
         create.mockResolvedValueOnce(client())
@@ -126,6 +261,35 @@ describe('snippet installation', () => {
         const error = vi.spyOn(console, 'error').mockImplementation(() => {})
         const window = target()
         await expect(startSnippet(url + '&uiHost=javascript:bad', window)).resolves.toBeUndefined()
+        expect(create).not.toHaveBeenCalled()
+        expect(window.posthog).toBeUndefined()
+        expect(error).toHaveBeenCalledWith('PostHog script', 'initialization failed')
+    })
+
+    it('creates the client from data-* attributes and data-config JSON', async () => {
+        create.mockResolvedValueOnce(client())
+        await startSnippet('https://cdn.example/nested/script.js', target(), {
+            projectToken: 'phc_attr',
+            uiHost: 'https://eu.posthog.com',
+            config: JSON.stringify({ capturePageview: false, bootstrap: { distinctId: 'u1' } }),
+        })
+        expect(create).toHaveBeenCalledWith({
+            projectToken: 'phc_attr',
+            uiHost: 'https://eu.posthog.com',
+            capturePageview: false,
+            bootstrap: { distinctId: 'u1' },
+        })
+    })
+
+    it('contains invalid data-config without leaking config contents', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+        const window = target()
+        await expect(
+            startSnippet('https://cdn.example/nested/script.js', window, {
+                projectToken: 'phc_secret_attr',
+                config: '{invalid',
+            })
+        ).resolves.toBeUndefined()
         expect(create).not.toHaveBeenCalled()
         expect(window.posthog).toBeUndefined()
         expect(error).toHaveBeenCalledWith('PostHog script', 'initialization failed')
