@@ -385,6 +385,8 @@ interface PostHogExtensions {
         start?: (instance: PostHog, isPostHogXHR: (xhr: XMLHttpRequest) => boolean) => () => void
     }
     initConversations?: (config: ConversationsRemoteConfig, posthog: PostHog) => LazyLoadedConversationsInterface
+    /** The SHA-384 of each extension file, by SDK version. Set by that version's extension-integrity.js. */
+    extensionIntegrity?: Record<string, Record<string, string> | undefined>
 }
 
 const globalObject: typeof globalThis | undefined = typeof globalThis !== 'undefined' ? globalThis : commonWindow

@@ -2,8 +2,7 @@ import type { PostHog } from '../posthog-core'
 import { document } from '@posthog/browser-common/utils/globals'
 import { assignableWindow, PostHogExtensionKind } from '../utils/globals'
 import { createLogger } from '@posthog/browser-common/utils/logger'
-import { isString } from '@posthog/core'
-import { EXTENSION_INTEGRITY } from '../utils/extension-integrity'
+import { EXTENSION_INTEGRITY_FILE, EXTENSION_INTEGRITY_FILE_HASH } from '../utils/extension-integrity'
 import { SUBRESOURCE_INTEGRITY_PATTERN } from '../utils/loader-script'
 import { LoadExternalDependency, setBundledExtensionLoader } from '../utils/extension-loader'
 import { getToolbarCacheBucket } from '@posthog/browser-common/toolbar'
@@ -165,6 +164,25 @@ const legacyScriptUrl = (posthog: PostHog, kind: PostHogExtensionKind): string =
     return posthog.requestRouter.endpointFor('assets', scriptPath)
 }
 
+const loadVerifiedScript = (
+    posthog: PostHog,
+    file: string,
+    integrity: string | undefined,
+    callback: LoadCallback
+): void => {
+    // Browsers ignore malformed integrity metadata and run the script unverified, so check it first.
+    if (!integrity || !SUBRESOURCE_INTEGRITY_PATTERN.test(integrity)) {
+        return refuse(callback, `No integrity hash for ${file}`, true)
+    }
+    // Never fall back to a mutable URL: integrity applies to the exact-version bytes.
+    loadScript(
+        posthog,
+        posthog.requestRouter.endpointFor('assets', `/static/${posthog.version}/${file}`),
+        callback,
+        integrity
+    )
+}
+
 assignableWindow.__PosthogExtensions__ = assignableWindow.__PosthogExtensions__ || {}
 const loadExternalDependency: LoadExternalDependency = (
     posthog: PostHog,
@@ -182,18 +200,22 @@ const loadExternalDependency: LoadExternalDependency = (
         if (!document || !('integrity' in document.createElement('script'))) {
             return refuse(callback, 'This browser does not support Subresource Integrity', true)
         }
-        const file = `${kind}.js`
-        const integrity = EXTENSION_INTEGRITY[file]
-        if (!isString(integrity) || !SUBRESOURCE_INTEGRITY_PATTERN.test(integrity)) {
-            return refuse(callback, `No integrity hash for ${file}`, true)
-        }
-        // Never fall back to a mutable URL: integrity applies to the exact-version bytes.
-        loadScript(
-            posthog,
-            posthog.requestRouter.endpointFor('assets', `/static/${posthog.version}/${file}`),
-            callback,
-            integrity
-        )
+        // Concurrent and later requests share the script element of the first one, whichever core inserted it.
+        loadVerifiedScript(posthog, EXTENSION_INTEGRITY_FILE, EXTENSION_INTEGRITY_FILE_HASH, (error) => {
+            if (error) {
+                // Every extension needs this file, so remove the failed script to let the next request retry it.
+                const failedScript = (error as Event).target as Element | undefined
+                failedScript?.parentNode?.removeChild(failedScript)
+                return callback(error)
+            }
+            const file = `${kind}.js`
+            loadVerifiedScript(
+                posthog,
+                file,
+                assignableWindow.__PosthogExtensions__?.extensionIntegrity?.[posthog.version]?.[file],
+                callback
+            )
+        })
         return
     }
 

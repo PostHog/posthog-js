@@ -69,7 +69,7 @@ async function setup(
     const errors: string[] = []
     const configs = instances ?? [{ name: '', config: { require_subresource_integrity: true, ...config } }]
     // The customer pins loader.js natively; its data-core-integrity pins array.js, whose embedded
-    // map pins every extension.
+    // hash pins extension-integrity.js, which pins every extension.
     const loaderTag = `<script src="https://us-assets.i.posthog.com/static/${version}/loader.js?project_token=phc_sri" integrity="${integrityOf('loader.js')}" crossorigin="anonymous" data-core-integrity="${integrityOf('array.js')}" data-config='${JSON.stringify({ ...baseConfig, api_host: apiHost, require_subresource_integrity: true, ...config })}'></script>`
     const html = loader
         ? `<!doctype html><html><head><script>window.sriTampered = [];</script>${loaderTag}</head><body></body></html>`
@@ -157,6 +157,9 @@ async function setup(
     return { staticRequests, configJsRequests, events, errors }
 }
 
+// Hardened instances first load the hashes of every extension from this file.
+const integrityFile = `/static/${version}/extension-integrity.js`
+
 const extensions = (page: Page) =>
     page.evaluate(() => {
         const ext = (window as any).__PosthogExtensions__ || {}
@@ -170,7 +173,7 @@ test.describe('require_subresource_integrity', () => {
         await expect.poll(() => extensions(page)).toEqual({ recorder: true, surveys: true })
         await expect.poll(() => page.evaluate(() => (window as any).posthog.sessionRecording?.started)).toBe(true)
         expect([...state.staticRequests].sort()).toEqual(
-            [`/static/${version}/lazy-recorder.js`, `/static/${version}/surveys.js`].sort()
+            [integrityFile, `/static/${version}/lazy-recorder.js`, `/static/${version}/surveys.js`].sort()
         )
         expect(state.configJsRequests).toEqual([])
         const integrity = await page.evaluate(() =>
@@ -180,6 +183,7 @@ test.describe('require_subresource_integrity', () => {
                 .sort()
         )
         expect(integrity).toEqual([
+            ['extension-integrity.js', integrityOf('extension-integrity.js'), 'anonymous'],
             ['lazy-recorder.js', integrityOf('lazy-recorder.js'), 'anonymous'],
             ['surveys.js', integrityOf('surveys.js'), 'anonymous'],
         ])
@@ -191,7 +195,7 @@ test.describe('require_subresource_integrity', () => {
     test('tampered extensions do not execute and no mutable URL is requested', async ({ page }) => {
         const state = await setup(page, { tamper: ['lazy-recorder.js', 'surveys.js'] })
 
-        await expect.poll(() => state.staticRequests.length).toBe(2)
+        await expect.poll(() => state.staticRequests.length).toBe(3)
         await page.waitForTimeout(500)
         expect(await page.evaluate(() => window.sriTampered)).toEqual([])
         expect(await extensions(page)).toEqual({ recorder: false, surveys: false })
@@ -202,6 +206,62 @@ test.describe('require_subresource_integrity', () => {
         expect(state.errors).toEqual([])
     })
 
+    test('a tampered extension-integrity.js does not execute and no extension is requested', async ({ page }) => {
+        const state = await setup(page, { tamper: ['extension-integrity.js'] })
+
+        await expect.poll(() => state.staticRequests.length).toBeGreaterThan(0)
+        await page.waitForTimeout(500)
+        expect(await page.evaluate(() => window.sriTampered)).toEqual([])
+        expect(
+            await page.evaluate(() => (window as any).__PosthogExtensions__.extensionIntegrity),
+            'the tampered file set no hashes'
+        ).toBeUndefined()
+        expect(await extensions(page)).toEqual({ recorder: false, surveys: false })
+        expect(new Set(state.staticRequests)).toEqual(new Set([integrityFile]))
+        // One attempt per requested feature at most: a failure never loops.
+        expect(state.staticRequests.length).toBeLessThanOrEqual(2)
+        await page.evaluate(() => (window as any).posthog.capture('still capturing'))
+        await expect.poll(() => state.events.map(({ event }) => event)).toContain('still capturing')
+        expect(state.errors).toEqual([])
+    })
+
+    test('a failed extension-integrity.js request is retried by the next extension', async ({ page }) => {
+        let failures = 0
+        const state = await setup(page, { config: { disable_session_recording: true, disable_surveys: true } })
+        await page.route(`**${integrityFile}`, (route) => {
+            failures++
+            return route.abort()
+        })
+        const load = () =>
+            page.evaluate(
+                () =>
+                    new Promise((resolve) => {
+                        ;(window as any).__PosthogExtensions__.loadExternalDependency(
+                            (window as any).posthog,
+                            'surveys',
+                            (error?: unknown) => resolve(!error)
+                        )
+                    })
+            )
+
+        expect(await load()).toBe(false)
+        expect(failures).toBe(1)
+        await page.unroute(`**${integrityFile}`)
+
+        expect(await load()).toBe(true)
+        expect(state.staticRequests).toEqual([integrityFile, `/static/${version}/surveys.js`])
+        expect(await extensions(page)).toMatchObject({ surveys: true })
+        expect(state.errors).toEqual([])
+    })
+
+    test('extension-integrity.js is not requested when the option is off', async ({ page }) => {
+        const state = await setup(page, { config: { require_subresource_integrity: false } })
+
+        await expect.poll(() => extensions(page)).toEqual({ recorder: true, surveys: true })
+        expect(state.staticRequests).toHaveLength(2)
+        expect(state.staticRequests.some((request) => request.includes('extension-integrity'))).toBe(false)
+    })
+
     test('pinning loader.js and data-core-integrity pins every extension', async ({ page }) => {
         const state = await setup(page, { loader: true, tamper: ['surveys.js'] })
 
@@ -209,7 +269,7 @@ test.describe('require_subresource_integrity', () => {
         await page.waitForTimeout(500)
         expect(await page.evaluate(() => window.sriTampered)).toEqual([])
         expect([...state.staticRequests].sort()).toEqual(
-            [`/static/${version}/lazy-recorder.js`, `/static/${version}/surveys.js`].sort()
+            [integrityFile, `/static/${version}/lazy-recorder.js`, `/static/${version}/surveys.js`].sort()
         )
         expect(state.configJsRequests).toEqual([])
         expect(
@@ -241,7 +301,11 @@ test.describe('require_subresource_integrity', () => {
 
         await expect.poll(() => extensions(page)).toEqual({ recorder: true, surveys: true })
         expect([...state.staticRequests].sort()).toEqual(
-            [`/ingest/static/${version}/lazy-recorder.js`, `/ingest/static/${version}/surveys.js`].sort()
+            [
+                `/ingest${integrityFile}`,
+                `/ingest/static/${version}/lazy-recorder.js`,
+                `/ingest/static/${version}/surveys.js`,
+            ].sort()
         )
     })
 
@@ -269,16 +333,18 @@ test.describe('require_subresource_integrity', () => {
                     host: 'http://customer.localhost',
                 })
 
-                await expect.poll(() => requests.length).toBe(2)
                 if (cors) {
                     await expect.poll(() => extensions(page)).toEqual({ recorder: true, surveys: true })
+                    expect([...requests].sort()).toEqual(
+                        [integrityFile, `/static/${version}/lazy-recorder.js`, `/static/${version}/surveys.js`].sort()
+                    )
                 } else {
+                    await expect.poll(() => requests.length).toBeGreaterThan(0)
                     await page.waitForTimeout(500)
                     expect(await extensions(page)).toEqual({ recorder: false, surveys: false })
+                    // Without its hashes, no extension is requested at all.
+                    expect(new Set(requests)).toEqual(new Set([integrityFile]))
                 }
-                expect([...requests].sort()).toEqual(
-                    [`/static/${version}/lazy-recorder.js`, `/static/${version}/surveys.js`].sort()
-                )
                 expect(state.staticRequests).toEqual([])
             } finally {
                 await new Promise((resolve) => server.close(resolve))
@@ -342,7 +408,7 @@ test.describe('require_subresource_integrity', () => {
             disable_session_recording: true,
         })
 
-        await expect.poll(() => state.staticRequests).toEqual([`/static/${version}/surveys.js`])
+        await expect.poll(() => state.staticRequests).toEqual([integrityFile, `/static/${version}/surveys.js`])
         await page.waitForTimeout(500)
         expect(await page.evaluate(() => window.sriTampered)).toEqual([])
         expect(state.errors).toEqual([])
@@ -416,7 +482,9 @@ test.describe('require_subresource_integrity web experiments', () => {
                 posthog.experiments.getWebExperimentsAndEvaluateDisplayLogic()
             })
 
-            await expect.poll(() => state.staticRequests).toEqual([`/static/${version}/web-experiments.js`])
+            await expect
+                .poll(() => state.staticRequests)
+                .toEqual([integrityFile, `/static/${version}/web-experiments.js`])
             // The CSS is applied in the same pass as the HTML decision, so it signals that the load finished.
             await expect(target).toHaveAttribute('style', 'color: red')
             if (tampered) {

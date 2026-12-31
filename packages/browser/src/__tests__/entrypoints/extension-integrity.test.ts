@@ -3,17 +3,33 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { PostHogExtensionKind } from '../../utils/globals'
-import { EXTENSION_INTEGRITY } from '../../utils/extension-integrity'
+import { version } from '../../../package.json'
+import { EXTENSION_INTEGRITY_FILE, EXTENSION_INTEGRITY_FILE_HASH } from '../../utils/extension-integrity'
+import { assignableWindow } from '../../utils/globals'
+import '../../entrypoints/extension-integrity'
 import * as buildScript from '../../../scripts/extension-integrity.mjs'
 
-const { EXTENSION_FILES, embedExtensionIntegrity, placeholderFor, readEmbeddedIntegrity, verifyEmbeddedIntegrity } =
-    buildScript as {
-        EXTENSION_FILES: string[]
-        embedExtensionIntegrity: (dist: string) => { hashes: Record<string, string>; embedded: string[] }
-        placeholderFor: (file: string) => string
-        readEmbeddedIntegrity: (code: string) => Record<string, string> | undefined
-        verifyEmbeddedIntegrity: (dist: string, extensionsDist?: string) => string[]
+const {
+    EXTENSION_FILES,
+    INTEGRITY_FILE,
+    embedExtensionIntegrity,
+    placeholderFor,
+    readEmbeddedIntegrity,
+    readIntegrityMap,
+    verifyEmbeddedIntegrity,
+} = buildScript as {
+    EXTENSION_FILES: string[]
+    INTEGRITY_FILE: string
+    embedExtensionIntegrity: (dist: string) => {
+        hashes: Record<string, string>
+        integrityFileHash: string
+        embedded: string[]
     }
+    placeholderFor: (file: string) => string
+    readEmbeddedIntegrity: (code: string) => string | undefined
+    readIntegrityMap: (code: string) => Record<string, string> | undefined
+    verifyEmbeddedIntegrity: (dist: string, extensionsDist?: string) => string[]
+}
 
 const dist = path.resolve(__dirname, '../../../dist')
 const sha384 = (file: string) =>
@@ -21,7 +37,7 @@ const sha384 = (file: string) =>
         .update(new Uint8Array(fs.readFileSync(file)))
         .digest('base64')}`
 
-// Every kind except those that can't be pinned must have a built-in hash.
+// Every kind except those that can't be pinned must have a hash in extension-integrity.js.
 const PINNED_KINDS = {
     'exception-autocapture': true,
     'web-vitals': true,
@@ -49,9 +65,14 @@ describe('extension integrity', () => {
             .map((kind) => `${kind}.js`)
             .sort()
         expect([...EXTENSION_FILES].sort()).toEqual(expected)
-        expect(Object.keys(EXTENSION_INTEGRITY).sort()).toEqual(expected)
+        const integrityMap = assignableWindow.__PosthogExtensions__?.extensionIntegrity?.[version]
+        expect(Object.keys(integrityMap!).sort()).toEqual(expected)
         for (const file of expected) {
-            expect(EXTENSION_INTEGRITY[file]).toBe(placeholderFor(file))
+            expect(integrityMap![file]).toBe(placeholderFor(file))
+        }
+        expect(EXTENSION_INTEGRITY_FILE).toBe(INTEGRITY_FILE)
+        expect(EXTENSION_INTEGRITY_FILE_HASH).toBe(placeholderFor(INTEGRITY_FILE))
+        for (const file of [...expected, INTEGRITY_FILE]) {
             expect(placeholderFor(file)).toHaveLength(`sha384-${'A'.repeat(64)}`.length)
             expect(placeholderFor(file)).not.toMatch(/^sha384-[A-Za-z0-9+/]{64}$/)
         }
@@ -70,14 +91,19 @@ describe('extension integrity', () => {
             'external-scripts-loader.js',
         ]
 
-        it.each(coreBundles)('%s embeds the SHA-384 of every final extension file', (bundle) => {
-            const embedded = readEmbeddedIntegrity(fs.readFileSync(path.join(dist, bundle), 'utf8'))
-            expect(embedded).toEqual(
+        it('extension-integrity.js holds the SHA-384 of every final extension file', () => {
+            expect(readIntegrityMap(fs.readFileSync(path.join(dist, INTEGRITY_FILE), 'utf8'))).toEqual(
                 Object.fromEntries(EXTENSION_FILES.map((file) => [file, sha384(path.join(dist, file))]))
             )
         })
 
-        it('only bundles with the external scripts loader embed the map', () => {
+        it.each(coreBundles)('%s embeds only the SHA-384 of the final extension-integrity.js', (bundle) => {
+            const code = fs.readFileSync(path.join(dist, bundle), 'utf8')
+            expect(readEmbeddedIntegrity(code)).toBe(sha384(path.join(dist, INTEGRITY_FILE)))
+            expect(readIntegrityMap(code)).toBeUndefined()
+        })
+
+        it('only bundles with the external scripts loader embed the hash', () => {
             expect(verifyEmbeddedIntegrity(dist).sort()).toEqual([...coreBundles].sort())
         })
 
@@ -89,9 +115,10 @@ describe('extension integrity', () => {
             'module.full.no-external.js',
             'module.slim.no-external.js',
             ...EXTENSION_FILES,
-        ])('%s does not contain the map or a placeholder', (bundle) => {
+        ])('%s does not contain a hash, the map or a placeholder', (bundle) => {
             const code = fs.readFileSync(path.join(dist, bundle), 'utf8')
             expect(readEmbeddedIntegrity(code)).toBeUndefined()
+            expect(readIntegrityMap(code)).toBeUndefined()
             expect(code).not.toContain('sha384-~')
         })
 
@@ -105,7 +132,7 @@ describe('extension integrity', () => {
 
         it('the integrity manifest matches the patched core bytes', () => {
             const manifest = JSON.parse(fs.readFileSync(path.join(dist, 'integrity.json'), 'utf8'))
-            for (const bundle of coreBundles) {
+            for (const bundle of [...coreBundles, INTEGRITY_FILE]) {
                 expect(manifest.files[bundle]).toBe(sha384(path.join(dist, bundle)))
             }
         })
@@ -119,6 +146,7 @@ describe('extension integrity', () => {
             for (const file of EXTENSION_FILES) {
                 fs.writeFileSync(path.join(directory, file), `/* ${file} */`)
             }
+            fs.writeFileSync(path.join(directory, INTEGRITY_FILE), map())
         })
 
         afterEach(() => {
@@ -126,50 +154,118 @@ describe('extension integrity', () => {
         })
 
         const map = () => `var m={${EXTENSION_FILES.map((f) => `"${f}":"${placeholderFor(f)}"`).join(',')}};`
+        const core = () => `load("${INTEGRITY_FILE}","${placeholderFor(INTEGRITY_FILE)}");`
+        const write = (file: string, code: string) => fs.writeFileSync(path.join(directory, file), code)
+        const read = (file: string) => fs.readFileSync(path.join(directory, file), 'utf8')
 
         it('is deterministic and preserves byte length and source maps', () => {
-            const code = `${map()}\n//# sourceMappingURL=array.js.map`
-            const sourceMap = JSON.stringify({ version: 3, mappings: 'AAAA', sourcesContent: [map()] })
-            fs.writeFileSync(path.join(directory, 'array.js'), code)
-            fs.writeFileSync(path.join(directory, 'array.js.map'), sourceMap)
+            const sources: Record<string, string> = {
+                [INTEGRITY_FILE]: `${map()}\n//# sourceMappingURL=${INTEGRITY_FILE}.map`,
+                [`${INTEGRITY_FILE}.map`]: JSON.stringify({ version: 3, mappings: 'AAAA', sourcesContent: [map()] }),
+                'array.js': `${core()}\n//# sourceMappingURL=array.js.map`,
+                'array.js.map': JSON.stringify({ version: 3, mappings: 'AAAA', sourcesContent: [core()] }),
+            }
+            const build = () => {
+                Object.entries(sources).forEach(([file, code]) => write(file, code))
+                const { embedded } = embedExtensionIntegrity(directory)
+                expect(embedded).toEqual(['array.js'])
+                return Object.fromEntries(Object.keys(sources).map((file) => [file, read(file)]))
+            }
 
-            const { embedded } = embedExtensionIntegrity(directory)
-            const first = fs.readFileSync(path.join(directory, 'array.js'), 'utf8')
+            const first = build()
 
-            expect(embedded).toEqual(['array.js'])
-            expect(Buffer.byteLength(first)).toBe(Buffer.byteLength(code))
-            expect(fs.readFileSync(path.join(directory, 'array.js.map'), 'utf8')).toHaveLength(sourceMap.length)
+            for (const [file, code] of Object.entries(sources)) {
+                expect(Buffer.byteLength(first[file])).toBe(Buffer.byteLength(code))
+                expect(first[file]).not.toContain('sha384-~')
+            }
             expect(verifyEmbeddedIntegrity(directory)).toEqual(['array.js'])
-
-            fs.writeFileSync(path.join(directory, 'array.js'), code)
-            embedExtensionIntegrity(directory)
-            expect(fs.readFileSync(path.join(directory, 'array.js'), 'utf8')).toBe(first)
+            expect(build()).toEqual(first)
         })
 
-        it('rejects an extension that embeds the map', () => {
-            fs.writeFileSync(path.join(directory, 'surveys.js'), map())
-            expect(() => embedExtensionIntegrity(directory)).toThrow(/surveys\.js is an integrity-pinned extension/)
+        it('hashes extension-integrity.js only after embedding the extension hashes in it', () => {
+            write('array.js', core())
+
+            const { hashes, integrityFileHash } = embedExtensionIntegrity(directory)
+
+            expect(readIntegrityMap(read(INTEGRITY_FILE))).toEqual(hashes)
+            expect(integrityFileHash).toBe(sha384(path.join(directory, INTEGRITY_FILE)))
+            expect(readEmbeddedIntegrity(read('array.js'))).toBe(integrityFileHash)
+        })
+
+        it.each(['surveys.js', 'array.js'])('rejects the map in %s', (file) => {
+            write(file, map())
+            expect(() => embedExtensionIntegrity(directory)).toThrow(
+                /Only extension-integrity\.js may contain the extension integrity map/
+            )
+        })
+
+        it.each(['surveys.js', INTEGRITY_FILE])('rejects a circular hash in %s', (file) => {
+            write(file, `${read(file)}${core()}`)
+            expect(() => embedExtensionIntegrity(directory)).toThrow(/must not embed it/)
         })
 
         it('rejects a bundle with a duplicated placeholder', () => {
-            fs.writeFileSync(path.join(directory, 'array.js'), map() + map())
+            write('array.js', core() + core())
+            expect(() => embedExtensionIntegrity(directory)).toThrow(/array\.js must contain .* exactly once/)
+        })
+
+        it('rejects an extension-integrity.js without every extension', () => {
+            write(INTEGRITY_FILE, `var m={"recorder.js":"${placeholderFor('recorder.js')}"};`)
             expect(() => embedExtensionIntegrity(directory)).toThrow(/exactly once/)
         })
 
-        it('detects hashes that differ from another build of the extensions', () => {
-            fs.writeFileSync(path.join(directory, 'array.js'), map())
+        it('detects a core that loads extension-integrity.js without a hash', () => {
+            write('array.js', core())
             embedExtensionIntegrity(directory)
-            const other = fs.mkdtempSync(path.join(os.tmpdir(), 'posthog-extension-integrity-s3-'))
-            try {
-                for (const file of EXTENSION_FILES) {
-                    fs.writeFileSync(path.join(other, file), `/* ${file} */`)
+            write('module.js', `load("${INTEGRITY_FILE}");`)
+            expect(() => verifyEmbeddedIntegrity(directory)).toThrow(/exactly one embedded hash/)
+        })
+
+        it('fails verification when no bundle embeds the hash', () => {
+            embedExtensionIntegrity(directory)
+            expect(() => verifyEmbeddedIntegrity(directory)).toThrow(/No bundle in/)
+        })
+
+        describe('against another build of the extensions', () => {
+            let other: string
+
+            beforeEach(() => {
+                write('array.js', core())
+                embedExtensionIntegrity(directory)
+                other = fs.mkdtempSync(path.join(os.tmpdir(), 'posthog-extension-integrity-s3-'))
+                for (const file of [...EXTENSION_FILES, INTEGRITY_FILE]) {
+                    fs.copyFileSync(path.join(directory, file), path.join(other, file))
                 }
-                expect(verifyEmbeddedIntegrity(directory, other)).toEqual(['array.js'])
-                fs.writeFileSync(path.join(other, 'recorder.js'), '/* different bytes */')
-                expect(() => verifyEmbeddedIntegrity(directory, other)).toThrow(/array\.js embeds .* for recorder\.js/)
-            } finally {
+            })
+
+            afterEach(() => {
                 fs.rmSync(other, { recursive: true, force: true })
-            }
+            })
+
+            it('accepts identical bytes', () => {
+                expect(verifyEmbeddedIntegrity(directory, other)).toEqual(['array.js'])
+            })
+
+            it('detects a different extension', () => {
+                fs.writeFileSync(path.join(other, 'recorder.js'), '/* different bytes */')
+                expect(() => verifyEmbeddedIntegrity(directory, other)).toThrow(
+                    /extension-integrity\.js holds .* for recorder\.js/
+                )
+            })
+
+            it('detects a consistent build that the core does not pin', () => {
+                fs.writeFileSync(path.join(other, 'recorder.js'), '/* different bytes */')
+                fs.writeFileSync(path.join(other, INTEGRITY_FILE), map())
+                embedExtensionIntegrity(other)
+                expect(() => verifyEmbeddedIntegrity(directory, other)).toThrow(
+                    /array\.js embeds .* for extension-integrity\.js/
+                )
+            })
+
+            it('requires extension-integrity.js to be uploaded', () => {
+                fs.rmSync(path.join(other, INTEGRITY_FILE))
+                expect(() => verifyEmbeddedIntegrity(directory, other)).toThrow(/ENOENT/)
+            })
         })
     })
 })

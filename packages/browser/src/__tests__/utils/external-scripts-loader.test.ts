@@ -4,13 +4,16 @@ import { PostHog } from '../../posthog-core'
 import '../../entrypoints/external-scripts-loader'
 
 const BUILT_RECORDER = `sha384-${'B'.repeat(64)}`
+const BUILT_SURVEYS = `sha384-${'S'.repeat(64)}`
 const OTHER_HASH = `sha384-${'P'.repeat(64)}`
+const INTEGRITY_FILE_HASH = `sha384-${'I'.repeat(64)}`
 
-vi.mock('../../utils/extension-integrity', () => ({
-    EXTENSION_INTEGRITY: {
-        'recorder.js': `sha384-${'B'.repeat(64)}`,
-        'surveys.js': `sha384-${'S'.repeat(64)}`,
-        'conversations.js': 'sha384-~conversations.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+const builtIn = vi.hoisted(() => ({ hash: '' }))
+
+vi.mock('../../utils/extension-integrity', async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    get EXTENSION_INTEGRITY_FILE_HASH() {
+        return builtIn.hash
     },
 }))
 
@@ -601,7 +604,11 @@ describe('external-scripts-loader', () => {
     describe('subresource integrity', () => {
         const callback = vi.fn()
         let posthog: PostHog
-        const scripts = () => document!.getElementsByTagName('script')
+        const allScripts = () => Array.from(document!.getElementsByTagName('script'))
+        const isIntegrityScript = (script: HTMLScriptElement) => script.src.endsWith('/extension-integrity.js')
+        const integrityScripts = () => allScripts().filter(isIntegrityScript)
+        // The requested extensions, without the extension-integrity.js that must load before them.
+        const scripts = () => allScripts().filter((script) => !isIntegrityScript(script))
 
         let consoleError: ReturnType<typeof vi.spyOn>
 
@@ -624,6 +631,8 @@ describe('external-scripts-loader', () => {
 
         beforeEach(() => {
             callback.mockClear()
+            builtIn.hash = INTEGRITY_FILE_HASH
+            delete assignableWindow.__PosthogExtensions__.extensionIntegrity
             consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
             posthog = {
                 config: {
@@ -642,8 +651,32 @@ describe('external-scripts-loader', () => {
             consoleError.mockRestore()
         })
 
-        const load = (kind: Parameters<typeof assignableWindow.__PosthogExtensions__.loadExternalDependency>[1]) =>
-            assignableWindow.__PosthogExtensions__.loadExternalDependency(posthog, kind, callback)
+        type Kind = Parameters<typeof assignableWindow.__PosthogExtensions__.loadExternalDependency>[1]
+
+        const request = (kind: Kind, instance = posthog, onLoaded: (error?: string | Event) => void = callback) =>
+            assignableWindow.__PosthogExtensions__.loadExternalDependency(instance, kind, onLoaded)
+
+        // Stands in for the browser running a verified extension-integrity.js.
+        const runIntegrityFile = (
+            script = integrityScripts()[0],
+            version = '1.0.0',
+            hashes: Record<string, string> = {
+                'recorder.js': BUILT_RECORDER,
+                'surveys.js': BUILT_SURVEYS,
+                'conversations.js': 'sha384-~conversations.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+            }
+        ) => {
+            const extensions = assignableWindow.__PosthogExtensions__
+            extensions.extensionIntegrity = { ...extensions.extensionIntegrity, [version]: hashes }
+            script.dispatchEvent(new Event('load'))
+        }
+
+        const load = (kind: Kind) => {
+            request(kind)
+            if (integrityScripts()[0] && !assignableWindow.__PosthogExtensions__.extensionIntegrity) {
+                runIntegrityFile()
+            }
+        }
 
         it('loads the exact-version path with the built-in hash and anonymous CORS', () => {
             load('recorder')
@@ -654,6 +687,193 @@ describe('external-scripts-loader', () => {
             expect(scripts()[0].crossOrigin).toBe('anonymous')
             scripts()[0].dispatchEvent(new Event('load'))
             expect(callback).toHaveBeenCalledWith(undefined, expect.any(Event))
+        })
+
+        it('loads the integrity file once, verified, before any extension', () => {
+            const surveysCallback = vi.fn()
+
+            request('recorder')
+            request('surveys', posthog, surveysCallback)
+
+            expect(allScripts()).toHaveLength(1)
+            const [script] = integrityScripts()
+            expect(script.src).toBe('https://us-assets.i.posthog.com/static/1.0.0/extension-integrity.js')
+            expect(script.integrity).toBe(INTEGRITY_FILE_HASH)
+            expect(script.crossOrigin).toBe('anonymous')
+            expect(callback).not.toHaveBeenCalled()
+
+            runIntegrityFile()
+
+            expect(integrityScripts()).toHaveLength(1)
+            expect(
+                scripts()
+                    .map(({ src, integrity }) => [src, integrity])
+                    .sort()
+            ).toEqual([
+                ['https://us-assets.i.posthog.com/static/1.0.0/recorder.js', BUILT_RECORDER],
+                ['https://us-assets.i.posthog.com/static/1.0.0/surveys.js', BUILT_SURVEYS],
+            ])
+            scripts().forEach((extension) => extension.dispatchEvent(new Event('load')))
+            expect(callback).toHaveBeenCalledTimes(1)
+            expect(callback).toHaveBeenCalledWith(undefined, expect.any(Event))
+            expect(surveysCallback).toHaveBeenCalledTimes(1)
+            expect(surveysCallback).toHaveBeenCalledWith(undefined, expect.any(Event))
+        })
+
+        it.each([
+            ['an unreplaced placeholder', `sha384-${'~extension-integrity.js'.padEnd(64, '~')}`],
+            ['empty', ''],
+        ])('fails closed without a request when the built-in hash is %s', (_, hash) => {
+            builtIn.hash = hash
+
+            request('recorder')
+
+            expect(allScripts()).toHaveLength(0)
+            expect(callback).toHaveBeenCalledTimes(1)
+            expect(callback).toHaveBeenCalledWith('No integrity hash for extension-integrity.js')
+            expect(consoleError).toHaveBeenCalledWith(
+                expect.any(String),
+                'No integrity hash for extension-integrity.js'
+            )
+        })
+
+        it('fails every waiting request once when the integrity file fails, and retries it on the next request', () => {
+            const surveysCallback = vi.fn()
+            request('recorder')
+            request('surveys', posthog, surveysCallback)
+            const error = new Event('error')
+
+            integrityScripts()[0].dispatchEvent(error)
+
+            expect(allScripts()).toHaveLength(0)
+            for (const loadCallback of [callback, surveysCallback]) {
+                expect(loadCallback).toHaveBeenCalledTimes(1)
+                expect(loadCallback).toHaveBeenCalledWith(error)
+            }
+
+            request('recorder')
+            expect(integrityScripts()).toHaveLength(1)
+            expect(integrityScripts()[0].integrity).toBe(INTEGRITY_FILE_HASH)
+            runIntegrityFile()
+            scripts()[0].dispatchEvent(new Event('load'))
+            expect(scripts()[0].src).toBe('https://us-assets.i.posthog.com/static/1.0.0/recorder.js')
+            expect(callback).toHaveBeenCalledTimes(2)
+            expect(callback).toHaveBeenLastCalledWith(undefined, expect.any(Event))
+            expect(surveysCallback).toHaveBeenCalledTimes(1)
+        })
+
+        it('does not loop when a caller retries from its failure callback', () => {
+            const retry = vi.fn()
+            request('recorder', posthog, () => request('recorder', posthog, retry))
+
+            integrityScripts()[0].dispatchEvent(new Event('error'))
+
+            expect(integrityScripts()).toHaveLength(1)
+            expect(retry).not.toHaveBeenCalled()
+        })
+
+        it.each([
+            ['the file sets no hashes', undefined],
+            ['only another version set hashes', '2.0.0'],
+        ])('fails closed when %s', (_, version) => {
+            request('recorder')
+            if (version) {
+                runIntegrityFile(undefined, version)
+            } else {
+                integrityScripts()[0].dispatchEvent(new Event('load'))
+            }
+
+            expect(scripts()).toHaveLength(0)
+            expect(callback).toHaveBeenCalledTimes(1)
+            expect(callback).toHaveBeenCalledWith('No integrity hash for recorder.js')
+        })
+
+        it('keeps the hashes of several SDK versions on one page apart', () => {
+            const newer = { ...posthog, version: '2.0.0' } as PostHog
+            newer.requestRouter = new RequestRouter(newer)
+            const newerCallback = vi.fn()
+
+            request('recorder')
+            request('recorder', newer, newerCallback)
+            expect(
+                integrityScripts()
+                    .map(({ src }) => new URL(src).pathname)
+                    .sort()
+            ).toEqual(['/static/1.0.0/extension-integrity.js', '/static/2.0.0/extension-integrity.js'])
+            const scriptOf = (version: string) => integrityScripts().find(({ src }) => src.includes(version))!
+            runIntegrityFile(scriptOf('2.0.0'), '2.0.0', { 'recorder.js': OTHER_HASH })
+            runIntegrityFile(scriptOf('1.0.0'))
+
+            expect(
+                scripts()
+                    .map(({ src, integrity }) => [new URL(src).pathname, integrity])
+                    .sort()
+            ).toEqual([
+                ['/static/1.0.0/recorder.js', BUILT_RECORDER],
+                ['/static/2.0.0/recorder.js', OTHER_HASH],
+            ])
+        })
+
+        it.each([false, true])(
+            'rejects an unverified integrity file already on the page (already loaded: %s)',
+            (alreadyLoaded) => {
+                const existing = document!.createElement('script')
+                existing.src = 'https://us-assets.i.posthog.com/static/1.0.0/extension-integrity.js'
+                existing.crossOrigin = 'anonymous'
+                document!.body.appendChild(existing)
+                if (alreadyLoaded) {
+                    ;(existing as any).__posthog_loading_callback_fired = true
+                    assignableWindow.__PosthogExtensions__.extensionIntegrity = {
+                        '1.0.0': { 'recorder.js': OTHER_HASH },
+                    }
+                }
+
+                request('recorder')
+
+                expect(allScripts()).toEqual([existing])
+                expect(callback).toHaveBeenCalledTimes(1)
+                expect(callback).toHaveBeenCalledWith('Existing script conflicts with prepared script policy')
+            }
+        )
+
+        it('stops before the extension when loading is disabled while the integrity file loads', () => {
+            request('recorder')
+            posthog.config.disable_external_dependency_loading = true
+            runIntegrityFile()
+
+            expect(scripts()).toHaveLength(0)
+            expect(callback).toHaveBeenCalledTimes(1)
+            expect(callback).toHaveBeenCalledWith('Loading of external scripts is disabled')
+        })
+
+        it('applies the preparation hook and inject target to the integrity file and the extension', () => {
+            posthog.config.external_scripts_inject_target = 'head'
+            posthog.config.prepare_external_dependency_script = (script) => {
+                script.nonce = 'nonce'
+                script.src = script.src.replace('us-assets.i.posthog.com', 'proxy.example.com')
+                return script
+            }
+
+            load('recorder')
+
+            const inserted = Array.from(document!.head.querySelectorAll('script'))
+            expect(inserted.map(({ src, nonce, integrity }) => [src, nonce, integrity])).toEqual([
+                ['https://proxy.example.com/static/1.0.0/extension-integrity.js', 'nonce', INTEGRITY_FILE_HASH],
+                ['https://proxy.example.com/static/1.0.0/recorder.js', 'nonce', BUILT_RECORDER],
+            ])
+            expect(allScripts()).toHaveLength(2)
+        })
+
+        it('retries a failed integrity file when the preparation hook rewrote its URL', () => {
+            posthog.config.prepare_external_dependency_script = (script) => {
+                script.src = 'https://proxy.example.com/ph/extension-integrity.js'
+                return script
+            }
+
+            request('recorder')
+            integrityScripts()[0].dispatchEvent(new Event('error'))
+
+            expect(allScripts()).toHaveLength(0)
         })
 
         it.each([
@@ -673,6 +893,7 @@ describe('external-scripts-loader', () => {
 
             load('recorder')
 
+            expect(allScripts()).toHaveLength(1)
             expect(scripts()[0].src).toBe('https://us-assets.i.posthog.com/static/1.0.0/recorder.js')
             expect(scripts()[0].integrity).toBeFalsy()
             scripts()[0].dispatchEvent(new Event('error'))
@@ -699,7 +920,7 @@ describe('external-scripts-loader', () => {
 
         it('keeps the hash when the preparation hook rewrites src', () => {
             posthog.config.prepare_external_dependency_script = (script) => {
-                script.src = 'https://self-hosted.example.com/posthog/recorder.js'
+                script.src = `https://self-hosted.example.com/posthog/${script.src.split('/').pop()}`
                 script.nonce = 'nonce'
                 return script
             }
@@ -717,66 +938,88 @@ describe('external-scripts-loader', () => {
 
             load('recorder')
 
-            expect(prepare.mock.calls[0][0].integrity).toBe(BUILT_RECORDER)
-            expect(prepare.mock.calls[0][0].crossOrigin).toBe('anonymous')
+            expect(prepare.mock.calls.map(([{ integrity, crossOrigin }]) => [integrity, crossOrigin])).toEqual([
+                [INTEGRITY_FILE_HASH, 'anonymous'],
+                [BUILT_RECORDER, 'anonymous'],
+            ])
         })
 
-        it.each([
-            ['removes integrity', (script: HTMLScriptElement) => (script.integrity = '')],
-            ['changes integrity', (script: HTMLScriptElement) => (script.integrity = OTHER_HASH)],
-            ['removes crossOrigin', (script: HTMLScriptElement) => script.removeAttribute('crossorigin')],
-            ['changes crossOrigin', (script: HTMLScriptElement) => (script.crossOrigin = 'use-credentials')],
-        ])('rejects a preparation hook that %s', (_, mutate) => {
-            posthog.config.prepare_external_dependency_script = (script) => {
-                mutate(script)
-                return script
+        describe.each(['extension-integrity.js', 'recorder.js'])('with a preparation hook that alters %s', (file) => {
+            const prepareOnly = (prepare: (script: HTMLScriptElement) => HTMLScriptElement | null) => {
+                posthog.config.prepare_external_dependency_script = (script) =>
+                    script.src.endsWith(`/${file}`) ? prepare(script) : script
             }
 
-            load('recorder')
-
-            expect(scripts()).toHaveLength(0)
-            expect(callback).toHaveBeenCalledTimes(1)
-            expect(callback.mock.calls[0][0]).toContain('must keep src, integrity')
-        })
-
-        it('rejects a preparation hook that returns a different element without the hash', () => {
-            posthog.config.prepare_external_dependency_script = () => {
-                const replacement = document!.createElement('script')
-                replacement.src = 'https://us-assets.i.posthog.com/static/1.0.0/recorder.js'
-                return replacement
-            }
-
-            load('recorder')
-
-            expect(scripts()).toHaveLength(0)
-            expect(callback.mock.calls[0][0]).toContain('must keep src, integrity')
-        })
-
-        it.each([
-            [
-                'removing src',
-                (script: HTMLScriptElement) => {
-                    script.removeAttribute('src')
+            it.each([
+                ['removes integrity', (script: HTMLScriptElement) => (script.integrity = '')],
+                ['changes integrity', (script: HTMLScriptElement) => (script.integrity = OTHER_HASH)],
+                ['removes crossOrigin', (script: HTMLScriptElement) => script.removeAttribute('crossorigin')],
+                ['changes crossOrigin', (script: HTMLScriptElement) => (script.crossOrigin = 'use-credentials')],
+            ])('rejects a preparation hook that %s', (_, mutate) => {
+                prepareOnly((script) => {
+                    mutate(script)
                     return script
-                },
-            ],
-            [
-                'returning an inline script',
-                () => {
-                    const inline = document!.createElement('script')
-                    inline.text = 'window.unverified = true'
-                    inline.integrity = BUILT_RECORDER
-                    inline.crossOrigin = 'anonymous'
-                    return inline
-                },
-            ],
-        ])('rejects a preparation hook %s', (_, prepare) => {
-            posthog.config.prepare_external_dependency_script = prepare
+                })
 
-            load('recorder')
+                load('recorder')
 
-            expect(scripts()).toHaveLength(0)
-            expect(callback).toHaveBeenCalledWith(expect.stringContaining('must keep src, integrity'))
+                expect(scripts()).toHaveLength(0)
+                expect(integrityScripts()).toHaveLength(file === 'recorder.js' ? 1 : 0)
+                expect(callback).toHaveBeenCalledTimes(1)
+                expect(callback.mock.calls[0][0]).toContain('must keep src, integrity')
+            })
+
+            it('rejects a preparation hook that returns a different element without the hash', () => {
+                prepareOnly(({ src }) => {
+                    const replacement = document!.createElement('script')
+                    replacement.src = src
+                    return replacement
+                })
+
+                load('recorder')
+
+                expect(scripts()).toHaveLength(0)
+                expect(integrityScripts()).toHaveLength(file === 'recorder.js' ? 1 : 0)
+                expect(callback.mock.calls[0][0]).toContain('must keep src, integrity')
+            })
+
+            it.each([
+                [
+                    'removing src',
+                    (script: HTMLScriptElement) => {
+                        script.removeAttribute('src')
+                        return script
+                    },
+                ],
+                [
+                    'returning an inline script',
+                    ({ integrity }: HTMLScriptElement) => {
+                        const inline = document!.createElement('script')
+                        inline.text = 'window.unverified = true'
+                        inline.integrity = integrity
+                        inline.crossOrigin = 'anonymous'
+                        return inline
+                    },
+                ],
+            ])('rejects a preparation hook %s', (_, prepare) => {
+                prepareOnly(prepare)
+
+                load('recorder')
+
+                expect(scripts()).toHaveLength(0)
+                expect(integrityScripts()).toHaveLength(file === 'recorder.js' ? 1 : 0)
+                expect(callback).toHaveBeenCalledWith(expect.stringContaining('must keep src, integrity'))
+            })
+
+            it('reports the hook returning null', () => {
+                prepareOnly(() => null)
+
+                load('recorder')
+
+                expect(scripts()).toHaveLength(0)
+                expect(callback).toHaveBeenCalledTimes(1)
+                expect(callback).toHaveBeenCalledWith('prepare_external_dependency_script returned null')
+            })
         })
 
         it('fails closed in a browser without native SRI support', () => {
@@ -790,15 +1033,6 @@ describe('external-scripts-loader', () => {
 
             expect(scripts()).toHaveLength(0)
             expect(callback).toHaveBeenCalledWith('This browser does not support Subresource Integrity')
-        })
-
-        it('reports a preparation hook returning null', () => {
-            posthog.config.prepare_external_dependency_script = () => null
-
-            load('recorder')
-
-            expect(scripts()).toHaveLength(0)
-            expect(callback).toHaveBeenCalledWith('prepare_external_dependency_script returned null')
         })
 
         it.each([false, true])(
@@ -823,7 +1057,8 @@ describe('external-scripts-loader', () => {
             const otherCallback = vi.fn()
 
             load('recorder')
-            assignableWindow.__PosthogExtensions__.loadExternalDependency(other, 'recorder', otherCallback)
+            request('recorder', other, otherCallback)
+            expect(integrityScripts()).toHaveLength(1)
             scripts()[0].dispatchEvent(new Event('load'))
 
             expect(scripts()).toHaveLength(1)
@@ -847,7 +1082,7 @@ describe('external-scripts-loader', () => {
         it.each(['remote-config', 'toolbar'] as const)('refuses %s in hardened mode', (kind) => {
             load(kind)
 
-            expect(scripts()).toHaveLength(0)
+            expect(allScripts()).toHaveLength(0)
             expect(callback).toHaveBeenCalledTimes(1)
             expect(callback.mock.calls[0][0]).toContain(`${kind} can't be integrity-verified`)
         })
@@ -865,7 +1100,7 @@ describe('external-scripts-loader', () => {
 
             load('recorder')
 
-            expect(scripts()).toHaveLength(0)
+            expect(allScripts()).toHaveLength(0)
             expect(callback).toHaveBeenCalledWith('Loading of external scripts is disabled')
         })
     })
