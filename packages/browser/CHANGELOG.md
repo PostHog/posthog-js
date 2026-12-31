@@ -1,5 +1,12 @@
 # posthog-js
 
+## 1.469.0
+
+### Minor Changes
+
+- [#6412](https://github.com/PostHog/posthog-js/pull/6412) [`dbb8f35`](https://github.com/PostHog/posthog-js/commit/dbb8f352fd7bace2063b4ce3b0ae85881c442d8f) Thanks [@ReeceJones](https://github.com/ReeceJones)! - Add `obscurePath` for reverse proxies that decode randomized request paths.
+  (2026-12-31)
+
 ## 1.468.1
 
 ### Patch Changes
