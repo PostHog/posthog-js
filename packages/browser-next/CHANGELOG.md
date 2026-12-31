@@ -1,5 +1,24 @@
 # @posthog/browser
 
+## 0.8.11
+
+### Patch Changes
+
+- [`17d9355`](https://github.com/PostHog/posthog-js/commit/17d9355a3760c9443f6f8e0f62674fe4e19050d7) Thanks [@pauldambra](https://github.com/pauldambra)! - Session replay records a cleared masked field as empty instead of showing its default value
+  (2026-12-31)
+
+- [#6368](https://github.com/PostHog/posthog-js/pull/6368) [`8729a97`](https://github.com/PostHog/posthog-js/commit/8729a9701754635a41c5020ade35e784f7fc3bc5) Thanks [@pauldambra](https://github.com/pauldambra)! - Session replay masks inputs whose `autocomplete` is a password or a one-time code
+  (2026-12-31)
+
+- [#6358](https://github.com/PostHog/posthog-js/pull/6358) [`708a5a8`](https://github.com/PostHog/posthog-js/commit/708a5a81bdb29be556bd4732388c5d86de344e19) Thanks [@pauldambra](https://github.com/pauldambra)! - Session replay masks the value of `ph-ignore-input` fields in snapshots
+  (2026-12-31)
+
+- [#6372](https://github.com/PostHog/posthog-js/pull/6372) [`30f4225`](https://github.com/PostHog/posthog-js/commit/30f4225a8ee35d6f7b9cabfc8bb6c094ed6b7cd9) Thanks [@pauldambra](https://github.com/pauldambra)! - Session replay no longer records the value of a blocked radio button when another one in its group is picked
+  (2026-12-31)
+- Updated dependencies [[`8729a97`](https://github.com/PostHog/posthog-js/commit/8729a9701754635a41c5020ade35e784f7fc3bc5), [`708a5a8`](https://github.com/PostHog/posthog-js/commit/708a5a81bdb29be556bd4732388c5d86de344e19)]:
+  - @posthog/types@1.430.3
+  - @posthog/browser-common@0.17.1
+
 ## 0.8.10
 
 ### Patch Changes
