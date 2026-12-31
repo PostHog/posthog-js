@@ -137,7 +137,14 @@ const captureAiException = (
  * object, it is mutated in place to set `__posthog_previously_captured_error`
  * so callers can re-throw the original error reference safely.
  */
-export const captureAiGeneration = async (client: PostHog, options: CaptureAiGenerationOptions): Promise<void> => {
+export const captureAiGeneration = (client: PostHog, options: CaptureAiGenerationOptions): Promise<void> =>
+  captureAiGenerationAt(client, undefined, options)
+
+export const captureAiGenerationAt = async (
+  client: PostHog,
+  timestamp: Date | undefined,
+  options: CaptureAiGenerationOptions
+): Promise<void> => {
   try {
     if (!client.capture) {
       return
@@ -278,6 +285,7 @@ export const captureAiGeneration = async (client: PostHog, options: CaptureAiGen
       event: eventType,
       ...eventOptionFields(client, properties, options.options, !distinctId),
       groups: options.groups,
+      ...(timestamp ? { timestamp } : {}),
     }
 
     if (options.captureImmediate) {
