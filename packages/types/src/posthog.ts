@@ -185,6 +185,17 @@ export interface PostHog {
     get_distinct_id(): string
 
     /**
+     * Get the anonymous (device-backed) ID.
+     *
+     * @remarks
+     * Stays the same across `identify()`, and rotates when `reset()` regenerates the device ID.
+     * Returns an empty string when no anonymous ID is available, for example in cookieless mode.
+     *
+     * @returns The anonymous ID, or an empty string when there is none
+     */
+    getAnonymousId(): string
+
+    /**
      * Reset the user's identity and start a new session.
      *
      * @remarks
