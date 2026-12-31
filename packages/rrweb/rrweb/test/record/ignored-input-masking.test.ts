@@ -104,16 +104,33 @@ describe('ignored and credential input masking', () => {
     );
   });
 
-  it.each([
+  it.each<[string, string, recordOptions<eventWithTime>]>([
     [
       'an ignored input',
       `<input class="${ignoreClass}" value="marker-default">`,
+      {},
     ],
     [
       'an ignored textarea',
       `<textarea class="${ignoreClass}">marker-default</textarea>`,
+      {},
     ],
-  ])('records %s that was cleared as empty', (_, html) => {
+    [
+      'a one-time code',
+      '<input autocomplete="one-time-code" value="marker-default">',
+      {},
+    ],
+    [
+      'an input that is masked by default',
+      '<input value="marker-default">',
+      { maskAllInputs: true },
+    ],
+    [
+      'a masked textarea when maskInputFn keeps the value',
+      '<textarea class="rr-mask">marker-default</textarea>',
+      { maskAllInputs: true, maskInputFn: (text) => text },
+    ],
+  ])('records %s that was cleared as empty', (_, html, options) => {
     const events: eventWithTime[] = [];
     document.body.innerHTML = html;
     document.querySelector<HTMLInputElement>('input, textarea')!.value = '';
@@ -121,6 +138,7 @@ describe('ignored and credential input masking', () => {
       emit: (event) => events.push(event),
       maskAllInputs: false,
       ignoreClass,
+      ...options,
     });
     const recorded = JSON.stringify(events);
     expect(recorded).toContain('"value":""');
