@@ -458,8 +458,7 @@ function initInputObserver({
   mirror,
   blockClass,
   blockSelector,
-  ignoreClass,
-  ignoreSelector,
+  ignoreInputFn,
   maskInputOptions,
   maskInputFn,
   selectMaskingFn,
@@ -550,10 +549,7 @@ function initInputObserver({
       return;
     }
 
-    if (
-      target.classList.contains(ignoreClass) ||
-      (ignoreSelector && target.matches(ignoreSelector))
-    ) {
+    if (ignoreInputFn(target)) {
       return;
     }
     const type: Lowercase<string> = getInputType(target) || '';

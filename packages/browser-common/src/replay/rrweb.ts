@@ -85,7 +85,7 @@ export type recordOptions = {
     checkoutEveryNms?: number
     blockClass?: blockClass
     blockSelector?: string
-    ignoreClass?: string
+    ignoreClass?: string | RegExp
     ignoreSelector?: string
     maskTextClass?: maskTextClass
     maskTextSelector?: string
