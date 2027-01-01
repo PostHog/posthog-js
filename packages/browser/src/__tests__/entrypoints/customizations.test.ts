@@ -7,6 +7,7 @@ import { setAllPersonProfilePropertiesAsPersonPropertiesForFlags } from '../../c
 
 // everything the `src/customizations` barrel exports — keep in sync with customizations/index.ts
 const EXPECTED_EXPORTS = [
+    'obscurePath',
     'setAllPersonProfilePropertiesAsPersonPropertiesForFlags',
     'sampleByDistinctId',
     'sampleBySessionId',

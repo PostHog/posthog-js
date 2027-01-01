@@ -173,6 +173,44 @@ describe('BucketedRateLimiter', () => {
     )
   })
 
+  describe('when the clock moves back', () => {
+    const HOUR = 3_600_000
+
+    test('an exhausted bucket refills at the normal rate from the corrected clock', () => {
+      const key = 'TypeError'
+      for (let i = 0; i < 10; i++) {
+        rateLimiter.consumeRateLimit(key)
+      }
+
+      vi.setSystemTime(Date.now() - HOUR)
+      // The change itself refills nothing.
+      expect(rateLimiter.consumeRateLimit(key)).toBe(true)
+
+      vi.advanceTimersByTime(2000)
+      expect(rateLimiter.consumeRateLimit(key)).toBe(false)
+      expect(rateLimiter['_buckets'].get(key)!.tokens).toBe(1)
+    })
+
+    test('a refilled bucket still makes room for a new key', () => {
+      const limiter = new BucketedRateLimiter<string>({
+        bucketSize: 3,
+        refillRate: 1,
+        refillInterval: 1000,
+        maxBuckets: 1,
+        _logger: {} as unknown as Logger,
+      })
+      limiter.consumeRateLimit('TypeError')
+      limiter.consumeRateLimit('RangeError')
+
+      vi.setSystemTime(Date.now() - HOUR)
+      limiter.consumeRateLimit('TypeError')
+      vi.advanceTimersByTime(2000)
+      limiter.consumeRateLimit('SyntaxError')
+
+      expect([...limiter['_buckets'].keys()]).toEqual(['SyntaxError'])
+    })
+  })
+
   describe('bucket isolation', () => {
     test('different keys maintain separate buckets', () => {
       const key1 = 'bucket1'

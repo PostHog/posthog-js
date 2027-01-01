@@ -1,6 +1,7 @@
 import { convertToURL } from '@posthog/browser-common/utils/request-utils'
 
 import { PostHog } from '../posthog-core'
+import { routingState } from './globals'
 
 /**
  * The request router helps simplify the logic to determine which endpoints should be called for which things
@@ -22,7 +23,8 @@ const staticAssetPath = /^\/static\//
 // Session replay must not record requests to these paths. Ingestion requests would cause a capture loop, and
 // Conversations widget requests carry the signed identity. Keep this list in sync with POSTHOG_PATHS_TO_IGNORE
 // in the replay network config of @posthog/browser-common.
-const replayIgnoredPaths = ['/s/', '/e/', '/i/', '/api/conversations/v1/widget/']
+const widgetPath = '/api/conversations/v1/widget/'
+const replayIgnoredPaths = ['/s/', '/e/', '/i/', widgetPath]
 
 export class RequestRouter {
     instance: PostHog
@@ -103,17 +105,54 @@ export class RequestRouter {
         return parsedUrl ? parsedUrl.protocol + '//' + parsedUrl.host + parsedUrl.pathname : undefined
     }
 
+    private _obscuredRoutes?: Map<string, string>
+
+    // Compare the underlying destination across reloads without storing signed query strings in the map.
+    replayHandoffUrl(url: string): string {
+        const base = url.split(/[?#]/, 1)[0]
+        const original = this._obscuredRoutes?.get(base)
+        return original ? original + url.slice(base.length) : url
+    }
+
     private _prepareEndpoint(target: RequestRouterTarget, path: string, url: string): string {
         if (target === 'ui') {
             return url
         }
 
         let rewrittenUrl = url
+        let shareExclusion = false
         const rewriteRequestPath = this.instance.config.rewriteRequestPath
         if (rewriteRequestPath) {
             // `URL` is intentionally exposed by this opt-in hook so callers can inspect and update each component safely.
             const resolvedUrl = convertToURL(url)?.href || url
-            rewrittenUrl = rewriteRequestPath(new URL(resolvedUrl)).toString()
+            const input = new URL(resolvedUrl)
+            const host = url.slice(0, url.length - path.length)
+            const prefix = host ? new URL(host, input.origin).pathname.replace(/\/$/, '') : ''
+            // The synchronous hook can clone its URL. Scope routing metadata to this call,
+            // restoring any outer rewrite if the hook resolves another endpoint.
+            const state = routingState()
+            const previous = state.active
+            const route: NonNullable<typeof state.active> = {
+                prefix,
+                widget: path.indexOf(widgetPath) === 0,
+                shareExclusion: false,
+            }
+            state.active = route
+            try {
+                rewrittenUrl = rewriteRequestPath(input).toString()
+            } finally {
+                state.active = previous
+            }
+            shareExclusion = route.shareExclusion
+            if (
+                target === 'api' &&
+                route.original &&
+                route.encoded &&
+                route.encoded === rewrittenUrl.split(/[?#]/, 1)[0]
+            ) {
+                this._obscuredRoutes ||= new Map()
+                this._obscuredRoutes.set(route.encoded, route.original)
+            }
         }
 
         if (
@@ -122,7 +161,13 @@ export class RequestRouter {
             replayIgnoredPaths.some((ignoredPath) => path.indexOf(ignoredPath) === 0)
         ) {
             const urlKey = this._urlKey(rewrittenUrl)
-            if (urlKey) {
+            if (urlKey && shareExclusion) {
+                // Buffered resource entries outlive config changes and are visible to other SDK copies.
+                // Keep only origin and pathname, never signed queries or one entry per capture.
+                const state = routingState()
+                state.exclusions ||= new Set<string>()
+                state.exclusions.add(urlKey)
+            } else if (urlKey) {
                 const apiHost = this.apiHost
                 let ingestionEndpoints = this._ingestionEndpoints
                 if (
@@ -142,6 +187,9 @@ export class RequestRouter {
     isIngestionEndpoint(url: string): boolean {
         const ingestionEndpoints = this._ingestionEndpoints
         const urlKey = this._urlKey(url)
+        if (urlKey && routingState().exclusions?.has(urlKey)) {
+            return true
+        }
         return (
             ingestionEndpoints?.apiHost === this.apiHost &&
             ingestionEndpoints.rewriteRequestPath === this.instance.config.rewriteRequestPath &&

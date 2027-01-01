@@ -10,6 +10,10 @@ posthog-node, the Node.js backend SDK: server-side capture, identify and local f
 - flag definitions: PostHog servers answer the poller with the flag definitions used for local evaluation
   handler: FeatureFlagsPoller in src/extensions/feature-flags/feature-flags.ts
   trust: posthog-api
+- workload token responses: PostHog's app host answers the token exchange with a short-lived workload token for the poller, or with an error
+  handler: WorkloadTokenSource in src/workload-identity/token-source.ts
+  trust: posthog-api
+  control: none — the token only authenticates the poller's definitions requests, and a reply that is not a token fails the exchange, which leaves loaded definitions in place and retries no later than an hour after
 - flags responses: PostHog servers answer `/flags?v=4` with each flag's typed value, reason and rule metadata, or with the older record when they do not serve v4
   handler: readFlagRecords in src/flags-response.ts
   trust: posthog-api

@@ -1,15 +1,14 @@
-// Card number and SSN detection shared by the browser and React Native autocapture, so both SDKs
-// treat the same string the same way.
+// Card number and SSN detection shared by browser/React Native autocapture and session replay body scrubbing.
 
-// Define the core pattern for matching credit card numbers
-const coreCCPattern = `(4[0-9]{12}(?:[0-9]{3})?)|(5[1-5][0-9]{14})|(6(?:011|5[0-9]{2})[0-9]{12})|(3[47][0-9]{13})|(3(?:0[0-5]|[68][0-9])[0-9]{11})|((?:2131|1800|35[0-9]{3})[0-9]{11})`
+// Matches credit card numbers (Visa 13/16/19, Mastercard 51-55 & 2221-2720, Discover, Amex, Diners, JCB)
 /** @internal Exposed for cross-package use within this SDK; not part of the stable public API. */
-export const anchoredCCRegex = new RegExp(`^(?:${coreCCPattern})$`)
+export const anchoredCCRegex =
+  /^(?:(4[0-9]{12}(?:[0-9]{3}){0,2})|(5[1-5][0-9]{14})|(2(?:22[1-9]|2[3-9][0-9]|[3-6][0-9]{2}|7[01][0-9]|720)[0-9]{12})|(6(?:011|5[0-9]{2})[0-9]{12})|(3[47][0-9]{13})|(3(?:0[0-5]|[68][0-9])[0-9]{11})|((?:2131|1800|35[0-9]{3})[0-9]{11}))$/
 // Visible text can group a card number with any whitespace, such as a non-breaking space.
 const groupedDigitsRegex = /[0-9][0-9\s-]*[0-9]/g
 const digitGroupSeparatorRegex = /([\s-]+)/
 /** @internal Exposed for cross-package use within this SDK; not part of the stable public API. */
-export const maxCCLength = 16
+export const maxCCLength = 19
 // a card number is written in at most 5 groups; more groups means a list of numbers
 const maxCCGroups = 5
 const uuidLength = 36
@@ -20,10 +19,9 @@ const uuidLength = 36
  */
 export const maxCheckedElementValueLength = 100000
 
-// Define the core pattern for matching SSNs with optional dashes
-const coreSSNPattern = `\\d{3}-?\\d{2}-?\\d{4}`
+// Matches US SSNs with optional dashes
 /** @internal Exposed for cross-package use within this SDK; not part of the stable public API. */
-export const anchoredSSNRegex = new RegExp(`^(${coreSSNPattern})$`)
+export const anchoredSSNRegex = /^(\d{3}-?\d{2}-?\d{4})$/
 
 /** @internal Exposed for cross-package use within this SDK; not part of the stable public API. */
 export function passesLuhnCheck(value: string): boolean {
@@ -98,8 +96,105 @@ export function removeCreditCardNumbers(text: string): string {
 }
 
 /**
- * Whether a value is shaped like a card number as a whole, or holds one in its digit groups.
+ * Whether a value is a Luhn-valid card number as a whole, or holds one in its digit groups.
  * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
  */
-export const containsAnyCreditCardNumber = (value: string): boolean =>
-  anchoredCCRegex.test(value.replace(/[- ]/g, '')) || removeCreditCardNumbers(value) !== value
+export const containsAnyCreditCardNumber = (value: string): boolean => {
+  const compact = value.replace(/[- ]/g, '')
+  return (anchoredCCRegex.test(compact) && passesLuhnCheck(compact)) || removeCreditCardNumbers(value) !== value
+}
+
+const networkCCLengths = [19, 16, 15, 14, 13]
+
+function isAsciiDigit(code: number): boolean {
+  return code >= 48 && code <= 57
+}
+
+function isAsciiIdentifier(code: number): boolean {
+  return isAsciiDigit(code) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95
+}
+
+// Network bodies exclude invalid SSN/ITIN groups and candidates within longer digit runs.
+const networkSSNCandidateRegex = /(^|[^0-9])((?!000|666)[0-9]{3}-?(?!00)[0-9]{2}-?(?!0000)[0-9]{4})(?=$|([^0-9]))/g
+const identifierCharacterRegex = /[0-9A-Za-z_]/
+
+/**
+ * Checks whether free-form text (such as a captured network body) contains a Luhn-valid payment
+ * card number inside a delimited digit/space/hyphen run.
+ * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
+ */
+export function containsCreditCardNumberInText(value: string): boolean {
+  const len = value.length
+  let i = 0
+
+  // Scans runs matching (^|[^0-9A-Za-z_])([0-9][0-9 -]*[0-9])(?=$|[^0-9A-Za-z_]) in one pass to avoid CodeQL js/polynomial-redos backtracking.
+  while (i < len) {
+    if (!isAsciiDigit(value.charCodeAt(i)) || (i > 0 && isAsciiIdentifier(value.charCodeAt(i - 1)))) {
+      i++
+      continue
+    }
+
+    let j = i
+    let lastValidEnd = -1
+    while (j < len) {
+      const code = value.charCodeAt(j)
+      if (isAsciiDigit(code)) {
+        if (j + 1 === len || !isAsciiIdentifier(value.charCodeAt(j + 1))) {
+          lastValidEnd = j
+        }
+      } else if (code !== 32 && code !== 45) {
+        break
+      }
+      j++
+    }
+
+    if (lastValidEnd > i) {
+      const candidate = value.slice(i, lastValidEnd + 1).replace(/[- ]/g, '')
+
+      for (let start = 0; start < candidate.length; start++) {
+        for (const length of networkCCLengths) {
+          const end = start + length
+          if (end <= candidate.length) {
+            const possibleCardNumber = candidate.slice(start, end)
+            if (anchoredCCRegex.test(possibleCardNumber) && passesLuhnCheck(possibleCardNumber)) {
+              return true
+            }
+          }
+        }
+      }
+    }
+
+    i = j
+  }
+
+  return false
+}
+
+/**
+ * Checks whether free-form text (such as a captured network body) contains a structurally valid
+ * US SSN/ITIN outside longer digit runs and identifier/UUID fragments.
+ * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
+ */
+export function containsSSNInText(value: string): boolean {
+  networkSSNCandidateRegex.lastIndex = 0
+  let match: RegExpExecArray | null
+
+  while ((match = networkSSNCandidateRegex.exec(value))) {
+    const characterBefore = match[1]
+    const characterAfter = match[3]
+
+    // UUID fragments and similar identifiers have identifier characters on both sides.
+    if (
+      characterBefore &&
+      characterAfter &&
+      identifierCharacterRegex.test(characterBefore) &&
+      identifierCharacterRegex.test(characterAfter)
+    ) {
+      continue
+    }
+
+    return true
+  }
+
+  return false
+}

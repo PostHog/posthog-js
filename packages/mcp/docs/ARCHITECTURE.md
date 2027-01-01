@@ -324,9 +324,15 @@ Callers never hand-write the `$groups` key.
 
 ### Customer-defined properties
 
-The `eventProperties` callback returns key/value pairs that are **spread flat at the top level of the PostHog event properties**, alongside the `$mcp_*` keys. They can therefore override built-in `$mcp_*` keys — intentional, so customers can backfill missing context. Values must be JSON-serializable; the SDK does not validate keys or values beyond truncation.
+The `eventProperties` callback returns key/value pairs that are **spread flat at the top level of the PostHog event properties**, alongside the `$mcp_*` keys. `resultProperties` adds properties derived from a tool's result to that `$mcp_tool_call` event the same way, and wins over `eventProperties` on the same key.
 
-`resultProperties` adds properties derived from a tool's result to that `$mcp_tool_call` event the same way. Its JSDoc in `src/types.ts` has the details.
+Both go through `captureHostProperties` (`src/extensions/host-properties.ts`), which follows the spec's "Host properties" requirement:
+
+- Keys the SDK owns are dropped unread: any starting with `$mcp_` or `$exception_`, and `$session_id`, `$set`, `$groups`, `$process_person_profile`, `$debug_images`, `$cymbal_errors`. A host sets `$set` and `$groups` through `identify`, person processing through `eventOptions`, and changes the rest in `beforeSend`, which runs after them.
+- A return that is not a key-value object (an array, a string) is a logged failure and adds nothing. A dropped SDK-owned key is named to the `logger`, once per call.
+- Values get the entry and nesting limits, then the credential passes `$mcp_response` gets without the random-key check (`redactRandomSecrets`), and not the personal-data pass. The host chose these values, and that check reads ids such as a Clerk `user_…` as keys; the spec lists it as a SHOULD. They count toward the event size bound: `truncateToSize` cuts their long strings, and drops their largest entries when the event still does not fit, for example with many short nested values.
+
+Their JSDoc in `src/types.ts` has the caller-facing details.
 
 ### Customer-defined options
 
@@ -348,7 +354,7 @@ The `posthog-node` client is **not** an option — it is the required positional
 | `intentFallback`             | —                                                                                              | Consumer-supplied callback returning a `$mcp_intent` string when the client didn't pass a `context` argument. SDK does no inference.                                                                                                                                         |
 | `identify`                   | —                                                                                              | Per-request callback returning `{ distinctId, properties?, groups? } \| null` — posthog-node's `identify` shape. `properties` → `$set`, `groups` → `$groups`.                                                                                                                |
 | `beforeSend`                 | —                                                                                              | `(event) => event \| null \| undefined` (sync or async), matching posthog-node. Runs on each fully-built payload right before `posthog.capture()` — once per emitted event, including the `$exception` sibling. Return nullish (or throw) to drop that event.                |
-| `eventProperties`            | —                                                                                              | Freeform JSON, spread flat.                                                                                                                                                                                                                                                  |
+| `eventProperties`            | —                                                                                              | Key-value object, spread flat; SDK-owned keys ignored.                                                                                                                                                                                                                       |
 | `resultProperties`           | —                                                                                              | `({ toolName, result, request }) => properties`, synchronous. Merged into that `$mcp_tool_call` event after `eventProperties`.                                                                                                                                               |
 | `eventOptions`               | none                                                                                           | Per-request callback returning posthog-node per-event options                                                                                                                                                                                                                |
 
@@ -548,6 +554,7 @@ The SDK does **not**: call an LLM, inspect tool arguments, build heuristics, or 
 | High-level `McpServer` wrapping (thin adapter over `instrumentation`) | `src/extensions/instrument-highlevel.ts`                                                                      |
 | Low-level `Server` wrapping (thin adapter over `instrumentation`)     | `src/extensions/instrument-lowlevel.ts`                                                                       |
 | Intent resolution (context arg + fallback)                            | `src/extensions/intent.ts`                                                                                    |
+| Host properties (`eventProperties`, `resultProperties`)               | `src/extensions/host-properties.ts`                                                                           |
 | Identity cache + identify dispatch                                    | `src/extensions/internal.ts`                                                                                  |
 | Session id derivation & timeout                                       | `src/extensions/session.ts`, `src/extensions/ids.ts`                                                          |
 | Self-encoded session tokens (`Mcp-Session-Id`)                        | `src/extensions/session-token.ts`                                                                             |

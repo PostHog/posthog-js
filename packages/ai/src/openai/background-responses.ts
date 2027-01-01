@@ -1,5 +1,5 @@
-import { Stream } from 'openai/streaming'
 import type { Response, ResponseStreamEvent } from 'openai/resources/responses/responses'
+import { sdkStreamFactory } from '../stream'
 import { isTerminalResponse } from './utils'
 
 export function isPendingBackgroundResponse(
@@ -66,12 +66,15 @@ export class BackgroundResponseTracker<Context> {
  * response; an interrupted or nonterminal stream may be followed by another
  * retrieval while the background job continues.
  */
-export function wrapBackgroundResponseStream<Context>(
-  stream: Stream<ResponseStreamEvent>,
+export function wrapBackgroundResponseStream<
+  Context,
+  StreamType extends AsyncIterable<ResponseStreamEvent> & { controller?: AbortController },
+>(
+  stream: StreamType,
   responseID: string,
   tracker: BackgroundResponseTracker<Context>,
   captureTerminalResponse: (response: Response, context: Context) => Promise<void>
-): Stream<ResponseStreamEvent> {
+): StreamType {
   async function* inspectStream(): AsyncGenerator<ResponseStreamEvent> {
     for await (const event of stream) {
       if ('response' in event && isTerminalResponse(event.response)) {
@@ -86,5 +89,5 @@ export function wrapBackgroundResponseStream<Context>(
     }
   }
 
-  return new Stream(() => inspectStream(), stream.controller)
+  return sdkStreamFactory(stream)(() => inspectStream(), stream.controller ?? new AbortController())
 }

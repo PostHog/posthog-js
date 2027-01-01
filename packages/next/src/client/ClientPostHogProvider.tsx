@@ -10,32 +10,9 @@ import {
     isUsableClientProjectToken,
     resolveClientOptions,
     resolveProjectToken,
+    withDefaultTracingHeaders,
     type ProjectTokenOptions,
 } from '../shared/config.js'
-
-function hasTracingHeadersConfig(options?: Partial<PostHogConfig>): boolean {
-    return (
-        !isUndefined(options?.tracing_headers) ||
-        !isUndefined(options?.addTracingHeaders) ||
-        !isUndefined(options?.__add_tracing_headers)
-    )
-}
-
-function withDefaultTracingHeaders(options: Partial<PostHogConfig>): Partial<PostHogConfig> {
-    if (typeof window === 'undefined' || hasTracingHeadersConfig(options)) {
-        return options
-    }
-
-    const hostname = window.location.hostname
-    if (!hostname) {
-        return options
-    }
-
-    return {
-        ...options,
-        tracing_headers: [hostname],
-    }
-}
 
 type PendingProviderInit = {
     projectToken: string

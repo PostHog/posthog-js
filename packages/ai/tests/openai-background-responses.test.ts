@@ -1,5 +1,5 @@
 import PostHogOpenAI from '../src/openai'
-import { PostHogAzureOpenAI } from '../src/openai/azure'
+import { PostHogAzureOpenAI } from '../src/openai/legacy'
 import { BackgroundResponseTracker } from '../src/openai/background-responses'
 
 const responseID = 'resp_background_test'
@@ -371,7 +371,7 @@ describe.each(providerCases)('$provider background Responses', ({ provider, crea
   test('returns the upstream retrieve promise unchanged for untracked responses', () => {
     const posthog = createPostHogMock()
     const client = createClient(vi.fn(), posthog)
-    const upstreamPrototype = Object.getPrototypeOf(Object.getPrototypeOf(client.responses))
+    const upstreamPrototype = Object.getPrototypeOf(client.responses)
     const upstreamRetrieve = upstreamPrototype.retrieve
     const upstreamPromise = { marker: 'upstream-promise' } as any
     upstreamPrototype.retrieve = () => upstreamPromise

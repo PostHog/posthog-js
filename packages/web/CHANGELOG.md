@@ -1,5 +1,26 @@
 # posthog-js-lite
 
+## 4.15.0
+
+### Minor Changes
+
+- [#6411](https://github.com/PostHog/posthog-js/pull/6411) [`e37b5ad`](https://github.com/PostHog/posthog-js/commit/e37b5ad97d62ecd1162826c4a98f0858a5c68c30) Thanks [@haacked](https://github.com/haacked)! - Keep the properties a project's test-account filter reads on minimal `$feature_flag_called` events, from the keep list in `/flags` responses and local-evaluation definitions.
+  (2026-12-30)
+
+### Patch Changes
+
+- Updated dependencies [[`e37b5ad`](https://github.com/PostHog/posthog-js/commit/e37b5ad97d62ecd1162826c4a98f0858a5c68c30)]:
+  - @posthog/core@1.75.0
+
+## 4.14.9
+
+### Patch Changes
+
+- [#6285](https://github.com/PostHog/posthog-js/pull/6285) [`7948d7c`](https://github.com/PostHog/posthog-js/commit/7948d7c019189987db35dc90fe53dd0162e3fcca) Thanks [@josunghoon53](https://github.com/josunghoon53)! - Detect Microsoft Edge on iOS and Android from its `EdgiOS/` and `EdgA/` user agent markers: `$browser` now reports `Microsoft Edge` instead of `Mobile Safari` or `Chrome`, so Mobile Safari and Chrome counts drop for that traffic.
+  (2026-12-23)
+- Updated dependencies [[`7948d7c`](https://github.com/PostHog/posthog-js/commit/7948d7c019189987db35dc90fe53dd0162e3fcca)]:
+  - @posthog/core@1.74.4
+
 ## 4.14.8
 
 ### Patch Changes

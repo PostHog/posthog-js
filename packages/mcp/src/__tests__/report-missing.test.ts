@@ -102,7 +102,10 @@ describe('reportMissing (get_more_tools virtual tool)', () => {
       const preListResult = await client.request(
         {
           method: 'tools/call',
-          params: { name: GET_MORE_TOOLS, arguments: { value: 'before-list', context: 'Call the real tool' } },
+          params: {
+            name: GET_MORE_TOOLS,
+            arguments: { value: 'before-list', context: 'Call the real tool' },
+          },
         },
         CallToolResultSchema
       )

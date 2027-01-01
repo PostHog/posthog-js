@@ -10,6 +10,7 @@ import {
   endSnapshotCostTracking,
   noteVisibilityChange,
   resetStylesheetLoadTracking,
+  createIgnoreInputFn,
 } from '@posthog/rrweb-snapshot';
 import {
   initObservers,
@@ -422,7 +423,8 @@ function record<T = eventWithTime>(
   }
   // The browser rejects a whole selector list if any part is invalid or
   // unsupported, which would silently record everything it should block or mask.
-  const privacySelectors = { blockSelector, maskTextSelector };
+  const privacySelectors = { blockSelector, maskTextSelector, ignoreSelector };
+  const ignoreInputFn = createIgnoreInputFn(ignoreClass, ignoreSelector);
   for (const [name, selector] of Object.entries(privacySelectors)) {
     if (!selector) continue;
     try {
@@ -732,6 +734,7 @@ function record<T = eventWithTime>(
       maskTextFn,
       maskInputFn,
       selectMaskingFn,
+      ignoreInputFn,
       maskAllElementAttributes,
       maskAttributeFn,
       recordCanvas,
@@ -803,6 +806,7 @@ function record<T = eventWithTime>(
           maskTextFn,
           maskInputFn,
           selectMaskingFn,
+          ignoreInputFn,
           maskAllElementAttributes,
           maskAttributeFn,
           slimDOM: slimDOMOptions,
@@ -1127,8 +1131,7 @@ function record<T = eventWithTime>(
           });
         },
         blockClass,
-        ignoreClass,
-        ignoreSelector,
+        ignoreInputFn,
         maskTextClass,
         maskTextSelector,
         maskInputOptions,

@@ -92,6 +92,9 @@ tableOfContents:
   - value: "Remote config"
     url: remote-config
     depth: 0
+  - value: "Workload identity"
+    url: workload-identity
+    depth: 0
   - value: "SDK utils"
     url: sdk-utils
     depth: 0
@@ -235,6 +238,19 @@ const client = new PostHog('<ph_project_api_key>', {
 const client = new PostHog('<ph_project_api_key>', {
   host: 'https://us.i.posthog.com',
   secretKey: 'phs_...',
+})
+```
+
+```ts
+// With workload identity for local evaluation: no stored secret key
+import { PostHog, fileSubjectToken } from 'posthog-node'
+
+const client = new PostHog('<ph_project_api_key>', {
+  host: 'https://us.i.posthog.com',
+  workloadIdentity: {
+    projectId: 12345,
+    subjectToken: fileSubjectToken('/var/run/secrets/posthog/token'),
+  },
 })
 ```
 
@@ -2741,7 +2757,7 @@ await client.shutdown(5000)
 
 > **unregister**(`property`): `Promise`\<`void`\>
 
-Remove a property added with `register()`.
+Remove a property added with `register()` or the `superProperties` option.
 
 #### Parameters
 
@@ -2901,6 +2917,183 @@ config flag, versus `429` or `5xx` when the request should be tried again later.
 | <a id="flagkey"></a> `flagKey` | `readonly` | `string` | `undefined` | The key of the flag whose payload was requested. | - |
 | <a id="name-3"></a> `name` | `public` | `string` | `'RemoteConfigPayloadError'` | - | `Error.name` |
 | <a id="statuscode-1"></a> `statusCode` | `readonly` | `number` | `undefined` | The HTTP status PostHog answered with. | - |
+
+## Workload identity
+
+### `WorkloadIdentityError`
+
+A failed workload token exchange.
+
+Flag evaluation and background polling never throw it. It reaches `workloadIdentity.onExchange` and
+the logs, and the client's `error` event when a definitions refresh was skipped because of it.
+It never contains the platform's token or the PostHog token.
+
+#### Extends
+
+- `Error`
+
+#### Constructors
+
+##### Constructor
+
+> **new WorkloadIdentityError**(`params`): `WorkloadIdentityError`
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `params` | `WorkloadIdentityErrorParams` |
+
+###### Returns
+
+`WorkloadIdentityError`
+
+#### Properties
+
+| Property | Modifier | Type | Default value | Description | Overrides |
+| ------ | ------ | ------ | ------ | ------ | ------ |
+| <a id="code-1"></a> `code` | `readonly` | `string` | `undefined` | PostHog's `error_code`, or its OAuth `error` when it sent no `error_code`, unchanged, so it can be a code not listed here. When PostHog sent neither, it is one of the client's own codes: - `subject_token_unavailable`: the token source failed, timed out, or returned an empty token. - `network_error`: the exchange request got no response, for example because it timed out. - `rate_limited`: PostHog answered 429. - `server_error`: PostHog answered 5xx, or 200 with a body the client can't read. - `exchange_rejected`: PostHog refused the exchange with another status. | - |
+| <a id="details"></a> `details` | `readonly` | `Record`\<`string`, `unknown`\> | `undefined` | The other fields of PostHog's error response, such as the link that approves a pending request. Any token in them is redacted. | - |
+| <a id="name-4"></a> `name` | `public` | `string` | `'WorkloadIdentityError'` | - | `Error.name` |
+| <a id="statuscode-2"></a> `statusCode?` | `readonly` | `number` | `undefined` | The HTTP status of the exchange response, when there was one. | - |
+| <a id="terminal"></a> `terminal` | `readonly` | `boolean` | `undefined` | Whether PostHog refused the exchange with a status other than 200, 429 or 5xx, so retrying soon won't help until something changes, such as a trusted workload. The client retries a terminal failure every 5 minutes, a 429 after its `Retry-After`, and any other failure with exponential backoff up to 5 minutes. | - |
+
+### `fileSubjectToken`
+
+> **fileSubjectToken**(`path`): `SubjectTokenSource`
+
+A token source that reads the platform's OIDC token from the file at `path`, for `workloadIdentity`.
+
+It reads the file on every exchange and trims surrounding whitespace, so a token the platform rotates in place is
+always current. It ignores the audience, because the platform writes the token with the audience set in the
+deployment, such as a Kubernetes projected volume's `audience`.
+
+#### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `path` | `string` | The token file, such as `/var/run/secrets/posthog/token` |
+
+#### Returns
+
+`SubjectTokenSource`
+
+#### Example
+
+```ts
+import { PostHog, fileSubjectToken } from 'posthog-node'
+
+const client = new PostHog('phc_...', {
+  host: 'https://us.i.posthog.com',
+  workloadIdentity: {
+    projectId: 12345,
+    subjectToken: fileSubjectToken('/var/run/secrets/posthog/token'),
+  },
+})
+```
+
+### `gcpSubjectToken`
+
+> **gcpSubjectToken**(): `SubjectTokenSource`
+
+A token source that gets an identity token for the workload's default service account from the Google Cloud
+metadata server, for `workloadIdentity`. It works on Compute Engine, Cloud Run, Cloud Functions and GKE.
+
+#### Returns
+
+`SubjectTokenSource`
+
+#### Example
+
+```ts
+import { PostHog, gcpSubjectToken } from 'posthog-node'
+
+const client = new PostHog('phc_...', {
+  host: 'https://us.i.posthog.com',
+  workloadIdentity: { projectId: 12345, subjectToken: gcpSubjectToken() },
+})
+```
+
+### `SubjectTokenSource`
+
+> **SubjectTokenSource** = (`audience`, `signal?`) => `string` \| `Promise`\<`string`\>
+
+Returns a fresh OIDC token from the platform the app runs on, issued for `audience`: the exchange host,
+such as `https://us.posthog.com`. The client calls it on every exchange and never caches the result.
+Throw, or reject the promise, to report a failure.
+
+`signal` aborts when the exchange times out or the client shuts down. Pass it to any request the source makes, so
+that a stalled one doesn't keep the process running.
+
+#### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `audience` | `string` |
+| `signal?` | `AbortSignal` |
+
+#### Returns
+
+`string` \| `Promise`\<`string`\>
+
+### `WorkloadExchangeEvent`
+
+> **WorkloadExchangeEvent** = \{ `error?`: `undefined`; `expiresAt`: `Date`; `nextRetry?`: `undefined`; \} \| \{ `error`: `WorkloadIdentityError`; `expiresAt?`: `undefined`; `nextRetry`: `Date`; \}
+
+The outcome of one workload token exchange. `error` is set only when it failed.
+
+#### Union Members
+
+##### Type Literal
+
+\{ `error?`: `undefined`; `expiresAt`: `Date`; `nextRetry?`: `undefined`; \}
+
+| Name | Type | Description |
+| ------ | ------ | ------ |
+| `error?` | `undefined` | - |
+| `expiresAt` | `Date` | When the new PostHog token expires. |
+| `nextRetry?` | `undefined` | - |
+
+***
+
+##### Type Literal
+
+\{ `error`: `WorkloadIdentityError`; `expiresAt?`: `undefined`; `nextRetry`: `Date`; \}
+
+| Name | Type | Description |
+| ------ | ------ | ------ |
+| `error` | `WorkloadIdentityError` | Why the exchange failed. |
+| `expiresAt?` | `undefined` | - |
+| `nextRetry` | `Date` | The earliest time the client exchanges again. |
+
+### `WorkloadIdentity`
+
+Fetches local evaluation flag definitions with a short-lived PostHog token instead of a stored `secretKey`.
+
+The client exchanges the OIDC token the platform issues to the workload, such as a Kubernetes projected
+service account token, for a PostHog token, and refreshes it before it expires. An organization admin must add
+a trusted workload that matches the workload. A failed exchange never stops flag evaluation: the client keeps the
+definitions it has, keeps using its current token until that expires, and retries.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-allowhttp"></a> `allowHttp?` | `boolean` | Allows an `http` exchange host, such as `http://localhost:8010` during local development. The platform's token then travels unencrypted. It doesn't cover the client's `host`, whose scheme isn't checked. **Default** `false` |
+| <a id="property-exchangehost"></a> `exchangeHost?` | `string` | The PostHog app host that exchanges tokens, such as `https://posthog.example.com`. The token source gets a token for this audience. Defaults to the client's `appHost`, or to the app host of a PostHog Cloud `host`. Set one of the two when `host` is not PostHog Cloud, such as an ingestion proxy, which must not receive the platform's token. Flag definitions requests still go to `host`, with the short-lived PostHog token, so use an `https` `host` that you trust with it. `exchangeHost` must be an origin without credentials, a path, a query or a fragment. |
+| <a id="property-onexchange"></a> `onExchange?` | (`event`) => `void` | Called after every exchange with its outcome, for logs and metrics. It never receives a token. An error it throws is logged and changes nothing else. |
+| <a id="property-projectid"></a> `projectId` | `string` \| `number` | The ID of the PostHog project the token is for, as a positive integer or a string of digits. |
+| <a id="property-subjecttoken"></a> `subjectToken` | `SubjectTokenSource` | Where the platform's OIDC token comes from. Use `fileSubjectToken` for a token the platform writes to a file, `gcpSubjectToken` on Google Cloud, or your own function. |
+
+### `WorkloadIdentityErrorParams`
+
+| Property | Type |
+| ------ | ------ |
+| <a id="property-code-2"></a> `code` | `string` |
+| <a id="property-details"></a> `details?` | `Record`\<`string`, `unknown`\> |
+| <a id="property-message-3"></a> `message` | `string` |
+| <a id="property-statuscode-2"></a> `statusCode?` | `number` |
+| <a id="property-terminal"></a> `terminal?` | `boolean` |
 
 ## SDK utils
 
@@ -3116,7 +3309,7 @@ await client.registerOptions({ cookieless_mode: true })
 
 > **unregisterOptions**(`key`): `Promise`\<`void`\>
 
-Remove an option added with `registerOptions()`.
+Remove an option added with `registerOptions()` or the `superOptions` option.
 
 #### Parameters
 
@@ -4106,7 +4299,8 @@ providers and older Node SDKs can continue to read the same cache.
 | <a id="property-flags"></a> `flags` | `PostHogFeatureFlag`[] | Array of feature flag definitions |
 | <a id="property-group_type_mapping"></a> `group_type_mapping?` | `Record`\<`string`, `string`\> | Mapping of group type index to group name, using the flag-definitions endpoint's field name. |
 | <a id="property-grouptypemapping"></a> `groupTypeMapping` | `Record`\<`string`, `string`\> | Legacy alias for group_type_mapping, retained for existing providers and cache readers. |
-| <a id="property-minimal_flag_called_events"></a> `minimal_flag_called_events?` | `boolean` | Server-controlled gate for minimal `$feature_flag_called` events, from the top-level `minimal_flag_called_events` field of the flag-definitions payload. If neither this field nor its legacy alias is present, full events are sent. |
+| <a id="property-minimal_flag_called_events"></a> `minimal_flag_called_events?` | `boolean` | Server-controlled gate for minimal `$feature_flag_called` events, from the top-level `minimal_flag_called_events` field of the flag-definitions payload. If this field, its legacy alias and `minimal_flag_called_events_keep` are all absent, full events are sent. |
+| <a id="property-minimal_flag_called_events_keep"></a> `minimal_flag_called_events_keep?` | `string`[] | Event property keys that minimal `$feature_flag_called` events keep when the event has them, from the top-level `minimal_flag_called_events_keep` field of the flag-definitions payload. A non-empty list also turns minimal events on. Absent when the payload had no list. |
 | <a id="property-minimalflagcalledevents"></a> `minimalFlagCalledEvents?` | `boolean` | Legacy alias for minimal_flag_called_events. |
 | <a id="property-property_matching_version"></a> `property_matching_version?` | `number` | Top-level definitions matching version; absent in older caches means legacy matching. |
 | <a id="property-propertymatchingversion"></a> `propertyMatchingVersion?` | `number` | Legacy alias for property_matching_version. |
@@ -4128,7 +4322,7 @@ and how they're cached (Redis, database, filesystem, etc.).
 
 This interface is designed for server-side environments where multiple workers
 need to share flag definitions and coordinate fetching to reduce API calls.
-Without a secretKey or personalApiKey, instances are cache-only readers: each refresh
+Without a secretKey, personalApiKey or workloadIdentity, instances are cache-only readers: each refresh
 reads cached definitions without calling shouldFetchFlagDefinitions or publishing data.
 Instances with a credential coordinate fetching and publish fresh definitions.
 
@@ -4188,7 +4382,7 @@ Retrieve cached flag definitions.
 Called when the poller is refreshing in-memory flag definitions. If this returns undefined, null or
 malformed data, throws an error, or returns an async result that does not settle within 10 seconds, the
 poller will fetch fresh data from the PostHog API if no flag definitions are in memory and a
-secretKey or personalApiKey is configured. Otherwise, existing in-memory definitions are
+secretKey, personalApiKey or workloadIdentity is configured. Otherwise, existing in-memory definitions are
 retained until the next refresh.
 
 ###### Returns
@@ -4234,7 +4428,7 @@ if storage backend is unavailable (error will be logged)
 
 Determines whether this instance should fetch new flag definitions.
 
-Called only when a secretKey or personalApiKey is configured. Cache-only readers
+Called only when a secretKey, personalApiKey or workloadIdentity is configured. Cache-only readers
 skip this method and read cached definitions directly on each refresh.
 Use this to implement distributed coordination (e.g., via distributed locks)
 to ensure only one credentialed instance fetches at a time in a multi-worker setup.
@@ -5627,7 +5821,7 @@ Supports multiple formats:
 | <a id="has_experiment"></a> `has_experiment?` | `boolean` | Whether the flag is linked to an experiment. Absent when the server does not report it. |
 | <a id="id"></a> `id` | `number` | - |
 | <a id="key-2"></a> `key` | `string` | - |
-| <a id="name-4"></a> `name` | `string` | - |
+| <a id="name-5"></a> `name` | `string` | - |
 | <a id="rollout_percentage-1"></a> `rollout_percentage` | `null` \| `number` | - |
 
 ### `PostHogFetchBodyBytes`
@@ -5688,7 +5882,8 @@ Supports multiple formats:
 | `featureFlagPayloads` | `object` | - |
 | `featureFlags` | `object` | - |
 | `flags` | `object` | - |
-| `minimalFlagCalledEvents?` | `boolean` | Server-controlled gate for minimal `$feature_flag_called` events. `true` only when the project opted in; omitted otherwise. Absence always means full events. |
+| `minimalFlagCalledEvents?` | `boolean` | Server-controlled gate for minimal `$feature_flag_called` events. `true` only when the project opted in; omitted otherwise. Without this field or a non-empty `minimalFlagCalledEventsKeep`, full events are sent. |
+| `minimalFlagCalledEventsKeep?` | `string`[] | Event property keys that minimal `$feature_flag_called` events keep when the event has them. A non-empty list also turns minimal events on. The server sends it in place of `minimalFlagCalledEvents` when the project's test-account filter reads event properties. |
 | `quotaLimited?` | `string`[] | - |
 | `requestId?` | `string` | - |
 | `sessionRecording?` | `boolean` \| \{\[`key`: `string`\]: `JsonType`; \} | - |
@@ -5737,7 +5932,7 @@ differently for cellular cost vs tab-suspension behavior).
 | `__preview_capture_bot_pageviews?` | `boolean` | **Deprecated** Use `__previewCaptureBotPageviews` instead. This property will be removed in the next major version. |
 | `__previewCaptureBotPageviews?` | `boolean` | PREVIEW - MAY CHANGE WITHOUT WARNING - DO NOT USE IN PRODUCTION Enables collection of bot traffic as $bot_pageview events instead of dropping them. When enabled, events with a $raw_user_agent property that matches the bot detection list will have their $pageview event renamed to $bot_pageview. To use this feature, pass the user agent in event properties: `client.capture({ distinctId: 'user_123', event: '$pageview', properties: { $raw_user_agent: req.headers['user-agent'] } })` |
 | `aiTraceSampleRate?` | `number` | Keeps this fraction (0 to 1) of AI traces and drops the rest, deciding per `$ai_trace_id` so every event in a trace is kept or dropped together. Applies to events whose name starts with `$ai_` and that carry a non-blank string `$ai_trace_id`, including one from `withContext()` or `register()`, on every capture method and the `@posthog/ai` integrations. Other events (including `$exception` events from `@posthog/ai`) and AI events without a string trace id are always sent. The `@posthog/ai` OpenTelemetry span processor and exporter are not sampled. Sampling runs before feature flag evaluation and `beforeSend`, so a dropped event makes no `/flags` request and the hook never sees it. `captureAi()` still returns the event's uuid, and `prepareEventMessage()` rejects with `null`. Kept events get `$ai_trace_sample_rate` set to this rate; a rate of 1 turns sampling off and adds no property. PostHog does not yet scale counts or costs by it. When unset, `POSTHOG_AI_TRACE_SAMPLE_RATE` is read. A value that is not a number from 0 to 1 logs one warning and turns sampling off. **Default** `undefined (no sampling)` |
-| `appHost?` | `string` | Your PostHog app host, such as `https://posthog.example.com`. `emails.send` sends there. Needed only when `host` is not PostHog Cloud, for example a reverse proxy, which must not receive the secret key. On PostHog Cloud, the client derives `https://us.posthog.com` or `https://eu.posthog.com` from `host`. When `host` is not PostHog Cloud and `appHost` is not set, every `posthog.emails` call fails with `missing_app_host` and sends nothing. A self-hosted PostHog needs a version from 2026-11-18 or later, and an older one answers email calls with a 404. With `enableLocalEvaluation` on, the client polls flag definitions from `host` with `secretKey`, and `getRemoteConfigPayload()` always sends `secretKey` to `host`. When `host` is a proxy that must not see the key, set `enableLocalEvaluation: false` and don't call `getRemoteConfigPayload()` on this client. |
+| `appHost?` | `string` | Your PostHog app host, such as `https://posthog.example.com`. `emails.send` sends there, and `workloadIdentity` exchanges its tokens there unless it sets `exchangeHost`. Needed only when `host` is not PostHog Cloud, for example a reverse proxy, which must not receive the secret key. On PostHog Cloud, the client derives `https://us.posthog.com` or `https://eu.posthog.com` from `host`. When `host` is not PostHog Cloud and `appHost` is not set, every `posthog.emails` call fails with `missing_app_host` and sends nothing. A self-hosted PostHog needs a version from 2026-11-18 or later, and an older one answers email calls with a 404. With `enableLocalEvaluation` on, the client polls flag definitions from `host` with `secretKey`, and `getRemoteConfigPayload()` always sends `secretKey` to `host`. When `host` is a proxy that must not see the key, set `enableLocalEvaluation: false` and don't call `getRemoteConfigPayload()` on this client. |
 | `before_send?` | `BeforeSendFn` \| `BeforeSendFn`[] | **Deprecated** Use `beforeSend` instead. This property will be removed in the next major version. |
 | `beforeSend?` | `BeforeSendFn` \| `BeforeSendFn`[] | Allows modification or dropping of events before they're sent to PostHog. If an array is provided, the functions are run in order. If a function returns null, the event will be dropped. **Remarks** The hook gets a copy of the finished event: the event's own values, then the values filled from context, `register()` and `registerOptions()`, then the values the SDK adds (such as `$is_server`, `$geoip_disable`, feature flag properties and `options.process_person_profile`). It has the final say: it can change or remove any of them, and nothing is added after it. Set `$geoip_disable` in `properties` to change GeoIP; the `disableGeoip` and `groups` fields are already applied to the properties it sees. On `$identify`, `$create_alias`, `$merge_dangerously`, `$groupidentify`, `$set` and `$set_once` events it sees `options.process_person_profile` and no `$process_person_profile` property. Those events get their default from the event name the call used, so a hook that renames an event to one of them must set `options.process_person_profile` itself. |
 | `captureAiCompression?` | `"none"` \| `"gzip"` \| `"deflate"` \| `"zstd"` | How `captureAi` requests compress their body, with the same values as `captureCompression`. It does not read `captureCompression` or `disableCompression`. **Default** `'gzip'` |
@@ -5757,7 +5952,7 @@ differently for cellular cost vs tab-suspension behavior).
 | `emailRequestTimeoutMs?` | `number` | Timeout in milliseconds for each `posthog.emails` request: a send, a status read, a preferences change, or one attachment upload. Raise it when large files upload slowly. Rendering a `react` element has the same limit. `shutdown()` doesn't wait past its own timeout for a request still in flight, so keep this below the shutdown timeout, 30 seconds by default. **Default** `15000` |
 | `enableExceptionAutocapture?` | `boolean` | Attach process `uncaughtException` and `unhandledRejection` listeners to capture unhandled errors automatically. **Default** `false` |
 | `enableFullAiCapture?` | `boolean` | Capture full AI content: PostHog AI wrapper events route through the dedicated AI capture endpoint, skip string truncation, and pass media (base64 / data URIs) through unredacted. Privacy mode always wins. When this client is passed as `client` to `@posthog/ai`'s `PostHogSpanProcessor` for the same project, it also keeps base64 media in the OpenTelemetry spans that processor exports. Defaults to false. |
-| `enableLocalEvaluation?` | `boolean` | Whether to poll feature flag definitions for local evaluation when `secretKey`, `personalApiKey`, or `flagDefinitionCacheProvider` is set. Set to `false` when `secretKey` is only for `getRemoteConfigPayload()` or `emails`. **Default** `true` |
+| `enableLocalEvaluation?` | `boolean` | Whether to poll feature flag definitions for local evaluation when `secretKey`, `personalApiKey`, `workloadIdentity`, or `flagDefinitionCacheProvider` is set. Set to `false` when `secretKey` is only for `getRemoteConfigPayload()` or `emails`. **Default** `true` |
 | `evaluationContexts?` | readonly `string`[] | Evaluation contexts for feature flags. When set, only feature flags that have at least one matching evaluation tag will be evaluated for this SDK instance. Feature flags with no evaluation tags will always be evaluated. Examples: ['production', 'backend', 'api'] **Default** `undefined` |
 | `evaluationEnvironments?` | readonly `string`[] | Evaluation environments for feature flags. **Deprecated** Use evaluationContexts instead. This property will be removed in a future version. |
 | `featureFlagsLogWarnings?` | `boolean` | Controls whether `FeatureFlagEvaluations` filter helpers (`onlyAccessed()` and `only()`) log warnings when their input is unexpected — for example, calling `onlyAccessed()` before accessing any flags, or passing unknown keys to `only()`. **Default** `true` |
@@ -5765,7 +5960,7 @@ differently for cellular cost vs tab-suspension behavior).
 | `fetch()?` | (`url`, `options`) => `Promise`\<`PostHogFetchResponse`\> | Custom HTTP transport replacing global `fetch`. Capture requests pass `redirect: 'manual'` and follow up to 5 same-origin `307` or `308` redirects, and a custom `fetch` that follows redirects itself still works. |
 | `fetchRetryCount?` | `number` | How many times HTTP requests are retried. Capture requests use `captureMaxRetries` when it is set. **Default** `3` |
 | `fetchRetryDelay?` | `number` | The delay between HTTP request retries in milliseconds. Capture requests do not use it: see `captureMaxRetries` for their retry waits. **Default** `3000` |
-| `flagDefinitionCacheProvider?` | `FlagDefinitionCacheProvider`\<`FlagDefinitionCacheInput`\> | Optional cache provider for feature flag definitions. Allows custom caching strategies (Redis, database, etc.) for flag definitions in multi-worker environments. If not provided, defaults to in-memory cache. Without a secretKey or personalApiKey, this instance only reads cached definitions on each refresh; it does not call shouldFetchFlagDefinitions or publish definitions. With a credential, it uses the provider's fetch decision to coordinate fetching fresh definitions from PostHog and publishing them to the cache. This enables distributed coordination where only one worker fetches flags while others use cached data, reducing API calls and improving performance. **Example** `import type { FlagDefinitionCacheProvider } from 'posthog-node' class RedisCacheProvider implements FlagDefinitionCacheProvider { // ... implementation } const client = new PostHog('api-key', { flagDefinitionCacheProvider: new RedisCacheProvider(redis) })` |
+| `flagDefinitionCacheProvider?` | `FlagDefinitionCacheProvider`\<`FlagDefinitionCacheInput`\> | Optional cache provider for feature flag definitions. Allows custom caching strategies (Redis, database, etc.) for flag definitions in multi-worker environments. If not provided, defaults to in-memory cache. Without a secretKey, personalApiKey or workloadIdentity, this instance only reads cached definitions on each refresh; it does not call shouldFetchFlagDefinitions or publish definitions. With a credential, it uses the provider's fetch decision to coordinate fetching fresh definitions from PostHog and publishing them to the cache. This enables distributed coordination where only one worker fetches flags while others use cached data, reducing API calls and improving performance. **Example** `import type { FlagDefinitionCacheProvider } from 'posthog-node' class RedisCacheProvider implements FlagDefinitionCacheProvider { // ... implementation } const client = new PostHog('api-key', { flagDefinitionCacheProvider: new RedisCacheProvider(redis) })` |
 | `flushInterval?` | `number` | The interval in milliseconds between periodic flushes **Default** `5000` |
 | `isServer?` | `boolean` | Whether to attach the `$is_server: true` property to every captured event. **Remarks** Defaults to `true` because this SDK is intended for server-side use, where the property lets PostHog distinguish server events from browser and react-native events. Set this to `false` when running the SDK as a client/CLI so the event is attributed to the device OS normally instead of being marked as a server event. When `false`, the `$is_server` property is omitted entirely. A `$is_server` value set on the event, in context or with `register()` wins over this setting. **Default** `true` **Example** `// CLI usage: don't mark events as server-side new PostHog('key', { isServer: false })` |
 | `logs?` | `PostHogLogsConfig` | Configuration for the `posthog.logger` / `posthog.captureLog` logs API. Logs are sent to PostHog Logs as OTLP records, with no OpenTelemetry packages needed. Each record carries the active span's `trace_id` / `span_id` and, inside `withContext`, the `distinctId` and `sessionId`, so logs join back to traces, persons and replays. `serviceName` defaults to the `traces` / `metrics` `serviceName`. **Example** `const client = new PostHog('phc_...', { logs: { serviceName: 'checkout-api' } }) client.logger.info('order placed', { order_id: 'ord_1' })` |
@@ -5781,10 +5976,13 @@ differently for cellular cost vs tab-suspension behavior).
 | `requestTimeout?` | `number` | Timeout in milliseconds for any calls. `captureAi` requests use `captureAiRequestTimeoutMs`. **Default** `10000` |
 | `secretKey?` | `string` | Credential for fetching local feature flag definitions, decrypting remote config and sending email. Accepts either a Personal API Key (`phx_...`) or a Project Secret API Key (`phs_...`). Local evaluation can also use definitions from `flagDefinitionCacheProvider` without this credential. Remote config payload decryption via `getRemoteConfigPayload` still requires it. `emails.send` needs a Project Secret API Key with the `transactional_email:write` scope; set `enableLocalEvaluation: false` when the key is only for email. Prefer this over the deprecated `personalApiKey` option; when both are set, `secretKey` takes precedence. **Example** `const client = new PostHog('phc_...', { secretKey: 'phs_...' })` |
 | `strictLocalEvaluation?` | `boolean` | When enabled, all feature flag evaluations will use local evaluation only, never falling back to server-side evaluation. This prevents unexpected server requests and associated costs when using local evaluation. Flags that cannot be evaluated locally (e.g., those with experience continuity) will return `undefined` instead of making a server request. **Default** `false` |
+| `superOptions?` | `EventOptions` | Capture options added to every event from the moment the client is created. They go into the same store as `registerOptions()`, so a later `registerOptions()` overrides a key and `unregisterOptions()` removes it. Options set on the event or in context win over them. A `$identify`, `$create_alias`, `$merge_dangerously`, `$groupidentify`, `$set` or `$set_once` event whose call leaves `process_person_profile` unset gets `true` instead of a value set here, unless its distinct id is generated. **Example** `new PostHog('<ph_project_api_key>', { superOptions: { cookieless_mode: true } })` |
+| `superProperties?` | `PostHogEventProperties` | Properties added to every event from the moment the client is created. They go into the same store as `register()`, so a later `register()` overrides a key and `unregister()` removes it. Values set on the event or in context win over them. **Example** `new PostHog('<ph_project_api_key>', { superProperties: { environment: 'production' } })` |
 | `traces?` | `TracesConfig` | **`Experimental`** Configuration for distributed tracing (`startSpan` / `withSpan`). Tracing is off until this is set; supplying it is all that's needed to turn it on. Set `serviceName` so spans can be attributed and grouped per service — the product aggregates operations by service and span name. `shutdown()` drains spans that have already ended, within the shutdown timeout; spans still open at that point are discarded. **Example** `const client = new PostHog('phc_...', { traces: { serviceName: 'checkout-api' } }) await client.withSpan('charge', () => stripe.charge(order))` Subject to change in a minor release. |
 | `waitUntil()?` | (`promise`) => `void` | **`Experimental`** Provides the API to extend the lifetime of a serverless invocation until background work (like flushing analytics events) completes after the response is sent. Subject to change in a minor release. **Example** `// Vercel import { waitUntil } from '@vercel/functions' new PostHog('key', { waitUntil })` |
 | `waitUntilDebounceMs?` | `number` | **`Experimental`** Debounce interval in milliseconds for the `waitUntil`-based flush. After the last event is enqueued, the SDK waits this long before flushing. Subject to change in a minor release. **Default** `50` |
 | `waitUntilMaxWaitMs?` | `number` | **`Experimental`** Maximum time in milliseconds to debounce before forcing a flush. Prevents starvation from rapid concurrent captures. Subject to change in a minor release. **Default** `500` |
+| `workloadIdentity?` | `WorkloadIdentity` | Loads local evaluation flag definitions with a short-lived PostHog token instead of a stored `secretKey`. The client gets it by exchanging the OIDC token that the platform issues to the workload, such as a Kubernetes service account token. It can't be combined with `secretKey` or `personalApiKey`, so `getRemoteConfigPayload()` and `emails` are unavailable. Event capture and remote flag evaluation keep using the project API key. The constructor throws on an invalid configuration. A failed exchange never stops flag evaluation. |
 
 ### `PostHogRemoteConfig`
 

@@ -28,9 +28,10 @@ vi.mock('@posthog/react', () => ({
     useFeatureFlagResult: vi.fn(),
     useActiveFeatureFlags: vi.fn(),
     PostHogFeature: vi.fn(() => null),
+    PostHogErrorBoundary: class PostHogErrorBoundary {},
 }))
 vi.mock('posthog-js', () => {
-    const posthog = { __loaded: false, init: vi.fn() }
+    const posthog = { __loaded: false, init: vi.fn(), captureException: vi.fn() }
     return { __esModule: true, default: posthog, posthog }
 })
 vi.mock('posthog-node', () => ({ PostHog: vi.fn() }))
@@ -54,6 +55,7 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
         it.each([
             ['PostHogProvider', 'function'],
             ['PostHogPageView', 'function'],
+            ['PostHogErrorBoundary', 'function'],
             ['createPostHog', 'function'],
             ['postHogMiddleware', 'function'],
             ['DEFAULT_INGEST_PATH', 'string'],
@@ -71,6 +73,7 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
             ['PostHogProvider', 'function'],
             ['postHogMiddleware', 'function'],
             ['PostHogPageView', 'function'],
+            ['PostHogErrorBoundary', 'function'],
             ['DEFAULT_INGEST_PATH', 'string'],
         ])('exposes %s as %s', (name, expectedType) => {
             expect(typeof asRecord(pagesEdge)[name]).toBe(expectedType)
@@ -89,6 +92,8 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
             ['PostHogProvider', 'function'],
             ['ClientPostHogProvider', 'function'],
             ['PostHogPageView', 'function'],
+            ['captureGlobalError', 'function'],
+            ['PostHogErrorBoundary', 'function'],
             ['createPostHog', 'function'],
             ['postHogMiddleware', 'function'],
             ['captureRequestError', 'function'],
@@ -121,6 +126,8 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
             ['withPostHogProxy', 'function'],
             ['ClientPostHogProvider', 'function'],
             ['PostHogPageView', 'function'],
+            ['captureGlobalError', 'function'],
+            ['PostHogErrorBoundary', 'function'],
             ['DEFAULT_INGEST_PATH', 'string'],
         ])('exposes %s as %s', (name, expectedType) => {
             expect(typeof asRecord(indexEdge)[name]).toBe(expectedType)
@@ -210,10 +217,12 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
             ['PostHogProvider', 'function'],
             ['ClientPostHogProvider', 'function'],
             ['PostHogPageView', 'function'],
+            ['captureGlobalError', 'function'],
             ['usePostHog', 'function'],
             ['useFeatureFlag', 'function'],
             ['useActiveFeatureFlags', 'function'],
             ['PostHogFeature', 'function'],
+            ['PostHogErrorBoundary', 'function'],
         ])('exposes %s as %s', (name, expectedType) => {
             expect(typeof asRecord(indexReactServer)[name]).toBe(expectedType)
         })

@@ -1,7 +1,31 @@
-import { isNull } from '@posthog/core'
+import { isNull, isUndefined } from '@posthog/core'
 import type { PostHogConfig } from 'posthog-js'
 import type { PostHogOptions } from 'posthog-node'
 import { DEFAULT_API_HOST } from './constants.js'
+
+function readEnvProjectToken(): string | undefined {
+    try {
+        return process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN
+    } catch {
+        return undefined
+    }
+}
+
+function readEnvLegacyKey(): string | undefined {
+    try {
+        return process.env.NEXT_PUBLIC_POSTHOG_KEY
+    } catch {
+        return undefined
+    }
+}
+
+function readEnvHost(): string | undefined {
+    try {
+        return process.env.NEXT_PUBLIC_POSTHOG_HOST
+    } catch {
+        return undefined
+    }
+}
 
 /**
  * Configuration for the client-side PostHog provider.
@@ -55,8 +79,8 @@ export function getProjectTokenOption({ projectToken, apiKey }: ProjectTokenOpti
 export function resolveProjectToken(projectToken?: unknown, shouldWarn: boolean = true): string | undefined {
     const resolved =
         normalizeConfigValue(projectToken) ??
-        normalizeConfigValue(process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN) ??
-        normalizeConfigValue(process.env.NEXT_PUBLIC_POSTHOG_KEY)
+        normalizeConfigValue(readEnvProjectToken()) ??
+        normalizeConfigValue(readEnvLegacyKey())
     if (!resolved && shouldWarn) {
         // oxlint-disable-next-line no-console
         console.warn(
@@ -77,7 +101,7 @@ const POSTHOG_CLOUD_UI_HOSTS = new Map<string, string>([
 ])
 
 export function resolveHost(host?: unknown): string | undefined {
-    return normalizeConfigValue(host) ?? normalizeConfigValue(process.env.NEXT_PUBLIC_POSTHOG_HOST)
+    return normalizeConfigValue(host) ?? normalizeConfigValue(readEnvHost())
 }
 
 export function resolveHostOrDefault(host?: unknown): string {
@@ -127,7 +151,7 @@ export function resolveUiHost(
         return undefined
     }
 
-    const envHost = normalizeConfigValue(process.env.NEXT_PUBLIC_POSTHOG_HOST)
+    const envHost = normalizeConfigValue(readEnvHost())
     const normalizedUpstream = normalizeConfigValue(upstreamHost)
     const candidateHost =
         (envHost && !envHost.startsWith('/') ? envHost : undefined) ??
@@ -228,5 +252,33 @@ export function resolveClientOptions(
         ...clientOptions,
         ...(host ? { api_host: host } : {}),
         ...(uiHost ? { ui_host: uiHost } : {}),
+    }
+}
+
+function hasTracingHeadersConfig(options?: Partial<PostHogConfig>): boolean {
+    return (
+        !isUndefined(options?.tracing_headers) ||
+        !isUndefined(options?.addTracingHeaders) ||
+        !isUndefined(options?.__add_tracing_headers)
+    )
+}
+
+/**
+ * Adds the current browser hostname to `tracing_headers` unless the caller
+ * already configured tracing headers (including deprecated aliases).
+ */
+export function withDefaultTracingHeaders(options?: Partial<PostHogConfig>): Partial<PostHogConfig> | undefined {
+    if (typeof window === 'undefined' || hasTracingHeadersConfig(options)) {
+        return options
+    }
+
+    const hostname = window.location?.hostname
+    if (!hostname) {
+        return options
+    }
+
+    return {
+        ...options,
+        tracing_headers: [hostname],
     }
 }

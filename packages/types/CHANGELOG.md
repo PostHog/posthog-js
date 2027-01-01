@@ -1,5 +1,15 @@
 # @posthog/types
 
+## 1.430.3
+
+### Patch Changes
+
+- [#6368](https://github.com/PostHog/posthog-js/pull/6368) [`8729a97`](https://github.com/PostHog/posthog-js/commit/8729a9701754635a41c5020ade35e784f7fc3bc5) Thanks [@pauldambra](https://github.com/pauldambra)! - Session replay masks inputs whose `autocomplete` is a password or a one-time code
+  (2026-12-31)
+
+- [#6358](https://github.com/PostHog/posthog-js/pull/6358) [`708a5a8`](https://github.com/PostHog/posthog-js/commit/708a5a81bdb29be556bd4732388c5d86de344e19) Thanks [@pauldambra](https://github.com/pauldambra)! - Session replay masks the value of `ph-ignore-input` fields in snapshots
+  (2026-12-31)
+
 ## 1.430.2
 
 ### Patch Changes

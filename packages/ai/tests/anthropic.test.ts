@@ -1,5 +1,8 @@
 import { PostHog } from 'posthog-node'
 import PostHogAnthropic, { WrappedMessages } from '../src/anthropic'
+import { wrapAnthropic } from '../src/anthropic/wrap'
+import { resetDeprecationWarnings } from '../src/deprecation'
+import { isInstrumented } from '../src/instrument'
 import AnthropicOriginal from '@anthropic-ai/sdk'
 import { Stream as AnthropicStream } from '@anthropic-ai/sdk/streaming'
 import { version } from '../package.json'
@@ -93,6 +96,10 @@ vi.mock('posthog-node', () => {
 vi.mock('@anthropic-ai/sdk', () => {
   // Mock Messages class
   class MockMessages {
+    _client: unknown
+    constructor(client?: unknown) {
+      this._client = client
+    }
     create(..._args: any[]): any {
       /* will be stubbed in tests */
       return undefined
@@ -101,9 +108,11 @@ vi.mock('@anthropic-ai/sdk', () => {
 
   // Mock Anthropic class
   class MockAnthropic {
+    baseURL: string
     messages: any
-    constructor() {
-      this.messages = new MockMessages()
+    constructor(options: { baseURL?: string } = {}) {
+      this.baseURL = options.baseURL ?? 'https://api.anthropic.com'
+      this.messages = new MockMessages(this)
     }
     static Messages = MockMessages
   }
@@ -113,6 +122,15 @@ vi.mock('@anthropic-ai/sdk', () => {
     default: MockAnthropic,
   }
 })
+
+const ENTRIES = ['class', 'wrap'] as const
+
+const createClient = (entry: (typeof ENTRIES)[number], posthog: PostHog, options: { baseURL?: string } = {}) => {
+  const apiKey = process.env.ANTHROPIC_API_KEY || 'test-api-key'
+  return entry === 'class'
+    ? new PostHogAnthropic({ apiKey, posthog, ...options })
+    : wrapAnthropic(new AnthropicOriginal({ apiKey, ...options }), { posthog })
+}
 
 /**
  * Creates a mock Anthropic message response for testing
@@ -312,9 +330,9 @@ const assertPostHogCapture = (mockClient: PostHog, expectations: CaptureExpectat
   expect(properties['$ai_lib_version']).toBe(version)
 }
 
-describe('PostHogAnthropic', () => {
+describe.each(ENTRIES)('PostHogAnthropic (%s entry)', (entry) => {
   let mockPostHogClient: PostHog
-  let client: PostHogAnthropic
+  let client: ReturnType<typeof createClient>
   let mockResponse: AnthropicOriginal.Messages.Message
   let mockStreamChunks: MockStreamChunk[]
 
@@ -344,10 +362,7 @@ describe('PostHogAnthropic', () => {
 
     // Reset the default mocks
     mockPostHogClient = new (PostHog as any)()
-    client = new PostHogAnthropic({
-      apiKey: process.env.ANTHROPIC_API_KEY || '',
-      posthog: mockPostHogClient as any,
-    })
+    client = createClient(entry, mockPostHogClient)
 
     // Set up default mock response
     mockResponse = createMockResponse({
@@ -1556,36 +1571,33 @@ describe('PostHogAnthropic', () => {
 })
 
 // No API key: drive the wrapper with a fake parent to assert $ai_base_url carries its base URL.
-describe('PostHogAnthropic - $ai_base_url', () => {
+describe.each(ENTRIES)('PostHogAnthropic - $ai_base_url (%s entry)', (entry) => {
   it('emits the wrapped client base URL', async () => {
     const ph = new (PostHog as any)()
     ;(AnthropicOriginal.Messages.prototype.create as unknown as vi.Mock) = vi
       .fn()
       .mockResolvedValue(createMockResponse({ content: 'hi' }))
 
-    const wrapped = new WrappedMessages({ baseURL: 'https://gateway.posthog.com/anthropic' } as any, ph as any)
-    await wrapped.create({
+    const client = createClient(entry, ph, { baseURL: 'https://gateway.posthog.com/anthropic' })
+    await client.messages.create({
       model: 'claude-3-opus-20240229',
       max_tokens: 16,
       messages: [{ role: 'user', content: 'hi' }],
-    } as any)
+    })
 
     const { properties } = (ph.capture as vi.Mock).mock.calls[0][0]
     expect(properties['$ai_base_url']).toBe('https://gateway.posthog.com/anthropic')
   })
 })
 
-describe('PostHogAnthropic - streaming error safety', () => {
+describe.each(ENTRIES)('PostHogAnthropic - streaming error safety (%s entry)', (entry) => {
   let safetyMockPostHogClient: PostHog
-  let safetyClient: PostHogAnthropic
+  let safetyClient: ReturnType<typeof createClient>
 
   beforeEach(() => {
     vi.clearAllMocks()
     safetyMockPostHogClient = new (PostHog as any)()
-    safetyClient = new PostHogAnthropic({
-      apiKey: 'test-api-key',
-      posthog: safetyMockPostHogClient as any,
-    })
+    safetyClient = createClient(entry, safetyMockPostHogClient)
   })
 
   test('break after first chunk cancels the real Anthropic stream and captures only partial output', async () => {
@@ -1697,17 +1709,14 @@ describe('PostHogAnthropic - streaming error safety', () => {
   })
 })
 
-describe('PostHogAnthropic - streaming usage', () => {
+describe.each(ENTRIES)('PostHogAnthropic - streaming usage (%s entry)', (entry) => {
   let usageMockPostHogClient: PostHog
-  let usageClient: PostHogAnthropic
+  let usageClient: ReturnType<typeof createClient>
 
   beforeEach(() => {
     vi.clearAllMocks()
     usageMockPostHogClient = new (PostHog as any)()
-    usageClient = new PostHogAnthropic({
-      apiKey: 'test-api-key',
-      posthog: usageMockPostHogClient as any,
-    })
+    usageClient = createClient(entry, usageMockPostHogClient)
   })
 
   const captureStreamUsage = async (deltaUsage: Record<string, number>): Promise<Record<string, unknown>> => {
@@ -1765,5 +1774,126 @@ describe('PostHogAnthropic - streaming usage', () => {
     expect(properties['$ai_cache_creation_input_tokens']).toBe(10)
     expect(properties['$ai_cache_read_input_tokens']).toBe(20)
     expect(properties['$ai_output_tokens']).toBe(25)
+  })
+})
+
+const anthropicParams = {
+  model: 'claude-3-opus-20240229',
+  max_tokens: 32,
+  messages: [{ role: 'user' as const, content: 'hi' }],
+}
+
+const stubMessagesCreate = () => {
+  const create = vi.fn().mockResolvedValue({
+    id: 'msg_x',
+    type: 'message',
+    role: 'assistant',
+    model: 'claude-3-opus-20240229',
+    content: [{ type: 'text', text: 'hi' }],
+    stop_reason: 'end_turn',
+    usage: { input_tokens: 1, output_tokens: 1 },
+  })
+  ;(AnthropicOriginal as any).Messages.prototype.create = create
+  return create
+}
+
+describe('PostHogAnthropic - deprecated class', () => {
+  beforeEach(() => {
+    resetDeprecationWarnings()
+    vi.clearAllMocks()
+  })
+
+  it('returns an instrumented Anthropic instance', () => {
+    const client = new PostHogAnthropic({ apiKey: 'test-api-key', posthog: new (PostHog as any)() })
+    expect(client instanceof AnthropicOriginal).toBe(true)
+    expect(client instanceof PostHogAnthropic).toBe(true)
+    expect(isInstrumented(client)).toBe(true)
+  })
+
+  it('keeps a subclass with private fields working and captures once', async () => {
+    class Mine extends PostHogAnthropic {
+      #secret = 1
+      helper() {
+        return this.#secret
+      }
+      ask() {
+        return this.messages.create({ ...anthropicParams, posthogDistinctId: 'u' })
+      }
+    }
+    const create = stubMessagesCreate()
+    const posthog = new (PostHog as any)()
+    const client = new Mine({ apiKey: 'test-api-key', posthog })
+
+    expect(client.helper()).toBe(1)
+    expect(client instanceof Mine).toBe(true)
+    await client.ask()
+
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+    expect(Object.keys(create.mock.calls[0][0]).filter((key) => key.startsWith('posthog'))).toEqual([])
+  })
+
+  it('wrapAnthropic returns the instance for its own posthog client and captures to another one only', async () => {
+    stubMessagesCreate()
+    const posthog = new (PostHog as any)()
+    const other = new (PostHog as any)()
+    const client = new PostHogAnthropic({ apiKey: 'test-api-key', posthog })
+
+    expect(wrapAnthropic(client, { posthog })).toBe(client)
+    await wrapAnthropic(client, { posthog: other }).messages.create(anthropicParams)
+
+    expect(posthog.capture).not.toHaveBeenCalled()
+    expect(other.capture).toHaveBeenCalledTimes(1)
+  })
+
+  it('warns once per class', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const posthog = new (PostHog as any)()
+    new PostHogAnthropic({ apiKey: 'test-api-key', posthog })
+    new PostHogAnthropic({ apiKey: 'test-api-key', posthog })
+    wrapAnthropic(new AnthropicOriginal({ apiKey: 'test-api-key' }), { posthog })
+
+    expect(warn.mock.calls).toEqual([
+      [
+        '[PostHog AI] PostHogAnthropic is deprecated and will be removed in the next major version. Wrap your own client instead: wrapAnthropic(new Anthropic(options), { posthog }).',
+      ],
+    ])
+    warn.mockRestore()
+  })
+})
+
+describe('WrappedMessages - deprecated class', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('stays an SDK resource that captures and keeps subclass methods', async () => {
+    class MyMessages extends WrappedMessages {
+      ask() {
+        return this.create(anthropicParams)
+      }
+    }
+    stubMessagesCreate()
+    const posthog = new (PostHog as any)()
+    const messages = new MyMessages(new AnthropicOriginal({ apiKey: 'test-api-key' }), posthog)
+
+    expect(messages instanceof WrappedMessages).toBe(true)
+    expect(messages instanceof AnthropicOriginal.Messages).toBe(true)
+    await messages.ask()
+
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+  })
+
+  it('lets a subclass override create and reach the instrumented one through super', async () => {
+    class Marked extends WrappedMessages {
+      async create(body: any, options?: any): Promise<any> {
+        return { marker: true, result: await super.create(body, options) }
+      }
+    }
+    stubMessagesCreate()
+    const posthog = new (PostHog as any)()
+
+    const result = await new Marked(new AnthropicOriginal({ apiKey: 'test-api-key' }), posthog).create(anthropicParams)
+
+    expect(result.marker).toBe(true)
+    expect(result.result.id).toBe('msg_x')
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
   })
 })

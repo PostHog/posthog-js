@@ -113,6 +113,8 @@ describeIfBuilt('Built dist artifacts (skipped when dist/ missing)', () => {
         'index.edge.js',
         'app/ClientPostHogProvider.server.js',
         'client/ClientPostHogProvider.js',
+        'client/PostHogErrorBoundary.js',
+        'client/PostHogErrorBoundary.d.ts',
         'pages.client.js',
         'pages.client.d.ts',
         'pages.edge.js',
@@ -133,16 +135,21 @@ describeIfBuilt('Built dist artifacts (skipped when dist/ missing)', () => {
         'server-entry.edge.d.ts',
         'server-entry.browser.js',
         'server-entry.browser.d.ts',
+        'client/captureGlobalError.js',
+        'client/captureGlobalError.d.ts',
     ]
     it.each(expectedArtifacts)('emits dist/%s', async (artifact) => {
         const stat = await fs.stat(path.join(DIST_DIR, artifact))
         expect(stat.isFile()).toBe(true)
     })
 
-    it("preserves the 'use client' directive at the top of dist/client/ClientPostHogProvider.js", async () => {
-        const source = await fs.readFile(path.join(DIST_DIR, 'client/ClientPostHogProvider.js'), 'utf8')
-        expect(source).toMatch(/^['"]use client['"]/)
-    })
+    it.each(['client/hooks.js', 'client/ClientPostHogProvider.js', 'client/PostHogErrorBoundary.js'])(
+        "preserves the 'use client' directive at the top of dist/%s",
+        async (file) => {
+            const code = await fs.readFile(path.join(DIST_DIR, file), 'utf8')
+            expect(code.trimStart()).toMatch(/^['"]use client['"];?/)
+        }
+    )
 
     it("keeps dist/app/ClientPostHogProvider.server.js free of 'use client' so RSC validation runs on the server", async () => {
         const source = await fs.readFile(path.join(DIST_DIR, 'app/ClientPostHogProvider.server.js'), 'utf8')
