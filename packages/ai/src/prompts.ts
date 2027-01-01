@@ -433,7 +433,8 @@ export class Prompts {
 
       // A failed refetch left this entry in cooldown. Serving it keeps one throttled client from
       // turning every later get() into another request, which is what holds it against the limit.
-      if (cached.retryNotBefore !== undefined && now < cached.retryNotBefore) {
+      // A zero TTL asks for a refetch on every read, so it opts out.
+      if (cacheTtlSeconds > 0 && cached.retryNotBefore !== undefined && now < cached.retryNotBefore) {
         return { source: 'stale_cache', ...this.readCacheEntry(cached) }
       }
     }
