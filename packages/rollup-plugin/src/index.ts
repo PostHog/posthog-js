@@ -34,13 +34,13 @@ const JS_CHUNK_REGEX = /\.(js|mjs|cjs)$/
 // string literal statements like "use strict" or "use client". The snippet
 // must be injected after them: before a hashbang it breaks the file, before a
 // directive it silently demotes the directive to a no-op expression. A string
-// counts only when terminated by `;`, or by a newline (ASI) whose next token
-// cannot continue the expression — `"undefined"!=typeof x` or `"a"\n.trim()`
+// counts only when terminated by `;`, or by a newline (ASI) after an optional line
+// comment. The next token must not continue the expression — `"undefined"!=typeof x` or `"a"\n.trim()`
 // are expressions that injecting into would split into a SyntaxError. When in
 // doubt the prologue ends and the snippet goes to offset 0, which is always
 // syntactically safe.
 const PROLOGUE_REGEX =
-    /^(?:#![^\n]*\n)?(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$)|(?:"[^"\\\n]*"|'[^'\\\n]*')(?:\s*;|[^\S\n]*\n(?!\s*(?:!=|[+\-*/%.,([?:<>=&|^~`]|in\b|instanceof\b))))*/
+    /^(?:#![^\n]*\n)?(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$)|(?:"[^"\\\n]*"|'[^'\\\n]*')(?:\s*;|[^\S\n]*(?:\/\/[^\r\n\u2028\u2029]*\r?)?\n(?!\s*(?:!=|[+\-*/%.,([?:<>=&|^~`]|in\b|instanceof\b))))*/
 
 // Lists the directives in a prologue matched by PROLOGUE_REGEX, each as a statement ending in `;`.
 // A scan rather than a regex: the prologue is already known to hold only a hashbang, whitespace,
