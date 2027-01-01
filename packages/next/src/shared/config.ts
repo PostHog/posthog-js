@@ -28,8 +28,11 @@ function readEnvHost(): string | undefined {
 }
 
 /**
- * Configuration for the client-side PostHog provider.
- * Extends the standard posthog-js config.
+ * Partial `posthog-js` configuration passed to `<PostHogProvider clientOptions={...}>`.
+ *
+ * In Next.js App Router Server Components, only serializable values can cross
+ * the React Server Component boundary—function-valued options (such as
+ * `before_send` or `loaded`) must be configured on the client.
  */
 export type PostHogClientConfig = Partial<PostHogConfig>
 

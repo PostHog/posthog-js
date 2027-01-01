@@ -29,6 +29,7 @@ vi.mock('posthog-js', () => {
 
 import * as pagesClient from '../src/pages.client'
 import * as indexClient from '../src/index.client'
+import { getClientPostHog as BrowserGetClientPostHog } from '../src/client/getClientPostHog'
 
 const asRecord = (mod: unknown) => mod as Record<string, unknown>
 
@@ -37,6 +38,7 @@ describe('client barrels (browser exports condition)', () => {
         it.each([
             ['PostHogProvider', 'function'],
             ['PostHogPageView', 'function'],
+            ['getClientPostHog', 'function'],
             ['PostHogErrorBoundary', 'function'],
             ['DEFAULT_INGEST_PATH', 'string'],
         ])('exposes %s as %s', (name, expectedType) => {
@@ -46,11 +48,16 @@ describe('client barrels (browser exports condition)', () => {
         it.each(['getServerSidePostHog', 'getPostHog', 'createPostHog', 'postHogMiddleware'])('omits %s', (name) => {
             expect(asRecord(pagesClient)[name]).toBeUndefined()
         })
+
+        it('re-exports the client implementation for getClientPostHog', () => {
+            expect(pagesClient.getClientPostHog).toBe(BrowserGetClientPostHog)
+        })
     })
 
     describe("@posthog/next → 'browser' → index.client", () => {
         it.each([
             ['PostHogPageView', 'function'],
+            ['getClientPostHog', 'function'],
             ['captureGlobalError', 'function'],
             ['usePostHog', 'function'],
             ['useFeatureFlag', 'function'],
@@ -75,6 +82,10 @@ describe('client barrels (browser exports condition)', () => {
             'registerPostHog',
         ])('omits %s', (name) => {
             expect(asRecord(indexClient)[name]).toBeUndefined()
+        })
+
+        it('re-exports the client implementation for getClientPostHog', () => {
+            expect(indexClient.getClientPostHog).toBe(BrowserGetClientPostHog)
         })
     })
 })

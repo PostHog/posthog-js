@@ -1,5 +1,4 @@
 import React from 'react'
-import type { PostHogConfig } from 'posthog-js'
 import { ClientPostHogProvider } from '../client/ClientPostHogProvider.js'
 import {
     getProjectTokenOption,
@@ -7,12 +6,13 @@ import {
     isUsableClientProjectToken,
     resolveClientOptions,
     resolveProjectToken,
+    type PostHogClientConfig,
     type ProjectTokenOptions,
 } from '../shared/config.js'
 
 export interface PagesPostHogProviderProps extends ProjectTokenOptions {
     /** Optional posthog-js configuration overrides. */
-    clientOptions?: Partial<PostHogConfig>
+    clientOptions?: PostHogClientConfig
     children: React.ReactNode
 }
 
