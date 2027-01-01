@@ -376,6 +376,8 @@ Installing logs does not itself opt in to console collection. Console capture ha
 
 ## Consent
 
+`respect_dnt` becomes `respectDnt` and defaults to `true`. Either Do Not Track or Global Privacy Control overrides a stored opt-in for analytics. Set `respectDnt: false` to retain the legacy default.
+
 | Before                                                             | After / migration status                                                                                                                                                                                                                                                                                                                                             |
 | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `legacy.opt_in_capturing()`                                        | `posthog.optIn()`. It does not emit the legacy `$opt_in` event automatically.                                                                                                                                                                                                                                                                                        |

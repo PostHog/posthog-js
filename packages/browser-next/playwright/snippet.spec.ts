@@ -54,6 +54,20 @@ test.afterEach(async ({ page }) => {
     await page.evaluate(() => (window.posthog as IPostHog | undefined)?.shutdown?.(0)).catch(() => {})
 })
 
+for (const signal of ['doNotTrack', 'globalPrivacyControl']) {
+    test(`classic tag honors ${signal} before the first capture`, async ({ page }) => {
+        await page.addInitScript((key) => {
+            Object.defineProperty(navigator, key, { value: key === 'doNotTrack' ? '1' : true })
+        }, signal)
+        await page.goto(location())
+        await expect.poll(() => page.evaluate(() => window.snippetEvidence.flushed)).toBe(true)
+        expect(await page.evaluate(() => (window.posthog as IPostHog).hasOptedOut())).toBe(true)
+        expect((await backend.inspect()).requests.some((request) => request.path === '/i/v1/analytics/events')).toBe(
+            false
+        )
+    })
+}
+
 for (const mode of ['sync', 'async', 'defer']) {
     test(`${mode} classic tag exposes early ready detail and late global, with native cross-origin chunks and Capture V1`, async ({
         page,

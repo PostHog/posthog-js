@@ -233,7 +233,8 @@ class PostHog implements IPostHog {
                 if (this._heldConsentChanges) this._heldConsentChanges.push(change)
                 else this._consentChangePublisher.publish(change)
             },
-            options.cookie
+            options.cookie,
+            options.respectDnt === false ? undefined : browserNavigator
         )
         this._consentObservation = this._observeConsent(
             storage,
@@ -899,7 +900,7 @@ class PostHog implements IPostHog {
         return (
             !this._disposed &&
             !this._blocked &&
-            (!this.hasOptedOut() || (this._clearedChoiceRetainsWork && this._state.consentChoice === undefined))
+            (!this.hasOptedOut() || (this._clearedChoiceRetainsWork && !this._state.hasDenial))
         )
     }
 
