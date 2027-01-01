@@ -76,12 +76,12 @@ export function getProjectTokenOption({ projectToken, apiKey }: ProjectTokenOpti
  *
  * Warns and returns undefined if none is available.
  */
-export function resolveProjectToken(projectToken?: unknown): string | undefined {
+export function resolveProjectToken(projectToken?: unknown, shouldWarn: boolean = true): string | undefined {
     const resolved =
         normalizeConfigValue(projectToken) ??
         normalizeConfigValue(readEnvProjectToken()) ??
         normalizeConfigValue(readEnvLegacyKey())
-    if (!resolved) {
+    if (!resolved && shouldWarn) {
         // oxlint-disable-next-line no-console
         console.warn(
             '[PostHog Next.js] projectToken is required — set NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN or pass projectToken. PostHog will not be initialized'
@@ -223,7 +223,8 @@ export function isUsableClientProjectToken(projectToken: string, shouldWarn: boo
  * - `disable_capture_url_hashes: true` — strips URL `#hash` fragments from
  *   automatically captured URLs, matching posthog-js `defaults >= '2026-06-25'`
  *
- * Users can override any of these via the `clientOptions` prop on PostHogProvider.
+ * Users can override any of these via the `clientOptions` prop on PostHogProvider
+ * or ClientPostHogProvider.
  */
 export const NEXTJS_CLIENT_DEFAULTS: Partial<PostHogConfig> = {
     capture_pageview: false,
@@ -235,15 +236,17 @@ export const NEXTJS_CLIENT_DEFAULTS: Partial<PostHogConfig> = {
 }
 
 /**
- * Resolves browser `posthog-js` options with Next.js defaults, normalized
- * `api_host`, and derived `ui_host` for relative proxy paths.
+ * Resolves browser `posthog-js` options by applying `NEXTJS_CLIENT_DEFAULTS`,
+ * explicit overrides, `api_host` resolution (falling back to an optional
+ * sanitized `upstreamHost` before `DEFAULT_API_HOST`), and automatic `ui_host`
+ * derivation for relative reverse-proxy paths.
  */
 export function resolveClientOptions(
     clientOptions?: Partial<PostHogConfig>,
-    fallbackHost?: string
+    upstreamHost?: string
 ): Partial<PostHogConfig> {
-    const host = resolveHost(clientOptions?.api_host) ?? fallbackHost ?? DEFAULT_API_HOST
-    const uiHost = resolveUiHost(host, clientOptions?.ui_host, fallbackHost)
+    const host = resolveHost(clientOptions?.api_host) ?? normalizeConfigValue(upstreamHost) ?? DEFAULT_API_HOST
+    const uiHost = resolveUiHost(host, clientOptions?.ui_host, upstreamHost)
     return {
         ...NEXTJS_CLIENT_DEFAULTS,
         ...clientOptions,

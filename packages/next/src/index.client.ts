@@ -1,5 +1,6 @@
 // Browser-safe exports. PostHogProvider (a server component) is excluded
 // because it imports posthog-node which uses Node.js APIs.
+export { ClientPostHogProvider } from './client/ClientPostHogProvider.js'
 export { PostHogPageView } from './client/PostHogPageView.js'
 export { captureGlobalError } from './client/captureGlobalError.js'
 export { PostHogErrorBoundary } from './client/PostHogErrorBoundary.js'
@@ -9,6 +10,7 @@ export { usePostHog, useFeatureFlag, useActiveFeatureFlags, PostHogFeature } fro
 // Re-export types (type-only, erased at build time)
 export type { PostHogErrorBoundaryProps, PostHogErrorBoundaryFallbackProps } from './client/PostHogErrorBoundary.js'
 export type { PostHogProviderProps, BootstrapFlagsConfig } from './app/PostHogProvider.js'
+export type { ClientPostHogProviderProps } from './client/ClientPostHogProvider.js'
 export type { PostHogPageViewProps } from './client/PostHogPageView.js'
 export type { CaptureGlobalErrorOptions } from './client/captureGlobalError.js'
 export type { ConsentConfig } from './shared/cookie.js'

@@ -29,6 +29,7 @@ vi.mock('posthog-js', () => {
 
 import * as pagesClient from '../src/pages.client'
 import * as indexClient from '../src/index.client'
+import { ClientPostHogProvider as BrowserClientPostHogProvider } from '../src/client/ClientPostHogProvider'
 
 const asRecord = (mod: unknown) => mod as Record<string, unknown>
 
@@ -43,13 +44,17 @@ describe('client barrels (browser exports condition)', () => {
             expect(typeof asRecord(pagesClient)[name]).toBe(expectedType)
         })
 
-        it.each(['getServerSidePostHog', 'getPostHog', 'createPostHog', 'postHogMiddleware'])('omits %s', (name) => {
-            expect(asRecord(pagesClient)[name]).toBeUndefined()
-        })
+        it.each(['getServerSidePostHog', 'getPostHog', 'createPostHog', 'postHogMiddleware', 'PostHogClientBoundary'])(
+            'omits %s',
+            (name) => {
+                expect(asRecord(pagesClient)[name]).toBeUndefined()
+            }
+        )
     })
 
     describe("@posthog/next → 'browser' → index.client", () => {
         it.each([
+            ['ClientPostHogProvider', 'function'],
             ['PostHogPageView', 'function'],
             ['captureGlobalError', 'function'],
             ['usePostHog', 'function'],
@@ -64,6 +69,7 @@ describe('client barrels (browser exports condition)', () => {
 
         it.each([
             'PostHogProvider',
+            'PostHogClientBoundary',
             'getPostHog',
             'createPostHog',
             'postHogMiddleware',
@@ -75,6 +81,10 @@ describe('client barrels (browser exports condition)', () => {
             'registerPostHog',
         ])('omits %s', (name) => {
             expect(asRecord(indexClient)[name]).toBeUndefined()
+        })
+
+        it('re-exports the client implementation for ClientPostHogProvider', () => {
+            expect(indexClient.ClientPostHogProvider).toBe(BrowserClientPostHogProvider)
         })
     })
 })

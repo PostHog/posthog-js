@@ -215,15 +215,36 @@ describe('shared config', () => {
         }
     })
 
-    it('resolves client options with defaults, normalized host, and derived ui_host', () => {
+    it('suppresses missing projectToken warning when shouldWarn is false', () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
+
+        try {
+            expect(resolveProjectToken(undefined, false)).toBeUndefined()
+            expect(warnSpy).not.toHaveBeenCalled()
+        } finally {
+            warnSpy.mockRestore()
+        }
+    })
+
+    it('resolveClientOptions applies defaults, derives ui_host, preserves ui_host: null, and is idempotent', () => {
         process.env.NEXT_PUBLIC_POSTHOG_HOST = 'https://eu.i.posthog.com'
 
-        expect(resolveClientOptions({ api_host: '  /ingest  ', capture_exceptions: false })).toEqual({
+        const derived = resolveClientOptions({ api_host: '  /ingest  ', capture_exceptions: false })
+        expect(derived).toEqual({
             ...NEXTJS_CLIENT_DEFAULTS,
+            capture_exceptions: false,
             api_host: '/ingest',
             ui_host: 'https://eu.posthog.com',
-            capture_exceptions: false,
         })
+        expect(resolveClientOptions(derived)).toEqual(derived)
+
+        const optedOutUiHost = resolveClientOptions({ api_host: '/ingest', ui_host: null })
+        expect(optedOutUiHost).toEqual({
+            ...NEXTJS_CLIENT_DEFAULTS,
+            api_host: '/ingest',
+            ui_host: null,
+        })
+        expect(resolveClientOptions(optedOutUiHost)).toEqual(optedOutUiHost)
     })
 
     it('adds current hostname to tracing_headers unless already configured', () => {

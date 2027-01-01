@@ -107,6 +107,12 @@ describe('package.json#exports routing', () => {
 
 describeIfBuilt('Built dist artifacts (skipped when dist/ missing)', () => {
     const expectedArtifacts = [
+        'index.js',
+        'index.d.ts',
+        'index.client.js',
+        'index.edge.js',
+        'app/ClientPostHogProvider.server.js',
+        'client/ClientPostHogProvider.js',
         'client/PostHogErrorBoundary.js',
         'client/PostHogErrorBoundary.d.ts',
         'pages.client.js',
@@ -137,13 +143,18 @@ describeIfBuilt('Built dist artifacts (skipped when dist/ missing)', () => {
         expect(stat.isFile()).toBe(true)
     })
 
-    it.each(['client/hooks.js', 'client/PostHogErrorBoundary.js'])(
+    it.each(['client/hooks.js', 'client/ClientPostHogProvider.js', 'client/PostHogErrorBoundary.js'])(
         "preserves the 'use client' directive at the top of dist/%s",
         async (file) => {
             const code = await fs.readFile(path.join(DIST_DIR, file), 'utf8')
             expect(code.trimStart()).toMatch(/^['"]use client['"];?/)
         }
     )
+
+    it("keeps dist/app/ClientPostHogProvider.server.js free of 'use client' so RSC validation runs on the server", async () => {
+        const source = await fs.readFile(path.join(DIST_DIR, 'app/ClientPostHogProvider.server.js'), 'utf8')
+        expect(source).not.toMatch(/^['"]use client['"]/)
+    })
 })
 
 const SPECIFIER_PATTERN = /(?:from|import\(|^import|export[^']*from)\s*\(?\s*['"]([^'"]+)['"]/gm

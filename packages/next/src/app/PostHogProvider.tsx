@@ -1,7 +1,7 @@
 import React from 'react'
 import type { BootstrapConfig, PostHogConfig } from 'posthog-js'
 import { isUndefined } from '@posthog/core'
-import { ClientPostHogProvider } from '../client/ClientPostHogProvider.js'
+import { PostHogClientBoundary } from '../client/ClientPostHogProvider.js'
 import { cookies } from 'next/headers.js'
 import type { PostHogOptions } from 'posthog-node'
 import { getOrCreateNodeClient, getRegisteredNodeHost, resolveNodeProjectToken } from '../server/clientCache.node.js'
@@ -74,8 +74,8 @@ export interface PostHogProviderProps extends ProjectTokenOptions {
  * on the server and bootstraps the client SDK, which opts the route into
  * dynamic rendering.
  *
- * All PostHog hooks (`usePostHog`, `useFeatureFlagEnabled`, etc.)
- * require this provider as an ancestor.
+ * All PostHog hooks (`usePostHog`, `useFeatureFlag`, etc.)
+ * require `PostHogProvider` or `ClientPostHogProvider` as an ancestor.
  */
 export async function PostHogProvider({
     clientOptions,
@@ -125,9 +125,9 @@ export async function PostHogProvider({
     }
 
     return (
-        <ClientPostHogProvider projectToken={projectToken} options={resolvedOptions}>
+        <PostHogClientBoundary projectToken={projectToken} clientOptions={resolvedOptions}>
             {children}
-        </ClientPostHogProvider>
+        </PostHogClientBoundary>
     )
 }
 

@@ -4,10 +4,10 @@ import { render, screen } from '@testing-library/react'
 import { cookies } from 'next/headers.js'
 import { PostHogProvider } from '../src/app/PostHogProvider'
 
-// Mock ClientPostHogProvider
+// Mock PostHogClientBoundary
 const mockClientProvider = vi.hoisted(() => vi.fn())
 vi.mock('../src/client/ClientPostHogProvider', () => ({
-    ClientPostHogProvider: (props: any) => mockClientProvider(props),
+    PostHogClientBoundary: (props: any) => mockClientProvider(props),
 }))
 
 // Mock next/headers
@@ -76,7 +76,7 @@ describe('PostHogProvider', () => {
         expect(mockClientProvider).toHaveBeenCalledWith(
             expect.objectContaining({
                 projectToken: 'phc_test123',
-                options: expect.objectContaining({ api_host: 'https://custom.posthog.com' }),
+                clientOptions: expect.objectContaining({ api_host: 'https://custom.posthog.com' }),
             })
         )
     })
@@ -91,19 +91,19 @@ describe('PostHogProvider', () => {
         expect(mockClientProvider).toHaveBeenCalledWith(
             expect.objectContaining({
                 projectToken: 'phc_test123',
-                options: expect.objectContaining({ api_host: 'https://custom.posthog.com/' }),
+                clientOptions: expect.objectContaining({ api_host: 'https://custom.posthog.com/' }),
             })
         )
     })
 
-    it('does not add bootstrap to options when bootstrapFlags is not set', async () => {
+    it('does not add bootstrap to clientOptions when bootstrapFlags is not set', async () => {
         const element = await PostHogProvider({
             projectToken: 'phc_test123',
             children: <div>Child</div>,
         })
         render(element)
         expect(mockClientProvider.mock.calls[0][0]).not.toHaveProperty('bootstrap')
-        expect(mockClientProvider.mock.calls[0][0].options).not.toHaveProperty('bootstrap')
+        expect(mockClientProvider.mock.calls[0][0].clientOptions).not.toHaveProperty('bootstrap')
     })
 
     describe('Next.js client defaults', () => {
@@ -115,7 +115,7 @@ describe('PostHogProvider', () => {
             render(element)
             expect(mockClientProvider).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    options: expect.objectContaining({
+                    clientOptions: expect.objectContaining({
                         api_host: 'https://us.i.posthog.com',
                         capture_exceptions: true,
                         persistence: 'localStorage+cookie',
@@ -141,7 +141,7 @@ describe('PostHogProvider', () => {
             render(element)
             expect(mockClientProvider).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    options: expect.objectContaining({
+                    clientOptions: expect.objectContaining({
                         capture_exceptions: false,
                         persistence: 'memory',
                         opt_out_capturing_persistence_type: 'cookie',
@@ -222,9 +222,28 @@ describe('PostHogProvider', () => {
 
         expect(mockClientProvider).toHaveBeenCalledWith(
             expect.objectContaining({
-                options: expect.objectContaining({
+                clientOptions: expect.objectContaining({
                     api_host: '/ingest',
                     ui_host: 'https://eu.posthog.com',
+                }),
+            })
+        )
+    })
+
+    it('preserves explicit ui_host: null when clientOptions.api_host is a relative proxy path', async () => {
+        process.env.NEXT_PUBLIC_POSTHOG_HOST = 'https://eu.i.posthog.com'
+        const element = await PostHogProvider({
+            projectToken: 'phc_test123',
+            clientOptions: { api_host: '/ingest', ui_host: null },
+            children: <div>Child</div>,
+        })
+        render(element)
+
+        expect(mockClientProvider).toHaveBeenCalledWith(
+            expect.objectContaining({
+                clientOptions: expect.objectContaining({
+                    api_host: '/ingest',
+                    ui_host: null,
                 }),
             })
         )
@@ -282,7 +301,7 @@ describe('PostHogProvider', () => {
             render(element)
             expect(mockClientProvider).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    options: expect.objectContaining({ api_host: 'https://eu.posthog.com' }),
+                    clientOptions: expect.objectContaining({ api_host: 'https://eu.posthog.com' }),
                 })
             )
         })
@@ -297,7 +316,7 @@ describe('PostHogProvider', () => {
             expect(mockClientProvider).toHaveBeenCalledWith(
                 expect.objectContaining({
                     projectToken: 'phc_from_env',
-                    options: expect.objectContaining({ api_host: 'https://eu.posthog.com/' }),
+                    clientOptions: expect.objectContaining({ api_host: 'https://eu.posthog.com/' }),
                 })
             )
         })
@@ -312,7 +331,7 @@ describe('PostHogProvider', () => {
             render(element)
             expect(mockClientProvider).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    options: expect.objectContaining({ api_host: 'https://custom.posthog.com' }),
+                    clientOptions: expect.objectContaining({ api_host: 'https://custom.posthog.com' }),
                 })
             )
         })
@@ -362,7 +381,7 @@ describe('PostHogProvider', () => {
             expect(mockGetAllFlagsAndPayloads).toHaveBeenCalledWith('user_abc', {})
             expect(mockClientProvider).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    options: expect.objectContaining({
+                    clientOptions: expect.objectContaining({
                         bootstrap: expect.objectContaining({
                             featureFlags: { 'flag-1': true },
                             featureFlagPayloads: { 'flag-1': { color: 'blue' } },
@@ -431,7 +450,7 @@ describe('PostHogProvider', () => {
 
             expect(mockClientProvider).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    options: expect.objectContaining({
+                    clientOptions: expect.objectContaining({
                         bootstrap: {
                             distinctID: 'user_abc',
                             isIdentifiedID: true,
@@ -462,7 +481,7 @@ describe('PostHogProvider', () => {
 
             expect(mockClientProvider).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    options: expect.objectContaining({
+                    clientOptions: expect.objectContaining({
                         bootstrap: expect.objectContaining({
                             featureFlags: {},
                             featureFlagPayloads: {},
@@ -496,7 +515,7 @@ describe('PostHogProvider', () => {
 
             expect(mockClientProvider).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    options: expect.objectContaining({
+                    clientOptions: expect.objectContaining({
                         bootstrap: expect.objectContaining({
                             featureFlags: { 'flag-1': true, 'client-only': true },
                             featureFlagPayloads: { 'client-only': { source: 'client' } },
@@ -523,10 +542,10 @@ describe('PostHogProvider', () => {
             expect(mockGetAllFlagsAndPayloads).not.toHaveBeenCalled()
             expect(mockClientProvider).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    options: expect.objectContaining({ bootstrap: clientBootstrap }),
+                    clientOptions: expect.objectContaining({ bootstrap: clientBootstrap }),
                 })
             )
-            expect(mockClientProvider.mock.calls[0][0].options).not.toHaveProperty(
+            expect(mockClientProvider.mock.calls[0][0].clientOptions).not.toHaveProperty(
                 'advanced_disable_feature_flags_on_first_load',
                 true
             )
@@ -554,7 +573,7 @@ describe('PostHogProvider', () => {
             expect(mockGetAllFlagsAndPayloads).toHaveBeenCalled()
             expect(mockClientProvider).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    options: expect.objectContaining({
+                    clientOptions: expect.objectContaining({
                         bootstrap: expect.objectContaining({
                             featureFlagPayloads: { 'flag-1': { color: 'blue' } },
                         }),
@@ -573,7 +592,7 @@ describe('PostHogProvider', () => {
 
             expect(mockClientProvider).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    options: expect.objectContaining({
+                    clientOptions: expect.objectContaining({
                         advanced_disable_feature_flags_on_first_load: true,
                     }),
                 })
@@ -612,7 +631,7 @@ describe('PostHogProvider', () => {
             render(element)
 
             expect(mockClientProvider.mock.calls[0][0]).not.toHaveProperty('bootstrap')
-            expect(mockClientProvider.mock.calls[0][0].options).not.toHaveProperty('bootstrap')
+            expect(mockClientProvider.mock.calls[0][0].clientOptions).not.toHaveProperty('bootstrap')
             expect(warnSpy).toHaveBeenCalledWith(
                 '[PostHog Next.js] Failed to evaluate bootstrap flags:',
                 expect.any(Error)
@@ -633,7 +652,7 @@ describe('PostHogProvider', () => {
 
             expect(mockClientProvider).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    options: expect.not.objectContaining({
+                    clientOptions: expect.not.objectContaining({
                         advanced_disable_feature_flags_on_first_load: true,
                     }),
                 })
@@ -680,7 +699,7 @@ describe('PostHogProvider', () => {
 
             expect(mockGetAllFlagsAndPayloads).not.toHaveBeenCalled()
             expect(mockClientProvider.mock.calls[0][0]).not.toHaveProperty('bootstrap')
-            expect(mockClientProvider.mock.calls[0][0].options).not.toHaveProperty('bootstrap')
+            expect(mockClientProvider.mock.calls[0][0].clientOptions).not.toHaveProperty('bootstrap')
         })
 
         it('evaluates flags when consent cookie is 1', async () => {
@@ -714,7 +733,7 @@ describe('PostHogProvider', () => {
 
             expect(mockGetAllFlagsAndPayloads).not.toHaveBeenCalled()
             expect(mockClientProvider.mock.calls[0][0]).not.toHaveProperty('bootstrap')
-            expect(mockClientProvider.mock.calls[0][0].options).not.toHaveProperty('bootstrap')
+            expect(mockClientProvider.mock.calls[0][0].clientOptions).not.toHaveProperty('bootstrap')
         })
 
         it('evaluates flags when no consent cookie and opt_out_capturing_by_default is false (default)', async () => {

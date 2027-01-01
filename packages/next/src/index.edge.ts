@@ -2,6 +2,7 @@
 // PostHogProvider, which relies on Next.js server rendering APIs.
 export { postHogMiddleware } from './middleware/postHogMiddleware.js'
 export { captureRequestError, createOnRequestError, onRequestError, withPostHogProxy } from './server.edge.js'
+export { ClientPostHogProvider } from './app/ClientPostHogProvider.server.js'
 export { PostHogPageView } from './client/PostHogPageView.js'
 export { captureGlobalError } from './client/captureGlobalError.js'
 export { PostHogErrorBoundary } from './client/PostHogErrorBoundary.js'
@@ -11,6 +12,7 @@ export { usePostHog, useFeatureFlag, useActiveFeatureFlags, PostHogFeature } fro
 // Re-export types (type-only, erased at build time)
 export type { PostHogErrorBoundaryProps, PostHogErrorBoundaryFallbackProps } from './client/PostHogErrorBoundary.js'
 export type { PostHogProviderProps, BootstrapFlagsConfig } from './app/PostHogProvider.js'
+export type { ClientPostHogProviderProps } from './client/ClientPostHogProvider.js'
 export type { PostHogPageViewProps } from './client/PostHogPageView.js'
 export type { CaptureGlobalErrorOptions } from './client/captureGlobalError.js'
 export type { ConsentConfig } from './shared/cookie.js'

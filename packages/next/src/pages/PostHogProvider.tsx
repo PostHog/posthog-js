@@ -1,14 +1,7 @@
 import React from 'react'
 import type { PostHogConfig } from 'posthog-js'
 import { ClientPostHogProvider } from '../client/ClientPostHogProvider.js'
-import {
-    getProjectTokenOption,
-    isSecretClientProjectToken,
-    isUsableClientProjectToken,
-    resolveClientOptions,
-    resolveProjectToken,
-    type ProjectTokenOptions,
-} from '../shared/config.js'
+import { getProjectTokenOption, type ProjectTokenOptions } from '../shared/config.js'
 
 export interface PagesPostHogProviderProps extends ProjectTokenOptions {
     /** Optional posthog-js configuration overrides. */
@@ -35,29 +28,8 @@ export interface PagesPostHogProviderProps extends ProjectTokenOptions {
  * ```
  */
 export function PostHogProvider({ clientOptions, children, ...tokenOptions }: PagesPostHogProviderProps) {
-    const warnedRef = React.useRef<{ secret?: boolean; nonPhc?: boolean }>({})
-    const projectToken = resolveProjectToken(getProjectTokenOption(tokenOptions))
-    if (!projectToken) {
-        return <>{children}</>
-    }
-
-    const isSecret = isSecretClientProjectToken(projectToken)
-    const shouldWarn = isSecret
-        ? !warnedRef.current.secret
-        : !projectToken.startsWith('phc_') && !warnedRef.current.nonPhc
-    if (isSecret) {
-        warnedRef.current.secret = true
-    } else if (!projectToken.startsWith('phc_')) {
-        warnedRef.current.nonPhc = true
-    }
-    if (!isUsableClientProjectToken(projectToken, shouldWarn)) {
-        return <>{children}</>
-    }
-
-    const resolvedOptions = resolveClientOptions(clientOptions)
-
     return (
-        <ClientPostHogProvider projectToken={projectToken} options={resolvedOptions}>
+        <ClientPostHogProvider projectToken={getProjectTokenOption(tokenOptions)} clientOptions={clientOptions}>
             {children}
         </ClientPostHogProvider>
     )

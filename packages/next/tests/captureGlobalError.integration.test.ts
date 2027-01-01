@@ -169,7 +169,7 @@ describe('captureGlobalError (real posthog-js integration)', () => {
                 ClientPostHogProvider,
                 {
                     projectToken: appToken,
-                    options: {
+                    clientOptions: {
                         api_host: '/ingest',
                         opt_out_capturing_by_default: true,
                         opt_out_capturing_persistence_type: 'cookie',
@@ -276,7 +276,7 @@ describe('captureGlobalError (real posthog-js integration)', () => {
                     ClientPostHogProvider,
                     {
                         projectToken: token,
-                        options: {
+                        clientOptions: {
                             ...sharedClientOptions,
                             disable_external_dependency_loading: true,
                             advanced_disable_feature_flags: true,

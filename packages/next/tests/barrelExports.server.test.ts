@@ -46,6 +46,7 @@ import * as instrumentationEdge from '../src/instrumentation.edge'
 import * as serverEntryNode from '../src/server-entry'
 import * as serverEntryEdge from '../src/server-entry.edge'
 import * as serverEntryBrowser from '../src/server-entry.browser'
+import { ClientPostHogProvider as ServerClientPostHogProvider } from '../src/app/ClientPostHogProvider.server'
 
 const asRecord = (mod: unknown) => mod as Record<string, unknown>
 
@@ -62,7 +63,7 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
             expect(typeof asRecord(pagesNode)[name]).toBe(expectedType)
         })
 
-        it.each(['getServerSidePostHog', 'getPostHog'])('omits the removed bare getter %s', (name) => {
+        it.each(['getServerSidePostHog', 'getPostHog', 'PostHogClientBoundary'])('omits %s', (name) => {
             expect(asRecord(pagesNode)[name]).toBeUndefined()
         })
     })
@@ -78,14 +79,18 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
             expect(typeof asRecord(pagesEdge)[name]).toBe(expectedType)
         })
 
-        it.each(['getServerSidePostHog', 'getPostHog', 'createPostHog'])('omits %s', (name) => {
-            expect(asRecord(pagesEdge)[name]).toBeUndefined()
-        })
+        it.each(['getServerSidePostHog', 'getPostHog', 'createPostHog', 'PostHogClientBoundary'])(
+            'omits %s',
+            (name) => {
+                expect(asRecord(pagesEdge)[name]).toBeUndefined()
+            }
+        )
     })
 
     describe("@posthog/next → 'default' → index", () => {
         it.each([
             ['PostHogProvider', 'function'],
+            ['ClientPostHogProvider', 'function'],
             ['PostHogPageView', 'function'],
             ['captureGlobalError', 'function'],
             ['PostHogErrorBoundary', 'function'],
@@ -100,8 +105,15 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
             expect(typeof asRecord(indexNode)[name]).toBe(expectedType)
         })
 
-        it.each(['getPostHog', 'register', 'createRegister', 'registerPostHog'])('omits %s', (name) => {
-            expect(asRecord(indexNode)[name]).toBeUndefined()
+        it.each(['getPostHog', 'PostHogClientBoundary', 'register', 'createRegister', 'registerPostHog'])(
+            'omits %s',
+            (name) => {
+                expect(asRecord(indexNode)[name]).toBeUndefined()
+            }
+        )
+
+        it('re-exports the server-side guard wrapper for ClientPostHogProvider', () => {
+            expect(indexNode.ClientPostHogProvider).toBe(ServerClientPostHogProvider)
         })
     })
 
@@ -112,6 +124,7 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
             ['onRequestError', 'function'],
             ['createOnRequestError', 'function'],
             ['withPostHogProxy', 'function'],
+            ['ClientPostHogProvider', 'function'],
             ['PostHogPageView', 'function'],
             ['captureGlobalError', 'function'],
             ['PostHogErrorBoundary', 'function'],
@@ -120,12 +133,21 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
             expect(typeof asRecord(indexEdge)[name]).toBe(expectedType)
         })
 
-        it.each(['PostHogProvider', 'getPostHog', 'createPostHog', 'register', 'createRegister', 'registerPostHog'])(
-            'omits %s',
-            (name) => {
-                expect(asRecord(indexEdge)[name]).toBeUndefined()
-            }
-        )
+        it.each([
+            'PostHogProvider',
+            'getPostHog',
+            'createPostHog',
+            'PostHogClientBoundary',
+            'register',
+            'createRegister',
+            'registerPostHog',
+        ])('omits %s', (name) => {
+            expect(asRecord(indexEdge)[name]).toBeUndefined()
+        })
+
+        it('re-exports the server-side guard wrapper for ClientPostHogProvider', () => {
+            expect(indexEdge.ClientPostHogProvider).toBe(ServerClientPostHogProvider)
+        })
     })
 
     describe("@posthog/next/instrumentation → 'node' / 'react-server' → instrumentation", () => {
@@ -193,6 +215,7 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
     describe("@posthog/next → 'react-server' → index.react-server", () => {
         it.each([
             ['PostHogProvider', 'function'],
+            ['ClientPostHogProvider', 'function'],
             ['PostHogPageView', 'function'],
             ['captureGlobalError', 'function'],
             ['usePostHog', 'function'],
@@ -202,6 +225,14 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
             ['PostHogErrorBoundary', 'function'],
         ])('exposes %s as %s', (name, expectedType) => {
             expect(typeof asRecord(indexReactServer)[name]).toBe(expectedType)
+        })
+
+        it('omits PostHogClientBoundary', () => {
+            expect(asRecord(indexReactServer)['PostHogClientBoundary']).toBeUndefined()
+        })
+
+        it('re-exports the server-side guard wrapper for ClientPostHogProvider', () => {
+            expect(indexReactServer.ClientPostHogProvider).toBe(ServerClientPostHogProvider)
         })
     })
 })
