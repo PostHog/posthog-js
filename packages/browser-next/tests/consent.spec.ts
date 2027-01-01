@@ -235,6 +235,8 @@ describe('portable consent persistence', () => {
         expect(requests).toHaveLength(0)
         navigator.globalPrivacyControl = false
         expect(posthog.hasOptedOut()).toBe(reset)
+        await posthog.flush()
+        expect(requests).toHaveLength(reset ? 1 : 0)
         await posthog.dispose()
     })
 

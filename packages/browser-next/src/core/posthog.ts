@@ -220,8 +220,8 @@ class PostHog implements IPostHog {
                 ? getDefaultSessionStorage
                 : undefined,
             (consent, previous, explicit) => {
-                // Only an explicit opt-out purges. A cleared choice (`reset()` or `clearOptInOut()`, here or in another
-                // context) affects future events only, so its return to a default denial keeps admitted work.
+                // An explicit opt-out or browser signal purges on denial. A cleared choice
+                // affects future events only, so its return to a default denial keeps admitted work.
                 if (consent !== 'denied') {
                     // A grant ends any pause on kept work, so redrive it instead of waiting for the next flush. A
                     // microtask keeps the flush out of a consent read inside a delivery drive.
