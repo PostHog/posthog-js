@@ -354,6 +354,27 @@ describe('Prompts', () => {
       expect(mockFetch).toHaveBeenCalledTimes(2)
     })
 
+    it('should refetch on every call with a zero TTL, even after a failed refetch', async () => {
+      const response = { ok: true, status: 200, json: () => Promise.resolve(mockPromptResponse) }
+      const updated = { ...mockPromptResponse, prompt: 'Updated prompt' }
+      mockFetch
+        .mockResolvedValueOnce(response)
+        .mockRejectedValueOnce(new Error('Network error'))
+        .mockResolvedValueOnce({ ...response, json: () => Promise.resolve(updated) })
+
+      const posthog = createMockPostHog()
+      const prompts = new Prompts({ posthog })
+
+      expect((await prompts.get('test-prompt', { cacheTtlSeconds: 0 })).source).toBe('api')
+      // The fetch fails, so the cached copy is the best answer.
+      expect((await prompts.get('test-prompt', { cacheTtlSeconds: 0 })).source).toBe('stale_cache')
+
+      vi.advanceTimersByTime(1000)
+      const result = await prompts.get('test-prompt', { cacheTtlSeconds: 0 })
+      expect(result).toMatchObject({ source: 'api', prompt: 'Updated prompt' })
+      expect(mockFetch).toHaveBeenCalledTimes(3)
+    })
+
     it('should refetch once the cooldown expires', async () => {
       mockFetch
         .mockResolvedValueOnce({
