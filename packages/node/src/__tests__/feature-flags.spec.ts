@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 
+import { getFeatureFlagHash, getFeatureFlagVariant } from '@posthog/core'
 import { PostHogOptions } from '@/types'
 import { PostHog } from '@/entrypoints/index.node'
 import {
@@ -9,6 +10,15 @@ import {
   parseSemver,
 } from '@/extensions/feature-flags/feature-flags'
 import { anyFlagsCall, anyLocalEvalCall, apiImplementation, waitForPromises } from './utils'
+
+vi.mock('@posthog/core', async (importOriginal) => {
+  const core = await importOriginal<typeof import('@posthog/core')>()
+  return {
+    ...core,
+    getFeatureFlagHash: vi.fn(core.getFeatureFlagHash),
+    getFeatureFlagVariant: vi.fn(core.getFeatureFlagVariant),
+  }
+})
 
 vi.spyOn(console, 'debug').mockImplementation()
 
@@ -26,6 +36,30 @@ describe('local evaluation', () => {
   afterEach(async () => {
     // ensure clean shutdown & no test interdependencies
     await posthog.shutdown()
+  })
+
+  it('only buckets local flags when rollout or variant selection needs it', async () => {
+    const flags = [
+      { groups: [{ rollout_percentage: 100 }] },
+      { groups: [{}], multivariate: { variants: [] } },
+      { groups: [{ rollout_percentage: 50 }] },
+      { groups: [{ rollout_percentage: 100 }], multivariate: { variants: [{ key: 'blue', rollout_percentage: 100 }] } },
+    ].map((filters, id) => ({ id, key: `flag-${id}`, active: true, filters }))
+    mockedFetch.mockImplementation(apiImplementation({ localFlags: { flags } }))
+    posthog = new PostHog('TEST_API_KEY', {
+      host: 'http://example.com',
+      personalApiKey: 'TEST_PERSONAL_API_KEY',
+      ...posthogImmediateResolveOptions,
+    })
+
+    const result = await posthog.getAllFlags('reader', { onlyEvaluateLocally: true })
+
+    expect(result).toEqual({ 'flag-0': true, 'flag-1': true, 'flag-2': false, 'flag-3': 'blue' })
+    expect(vi.mocked(getFeatureFlagHash).mock.calls).toEqual([['flag-2', 'reader']])
+    expect(vi.mocked(getFeatureFlagVariant).mock.calls).toEqual([
+      ['flag-3', 'reader', flags[3].filters.multivariate?.variants],
+    ])
+    expect(mockedFetch).not.toHaveBeenCalledWith(...anyFlagsCall)
   })
 
   it.each(['not_icontains', 'not_starts_with', 'not_ends_with', 'not_regex', 'is_not', 'regex', 'gt'])(

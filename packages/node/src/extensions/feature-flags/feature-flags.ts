@@ -965,6 +965,7 @@ class FeatureFlagsPoller {
             if (
               earlyExitEnabled &&
               condition.rollout_percentage != undefined &&
+              condition.rollout_percentage !== 100 &&
               (await getFeatureFlagHash(flag.key, effectiveBucketingValue)) > condition.rollout_percentage / 100.0
             ) {
               deferredRegexValues.add(false)
@@ -1146,16 +1147,14 @@ class FeatureFlagsPoller {
       throw new InconclusiveMatchError(`Can't compute feature flag: ${flag.key} without $device_id`, 'missing_context')
     }
 
-    if ((condition.properties || []).length > 0 && rolloutPercentage == undefined) {
+    // Every bucket is in [0, 1]. Keep the missing bucketing value check above even at full rollout.
+    if (rolloutPercentage == undefined || rolloutPercentage === 100) {
       return 'match'
     }
 
     // Property filters (if any) matched; only the rollout check remains. A failure here means the
     // user was targeted but excluded by rollout — the server-side engine's `OutOfRolloutBound`.
-    if (
-      rolloutPercentage != undefined &&
-      (await getFeatureFlagHash(flag.key, bucketingValue)) > rolloutPercentage / 100.0
-    ) {
+    if ((await getFeatureFlagHash(flag.key, bucketingValue)) > rolloutPercentage / 100.0) {
       return 'out_of_rollout_bound'
     }
 
@@ -1163,7 +1162,11 @@ class FeatureFlagsPoller {
   }
 
   async getMatchingVariant(flag: PostHogFeatureFlag, bucketingValue: string): Promise<FeatureFlagValue | undefined> {
-    return getFeatureFlagVariant(flag.key, bucketingValue, flag.filters?.multivariate?.variants || [])
+    const variants = flag.filters?.multivariate?.variants
+    if (!variants?.length) {
+      return undefined
+    }
+    return getFeatureFlagVariant(flag.key, bucketingValue, variants)
   }
 
   variantLookupTable(flag: PostHogFeatureFlag): { valueMin: number; valueMax: number; key: string }[] {

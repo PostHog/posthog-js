@@ -2510,7 +2510,8 @@ describe('PostHog Node.js', () => {
                     type: 'person',
                   },
                 ],
-                rollout_percentage: 100,
+                // Keep the flush test waiting on a real rollout hash. user123 falls in this bucket.
+                rollout_percentage: 90,
               },
             ],
           },
