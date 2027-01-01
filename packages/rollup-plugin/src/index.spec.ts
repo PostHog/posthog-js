@@ -27,8 +27,14 @@ const symbolSetOptions = { ...options, sourcemaps: { releaseMode: 'symbol-set' a
 type RenderChunkResult = { code: string; map: unknown } | null
 
 type TestPlugin = {
-    config: () => { build: { sourcemap: 'hidden' | true } } | undefined
-    buildStart: () => void
+    name: string
+    config: () =>
+        | {
+              build: { sourcemap: 'hidden' | true }
+              worker: { plugins: () => TestPlugin[] }
+          }
+        | undefined
+    buildStart: (inputOptions?: { plugins?: unknown[] }) => void
     outputOptions: {
         handler: (this: unknown, options: OutputOptions) => OutputOptions
     }
@@ -56,21 +62,53 @@ const testPlugin = (...args: Parameters<typeof posthogRollupPlugin>): TestPlugin
     posthogRollupPlugin(...args) as unknown as TestPlugin
 
 describe('posthogRollupPlugin', () => {
-    it('enables hidden sourcemaps in Vite and Rollup when maps are deleted after upload', () => {
+    it('enables hidden sourcemaps and registers worker plugins when maps are deleted after upload', () => {
         const plugin = testPlugin(options)
+        const viteConfig = plugin.config()
 
-        expect(plugin.config()).toEqual({ build: { sourcemap: 'hidden' } })
+        expect(viteConfig?.build).toEqual({ sourcemap: 'hidden' })
+        expect(typeof viteConfig?.worker.plugins).toBe('function')
+        const [workerPlugin] = viteConfig!.worker.plugins()
+        expect(workerPlugin.name).toBe('posthog-rollup-plugin')
+        expect(workerPlugin.config).toBeUndefined()
+        expect(workerPlugin.writeBundle).toBeUndefined()
         expect(plugin.outputOptions.handler({} as OutputOptions)).toEqual({ sourcemap: 'hidden' })
     })
 
-    it('enables visible sourcemaps when maps are kept after upload', () => {
+    it('enables visible sourcemaps and registers worker plugins when maps are kept after upload', () => {
         const plugin = testPlugin({
             ...options,
             sourcemaps: { deleteAfterUpload: false },
         })
+        const viteConfig = plugin.config()
 
-        expect(plugin.config()).toEqual({ build: { sourcemap: true } })
+        expect(viteConfig?.build).toEqual({ sourcemap: true })
+        expect(viteConfig?.worker.plugins()).toHaveLength(1)
         expect(plugin.outputOptions.handler({} as OutputOptions)).toEqual({ sourcemap: true })
+    })
+
+    it('shares release resolution with worker plugins and deduplicates against explicit worker instances', async () => {
+        vi.mocked(resolveReleaseId).mockClear()
+        const plugin = testPlugin(options)
+        const [workerPlugin] = plugin.config()!.worker.plugins()
+
+        plugin.buildStart()
+        workerPlugin.buildStart({ plugins: [workerPlugin] })
+
+        const workerChunk = await workerPlugin.renderChunk.handler('console.log("worker");', {
+            fileName: 'worker.js',
+        })
+        const mainChunk = await plugin.renderChunk.handler('console.log("main");', { fileName: 'index.js' })
+
+        expect(resolveReleaseId).toHaveBeenCalledTimes(1)
+        expect(workerChunk?.code).toContain('release-id-1')
+        expect(mainChunk?.code).toContain('release-id-1')
+
+        // An explicit plugin in worker.plugins disables the auto-registered worker hooks cleanly.
+        workerPlugin.buildStart({ plugins: [{ name: 'posthog-rollup-plugin' }, workerPlugin] })
+        expect(workerPlugin.outputOptions.handler({ sourcemap: 'hidden' })).toEqual({ sourcemap: 'hidden' })
+        expect(await workerPlugin.renderChunk.handler('console.log("worker");', { fileName: 'worker.js' })).toBeNull()
+        expect(workerPlugin.augmentChunkHash({ fileName: 'worker.js' })).toBeUndefined()
     })
 
     it('leaves sourcemap settings alone when disabled', () => {
@@ -562,6 +600,37 @@ describe('posthogRollupPlugin', () => {
             await expect(fs.access(path.join(dir, 'index.css.map'))).rejects.toThrow()
         })
 
+        it.each([true, false])(
+            'uploads injected Vite worker assets and respects deleteAfterUpload: %s',
+            async (deleteAfterUpload) => {
+                const plugin = testPlugin({ ...options, sourcemaps: { deleteAfterUpload } })
+                const workerFile = path.join(dir, 'worker.js')
+                const workerMap = path.join(dir, 'worker.js.map')
+                const workerSource = 'self.postMessage(1)\n//# chunkId=worker-chunk-id\n'
+                await fs.writeFile(workerFile, workerSource)
+                await fs.writeFile(workerMap, '{}')
+
+                await plugin.writeBundle.handler({ dir } as OutputOptions, {
+                    ...bundle,
+                    'worker.js': { type: 'asset', source: workerSource },
+                    'worker.js.map': { type: 'asset', source: '{}' },
+                })
+
+                expect(runSourcemapCli).toHaveBeenCalledWith(
+                    expect.anything(),
+                    expect.objectContaining({
+                        command: 'upload',
+                        filePaths: [path.join(dir, 'index.js'), workerFile],
+                    })
+                )
+                if (deleteAfterUpload) {
+                    await expect(fs.access(workerMap)).rejects.toThrow()
+                } else {
+                    await expect(fs.access(workerMap)).resolves.toBeUndefined()
+                }
+            }
+        )
+
         it.each([true, false])('handles Vite worker maps with deleteAfterUpload: %s', async (deleteAfterUpload) => {
             const plugin = testPlugin({ ...options, sourcemaps: { deleteAfterUpload } })
             const workerMap = path.join(dir, 'worker.js.map')
@@ -796,6 +865,55 @@ describe('posthogRollupPlugin', () => {
                 expect.objectContaining({ filePaths: [path.join(dir, 'index.js'), path.join(dir, 'maps')] })
             )
             await expect(fs.access(path.join(dir, 'maps', 'index.js.map'))).resolves.toBeUndefined()
+        })
+
+        it('reads Uint8Array worker asset sources and deletes worker maps if upload fails', async () => {
+            const plugin = testPlugin(options)
+            vi.spyOn(console, 'error').mockImplementation(() => {})
+            vi.spyOn(console, 'warn').mockImplementation(() => {})
+            vi.mocked(runSourcemapCli).mockRejectedValueOnce(new Error('upload failed'))
+
+            const workerFile = path.join(dir, 'worker.js')
+            const workerMap = path.join(dir, 'worker.js.map')
+            const workerBytes = new TextEncoder().encode('self.postMessage(1)\n//# chunkId=worker-bytes-id\n')
+            await fs.writeFile(workerFile, workerBytes)
+            await fs.writeFile(workerMap, '{}')
+
+            await expect(
+                plugin.writeBundle.handler({ dir } as OutputOptions, {
+                    ...bundle,
+                    'worker.js': { type: 'asset', source: workerBytes },
+                    'worker.js.map': { type: 'asset', source: '{}' },
+                })
+            ).rejects.toThrow('upload failed')
+
+            expect(runSourcemapCli).toHaveBeenCalledWith(
+                expect.anything(),
+                expect.objectContaining({ filePaths: [path.join(dir, 'index.js'), workerFile] })
+            )
+            await expect(fs.access(workerMap)).rejects.toThrow()
+        })
+
+        it('fails writeBundle and deletes maps when worker release resolution rejects', async () => {
+            const plugin = testPlugin(options)
+            const [workerPlugin] = plugin.config()!.worker.plugins()
+            vi.spyOn(console, 'error').mockImplementation(() => {})
+            vi.spyOn(console, 'warn').mockImplementation(() => {})
+            vi.mocked(resolveReleaseId).mockRejectedValueOnce(new Error('worker release lookup failed'))
+
+            plugin.buildStart()
+            workerPlugin.buildStart({ plugins: [workerPlugin] })
+
+            const rendered = await workerPlugin.renderChunk.handler('self.postMessage(1);', {
+                fileName: 'worker.js',
+            })
+
+            expect(rendered).toBeNull()
+            await expect(plugin.writeBundle.handler({ dir } as OutputOptions, bundle)).rejects.toThrow(
+                'worker release lookup failed'
+            )
+            expect(runSourcemapCli).not.toHaveBeenCalled()
+            await expect(fs.access(path.join(dir, 'index.js.map'))).rejects.toThrow()
         })
     })
 })

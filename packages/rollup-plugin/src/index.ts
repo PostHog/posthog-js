@@ -23,11 +23,17 @@ import { createChunkFingerprint } from './chunk-fingerprint.js'
 export type { PluginConfig } from '@posthog/plugin-utils'
 
 // The `config` hook is Vite-specific: Vite runs it before the build to force sourcemap
-// generation, while Rollup ignores unknown hooks.
+// generation and register the plugin for worker sub-builds, while Rollup ignores unknown hooks.
 type PostHogRollupPlugin = Plugin & {
-    config: () => { build: { sourcemap: boolean | 'hidden' } } | undefined
+    config: () =>
+        | {
+              build: { sourcemap: boolean | 'hidden' }
+              worker: { plugins: () => Plugin[] }
+          }
+        | undefined
 }
 
+const AUTO_WORKER_TOKEN = Symbol('posthog-rollup-plugin-auto-worker')
 const JS_CHUNK_REGEX = /\.(js|mjs|cjs)$/
 
 // Matches a leading hashbang plus the whole directive prologue — comments and
@@ -105,37 +111,31 @@ function joinAddons(...addons: (string | undefined)[]): string {
     return addons.filter(Boolean).join('\n')
 }
 
+function assetSourceToString(source: string | Uint8Array): string {
+    return typeof source === 'string' ? source : Buffer.from(source).toString('utf8')
+}
+
 export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
     const posthogOptions = resolveConfig(userOptions)
     const eventReleaseMode = posthogOptions.sourcemaps.releaseMode === 'event'
 
-    // Resolved once per build and shared by every output, so all chunks of one build carry the
-    // same release. Cleared in buildStart because a watch-mode rebuild can land on a new commit,
-    // which is a different release.
+    // Resolved once per build and shared by main and worker builds, so all chunks carry the
+    // same release. Cleared in the main build's buildStart because a watch-mode rebuild can
+    // land on a new commit, which is a different release.
     let releaseIdPromise: Promise<string | undefined> | undefined
     let chunkFingerprint = createChunkFingerprint()
     let warnedAboutMissingRelease = false
-    const chunkIdsByPreliminaryFileName = new Map<string, Set<string>>()
 
-    // Lines that generateBundle still has to swap in (see SNIPPET_PLACEHOLDER), per rolldown output.
-    // Keyed by the postBanner function each output gets, which renderChunk and generateBundle
-    // receive back in their output options, so two outputs that render the same file name keep
-    // their own lines.
-    const snippetLinesByOutput = new WeakMap<object, Map<string, string>>()
-    // The same lines by file name, for augmentChunkHash. Hashing them keeps file names content
-    // hashes: a new release or chunk id renames the file instead of changing its bytes under the
-    // same name. augmentChunkHash can't tell which output it hashes for (rolldown passes no output
-    // options and a fresh context per call), so this pools the outputs that are still rendering:
-    // a chunk's own line is always in its hash, and generateBundle takes an output's lines out once
-    // they are swapped in. With outputs generated one after another, as Vite does, each hash holds
-    // only its own line. Concurrent outputs sharing a file name can also hash each other's line,
-    // which renames a chunk more often than needed but never keeps a stale name.
-    const pendingSnippetLinesByPreliminaryFileName = new Map<string, string[]>()
-
-    function rememberChunkId(preliminaryFileName: string, chunkId: string) {
-        const chunkIds = chunkIdsByPreliminaryFileName.get(preliminaryFileName) ?? new Set<string>()
-        chunkIds.add(chunkId)
-        chunkIdsByPreliminaryFileName.set(preliminaryFileName, chunkIds)
+    function warnIfMissingRelease(releaseId: string | undefined): void {
+        // A build that identifies no release still symbolicates from its chunk ids, so
+        // this warns rather than failing, matching what hog does in the same
+        // situation.
+        if (!releaseId && !warnedAboutMissingRelease) {
+            warnedAboutMissingRelease = true
+            console.warn(
+                '[posthog-rollup-plugin] no release could be resolved, injecting chunk ids only, so exceptions from this build will report no release. Set sourcemaps.releaseName and sourcemaps.releaseVersion, or build from a git repository or a supported CI environment.'
+            )
+        }
     }
 
     function injectChunkId(code: string, chunkId: string, releaseId?: string) {
@@ -149,16 +149,222 @@ export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
         }
     }
 
-    const plugin: PostHogRollupPlugin = {
-        name: 'posthog-rollup-plugin',
+    function createChunkHooks(isWorker: boolean) {
+        const chunkIdsByPreliminaryFileName = new Map<string, Set<string>>()
 
-        buildStart() {
-            releaseIdPromise = undefined
-            chunkFingerprint = createChunkFingerprint()
-            warnedAboutMissingRelease = false
-            chunkIdsByPreliminaryFileName.clear()
-            pendingSnippetLinesByPreliminaryFileName.clear()
-        },
+        // Lines that generateBundle still has to swap in (see SNIPPET_PLACEHOLDER), per rolldown output.
+        // Keyed by the postBanner function each output gets, which renderChunk and generateBundle
+        // receive back in their output options, so two outputs that render the same file name keep
+        // their own lines.
+        const snippetLinesByOutput = new WeakMap<object, Map<string, string>>()
+        // The same lines by file name, for augmentChunkHash. Hashing them keeps file names content
+        // hashes: a new release or chunk id renames the file instead of changing its bytes under the
+        // same name. augmentChunkHash can't tell which output it hashes for (rolldown passes no output
+        // options and a fresh context per call), so this pools the outputs that are still rendering:
+        // a chunk's own line is always in its hash, and generateBundle takes an output's lines out once
+        // they are swapped in. With outputs generated one after another, as Vite does, each hash holds
+        // only its own line. Concurrent outputs sharing a file name can also hash each other's line,
+        // which renames a chunk more often than needed but never keeps a stale name.
+        const pendingSnippetLinesByPreliminaryFileName = new Map<string, string[]>()
+        const selfToken = isWorker ? Symbol('posthog-auto-worker-instance') : undefined
+        let disabledInBuild = false
+
+        function rememberChunkId(preliminaryFileName: string, chunkId: string) {
+            const chunkIds = chunkIdsByPreliminaryFileName.get(preliminaryFileName) ?? new Set<string>()
+            chunkIds.add(chunkId)
+            chunkIdsByPreliminaryFileName.set(preliminaryFileName, chunkIds)
+        }
+
+        function updateWorkerDedup(plugins: readonly unknown[] | undefined) {
+            if (!isWorker || !plugins) return
+            const workerPlugins = plugins.filter(
+                (candidate): candidate is { name?: unknown; [AUTO_WORKER_TOKEN]?: symbol } =>
+                    typeof candidate === 'object' &&
+                    candidate !== null &&
+                    (candidate as { name?: unknown }).name === 'posthog-rollup-plugin'
+            )
+            const hasExplicitPlugin = workerPlugins.some((candidate) => !candidate[AUTO_WORKER_TOKEN])
+            const firstAutoToken = workerPlugins.find((candidate) => candidate[AUTO_WORKER_TOKEN])?.[AUTO_WORKER_TOKEN]
+            disabledInBuild = hasExplicitPlugin || (firstAutoToken !== undefined && firstAutoToken !== selfToken)
+        }
+
+        return {
+            name: 'posthog-rollup-plugin',
+            ...(selfToken ? { [AUTO_WORKER_TOKEN]: selfToken } : {}),
+
+            configResolved(resolvedConfig: { plugins?: readonly unknown[] }) {
+                disabledInBuild = false
+                updateWorkerDedup(resolvedConfig?.plugins)
+            },
+
+            buildStart(inputOptions?: { plugins?: unknown[] }) {
+                if (isWorker) {
+                    if (inputOptions?.plugins) {
+                        disabledInBuild = false
+                        updateWorkerDedup(inputOptions.plugins)
+                    }
+                } else {
+                    disabledInBuild = false
+                    releaseIdPromise = undefined
+                    chunkFingerprint = createChunkFingerprint()
+                    warnedAboutMissingRelease = false
+                }
+                chunkIdsByPreliminaryFileName.clear()
+                pendingSnippetLinesByPreliminaryFileName.clear()
+            },
+
+            outputOptions: {
+                order: 'post' as const,
+                handler(this: unknown, options: OutputOptions) {
+                    if (!posthogOptions.sourcemaps.enabled || disabledInBuild) return options
+
+                    const withSourcemaps = {
+                        ...options,
+                        sourcemap: posthogOptions.sourcemaps.deleteAfterUpload ? 'hidden' : true,
+                    } as const
+                    if (!(this as { meta?: { rolldownVersion?: string } } | undefined)?.meta?.rolldownVersion) {
+                        return withSourcemaps
+                    }
+
+                    // The user's own postBanner comes first, so a directive or hashbang in it still
+                    // leads the chunk.
+                    const { postBanner } = options as RolldownOutputOptions
+                    const outputPostBanner = async (chunk: RenderedChunk) =>
+                        joinAddons(
+                            await renderAddon(postBanner, chunk),
+                            JS_CHUNK_REGEX.test(chunk.fileName) ? SNIPPET_PLACEHOLDER : undefined
+                        )
+                    snippetLinesByOutput.set(outputPostBanner, new Map())
+                    return { ...withSourcemaps, postBanner: outputPostBanner }
+                },
+            },
+
+            // Chunk ids are injected in-memory, before rollup writes the files and
+            // before `generateBundle` — where SRI plugins (e.g. vite-plugin-sri3)
+            // compute integrity hashes and rollup resolves [hash] file names. The
+            // written files are final; nothing may rewrite them afterwards. Under
+            // rolldown the snippet lands in an `order: 'pre'` generateBundle instead
+            // (see SNIPPET_PLACEHOLDER), already counted in the file name hash by
+            // augmentChunkHash. It is still ahead of SRI plugins that hash in a
+            // normal or `post` generateBundle, as vite-plugin-sri3 does, but not of
+            // another `order: 'pre'` hook registered before this plugin.
+            renderChunk: {
+                order: 'post' as const,
+                handler(
+                    code: string,
+                    chunk: RenderedChunk,
+                    outputOptions?: NormalizedOutputOptions,
+                    meta?: { chunks: Record<string, RenderedChunk> }
+                ) {
+                    if (!posthogOptions.sourcemaps.enabled || disabledInBuild) return null
+                    if (!JS_CHUNK_REGEX.test(chunk.fileName)) return null
+                    // Already carries an id (watch-mode re-render, another tool)
+                    const existingChunkId = determineChunkIdFromSource(code)
+                    if (existingChunkId) {
+                        rememberChunkId(chunk.fileName, existingChunkId)
+                        if (eventReleaseMode) {
+                            console.warn(
+                                `PostHog: ${chunk.fileName} already carries a chunk id, so no release id was injected — its exceptions will report no release`
+                            )
+                        }
+                        return null
+                    }
+
+                    // Under rolldown the snippet goes in after minification (see SNIPPET_PLACEHOLDER),
+                    // unless another plugin replaced the postBanner that adds the placeholder.
+                    const postBanner = (outputOptions as RolldownOutputOptions | undefined)?.postBanner
+                    const snippetLines =
+                        typeof postBanner === 'function' ? snippetLinesByOutput.get(postBanner) : undefined
+                    const inject = (chunkId: string, releaseId?: string) => {
+                        if (!snippetLines) return injectChunkId(code, chunkId, releaseId)
+                        const directives = prologueDirectives(code.match(PROLOGUE_REGEX)?.[0] ?? '')
+                        const line = directives.join('') + createChunkIdSnippet(chunkId, releaseId)
+                        snippetLines.set(chunk.fileName, line)
+                        const pending = pendingSnippetLinesByPreliminaryFileName.get(chunk.fileName) ?? []
+                        pendingSnippetLinesByPreliminaryFileName.set(chunk.fileName, [...pending, line])
+                        return null
+                    }
+
+                    if (!eventReleaseMode) {
+                        const chunkId = createChunkId()
+                        rememberChunkId(chunk.fileName, chunkId)
+                        return inject(chunkId)
+                    }
+
+                    // Event mode carries the release inside the chunk, which means resolving it before
+                    // the snippet is built. The id is content-addressed so an unchanged chunk keeps its
+                    // id (and its symbol set) across rebuilds. A chunk that gets its snippet after
+                    // minification starts with the placeholder line, so the id covers that line too.
+                    // Its layout differs from the same code with the snippet inside, and a shared id
+                    // would let one layout's upload overwrite the other's symbol set.
+                    releaseIdPromise ??= resolveReleaseId(posthogOptions)
+                    const fingerprint = chunkFingerprint(code, chunk, meta?.chunks)
+                    const chunkId = createStableChunkId(
+                        snippetLines ? `${SNIPPET_PLACEHOLDER}\n${fingerprint}` : fingerprint
+                    )
+                    rememberChunkId(chunk.fileName, chunkId)
+                    return releaseIdPromise.then(
+                        (releaseId) => {
+                            warnIfMissingRelease(releaseId)
+                            return inject(chunkId, releaseId)
+                        },
+                        // writeBundle reads the failure from releaseIdPromise and uploads nothing.
+                        () => null
+                    )
+                },
+            },
+
+            // Rollup's contract for this hook is `string | void`, so nothing to add is `undefined`.
+            augmentChunkHash(chunk: RenderedChunk) {
+                if (disabledInBuild) return undefined
+                const lines = pendingSnippetLinesByPreliminaryFileName.get(chunk.fileName)
+                return lines && Array.from(new Set(lines)).sort().join('\n')
+            },
+
+            // Swaps each placeholder line for its chunk's snippet line, or for nothing when the chunk
+            // got no snippet here. Then restores the CLI-facing comment, which Vite 8's Oxc output
+            // minifier removes and which the snippet itself doesn't carry. preliminaryFileName links the
+            // final OutputChunk back to its RenderedChunk even when Rollup replaces a [hash] placeholder.
+            // Matching against the tracked id avoids treating unrelated bundled `_posthogChunkIds`
+            // strings as injected chunks. Hooks of the same order run in plugin order, so a plugin
+            // that reads chunk code in its own `order: 'pre'` generateBundle and is registered before
+            // this one still sees the placeholder. Every normal and `post` hook sees the final code.
+            generateBundle: {
+                order: 'pre' as const,
+                handler(options: OutputOptions, bundle: { [fileName: string]: OutputAsset | OutputChunk }) {
+                    if (disabledInBuild) return
+                    const postBanner = (options as RolldownOutputOptions).postBanner
+                    const snippetLines =
+                        typeof postBanner === 'function' ? snippetLinesByOutput.get(postBanner) : undefined
+                    for (const [preliminaryFileName, line] of snippetLines ?? []) {
+                        const pending = pendingSnippetLinesByPreliminaryFileName.get(preliminaryFileName) ?? []
+                        const index = pending.indexOf(line)
+                        if (index !== -1) pending.splice(index, 1)
+                    }
+                    for (const chunk of Object.values(bundle)) {
+                        if (chunk.type !== 'chunk' || !JS_CHUNK_REGEX.test(chunk.fileName)) continue
+                        if (snippetLines) {
+                            const line = snippetLines.get(chunk.preliminaryFileName) ?? ''
+                            chunk.code = chunk.code.replace(SNIPPET_PLACEHOLDER, () => line)
+                        }
+                        if (determineChunkIdFromSource(chunk.code)) continue
+
+                        const chunkId = Array.from(
+                            chunkIdsByPreliminaryFileName.get(chunk.preliminaryFileName) ?? []
+                        ).find((candidate) => chunk.code.includes(candidate))
+                        if (chunkId) {
+                            // This only appends an unmapped trailing comment, so existing source-map
+                            // positions remain valid. `order: pre` also lets SRI plugins hash final code.
+                            chunk.code += createChunkIdComment(chunkId)
+                        }
+                    }
+                },
+            },
+        }
+    }
+
+    const plugin: PostHogRollupPlugin = {
+        ...createChunkHooks(false),
 
         config() {
             if (!posthogOptions.sourcemaps.enabled) return
@@ -167,157 +373,10 @@ export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
                 build: {
                     sourcemap: posthogOptions.sourcemaps.deleteAfterUpload ? 'hidden' : true,
                 },
+                worker: {
+                    plugins: () => [createChunkHooks(true)],
+                },
             }
-        },
-
-        outputOptions: {
-            order: 'post',
-            handler(options: OutputOptions) {
-                if (!posthogOptions.sourcemaps.enabled) return options
-
-                const withSourcemaps = {
-                    ...options,
-                    sourcemap: posthogOptions.sourcemaps.deleteAfterUpload ? 'hidden' : true,
-                } as const
-                if (!(this?.meta as { rolldownVersion?: string } | undefined)?.rolldownVersion) return withSourcemaps
-
-                // The user's own postBanner comes first, so a directive or hashbang in it still
-                // leads the chunk.
-                const { postBanner } = options as RolldownOutputOptions
-                const outputPostBanner = async (chunk: RenderedChunk) =>
-                    joinAddons(
-                        await renderAddon(postBanner, chunk),
-                        JS_CHUNK_REGEX.test(chunk.fileName) ? SNIPPET_PLACEHOLDER : undefined
-                    )
-                snippetLinesByOutput.set(outputPostBanner, new Map())
-                return { ...withSourcemaps, postBanner: outputPostBanner }
-            },
-        },
-
-        // Chunk ids are injected in-memory, before rollup writes the files and
-        // before `generateBundle` — where SRI plugins (e.g. vite-plugin-sri3)
-        // compute integrity hashes and rollup resolves [hash] file names. The
-        // written files are final; nothing may rewrite them afterwards. Under
-        // rolldown the snippet lands in an `order: 'pre'` generateBundle instead
-        // (see SNIPPET_PLACEHOLDER), already counted in the file name hash by
-        // augmentChunkHash. It is still ahead of SRI plugins that hash in a
-        // normal or `post` generateBundle, as vite-plugin-sri3 does, but not of
-        // another `order: 'pre'` hook registered before this plugin.
-        renderChunk: {
-            order: 'post',
-            handler(
-                code: string,
-                chunk: RenderedChunk,
-                outputOptions?: NormalizedOutputOptions,
-                meta?: { chunks: Record<string, RenderedChunk> }
-            ) {
-                if (!posthogOptions.sourcemaps.enabled) return null
-                if (!JS_CHUNK_REGEX.test(chunk.fileName)) return null
-                // Already carries an id (watch-mode re-render, another tool)
-                const existingChunkId = determineChunkIdFromSource(code)
-                if (existingChunkId) {
-                    rememberChunkId(chunk.fileName, existingChunkId)
-                    if (eventReleaseMode) {
-                        console.warn(
-                            `PostHog: ${chunk.fileName} already carries a chunk id, so no release id was injected — its exceptions will report no release`
-                        )
-                    }
-                    return null
-                }
-
-                // Under rolldown the snippet goes in after minification (see SNIPPET_PLACEHOLDER),
-                // unless another plugin replaced the postBanner that adds the placeholder.
-                const postBanner = (outputOptions as RolldownOutputOptions | undefined)?.postBanner
-                const snippetLines = typeof postBanner === 'function' ? snippetLinesByOutput.get(postBanner) : undefined
-                const inject = (chunkId: string, releaseId?: string) => {
-                    if (!snippetLines) return injectChunkId(code, chunkId, releaseId)
-                    const directives = prologueDirectives(code.match(PROLOGUE_REGEX)?.[0] ?? '')
-                    const line = directives.join('') + createChunkIdSnippet(chunkId, releaseId)
-                    snippetLines.set(chunk.fileName, line)
-                    const pending = pendingSnippetLinesByPreliminaryFileName.get(chunk.fileName) ?? []
-                    pendingSnippetLinesByPreliminaryFileName.set(chunk.fileName, [...pending, line])
-                    return null
-                }
-
-                if (!eventReleaseMode) {
-                    const chunkId = createChunkId()
-                    rememberChunkId(chunk.fileName, chunkId)
-                    return inject(chunkId)
-                }
-
-                // Event mode carries the release inside the chunk, which means resolving it before
-                // the snippet is built. The id is content-addressed so an unchanged chunk keeps its
-                // id (and its symbol set) across rebuilds. A chunk that gets its snippet after
-                // minification starts with the placeholder line, so the id covers that line too.
-                // Its layout differs from the same code with the snippet inside, and a shared id
-                // would let one layout's upload overwrite the other's symbol set.
-                releaseIdPromise ??= resolveReleaseId(posthogOptions)
-                const fingerprint = chunkFingerprint(code, chunk, meta?.chunks)
-                const chunkId = createStableChunkId(
-                    snippetLines ? `${SNIPPET_PLACEHOLDER}\n${fingerprint}` : fingerprint
-                )
-                rememberChunkId(chunk.fileName, chunkId)
-                return releaseIdPromise.then(
-                    (releaseId) => {
-                        // A build that identifies no release still symbolicates from its chunk ids, so
-                        // this warns rather than failing, matching what hog does in the same
-                        // situation.
-                        if (!releaseId && !warnedAboutMissingRelease) {
-                            warnedAboutMissingRelease = true
-                            console.warn(
-                                '[posthog-rollup-plugin] no release could be resolved, injecting chunk ids only, so exceptions from this build will report no release. Set sourcemaps.releaseName and sourcemaps.releaseVersion, or build from a git repository or a supported CI environment.'
-                            )
-                        }
-                        return inject(chunkId, releaseId)
-                    },
-                    // writeBundle reads the failure from releaseIdPromise and uploads nothing.
-                    () => null
-                )
-            },
-        },
-
-        // Rollup's contract for this hook is `string | void`, so nothing to add is `undefined`.
-        augmentChunkHash(chunk: RenderedChunk) {
-            const lines = pendingSnippetLinesByPreliminaryFileName.get(chunk.fileName)
-            return lines && Array.from(new Set(lines)).sort().join('\n')
-        },
-
-        // Swaps each placeholder line for its chunk's snippet line, or for nothing when the chunk
-        // got no snippet here. Then restores the CLI-facing comment, which Vite 8's Oxc output
-        // minifier removes and which the snippet itself doesn't carry. preliminaryFileName links the
-        // final OutputChunk back to its RenderedChunk even when Rollup replaces a [hash] placeholder.
-        // Matching against the tracked id avoids treating unrelated bundled `_posthogChunkIds`
-        // strings as injected chunks. Hooks of the same order run in plugin order, so a plugin
-        // that reads chunk code in its own `order: 'pre'` generateBundle and is registered before
-        // this one still sees the placeholder. Every normal and `post` hook sees the final code.
-        generateBundle: {
-            order: 'pre',
-            handler(options, bundle) {
-                const postBanner = (options as RolldownOutputOptions).postBanner
-                const snippetLines = typeof postBanner === 'function' ? snippetLinesByOutput.get(postBanner) : undefined
-                for (const [preliminaryFileName, line] of snippetLines ?? []) {
-                    const pending = pendingSnippetLinesByPreliminaryFileName.get(preliminaryFileName) ?? []
-                    const index = pending.indexOf(line)
-                    if (index !== -1) pending.splice(index, 1)
-                }
-                for (const chunk of Object.values(bundle)) {
-                    if (chunk.type !== 'chunk' || !JS_CHUNK_REGEX.test(chunk.fileName)) continue
-                    if (snippetLines) {
-                        const line = snippetLines.get(chunk.preliminaryFileName) ?? ''
-                        chunk.code = chunk.code.replace(SNIPPET_PLACEHOLDER, () => line)
-                    }
-                    if (determineChunkIdFromSource(chunk.code)) continue
-
-                    const chunkId = Array.from(chunkIdsByPreliminaryFileName.get(chunk.preliminaryFileName) ?? []).find(
-                        (candidate) => chunk.code.includes(candidate)
-                    )
-                    if (chunkId) {
-                        // This only appends an unmapped trailing comment, so existing source-map
-                        // positions remain valid. `order: pre` also lets SRI plugins hash final code.
-                        chunk.code += createChunkIdComment(chunkId)
-                    }
-                }
-            },
         },
 
         writeBundle: {
@@ -350,11 +409,21 @@ export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
                     const chunk = bundle[fileName]
                     if (chunk.type === 'asset') {
                         // Vite emits worker scripts and their maps as assets. Only collect a JS map
-                        // paired with a script asset, leaving chunk maps to the upload logic below.
+                        // paired with a script asset, leaving un-injected assets to cleanup-only paths.
                         if (fileName.endsWith('.css.map')) {
                             assetMapPaths.push(path.resolve(...basePaths, fileName))
                         } else if (JS_CHUNK_REGEX.test(fileName) && bundle[`${fileName}.map`]?.type === 'asset') {
-                            assetMapPaths.push(path.resolve(...basePaths, `${fileName}.map`))
+                            const mapFileName = `${fileName}.map`
+                            if (
+                                chunk.source !== undefined &&
+                                determineChunkIdFromSource(assetSourceToString(chunk.source))
+                            ) {
+                                jsMapPaths.push(path.resolve(...basePaths, mapFileName))
+                                filePaths.push(path.resolve(...basePaths, fileName))
+                                uploadedMapPaths.push(path.resolve(...basePaths, mapFileName))
+                            } else {
+                                assetMapPaths.push(path.resolve(...basePaths, mapFileName))
+                            }
                         }
                         continue
                     }
