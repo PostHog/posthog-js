@@ -1,7 +1,7 @@
 import Config from '../config'
 import type { PostHog } from '../posthog-core'
 import type { CaptureMetricOptions, HistogramOptions, MetricSample, OtlpMetricsPayload } from '../types'
-import { PostHogMetrics as CorePostHogMetrics, isUndefined, resolveMetricsConfig } from '@posthog/core'
+import { PostHogMetrics as CorePostHogMetrics, isFunction, isUndefined, resolveMetricsConfig } from '@posthog/core'
 import type { SendMetricsBatchOutcome } from '@posthog/core'
 import { createLogger } from '@posthog/browser-common/utils/logger'
 import { document } from '@posthog/browser-common/utils/globals'
@@ -122,10 +122,22 @@ export class MetricsClient implements LazyLoadedMetricsInterface {
         }
     }
 
+    private _isConsentBlocked(): boolean {
+        if (isFunction(this._instance._canFlushQueue)) {
+            return !this._instance._canFlushQueue()
+        }
+        return !this._instance.is_capturing() && !!this._instance.consent?.isExplicitlyOptedOut?.()
+    }
+
     private _sendMetricsBatch(
         payload: OtlpMetricsPayload,
         transport?: 'XHR' | 'fetch' | 'sendBeacon'
     ): Promise<SendMetricsBatchOutcome> {
+        if (this._isConsentBlocked()) {
+            this.reset()
+            return Promise.resolve({ kind: 'ok' })
+        }
+
         // oxlint-disable-next-line compat/compat
         return new Promise((resolve) => {
             let settled = false
@@ -140,10 +152,14 @@ export class MetricsClient implements LazyLoadedMetricsInterface {
 
             // Backstop for `_send_request` paths that never call back, so the
             // promise always settles and core's flush can't wedge.
-            const timer = setTimeout(
-                () => settle({ kind: 'retry-later', error: new Error('metrics request timed out') }),
-                METRICS_SEND_TIMEOUT_MS
-            )
+            const timer = setTimeout(() => {
+                if (this._isConsentBlocked()) {
+                    this.reset()
+                    settle({ kind: 'ok' })
+                } else {
+                    settle({ kind: 'retry-later', error: new Error('metrics request timed out') })
+                }
+            }, METRICS_SEND_TIMEOUT_MS)
 
             this._instance._send_request({
                 method: 'POST',
@@ -165,11 +181,16 @@ export class MetricsClient implements LazyLoadedMetricsInterface {
                     } else if (status === 413) {
                         settle({ kind: 'too-large' })
                     } else if (status === 0 || status === 408 || status === 429 || status >= 500) {
-                        // Transient (network / timeout / rate-limit / server error): keep and retry.
-                        settle({
-                            kind: 'retry-later',
-                            error: response.error ?? new Error(`metrics request failed with status ${status}`),
-                        })
+                        if (this._isConsentBlocked()) {
+                            this.reset()
+                            settle({ kind: 'ok' })
+                        } else {
+                            // Transient (network / timeout / rate-limit / server error): keep and retry.
+                            settle({
+                                kind: 'retry-later',
+                                error: response.error ?? new Error(`metrics request failed with status ${status}`),
+                            })
+                        }
                     } else {
                         // Client error (4xx): won't succeed on retry, drop.
                         settle({ kind: 'fatal', error: new Error(`metrics request failed with status ${status}`) })

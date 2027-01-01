@@ -149,8 +149,18 @@ export class PostHogLogs implements Extension {
         }
     }
 
+    protected _isConsentBlocked(): boolean {
+        return !!this._client && !this._client.canCapture && this._client.isOptedOut
+    }
+
+    protected _reconcileConsentBeforeCapture(): void {}
+
     private _onReconnect = (): void => {
         if (this._disposed) {
+            return
+        }
+        if (this._isConsentBlocked()) {
+            this._onOptOut()
             return
         }
         this._consecutiveStatusZeroFailures = 0
@@ -177,7 +187,14 @@ export class PostHogLogs implements Extension {
             () => this._getSdkContext(),
             (fn) => fn(),
             undefined,
-            scopeName
+            scopeName,
+            () => {
+                if (this._isConsentBlocked()) {
+                    this._onOptOut()
+                    return true
+                }
+                return false
+            }
         )
         return [core, config]
     }
@@ -331,6 +348,7 @@ export class PostHogLogs implements Extension {
 
     captureLog(options: CaptureLogOptions): void {
         if (!this._disposed && this._client) {
+            this._reconcileConsentBeforeCapture()
             this._getCore().captureLog(options)
         }
     }
@@ -340,6 +358,7 @@ export class PostHogLogs implements Extension {
     /** @internal */
     captureConsoleLog(options: CaptureLogOptions): void {
         if (!this._disposed && this._client) {
+            this._reconcileConsentBeforeCapture()
             this._getConsoleCore().captureLog(options)
         }
     }
@@ -505,6 +524,10 @@ export class PostHogLogs implements Extension {
     // synchronous). No transport → core's batched, 413-aware, retrying flush.
     flushLogs(transport?: 'XHR' | 'fetch' | 'sendBeacon'): void {
         if (!this._client) return
+        if (this._isConsentBlocked()) {
+            this._onOptOut()
+            return
+        }
         if (transport) {
             this._flushViaTransport(transport)
             return
@@ -519,6 +542,10 @@ export class PostHogLogs implements Extension {
 
     /** Await both product queues without changing the legacy fire-and-forget flush API. */
     async flush(): Promise<void> {
+        if (this._isConsentBlocked()) {
+            this._onOptOut()
+            return
+        }
         const programmatic = this._core?.flush().catch((error) => this._logFlushError(error))
         const console = this._consoleCore?.flush().catch((error) => this._logFlushError(error))
         await programmatic
@@ -554,6 +581,9 @@ export class PostHogLogs implements Extension {
                     this._logger.error('Could not load logs script', err)
                     this._stopConsoleRecorder()
                 } else {
+                    // Reconcile any cross-tab opt-out before extracting buffered entries so
+                    // pre-opt-out/pre-reject console logs are cleared instead of replayed.
+                    this._reconcileConsentBeforeCapture()
                     // Unpatch the recorder before the entrypoint patches `console`, so a
                     // call made in this tick is either buffered or captured live, never
                     // both. Both steps run synchronously here, so stopping first opens no

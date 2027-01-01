@@ -504,6 +504,7 @@ export class Heatmaps implements Extension {
     }
 
     private _flush(): void {
+        this.instance._reconcileConsentBeforeCapture?.()
         if (!this._buffer || isEmptyObject(this._buffer) || !this._canFlush()) {
             return
         }
