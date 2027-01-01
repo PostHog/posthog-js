@@ -896,9 +896,9 @@ class PostHog implements IPostHog {
         return !this._closing && !this._disposed
     }
 
-    _canDeliver(): boolean {
+    _canDeliver(allowDisposed = false): boolean {
         return (
-            !this._disposed &&
+            (!this._disposed || allowDisposed) &&
             !this._blocked &&
             (!this.hasOptedOut() || (this._clearedChoiceRetainsWork && !this._state.hasDenial))
         )

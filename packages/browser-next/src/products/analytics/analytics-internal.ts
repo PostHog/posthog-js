@@ -90,6 +90,6 @@ export interface AnalyticsCore extends Pick<Client, 'projectToken' | 'logger' | 
     readonly _capturePageview?: boolean
     readonly _immediateAuthority: object
     _canMutate(): boolean
-    _canDeliver(): boolean
+    _canDeliver(allowDisposed?: boolean): boolean
     _startInitialPageview(): void
 }

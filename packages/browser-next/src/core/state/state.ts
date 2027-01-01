@@ -231,11 +231,15 @@ const seedIdentity = (state: PersistedState, distinctId: string, identified: boo
 }
 
 // Read independently so an inaccessible preference cannot mask the other signal.
-const privacySignal = (navigator: BrowserNavigator | undefined, key: 'globalPrivacyControl' | 'doNotTrack') => {
+const privacySignal = (
+    navigator: BrowserNavigator | undefined,
+    key: 'globalPrivacyControl' | 'doNotTrack',
+    previous: boolean
+) => {
     try {
         return decodeConsent(navigator?.[key]) === 'granted'
     } catch {
-        return false
+        return previous
     }
 }
 
@@ -321,6 +325,8 @@ export class BrowserState {
     private _state: PersistedState
     /** A signal or explicit denial also blocks delivery of work retained across a reset. */
     hasDenial = false
+    private _gpc = false
+    private _dnt = false
     private _consent: ConsentState
     private _consentChoice: ConsentChoice | undefined
     private readonly _stateKey: string
@@ -941,10 +947,9 @@ export class BrowserState {
 
     // A browser signal vetoes even a saved grant without changing the stored choice.
     private _effectiveConsent(): ConsentState {
-        this.hasDenial =
-            this._consentChoice === 'denied' ||
-            privacySignal(this._navigator, 'globalPrivacyControl') ||
-            privacySignal(this._navigator, 'doNotTrack')
+        this._gpc = privacySignal(this._navigator, 'globalPrivacyControl', this._gpc)
+        this._dnt = privacySignal(this._navigator, 'doNotTrack', this._dnt)
+        this.hasDenial = this._gpc || this._dnt || this._consentChoice === 'denied'
         return this.hasDenial ? 'denied' : (this._consentChoice ?? this._defaultConsent)
     }
 

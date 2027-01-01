@@ -209,8 +209,8 @@ export class SessionRecorder {
         this._delivery = createSnapshotDelivery({
             runtime: this._analytics!._core._requestRuntime,
             endpoint: () => this._config?.endpoint || DEFAULT_ENDPOINT,
-            // core owns delivery authority; during shutdown disposal, keep the authority observed right before core marked itself disposed
-            canDeliver: () => this._analytics!._core._canDeliver() || (this._disposing && this._canDeliverOnDispose),
+            // Only the final shutdown handoff may outlive core disposal. Consent must still be current.
+            canDeliver: () => this._analytics!._core._canDeliver(this._disposing && this._canDeliverOnDispose),
             gzipEnabled: () => _host.gzipEnabled(),
             reportFailure: (error) => this._client.logger.error('Session recording delivery failed', error),
             reportWarning: (message) => this._client.logger.warn(message),

@@ -197,6 +197,29 @@ describe('portable consent persistence', () => {
         await posthog.dispose()
     })
 
+    it.each(['globalPrivacyControl', 'doNotTrack'])('keeps a known %s veto through read errors', async (key) => {
+        let readable = true
+        let active = true
+        const navigator = Object.defineProperty({}, key, {
+            get() {
+                if (!readable) throw new Error('unavailable')
+                return key === 'globalPrivacyControl' ? active : active ? '1' : '0'
+            },
+        })
+        const storage = new MemoryStorage()
+        storage.values.set(DEFAULT_KEY, '1')
+        const posthog = await createPostHog({ projectToken: 'ph_test', storage, navigator, fetch: false })
+        expect(posthog.hasOptedOut()).toBe(true)
+        readable = false
+        posthog.capture('blocked')
+        expect(posthog.session).toBeUndefined()
+        expect(posthog.hasOptedOut()).toBe(true)
+        active = false
+        readable = true
+        expect(posthog.hasOptedOut()).toBe(false)
+        await posthog.dispose()
+    })
+
     it('checks DNT even when GPC is inaccessible', async () => {
         const posthog = await createPostHog({
             projectToken: 'ph_test',
