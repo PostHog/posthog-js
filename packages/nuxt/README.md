@@ -8,6 +8,27 @@ SDK usage examples and code snippets live in the official documentation so they 
 
 - [Nuxt library docs](https://posthog.com/docs/libraries/nuxt-js)
 
+## Disabling the module
+
+Set `posthogConfig.disabled` to `true` to turn the module off, for example in
+development:
+
+```ts
+export default defineNuxtConfig({
+  modules: ['@posthog/nuxt'],
+  posthogConfig: {
+    publicKey: '<ph_project_api_key>',
+    disabled: process.env.NODE_ENV === 'development',
+  },
+})
+```
+
+When disabled, neither `posthog-js` nor `posthog-node` is loaded, so no events
+or exceptions are sent and no sourcemaps are uploaded. The composables stay
+available, so code that uses them keeps working: `usePostHog()`, `$posthog()`
+and `getPostHogServerClient()` return `undefined`, and the feature flag
+composables hold `undefined`.
+
 ## Lazy client loading
 
 By default the module bundles `posthog-js` into the app's entry chunk and

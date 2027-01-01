@@ -73,6 +73,12 @@ export interface ModuleOptions {
   clientConfig?: PostHogClientConfig
   serverConfig?: PostHogServerConfig
   sourcemaps: SourcemapsConfig | undefined
+  /**
+   * Turn the module off, for example in development: `disabled: process.env.NODE_ENV === 'development'`.
+   * Nothing is initialized and no events, exceptions or sourcemaps are sent. The composables stay available:
+   * `usePostHog()` and `getPostHogServerClient()` return `undefined`, and the feature flag composables hold `undefined`.
+   */
+  disabled?: boolean
 }
 
 declare module '@nuxt/schema' {
@@ -135,6 +141,12 @@ export default defineNuxtModule<ModuleOptions>({
         )
       }
       throw new Error(problems.join(' '))
+    }
+    if (options.disabled) {
+      // Keep the composables so code that calls them still builds, but load neither SDK.
+      addPlugin({ src: resolver.resolve('./runtime/vue-plugin-disabled'), mode: 'client' })
+      addImportsDir(resolver.resolve('./runtime/composables'))
+      return
     }
     // Pick the plugin at build time: a runtime branch would keep the static posthog-js import in the entry chunk.
     const clientPlugin = options.clientLoading === 'lazy' ? './runtime/vue-plugin-lazy' : './runtime/vue-plugin'
