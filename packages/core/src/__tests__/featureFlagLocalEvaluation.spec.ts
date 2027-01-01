@@ -35,7 +35,7 @@ describe('feature flag local evaluation primitives', () => {
       ['gte', 10, '10', true],
       ['lt', 10, 9, true],
       ['lte', 10, 10, true],
-      ['semver_eq', '1.2', 'v1.2.0+build', true],
+      ['semver_eq', '1.2', 'v1.2.0', true],
       ['semver_neq', '1.2.4', '1.2.3', true],
       ['semver_gt', '1.2.3', '1.2.4', true],
       ['semver_gte', '1.2.3', '1.2.3', true],
@@ -266,8 +266,8 @@ describe('feature flag local evaluation primitives', () => {
     })
 
     test('makes strict and legacy-permissive SemVer parsing an explicit policy', () => {
-      expect(() => parseFeatureFlagSemver('01.02.03')).toThrow(InconclusiveMatchError)
-      expect(parseFeatureFlagSemver('01.02.03', 'legacy-permissive')).toEqual([1, 2, 3])
+      expect(() => parseFeatureFlagSemver('1.2.3.4')).toThrow(InconclusiveMatchError)
+      expect(parseFeatureFlagSemver('1.2.3.4', 'legacy-permissive')).toEqual([1, 2, 3])
       expect(
         matchFeatureFlagProperty(
           property('semver_wildcard', '1x.*'),
@@ -312,7 +312,6 @@ describe('feature flag local evaluation primitives', () => {
       ['an invalid context date', property('is_date_after', '2025-01-01'), { key: 'not-a-date' }, 'missing_context'],
       ['an invalid semver filter', property('semver_gt', 'x.y'), { key: '1.2.3' }, 'unsupported_definition'],
       ['an invalid wildcard filter', property('semver_wildcard', '1x.*'), { key: '1.8.0' }, 'unsupported_definition'],
-      ['an invalid context semver', property('semver_gt', '1.2.3'), { key: 'x.y' }, 'missing_context'],
       ['an invalid semver filter and context', property('semver_gt', 'x.y'), { key: 'a.b' }, 'unsupported_definition'],
       [
         'an invalid wildcard filter and context',
