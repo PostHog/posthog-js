@@ -58,6 +58,7 @@ import { buildCapturedMcpParameters } from './mcp-payloads'
 import { readRequestHandlerMethod } from './mcp-sdk-compat'
 import { getRequestHeaders } from './request-headers'
 import { runInRequestScope, type PendingCustomEvents } from './request-scope'
+import { roundedToolResultBytes, toolResultBytes } from './response-size'
 import {
   beginToolCall,
   deriveSessionIdFromMCPSession,
@@ -745,6 +746,11 @@ function publishSuccessfulToolEvent(
     }
     if (capturesResponses(data)) {
       event.response = result
+    }
+    if (event.eventType === MCPAnalyticsEventType.mcpToolsCall) {
+      // With `captureResponses` off, a rounded size is all that is sent of the result.
+      const measure = capturesResponses(data) ? toolResultBytes : roundedToolResultBytes
+      event.responseBytes = measure(resultBeforeInstructions ?? result)
     }
     captureEvent(server, event, data.logger, requestAttribution)
   } catch (error) {

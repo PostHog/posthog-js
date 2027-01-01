@@ -87,6 +87,7 @@ export function captureEvent(
     inputResponses: eventInput.inputResponses,
     parameters: eventInput.parameters,
     response: eventInput.response,
+    responseBytes: eventInput.responseBytes,
     userIntent: eventInput.userIntent,
     userIntentSource: eventInput.userIntentSource,
     // Resolved per request (`captureModel`), so like the header-borne fields

@@ -249,6 +249,9 @@ function addCommonEventProperties(event: Event, properties: Record<string, unkno
   if (event.response !== undefined) {
     properties[PostHogMCPAnalyticsProperty.Response] = event.response
   }
+  if (event.responseBytes !== undefined) {
+    properties[PostHogMCPAnalyticsProperty.ResponseBytes] = event.responseBytes
+  }
 
   if (event.identifyActorData && Object.keys(event.identifyActorData).length > 0) {
     // Person properties from `identify().properties` go straight to `$set`.
