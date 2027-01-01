@@ -733,9 +733,10 @@ describe('session recording teardown', () => {
         await vi.waitFor(() => expect(network.snapshots).toHaveLength(1))
     })
 
-    it('delivers the final replay buffer during posthog.shutdown() even when the flush times out', async () => {
+    it.each([false, true])('rechecks GPC (%s) before final handoff when shutdown times out', async (gpc) => {
         const network = holdFirstSnapshot()
-        const { posthog, replay } = await setup({}, {}, { transport: network })
+        const navigator = { globalPrivacyControl: false }
+        const { posthog, replay } = await setup({}, {}, { transport: network, navigator })
         await started(replay)
         interact()
         void replay.flush?.()
@@ -743,9 +744,11 @@ describe('session recording teardown', () => {
 
         // queue a second interaction behind the held first request so shutdown(0) times out before flush completes
         interact()
-        await posthog.shutdown(0)
+        const shutdown = posthog.shutdown(0)
+        navigator.globalPrivacyControl = gpc
+        await shutdown
 
-        await vi.waitFor(() => expect(network.snapshots).toHaveLength(2))
+        expect(network.snapshots).toHaveLength(gpc ? 1 : 2)
         expect(replay.sessionRecordingStarted()).toBe(false)
         network.release()
     })

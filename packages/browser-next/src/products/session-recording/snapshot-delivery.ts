@@ -2,7 +2,7 @@ import { gzipText } from '@posthog/browser-common/replay/event-compression'
 import { EventBuffer } from '../analytics/admission/event-buffer'
 import { nativeGzip } from '../../platform/gzip'
 import { cancelResponseBody } from '../analytics/delivery/capture-v1'
-import { Lane } from '../analytics/delivery/lane'
+import { Lane, type LaneDeliveryContext } from '../analytics/delivery/lane'
 import { parseRetryAfter, retryDelay } from '../analytics/delivery/retry-delay'
 import type { RequestRuntime } from '../../platform/request'
 
@@ -91,8 +91,9 @@ const endpointUrl = (host: SnapshotDeliveryHost, query?: string): string => {
 const post = async (
     host: SnapshotDeliveryHost,
     messages: readonly SnapshotMessage[],
-    signal: AbortSignal | undefined
-): Promise<[statusCode: number, retryAfterMs?: number | undefined]> => {
+    context: LaneDeliveryContext
+): Promise<[statusCode: number, retryAfterMs?: number | undefined] | undefined> => {
+    const { signal } = context
     const fetch = host.runtime[2]
     if (!fetch) return [0]
     const payload = JSON.stringify(withSentAt(messages))
@@ -112,6 +113,8 @@ const post = async (
     if (signal?.aborted) abort()
     budget.remaining -= reserved
     try {
+        // Compression can outlive consent or the lane generation that authorized this batch.
+        if (!host.canDeliver() || !context.canContinue() || host.runtime[3]?.onLine === false) return
         const response = await fetch(endpointUrl(host), {
             method: 'POST',
             credentials: 'omit',
@@ -265,8 +268,13 @@ export const createSnapshotDelivery = (host: SnapshotDeliveryHost): SnapshotDeli
                     retry.push(...group)
                     continue
                 }
+                const result = await post(host, group, context)
+                if (!result) {
+                    retry.push(...group)
+                    continue
+                }
                 posted = true
-                const [statusCode, groupRetryAfter] = await post(host, group, context.signal)
+                const [statusCode, groupRetryAfter] = result
                 if (RETRYABLE_STATUSES.includes(statusCode)) {
                     failed = true
                     retry.push(...group)

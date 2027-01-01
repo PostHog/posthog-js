@@ -1,4 +1,5 @@
 import { gunzipSync } from 'node:zlib'
+import * as gzip from '../src/platform/gzip'
 import { createSnapshotDelivery, type SnapshotMessage } from '../src/products/session-recording/snapshot-delivery'
 import type { BrowserFetch, BrowserNavigator } from '../src/core/types'
 import { KEEPALIVE_BUDGET_BYTES } from '../src/platform/request'
@@ -100,6 +101,26 @@ describe('snapshot delivery', () => {
         expect([bytes[0], bytes[1]]).toEqual([0x1f, 0x8b])
         expect(requests[0]!.url).not.toContain('compression=')
         expect((await decode(requests[0]!))[0]!.properties.$session_id).toBe('s1')
+    })
+
+    it.each(['denial', 'purge'])('checks for %s after asynchronous compression', async (change) => {
+        let allowed = true
+        const { delivery, requests } = setup(undefined, { gzip: true, canDeliver: () => allowed })
+        const compress = vi.spyOn(gzip, 'nativeGzip').mockImplementationOnce(async () => {
+            await Promise.resolve()
+            if (change === 'denial') allowed = false
+            else delivery.purge()
+            return undefined
+        })
+        try {
+            delivery.enqueue(message('s1'), 10)
+            await delivery.flush()
+            expect(compress).toHaveBeenCalledOnce()
+            expect(requests).toHaveLength(0)
+        } finally {
+            compress.mockRestore()
+            await delivery.dispose()
+        }
     })
 
     it('sends each session and window in its own request', async () => {

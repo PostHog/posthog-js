@@ -1,7 +1,7 @@
 import { gunzipSync } from 'node:zlib'
 import type { SessionRecordingRemoteConfig } from '@posthog/browser-common'
 import { createPostHog as createCore, type RemoteConfig } from '../src/composition/npm/core'
-import type { BrowserFetch, IPostHog, StorageLike } from '../src/core/types'
+import type { BrowserFetch, BrowserNavigator, IPostHog, StorageLike } from '../src/core/types'
 import { sessionRecording } from '../src/products/session-recording/session-recording'
 import type { SessionRecordingExtension } from '../src/products/session-recording/session-recording-internal'
 import type { SessionRecordingOptions } from '../src/products/session-recording/session-recording-options'
@@ -91,6 +91,7 @@ export const setup = async (
         optOutByDefault?: boolean
         capturePageview?: boolean
         uiHost?: string
+        navigator?: BrowserNavigator
         transport?: Transport
     } = {}
 ): Promise<Setup> => {
@@ -102,7 +103,7 @@ export const setup = async (
         apiHost: 'https://us.i.posthog.com',
         capturePageview: overrides.capturePageview ?? false,
         storage,
-        navigator: false,
+        navigator: overrides.navigator ?? false,
         fetch: network.fetch,
         remoteConfig: remoteConfig(config),
         analytics: { flushAt: 100, flushInterval: 0 },

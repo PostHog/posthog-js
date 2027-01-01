@@ -20,7 +20,11 @@ const personProfiles: PersonProfileMode = 'identified_only'
 const corePersonProfiles: CorePersonProfileMode = personProfiles
 export const analyticsOptions: AnalyticsOptions = { personProfiles: corePersonProfiles, flushAt: 10, flushInterval: 0 }
 export const rootOptions: PostHogOptions = { projectToken: 'ph_test', analytics: analyticsOptions, flags: false }
-export const coreOptions: CorePostHogOptions = { projectToken: 'ph_test', analytics: analyticsOptions }
+export const coreOptions: CorePostHogOptions = {
+    projectToken: 'ph_test',
+    analytics: analyticsOptions,
+    respectDnt: false,
+}
 // @ts-expect-error Analytics is part of the client and cannot be disabled.
 export const disabledAnalytics: PostHogOptions = { projectToken: 'ph_test', analytics: false }
 // @ts-expect-error Optional products are configured through the root entry or explicit extensions.

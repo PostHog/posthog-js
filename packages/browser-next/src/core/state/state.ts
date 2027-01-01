@@ -2,7 +2,7 @@ import type { KeyValueStore, SessionContext } from '@posthog/browser-common'
 
 import { createId, createTimeId } from '../../primitives/id'
 import { createKeyValueStore, TabValues } from './key-value-store'
-import type { CookiePersistence, NewSessionReason, StorageLike } from '../types'
+import type { BrowserNavigator, CookiePersistence, NewSessionReason, StorageLike } from '../types'
 
 // Extensions share the client's key-value namespace, as in posthog-js persistence.
 export const CLIENT_KV_NAMESPACE = 'core'
@@ -230,6 +230,19 @@ const seedIdentity = (state: PersistedState, distinctId: string, identified: boo
     else state.anonymousId = distinctId
 }
 
+// Read independently so an inaccessible preference cannot mask the other signal.
+const privacySignal = (
+    navigator: BrowserNavigator | undefined,
+    key: 'globalPrivacyControl' | 'doNotTrack',
+    previous: boolean
+) => {
+    try {
+        return decodeConsent(navigator?.[key]) === 'granted'
+    } catch {
+        return previous
+    }
+}
+
 const decodeConsent = (value: unknown): ConsentChoice | undefined => {
     const normalized = typeof value === 'string' ? value.trim().toLowerCase() : value
     return normalized === true ||
@@ -310,6 +323,10 @@ export const getDefaultSessionStorage = (): StorageLike | undefined => {
 
 export class BrowserState {
     private _state: PersistedState
+    /** A signal or explicit denial also blocks delivery of work retained across a reset. */
+    hasDenial = false
+    private _gpc = false
+    private _dnt = false
     private _consent: ConsentState
     private _consentChoice: ConsentChoice | undefined
     private readonly _stateKey: string
@@ -350,7 +367,8 @@ export class BrowserState {
         optOutByDefault: boolean,
         windowStorageFactory: (() => StorageLike | undefined) | undefined,
         onConsentChange: (consent: ConsentState, previousConsent: ConsentState, explicit: boolean) => void,
-        cookie?: CookiePersistence
+        cookie?: CookiePersistence,
+        private readonly _navigator?: BrowserNavigator
     ) {
         this._stateKey = persistenceKey ?? `ph_${projectToken}_posthog_browser_v2`
         try {
@@ -366,15 +384,14 @@ export class BrowserState {
         this.consentKey =
             consentPersistenceName === undefined ? `__ph_opt_in_out_${projectToken}` : consentPersistenceName
         this._defaultConsent = optOutByDefault ? 'denied' : 'implicit'
-        this._consent = this._defaultConsent
         this._onConsentChange = onConsentChange
 
         const [consentRead, storedConsent] = this._read(this.consentKey)
         if (consentRead) {
             this._lastConsentValue = storedConsent
             this._consentChoice = decodeConsent(storedConsent)
-            this._consent = this._consentChoice ?? this._defaultConsent
         }
+        this._consent = this._effectiveConsent()
         const [stateRead, storedState] = this._read(this._stateKey)
         const persisted = parseState(typeof storedState === 'string' ? storedState : null)
         this._generated = !persisted
@@ -512,18 +529,17 @@ export class BrowserState {
 
     refreshConsent(): ConsentState {
         const [read, value] = this._read(this.consentKey)
-        return read ? this.observeConsent(value) : this._consent
+        return read ? this.observeConsent(value) : this._applyConsent()
     }
 
     observeConsent(value: unknown): ConsentState {
         if (this._hasIgnoredConsentValue && value === this._ignoredConsentValue) {
-            return this._consent
+            return this._applyConsent()
         }
         this._hasIgnoredConsentValue = false
         this._lastConsentValue = value
         this._consentChoice = decodeConsent(value)
-        this._applyConsent(this._consentChoice ?? this._defaultConsent)
-        return this._consent
+        return this._applyConsent()
     }
 
     identify(distinctId: string): void {
@@ -660,7 +676,7 @@ export class BrowserState {
     optIn(): boolean {
         this._consentChoice = 'granted'
         const written = this._writeConsent('1')
-        this._applyConsent('granted')
+        this._applyConsent()
         this._save()
         return written
     }
@@ -668,7 +684,7 @@ export class BrowserState {
     optOut(): boolean {
         this._consentChoice = 'denied'
         const written = this._writeConsent('0')
-        this._applyConsent('denied')
+        this._applyConsent()
         return written
     }
 
@@ -676,7 +692,7 @@ export class BrowserState {
     clearConsent(): boolean {
         this._consentChoice = undefined
         const written = this._writeConsent(null)
-        this._applyConsent(this._defaultConsent)
+        this._applyConsent()
         return written
     }
 
@@ -929,18 +945,27 @@ export class BrowserState {
         }
     }
 
-    private _applyConsent(consent: ConsentState): void {
+    // A browser signal vetoes even a saved grant without changing the stored choice.
+    private _effectiveConsent(): ConsentState {
+        this._gpc = privacySignal(this._navigator, 'globalPrivacyControl', this._gpc)
+        this._dnt = privacySignal(this._navigator, 'doNotTrack', this._dnt)
+        this.hasDenial = this._gpc || this._dnt || this._consentChoice === 'denied'
+        return this.hasDenial ? 'denied' : (this._consentChoice ?? this._defaultConsent)
+    }
+
+    private _applyConsent(): ConsentState {
+        const consent = this._effectiveConsent()
         if (consent === this._consent) {
-            return
+            return consent
         }
         const previousConsent = this._consent
         this._consent = consent
         try {
-            // Every caller sets the choice first, so a cleared choice reports a non-explicit transition.
-            this._onConsentChange(consent, previousConsent, this._consentChoice !== undefined)
+            this._onConsentChange(consent, previousConsent, this.hasDenial)
         } catch {
             // The consent transition remains authoritative when host reactions fail.
         }
+        return this._consent
     }
 
     private _save(preserveSession = true): void {

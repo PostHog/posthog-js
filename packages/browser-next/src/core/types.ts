@@ -40,6 +40,8 @@ export interface StorageLike {
 
 export interface BrowserNavigator {
     readonly userAgent?: string
+    readonly doNotTrack?: string | null
+    readonly globalPrivacyControl?: boolean
     readonly webdriver?: boolean
     readonly onLine?: boolean
     sendBeacon?(url: string, data?: BodyInit | null): boolean
@@ -124,6 +126,8 @@ export interface PostHogOptions {
     navigator?: BrowserNavigator | false
     /** Start with capture disabled until `optIn()` runs. Feature flags still load, as in posthog-js. */
     optOutByDefault?: boolean
+    /** Honor Do Not Track and Global Privacy Control even with a stored opt-in. Defaults to true. */
+    respectDnt?: boolean
     /** Capture one initial `$pageview` after configured extensions install. Defaults to `true`. */
     capturePageview?: boolean
     /** Initial person properties exposed to feature-evaluation extensions. */

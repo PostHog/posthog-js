@@ -165,6 +165,104 @@ describe('portable consent persistence', () => {
         expect(deniedStorage.values.get(DEFAULT_KEY)).toBe(value)
     })
 
+    it.each([
+        { doNotTrack: '1', globalPrivacyControl: false },
+        { doNotTrack: '0', globalPrivacyControl: true },
+    ])('honors $doNotTrack DNT and $globalPrivacyControl GPC over a saved grant', async (navigator) => {
+        const storage = new MemoryStorage()
+        storage.values.set(DEFAULT_KEY, '1')
+        const posthog = await createPostHog({ projectToken: 'ph_test', storage, navigator, fetch: false })
+        expect(posthog.hasOptedOut()).toBe(true)
+        expect(posthog.getExplicitConsentStatus()).toBe('granted')
+        expect(storage.values.get(DEFAULT_KEY)).toBe('1')
+        posthog.reset()
+        posthog.optIn()
+        posthog.capture('blocked')
+        expect(posthog.hasOptedOut()).toBe(true)
+        expect(posthog.session).toBeUndefined()
+        await posthog.dispose()
+    })
+
+    it('allows disabling both signals without overriding stored opt-outs', async () => {
+        const posthog = await createPostHog({
+            projectToken: 'ph_test',
+            storage: false,
+            fetch: false,
+            navigator: { doNotTrack: '1', globalPrivacyControl: true },
+            respectDnt: false,
+        })
+        expect(posthog.hasOptedOut()).toBe(false)
+        posthog.optOut()
+        expect(posthog.hasOptedOut()).toBe(true)
+        await posthog.dispose()
+    })
+
+    it.each(['globalPrivacyControl', 'doNotTrack'])('keeps a known %s veto through read errors', async (key) => {
+        let readable = true
+        let active = true
+        const navigator = Object.defineProperty({}, key, {
+            get() {
+                if (!readable) throw new Error('unavailable')
+                return key === 'globalPrivacyControl' ? active : active ? '1' : '0'
+            },
+        })
+        const storage = new MemoryStorage()
+        storage.values.set(DEFAULT_KEY, '1')
+        const posthog = await createPostHog({ projectToken: 'ph_test', storage, navigator, fetch: false })
+        expect(posthog.hasOptedOut()).toBe(true)
+        readable = false
+        posthog.capture('blocked')
+        expect(posthog.session).toBeUndefined()
+        expect(posthog.hasOptedOut()).toBe(true)
+        active = false
+        readable = true
+        expect(posthog.hasOptedOut()).toBe(false)
+        await posthog.dispose()
+    })
+
+    it('checks DNT even when GPC is inaccessible', async () => {
+        const posthog = await createPostHog({
+            projectToken: 'ph_test',
+            storage: false,
+            fetch: false,
+            navigator: {
+                get globalPrivacyControl(): boolean {
+                    throw new Error('unavailable')
+                },
+                doNotTrack: '1',
+            },
+        })
+        expect(posthog.hasOptedOut()).toBe(true)
+        expect(posthog.getExplicitConsentStatus()).toBe('pending')
+        await posthog.dispose()
+    })
+
+    it.each([false, true])('blocks queued delivery when GPC changes (reset: %s)', async (reset) => {
+        const requests: SentRequest[] = []
+        const navigator = { doNotTrack: '0', globalPrivacyControl: false }
+        const posthog = await createDeliveringPostHog({
+            projectToken: 'ph_test',
+            remoteConfig: localRemoteConfig,
+            storage: false,
+            navigator,
+            optOutByDefault: reset,
+            fetch: createFetch(requests),
+            analytics: bufferedAnalytics,
+        })
+        posthog.optIn()
+        posthog.capture('private')
+        expect(posthog.session).toBeDefined()
+        if (reset) posthog.reset()
+        navigator.globalPrivacyControl = true
+        await posthog.flush()
+        expect(requests).toHaveLength(0)
+        navigator.globalPrivacyControl = false
+        expect(posthog.hasOptedOut()).toBe(reset)
+        await posthog.flush()
+        expect(requests).toHaveLength(reset ? 1 : 0)
+        await posthog.dispose()
+    })
+
     it('writes only raw 0 and 1 for explicit decisions', async () => {
         const storage = new MemoryStorage()
         const posthog = await createPostHog({ projectToken: 'ph_test', storage, navigator: false, fetch: false })

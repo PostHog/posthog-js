@@ -20,7 +20,7 @@ export function parseSnippetOptions(scriptUrl: string): PostHogOptions {
         }
         options.apiHost = apiHost
     }
-    for (const key of ['capturePageview', 'optOutByDefault', 'debug', 'disableBotDetection'] as const) {
+    for (const key of ['capturePageview', 'optOutByDefault', 'respectDnt', 'debug', 'disableBotDetection'] as const) {
         const value = query.get(key)
         if (value === null) continue
         if (value !== 'true' && value !== 'false') throw new Error('Invalid boolean option')
