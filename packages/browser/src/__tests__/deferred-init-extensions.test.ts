@@ -143,9 +143,10 @@ describe('deferred extension initialization', () => {
                     value: { stringValue: 'early-logs-user' },
                 })
                 posthog.opt_out_capturing()
+                expect((posthog.logs as any)._queue).toHaveLength(0)
                 posthog.captureLog({ body: 'denied' })
                 logger!.info('also denied')
-                expect((posthog.logs as any)._queue).toHaveLength(2)
+                expect((posthog.logs as any)._queue).toHaveLength(0)
                 posthog.opt_in_capturing()
                 await posthog.shutdown()
             } finally {

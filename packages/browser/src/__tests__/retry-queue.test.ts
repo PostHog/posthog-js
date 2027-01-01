@@ -890,5 +890,55 @@ describe('RetryQueue', () => {
             expect(retryQueue['_poller']).toBeUndefined()
             expect(retryQueue.length).toEqual(0)
         })
+
+        it('discards queued retries and stops polling without sending or detaching online listeners', () => {
+            enqueueRequests()
+            expect(retryQueue.length).toEqual(4)
+            expect(retryQueue['_isPolling']).toBe(true)
+
+            retryQueue.discard()
+
+            expect(retryQueue.length).toEqual(0)
+            expect(retryQueue['_isPolling']).toBe(false)
+            expect(retryQueue['_poller']).toBeUndefined()
+
+            fastForwardTimeAndRunTimer(30000)
+            window.dispatchEvent(new Event('online'))
+            expect(mockTransport).not.toHaveBeenCalled()
+
+            // Listeners remain attached so retries after a later opt-in still recover on reconnect
+            mockTransport.mockImplementationOnce(({ callback }) => callback?.({ statusCode: 502 }))
+            retryQueue.retriableRequest({ url: '/e', data: { event: 'after-opt-in' } })
+            expect(retryQueue.length).toEqual(1)
+            mockTransport.mockClear()
+
+            now += 60_000
+            vi.setSystemTime(now)
+            window.dispatchEvent(new Event('online'))
+            expect(mockTransport).toHaveBeenCalledTimes(1)
+        })
+
+        it('suppresses late in-flight failure retries after discard() while keeping clearReplayRetries() replay-only', () => {
+            const callbacks: Array<((r: { statusCode: number }) => void) | undefined> = []
+            mockTransport.mockImplementation(({ callback }) => {
+                callbacks.push(callback)
+            })
+
+            retryQueue.retriableRequest({ url: '/e', data: { event: 'analytics-1' } })
+            retryQueue.retriableRequest({ url: '/s', batchKey: 'recordings', data: [{ event: '$snapshot' }] })
+
+            // Replay-only clear drops only recordings retries, not analytics
+            retryQueue.clearReplayRetries()
+            callbacks[0]?.({ statusCode: 500 })
+            callbacks[1]?.({ statusCode: 500 })
+            expect(retryQueue.length).toEqual(1)
+
+            // Full discard clears pending retries and invalidates in-flight analytics failures too
+            retryQueue.retriableRequest({ url: '/e', data: { event: 'analytics-in-flight' } })
+            retryQueue.discard()
+            callbacks[2]?.({ statusCode: 500 })
+            expect(retryQueue.length).toEqual(0)
+            expect(retryQueue['_isPolling']).toBe(false)
+        })
     })
 })

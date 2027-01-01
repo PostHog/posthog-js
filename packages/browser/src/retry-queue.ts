@@ -61,6 +61,7 @@ export class RetryQueue {
     private _checkedReplayHandoff = false
     private _pendingReplayHandoff?: Record<string, unknown>
     private _handoffExpiry?: ReturnType<typeof setTimeout>
+    private _discardGeneration = 0
     private _replayGeneration = 0
 
     private get _replayHandoffKey(): string {
@@ -137,6 +138,22 @@ export class RetryQueue {
     clearReplayRetries(): void {
         this._replayGeneration++
         this._queue = this._queue.filter(({ requestOptions }) => requestOptions.batchKey !== 'recordings')
+        this.clearStoredReplayHandoff()
+    }
+
+    /**
+     * Discards all pending retry entries, stops the retry poller, clears any stored replay handoff,
+     * and invalidates late retryable failure callbacks for already in-flight requests without sending.
+     */
+    discard(): void {
+        this._discardGeneration++
+        this._replayGeneration++
+        this._queue = []
+        if (this._poller) {
+            clearTimeout(this._poller)
+            this._poller = undefined
+        }
+        this._isPolling = false
         this.clearStoredReplayHandoff()
     }
 
@@ -278,6 +295,7 @@ export class RetryQueue {
             options.url = extendURLParams(options.url, { retry_count: retriesPerformedSoFar })
         }
 
+        const discardGeneration = this._discardGeneration
         const replayGeneration = this._replayGeneration
         sendRequest(
             this._instance,
@@ -287,6 +305,9 @@ export class RetryQueue {
                     return
                 }
                 if (response.statusCode !== 200 && (response.statusCode < 400 || response.statusCode >= 500)) {
+                    if (discardGeneration !== this._discardGeneration) {
+                        return
+                    }
                     const maxRetries = response.statusCode === 0 ? STATUS_CODE_ZERO_MAX_RETRIES : DEFAULT_MAX_RETRIES
 
                     if ((retriesPerformedSoFar ?? 0) < maxRetries) {
@@ -369,7 +390,11 @@ export class RetryQueue {
         this._queue = notToFlush
 
         if (toFlush.length > 0) {
+            const generation = this._discardGeneration
             for (const { requestOptions, savedAt } of toFlush) {
+                if (generation !== this._discardGeneration) {
+                    break
+                }
                 this.retriableRequest(requestOptions, undefined, savedAt)
             }
         }
@@ -396,7 +421,11 @@ export class RetryQueue {
             }
         }
 
+        const generation = this._discardGeneration
         for (const { requestOptions } of this._queue) {
+            if (generation !== this._discardGeneration) {
+                break
+            }
             try {
                 // we've had send beacon in place for at least 2 years
                 this._instance._send_request({

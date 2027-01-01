@@ -479,5 +479,46 @@ describe('RequestQueue', () => {
                 'sendBeacon'
             )
         })
+
+        it('discards pending requests and stops the flush timer without sending', () => {
+            queue.enable()
+            queue.enqueue({ url: '/e', data: { event: 'foo' } })
+            queue.enqueue({ url: '/s', data: { event: '$snapshot' }, batchKey: 'recordings' })
+
+            queue.discard()
+
+            expect(queue['_queue']).toEqual([])
+            expect(queue['_flushTimeout']).toBeUndefined()
+            vi.advanceTimersByTime(10000)
+            queue.flush()
+            queue.unload()
+            expect(sendRequest).not.toHaveBeenCalled()
+        })
+
+        it('stops remaining batches in a multi-batch drain when discard() is called mid-drain', () => {
+            queue.enable()
+            queue.enqueue({ url: '/e', data: { event: 'event-1' }, timestampMode: 'capture-body' })
+            queue.enqueue({ url: '/s', data: { event: '$snapshot' }, batchKey: 'recordings' })
+
+            sendRequest.mockImplementationOnce(() => {
+                queue.discard()
+            })
+
+            queue.flush()
+            expect(sendRequest).toHaveBeenCalledTimes(1)
+            expect(sendRequest.mock.calls[0][0].url).toEqual('/e')
+
+            sendRequest.mockClear()
+            queue.enqueue({ url: '/e', data: { event: 'event-2' }, timestampMode: 'capture-body' })
+            queue.enqueue({ url: '/s', data: { event: '$snapshot' }, batchKey: 'recordings' })
+
+            sendRequest.mockImplementationOnce(() => {
+                queue.discard()
+            })
+
+            queue.unload()
+            expect(sendRequest).toHaveBeenCalledTimes(1)
+            expect(sendRequest.mock.calls[0][0].url).toEqual('/e')
+        })
     })
 })

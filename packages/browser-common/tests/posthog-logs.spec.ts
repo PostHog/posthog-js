@@ -1043,22 +1043,35 @@ describe('PostHogLogs', () => {
                 expect(window.console.log).toBe(originalLog)
             })
 
-            it('should drop console records already captured when the user opts out', () => {
-                const instance = buildClientWithLocalConfig()
-                logsFromPersisted = makeLogs(instance)
-                setupLogs(logsFromPersisted)
-                logsFromPersisted.captureLog({ body: 'programmatic' })
-                logsFromPersisted.captureConsoleLog({ body: 'mirrored before the opt-out' })
-                expect((logsFromPersisted as any)._consoleQueue).toHaveLength(1)
-                instance.canCapture = false
+            it('should drop both explicit and console records already captured and cancel timers when the user opts out', () => {
+                vi.useFakeTimers()
+                try {
+                    const instance = buildClientWithLocalConfig()
+                    const sendSpy = vi.spyOn(instance, 'sendRequest')
+                    logsFromPersisted = makeLogs(instance)
+                    setupLogs(logsFromPersisted)
+                    logsFromPersisted.captureLog({ body: 'programmatic' })
+                    logsFromPersisted.logger.info('via logger')
+                    logsFromPersisted.captureConsoleLog({ body: 'mirrored before the opt-out' })
+                    expect((logsFromPersisted as any)._queue).toHaveLength(2)
+                    expect((logsFromPersisted as any)._consoleQueue).toHaveLength(1)
+                    instance.canCapture = false
 
-                logsFromPersisted._onOptOut()
+                    logsFromPersisted._onOptOut()
 
-                expect((logsFromPersisted as any)._consoleQueue).toHaveLength(0)
-                expect((logsFromPersisted as any)._queue).toHaveLength(1)
+                    expect((logsFromPersisted as any)._queue).toHaveLength(0)
+                    expect((logsFromPersisted as any)._consoleQueue).toHaveLength(0)
 
-                logsFromPersisted.captureConsoleLog({ body: 'after the opt-out' })
-                expect((logsFromPersisted as any)._consoleQueue).toHaveLength(0)
+                    vi.advanceTimersByTime(10000)
+                    expect(sendSpy).not.toHaveBeenCalled()
+
+                    logsFromPersisted.captureLog({ body: 'programmatic after opt-out' })
+                    logsFromPersisted.captureConsoleLog({ body: 'after the opt-out' })
+                    expect((logsFromPersisted as any)._queue).toHaveLength(0)
+                    expect((logsFromPersisted as any)._consoleQueue).toHaveLength(0)
+                } finally {
+                    vi.useRealTimers()
+                }
             })
 
             it('should drop the buffer as soon as the user opts out, not on the next log line', () => {
@@ -1411,6 +1424,30 @@ describe('PostHogLogs', () => {
 
                 expect((logs as any)._consoleQueue.map((e: any) => e.record.body.stringValue)).toEqual([
                     'after the reset',
+                ])
+            })
+
+            it('does not retry failed in-flight explicit logs after _onOptOut and subsequent opt-in', async () => {
+                let releaseSend: (r: any) => void = () => {}
+                send.mockImplementation(
+                    () =>
+                        new Promise((resolve) => {
+                            releaseSend = resolve
+                        })
+                )
+                logs.captureLog({ body: 'explicit before opt-out' })
+                vi.advanceTimersByTime(3000)
+                expect(send).toHaveBeenCalledTimes(1)
+
+                logs._onOptOut()
+                logs.captureLog({ body: 'explicit after opt-in' })
+
+                releaseSend({ statusCode: 500 })
+                await Promise.resolve()
+                await Promise.resolve()
+
+                expect((logs as any)._queue.map((e: any) => e.record.body.stringValue)).toEqual([
+                    'explicit after opt-in',
                 ])
             })
 
