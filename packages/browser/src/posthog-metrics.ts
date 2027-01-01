@@ -171,6 +171,10 @@ export class PostHogMetrics implements Extension {
      * has nothing to send.
      */
     flush(transport?: 'XHR' | 'fetch' | 'sendBeacon'): Promise<void> {
+        if (this._instance._canFlushQueue?.() === false) {
+            this.reset()
+            return Promise.resolve()
+        }
         const client = this._getClient()
         if (client) {
             return client.flush(transport)
@@ -178,7 +182,13 @@ export class PostHogMetrics implements Extension {
         if (transport || !this._clientLoad) {
             return Promise.resolve()
         }
-        return this._clientLoad.then(() => this._getClient()?.flush())
+        return this._clientLoad.then(() => {
+            if (this._instance._canFlushQueue?.() === false) {
+                this.reset()
+                return
+            }
+            return this._getClient()?.flush()
+        })
     }
 
     reset(): void {
@@ -205,6 +215,7 @@ export class PostHogMetrics implements Extension {
         if (this._disposed) {
             return
         }
+        this._instance._reconcileConsentBeforeCapture?.()
         const client = this._getClient()
         if (client) {
             client[type](name, value, options)

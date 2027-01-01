@@ -723,6 +723,8 @@ export class PostHog implements PostHogInterface {
     private _lastMarkedUserActivity = 0
     private _hasStableInitialDistinctId = false
     private _hasWarnedAboutVolatileIdentity = false
+    private _lastObservedOptedOutAt: number | undefined
+    private _reconciledExplicitOptOut = false
     private _hasWarnedAboutMissingHistoryAutocapture = false
     private _hasWarnedAboutMissingExtensions = false
     private _isConsentTransition = false
@@ -877,6 +879,10 @@ export class PostHog implements PostHogInterface {
                 this.config.cookieless_mode === COOKIELESS_ON_REJECT &&
                 this.get_distinct_id() !== COOKIELESS_SENTINEL_VALUE
             ) {
+                this._lastObservedOptedOutAt = this.consent.optedOutAt()
+                if (this.consent.isExplicitlyOptedOut()) {
+                    this._discardQueuesAndDedupeForOptOut()
+                }
                 this._sync_opt_out_with_persistence()
                 this._enterCookielessMode()
             }
@@ -906,6 +912,8 @@ export class PostHog implements PostHogInterface {
 
         // A cross-tab consent change bypasses opt_in_capturing() in this tab, so reconcile its
         // persistence state now that the shared consent store says persistence is allowed.
+        this._lastObservedOptedOutAt = this.consent.optedOutAt()
+        this._reconciledExplicitOptOut = false
         this._sync_opt_out_with_persistence()
     }
 
@@ -1182,9 +1190,12 @@ export class PostHog implements PostHogInterface {
 
         this.register({ $initialization_time: new Date().toISOString() })
 
+        this._lastObservedOptedOutAt = this.consent.optedOutAt()
+        this._reconciledExplicitOptOut = !this.is_capturing() && this.consent.isExplicitlyOptedOut()
         this._requestQueue = new RequestQueue(
             (req, transportOverride) => this._send_retriable_request(req, transportOverride),
-            this.config.request_queue_config
+            this.config.request_queue_config,
+            () => this._canFlushQueue()
         )
         this._retryQueue = new RetryQueue(this)
         this.__request_queue = []
@@ -1750,6 +1761,12 @@ export class PostHog implements PostHogInterface {
         // and `this.surveys?.handlePageUnload()` would still throw "handlePageUnload is not a function".
         this.surveys?.handlePageUnload?.()
 
+        this._reconcileCrossTabOptOut()
+        if (this._isFlushBlockedByOptOut()) {
+            this._retryQueue?.unload()
+            return
+        }
+
         // Metrics are pre-aggregated client-side and don't ride the request
         // queue, so the drain must not depend on `request_batching`.
         void this.metrics?.flush('sendBeacon')
@@ -1969,7 +1986,7 @@ export class PostHog implements PostHogInterface {
             return
         }
 
-        this._syncCookielessIdentity()
+        this._reconcileConsentBeforeCapture()
         if (event_name === '$snapshot' && this._inCookielessMode()) {
             return
         }
@@ -2917,6 +2934,7 @@ export class PostHog implements PostHogInterface {
      * @returns {boolean | string | undefined} The feature flag value, or undefined if the flag is unavailable.
      */
     getFeatureFlag(key: string, options?: FeatureFlagOptions): boolean | string | undefined {
+        this._reconcileCrossTabOptOut()
         return this.featureFlags?.getFeatureFlag(key, options)
     }
 
@@ -2983,6 +3001,7 @@ export class PostHog implements PostHogInterface {
      * @returns {FeatureFlagResult | undefined} The feature flag result including key, enabled, variant, and payload.
      */
     getFeatureFlagResult(key: string, options?: FeatureFlagOptions): FeatureFlagResult | undefined {
+        this._reconcileCrossTabOptOut()
         return this.featureFlags?.getFeatureFlagResult(key, options)
     }
 
@@ -3036,6 +3055,7 @@ export class PostHog implements PostHogInterface {
     isFeatureEnabled(key: string, options: IsFeatureEnabledOptions & { defaultValue: boolean }): boolean
     isFeatureEnabled(key: string, options?: IsFeatureEnabledOptions): boolean | undefined
     isFeatureEnabled(key: string, options?: IsFeatureEnabledOptions): boolean | undefined {
+        this._reconcileCrossTabOptOut()
         return this.featureFlags?.isFeatureEnabled(key, options) ?? options?.defaultValue
     }
 
@@ -3775,6 +3795,8 @@ export class PostHog implements PostHogInterface {
             return
         }
 
+        this._reconcileCrossTabOptOut()
+
         if (!this._requirePersonProcessing('posthog.setPersonProperties')) {
             return
         }
@@ -4143,6 +4165,10 @@ export class PostHog implements PostHogInterface {
         // checkout (~5 min later).
         const recordingRemoteConfig = this.get_property(SESSION_RECORDING_REMOTE_CONFIG)
 
+        if (!isConsentTransition) {
+            this._reconcileCrossTabOptOut()
+        }
+
         // must run while the pre-reset distinct_id and consent state still apply
         this.sessionRecording?.flushBeforeIdentityReset()
 
@@ -4155,6 +4181,8 @@ export class PostHog implements PostHogInterface {
 
         if (!isConsentTransition) {
             this.consent.reset()
+            this._lastObservedOptedOutAt = this.consent.optedOutAt()
+            this._reconciledExplicitOptOut = false
             // Dead clicks queued before the reset belong to the old identity.
             this.deadClicksAutocapture?.discardPending()
         }
@@ -4306,13 +4334,15 @@ export class PostHog implements PostHogInterface {
         const unsubscribe = this._featureFlagsReloadingUnsubscribe
         this._featureFlagsReloadingUnsubscribe = undefined
 
-        // Flush buffered events before releasing their resources. Each cleanup is
+        // Flush buffered events before releasing their resources when consent allows. Each cleanup is
         // independent so a failure cannot leave the remaining subscriptions installed.
+        this._reconcileCrossTabOptOut()
+        const canFlush = !this._isFlushBlockedByOptOut()
         for (const cleanup of [
-            () => this.sessionRecording?.dispose(),
+            () => this.sessionRecording?.dispose(canFlush ? undefined : { discardBufferedEvents: true }),
             () => this.scrollManager.dispose(),
-            () => this.logs?.flushLogs('sendBeacon'),
-            () => this.metrics?.flush('sendBeacon'),
+            () => (canFlush ? this.logs?.flushLogs('sendBeacon') : undefined),
+            () => (canFlush ? this.metrics?.flush('sendBeacon') : undefined),
             () => this.metrics?.dispose(),
             () => this.logs?.dispose(),
             () => this.exceptionObserver?.dispose(),
@@ -4320,7 +4350,7 @@ export class PostHog implements PostHogInterface {
             () => this.autocapture?.dispose(),
             () => this.webVitalsAutocapture?.dispose(),
             () => unsubscribe?.(),
-            () => this._requestQueue?.unload(),
+            () => (canFlush ? this._requestQueue?.unload() : this._requestQueue?.discard()),
             () => this._retryQueue?.unload(),
             () => this.featureFlags?.destroy(),
             () => this.persistence?.destroy(),
@@ -5189,21 +5219,107 @@ export class PostHog implements PostHogInterface {
     private _clearOptimisticDeduplicationState(): void {
         this._personProcessingSetOncePropertiesSent = false
         this._cachedPersonProperties = null
+        // Sync disabled persistence before unregistering so cross-tab opt-out reconciliation under
+        // `opt_out_persistence_by_default` or `cookieless_mode: 'on_reject'` does not resurrect
+        // deleted cookies/localStorage when clearing `$flag_call_reported`.
+        if (this._is_persistence_disabled()) {
+            if (this.persistence && !this.persistence._disabled) {
+                this.persistence.set_disabled(true)
+            }
+            if (this.sessionPersistence && !this.sessionPersistence._disabled) {
+                this.sessionPersistence.set_disabled(true)
+            }
+        }
         // Clears both `$feature_flag_called` and `$experiment_exposure` dedupe entries while
         // preserving `_flagCallsPendingCapture` and delivery-confirmed `metaIdentifiers`.
         this.persistence?.unregister(FLAG_CALL_REPORTED)
     }
 
-    private _discardPendingCapturesForOptOut(): void {
+    private _discardQueuesAndDedupeForOptOut(): void {
         this._requestQueue?.discard()
         this._retryQueue?.discard()
         this.logs?._onOptOut()
         this.metrics?.reset()
         this.webVitalsAutocapture?.clearPendingMetrics()
+        this._clearOptimisticDeduplicationState()
+    }
+
+    private _discardPendingCapturesForOptOut(): void {
+        this._discardQueuesAndDedupeForOptOut()
         this.heatmaps?.discardPending()
         this.deadClicksAutocapture?.discardPending()
         this.exceptionObserver?.reset()
-        this._clearOptimisticDeduplicationState()
+    }
+
+    private _isFlushBlockedByOptOut(): boolean {
+        if (this.config.cookieless_mode === COOKIELESS_ALWAYS) {
+            return false
+        }
+        const explicitlyOptedOut = !this.is_capturing() && this.consent.isExplicitlyOptedOut()
+        const unenteredCookielessReject =
+            this.config.cookieless_mode === COOKIELESS_ON_REJECT &&
+            this.consent.isExplicitlyOptedOut() &&
+            this.get_distinct_id() !== COOKIELESS_SENTINEL_VALUE
+        return explicitlyOptedOut || unenteredCookielessReject
+    }
+
+    // Invariant: call before enqueueing into any opt-out-discarded queue or reading any cleared
+    // optimistic deduplication cache, so unseen cross-tab opt-outs are reconciled before fresh
+    // post-transition data is admitted or deduplicated.
+    private _reconcileCrossTabOptOut(): boolean {
+        if (!this.__loaded || this.config.cookieless_mode === COOKIELESS_ALWAYS) {
+            return false
+        }
+
+        const isAlreadyCookieless =
+            this.config.cookieless_mode === COOKIELESS_ON_REJECT && this.get_distinct_id() === COOKIELESS_SENTINEL_VALUE
+        const optedOutAt = this.consent.optedOutAt()
+        const crossTabCookielessReject =
+            this.config.cookieless_mode === COOKIELESS_ON_REJECT &&
+            this.consent.isExplicitlyOptedOut() &&
+            !isAlreadyCookieless
+        const optedOutAtChanged =
+            !isAlreadyCookieless && !isUndefined(optedOutAt) && optedOutAt !== this._lastObservedOptedOutAt
+        const explicitlyOptedOut = !this.is_capturing() && this.consent.isExplicitlyOptedOut()
+        if (!explicitlyOptedOut) {
+            this._reconciledExplicitOptOut = false
+        }
+        const needsExplicitOptOutReconcile = explicitlyOptedOut && !this._reconciledExplicitOptOut
+
+        if (needsExplicitOptOutReconcile || crossTabCookielessReject || optedOutAtChanged) {
+            this._lastObservedOptedOutAt = optedOutAt
+            this._reconciledExplicitOptOut = explicitlyOptedOut
+            // Only discard passive interaction buffers (heatmaps, dead clicks, exceptions) when
+            // currently opted out or rejecting into cookieless mode; when another tab opted out
+            // and already opted back in, avoid wiping post-opt-in interaction buffers.
+            if (explicitlyOptedOut || crossTabCookielessReject) {
+                this._discardPendingCapturesForOptOut()
+                try {
+                    this.sessionRecording?.discardOnOptOut()
+                } catch (e) {
+                    logger.error('could not discard session recording data on opt-out', e)
+                }
+            } else {
+                this._discardQueuesAndDedupeForOptOut()
+            }
+            return true
+        }
+
+        return false
+    }
+
+    /** @internal */
+    _reconcileConsentBeforeCapture(): void {
+        this._syncCookielessIdentity()
+        this._reconcileCrossTabOptOut()
+    }
+
+    /** @internal */
+    _canFlushQueue(): boolean {
+        if (this._reconcileCrossTabOptOut()) {
+            return false
+        }
+        return !this._isFlushBlockedByOptOut()
     }
 
     private _sync_opt_out_with_persistence(): boolean {
@@ -5290,6 +5406,9 @@ export class PostHog implements PostHogInterface {
             logger.warn(CONSENT_COOKIELESS_WARN)
             return
         }
+        this._reconcileCrossTabOptOut()
+        this._lastObservedOptedOutAt = this.consent.optedOutAt()
+        this._reconciledExplicitOptOut = false
         if (this._inCookielessMode()) {
             // Identity changes must not let queued recorder work flush under the replacement identity.
             this.sessionRecording?.dispose({ discardBufferedEvents: true })
@@ -5396,6 +5515,8 @@ export class PostHog implements PostHogInterface {
             this.config.cookieless_mode === COOKIELESS_ON_REJECT && this.get_distinct_id() === COOKIELESS_SENTINEL_VALUE
 
         this.consent.optInOut(false)
+        this._lastObservedOptedOutAt = this.consent.optedOutAt()
+        this._reconciledExplicitOptOut = !this.is_capturing() && this.consent.isExplicitlyOptedOut()
 
         if (this.config.cookieless_mode === COOKIELESS_ON_REJECT) {
             if (!wasAlreadyCookieless) {
@@ -5560,6 +5681,9 @@ export class PostHog implements PostHogInterface {
      *
      */
     clear_opt_in_out_capturing(): void {
+        this._reconcileCrossTabOptOut()
+        this._lastObservedOptedOutAt = this.consent.optedOutAt()
+        this._reconciledExplicitOptOut = false
         this.consent.reset()
         this.deadClicksAutocapture?.discardPending()
         this._sync_opt_out_with_persistence()

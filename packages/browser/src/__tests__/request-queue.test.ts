@@ -520,5 +520,31 @@ describe('RequestQueue', () => {
             expect(sendRequest).toHaveBeenCalledTimes(1)
             expect(sendRequest.mock.calls[0][0].url).toEqual('/e')
         })
+
+        it('discards without sending when canFlush returns false on timer flush, flush(), or unload()', () => {
+            let allowed = true
+            const guardedQueue = new RequestQueue(sendRequest, {}, () => allowed)
+            guardedQueue.enable()
+
+            guardedQueue.enqueue({ url: '/e', data: { event: 'timer-dropped' } })
+            allowed = false
+            vi.advanceTimersByTime(3000)
+            expect(sendRequest).not.toHaveBeenCalled()
+            expect(guardedQueue['_queue']).toEqual([])
+
+            allowed = true
+            guardedQueue.enqueue({ url: '/e', data: { event: 'flush-dropped' } })
+            allowed = false
+            guardedQueue.flush()
+            expect(sendRequest).not.toHaveBeenCalled()
+            expect(guardedQueue['_queue']).toEqual([])
+
+            allowed = true
+            guardedQueue.enqueue({ url: '/e', data: { event: 'unload-dropped' } })
+            allowed = false
+            guardedQueue.unload()
+            expect(sendRequest).not.toHaveBeenCalled()
+            expect(guardedQueue['_queue']).toEqual([])
+        })
     })
 })

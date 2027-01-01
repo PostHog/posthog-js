@@ -1,5 +1,5 @@
 // These properties are also used by separately emitted legacy extension bundles.
-const globallyReservedPrivateProperties = ['_addCaptureHook', '_send_request']
+const globallyReservedPrivateProperties = ['_addCaptureHook', '_canFlushQueue', '_send_request']
 
 const crossBundlePrivateProperties = [
     ...globallyReservedPrivateProperties,
@@ -10,6 +10,7 @@ const crossBundlePrivateProperties = [
     '_onOptOut',
     '_onIdentityCleared',
     '_originatedFromCaptureException',
+    '_reconcileConsentBeforeCapture',
     '_shouldDisableFlags',
 ].sort()
 

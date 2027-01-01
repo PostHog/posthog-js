@@ -2,7 +2,7 @@ import { PostHogLogs as SharedLogs } from '@posthog/browser-common/logs'
 import type { ConsoleLogsLoader } from '@posthog/browser-common/logs-types'
 import { createLogger } from '@posthog/browser-common/utils/logger'
 import { MASKED, maskQueryParams, PERSONAL_DATA_URL_PARAMS } from '@posthog/browser-common/utils/url-masking'
-import { isNullish, stripUrlHash } from '@posthog/core'
+import { isFunction, isNullish, stripUrlHash } from '@posthog/core'
 import type { LogSdkContext } from './types'
 import type { PostHog } from './posthog-core'
 import { LOAD_EXT_NOT_FOUND, LOGS_CAPTURE_ENABLED_SERVER_SIDE } from './constants'
@@ -36,6 +36,17 @@ export class PostHogLogs extends SharedLogs {
 
     protected override get _isRequestReady(): boolean {
         return this._instance.__loaded
+    }
+
+    protected override _isConsentBlocked(): boolean {
+        if (isFunction(this._instance?._canFlushQueue)) {
+            return !this._instance._canFlushQueue()
+        }
+        return super._isConsentBlocked()
+    }
+
+    protected override _reconcileConsentBeforeCapture(): void {
+        this._instance?._reconcileConsentBeforeCapture?.()
     }
 
     protected override _getConsoleLoader(): ConsoleLogsLoader | undefined {

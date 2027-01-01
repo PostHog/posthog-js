@@ -799,4 +799,724 @@ describe('opt_out_capturing() queue, retry, logs, and deduplication discard', ()
             }
         })
     })
+
+    describe('cross-tab opt-out', () => {
+        it('discards queued events, retries, and unload beacons when another tab opts out', async () => {
+            const token = uuidv7()
+            const tabA = await createClient({ request_batching: true, capture_pageleave: true }, token, `tabA-${token}`)
+            const tabB = await createClient({ request_batching: true }, token, `tabB-${token}`)
+
+            tabA.capture('tab_a_queued')
+            mockFetch.mockResolvedValueOnce(jsonResponse(500))
+            tabA.capture('tab_a_retrying', {}, { send_instantly: true })
+            await vi.advanceTimersByTimeAsync(0)
+            expect(tabA._retryQueue?.length).toBe(1)
+
+            mockFetch.mockClear()
+            mockFetch.mockResolvedValue(jsonResponse(200))
+
+            // Tab B opts out
+            tabB.opt_out_capturing()
+
+            // Tab A's flush interval, retry poller, reconnect, visibilitychange, pagehide, and shutdown send nothing
+            await vi.advanceTimersByTimeAsync(60_000)
+            window.dispatchEvent(new Event('online'))
+            Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+            document.dispatchEvent(new Event('visibilitychange'))
+            window.dispatchEvent(new Event('pagehide'))
+            await tabA.shutdown()
+            await vi.advanceTimersByTimeAsync(10_000)
+
+            expect(mockFetch).not.toHaveBeenCalled()
+            expect(mockBeacon).not.toHaveBeenCalled()
+            Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+        })
+
+        it('discards pre-opt-out events when another tab opts out and opts back in before Tab A flushes, while allowing post-opt-in events', async () => {
+            const token = uuidv7()
+            const tabA = await createClient({ request_batching: true }, token, `tabA-${token}`)
+            const tabB = await createClient({ request_batching: true }, token, `tabB-${token}`)
+
+            tabA.capture('tab_a_before_cross_tab_opt_out')
+            await vi.advanceTimersByTimeAsync(500)
+
+            // Tab B opts out and immediately opts back in before Tab A's flush interval elapses
+            tabB.opt_out_capturing()
+            await vi.advanceTimersByTimeAsync(100)
+            tabB.opt_in_capturing({ captureEventName: false })
+
+            // Tab A's timer fires — optedOutAt() changed, so pre-opt-out batch must be discarded
+            await vi.advanceTimersByTimeAsync(5000)
+            expect(extractEventNames(mockFetch.mock.calls)).not.toContain('tab_a_before_cross_tab_opt_out')
+
+            // A new event captured in Tab A after Tab B opted back in IS delivered
+            mockFetch.mockClear()
+            tabA.capture('tab_a_after_re_opt_in')
+            await vi.advanceTimersByTimeAsync(5000)
+            expect(extractEventNames(mockFetch.mock.calls)).toEqual(['tab_a_after_re_opt_in'])
+        })
+
+        it('suppresses in-flight HTTP 500 retry when another tab opted out and back in mid-flight', async () => {
+            const pending: DeferredResponse[] = []
+            mockFetch.mockImplementation(
+                (url, init) =>
+                    new Promise<Response>((resolve) => {
+                        pending.push({ resolve, url: String(url), body: parseRequestBody(init) })
+                    })
+            )
+
+            const token = uuidv7()
+            const tabA = await createClient({ request_batching: false }, token, `tabA-${token}`)
+            const tabB = await createClient({ request_batching: false }, token, `tabB-${token}`)
+
+            tabA.capture('tab_a_in_flight')
+            await vi.advanceTimersByTimeAsync(0)
+            expect(pending).toHaveLength(1)
+
+            vi.advanceTimersByTime(100)
+            tabB.opt_out_capturing()
+            tabB.opt_in_capturing({ captureEventName: false })
+
+            pending[0].resolve(jsonResponse(500))
+            await vi.advanceTimersByTimeAsync(0)
+
+            expect(tabA._retryQueue?.length).toBe(0)
+            mockFetch.mockClear()
+            await vi.advanceTimersByTimeAsync(60_000)
+            expect(mockFetch).not.toHaveBeenCalled()
+        })
+    })
+
+    describe('cross-tab logs, reconciliation, feature flags, unload/shutdown, and metrics', () => {
+        it('discards queued explicit and console logs on cross-tab opt-out and cross-tab opt-out -> opt-in before 3s timer fires', async () => {
+            const token = uuidv7()
+            const tabA = await createClient({ request_batching: true }, token, `tabA-logs-${token}`)
+            const tabB = await createClient({ request_batching: true }, token, `tabB-logs-${token}`)
+
+            // Cross-tab opt-out while stayed opted out
+            tabA.captureLog({ body: 'log_before_cross_tab_opt_out' })
+            ;(tabA.logs as any).captureConsoleLog({ body: 'console_before_cross_tab_opt_out' })
+            tabB.opt_out_capturing()
+
+            await vi.advanceTimersByTimeAsync(5000)
+            expect(mockFetch).not.toHaveBeenCalled()
+            expect((tabA.logs as any)._queue).toHaveLength(0)
+            expect((tabA.logs as any)._consoleQueue).toHaveLength(0)
+
+            // Opt back in, queue a new log, then Tab B opts out AND opts back in before 3s timer fires
+            vi.advanceTimersByTime(100)
+            tabA.opt_in_capturing({ captureEventName: false })
+            tabA.captureLog({ body: 'log_before_bounce' })
+
+            vi.advanceTimersByTime(100)
+            tabB.opt_out_capturing()
+            tabB.opt_in_capturing({ captureEventName: false })
+
+            await vi.advanceTimersByTimeAsync(5000)
+            expect(mockFetch).not.toHaveBeenCalled()
+
+            // A new log captured after reconciliation delivers normally
+            tabA.captureLog({ body: 'log_after_bounce' })
+            await vi.advanceTimersByTimeAsync(5000)
+            const logCalls = mockFetch.mock.calls.filter(([url]) => String(url).includes('/i/v1/logs'))
+            expect(logCalls).toHaveLength(1)
+            expect(JSON.stringify(parseRequestBody(logCalls[0][1]))).toContain('log_after_bounce')
+        })
+
+        it('reconciles unseen cross-tab opt-out at start of opt_in_capturing() and clear_opt_in_out_capturing() without falsely discarding post-transition events', async () => {
+            const token = uuidv7()
+            const tabA = await createClient({ request_batching: true }, token, `tabA-optin-${token}`)
+            const tabB = await createClient({ request_batching: true }, token, `tabB-optin-${token}`)
+
+            tabA.capture('stale_before_tab_b_opt_out')
+            tabB.opt_out_capturing()
+
+            // Tab A calls opt_in_capturing() directly without flushing first
+            tabA.opt_in_capturing({ captureEventName: false })
+            tabA.capture('fresh_after_tab_a_opt_in')
+            tabA.captureLog({ body: 'fresh_log_after_tab_a_opt_in' })
+
+            await vi.advanceTimersByTimeAsync(5000)
+            const names = extractEventNames(mockFetch.mock.calls)
+            expect(names).not.toContain('stale_before_tab_b_opt_out')
+            expect(names).toEqual(['fresh_after_tab_a_opt_in'])
+            expect(mockFetch.mock.calls.some(([url]) => String(url).includes('/i/v1/logs'))).toBe(true)
+
+            // Same check for clear_opt_in_out_capturing()
+            mockFetch.mockClear()
+            vi.advanceTimersByTime(100)
+            tabA.capture('stale_before_clear')
+            tabB.opt_out_capturing()
+
+            tabA.clear_opt_in_out_capturing()
+            tabA.capture('fresh_after_clear')
+            await vi.advanceTimersByTimeAsync(5000)
+
+            const afterClearNames = extractEventNames(mockFetch.mock.calls)
+            expect(afterClearNames).not.toContain('stale_before_clear')
+            expect(afterClearNames).toEqual(['fresh_after_clear'])
+        })
+
+        it('does not falsely discard post-opt-in events when exiting cookieless_mode: on_reject after another tab opted out', async () => {
+            const token = uuidv7()
+            const tabA = await createClient(
+                { request_batching: true, cookieless_mode: 'on_reject', opt_out_capturing_by_default: true },
+                token,
+                `tabA-cookieless-exit-${token}`
+            )
+            const tabB = await createClient(
+                { request_batching: true, cookieless_mode: 'on_reject', opt_out_capturing_by_default: true },
+                token,
+                `tabB-cookieless-exit-${token}`
+            )
+
+            // Tab A starts cookieless with no _out_at; Tab B writes _out_at
+            tabB.opt_out_capturing()
+            tabA.opt_in_capturing({ captureEventName: false })
+            tabA.capture('opted_in_after_cookieless')
+
+            await vi.advanceTimersByTimeAsync(5000)
+            expect(extractEventNames(mockFetch.mock.calls)).toEqual(['opted_in_after_cookieless'])
+        })
+
+        it('reconciles cross-tab opt-out -> opt-in before reading/writing FLAG_CALL_REPORTED on getFeatureFlag, getFeatureFlagResult, and isFeatureEnabled', async () => {
+            const ruleId = '7f3c2a10-8d4e-4b6a-9c21-5e0f1a2b3c4d'
+            const flagsPayload = {
+                flags: {
+                    'checkout-flow': {
+                        key: 'checkout-flow',
+                        value: 'test',
+                        reason: { code: 'experiment_split', condition_index: 0, description: 'Matched rule 1' },
+                        metadata: {
+                            id: 77,
+                            version: 3,
+                            config_version: 2,
+                            description: null,
+                            payload: null,
+                            has_experiment: true,
+                            rule_type: 'experiment',
+                            rule_id: ruleId,
+                            variant_key: 'test',
+                        },
+                    },
+                    'beta-ui': {
+                        key: 'beta-ui',
+                        value: true,
+                        reason: { code: 'condition_match', condition_index: 0, description: 'Matched' },
+                        metadata: {
+                            id: 78,
+                            version: 1,
+                            config_version: 2,
+                            description: null,
+                            payload: null,
+                            has_experiment: false,
+                        },
+                    },
+                },
+                errorsWhileComputingFlags: false,
+                requestId: 'req-1',
+                evaluatedAt: 1_800_000_000_000,
+            }
+
+            mockFetch.mockImplementation((url) => {
+                if (String(url).includes('/flags/')) {
+                    return Promise.resolve(jsonResponse(200, flagsPayload))
+                }
+                return Promise.resolve(jsonResponse(200))
+            })
+
+            const token = uuidv7()
+            const tabA = await createClient(
+                {
+                    request_batching: true,
+                    advanced_disable_flags: false,
+                    advanced_disable_feature_flags_on_first_load: false,
+                },
+                token,
+                `tabA-flags-${token}`
+            )
+            const tabB = await createClient({ request_batching: true }, token, `tabB-flags-${token}`)
+            await vi.advanceTimersByTimeAsync(100)
+            mockFetch.mockClear()
+
+            // Tab A reads flag while opted in (queued, not yet flushed)
+            expect(tabA.getFeatureFlag('checkout-flow')).toBe('test')
+            expect(tabA.isFeatureEnabled('beta-ui')).toBe(true)
+
+            // Tab B opts out AND opts back in before Tab A flushes
+            vi.advanceTimersByTime(100)
+            tabB.opt_out_capturing()
+            tabB.opt_in_capturing({ captureEventName: false })
+
+            // Tab A reads both flags twice after bounce: first read reconciles & emits once,
+            // second read MUST NOT emit duplicates (FLAG_CALL_REPORTED marker must survive)
+            expect(tabA.getFeatureFlagResult('checkout-flow')?.variant).toBe('test')
+            expect(tabA.getFeatureFlag('checkout-flow')).toBe('test')
+            expect(tabA.isFeatureEnabled('beta-ui')).toBe(true)
+            expect(tabA.isFeatureEnabled('beta-ui')).toBe(true)
+
+            await vi.advanceTimersByTimeAsync(5000)
+
+            const events = extractEvents(mockFetch.mock.calls)
+            expect(
+                events.filter(
+                    (e) => e.event === '$feature_flag_called' && e.properties?.$feature_flag === 'checkout-flow'
+                )
+            ).toHaveLength(1)
+            expect(
+                events.filter(
+                    (e) => e.event === '$experiment_exposure' && e.properties?.$feature_flag === 'checkout-flow'
+                )
+            ).toHaveLength(1)
+            expect(
+                events.filter((e) => e.event === '$feature_flag_called' && e.properties?.$feature_flag === 'beta-ui')
+            ).toHaveLength(1)
+        })
+
+        it('captures $pageleave on unload and preserves sessionRecording.dispose() flush after cross-tab opt-out -> opt-in, while discarding pre-opt-out queues', async () => {
+            const token = uuidv7()
+            const tabA = await createClient(
+                { request_batching: true, capture_pageleave: true },
+                token,
+                `tabA-unload-bounce-${token}`
+            )
+            const tabB = await createClient({ request_batching: true }, token, `tabB-unload-bounce-${token}`)
+
+            tabA.capture('stale_before_bounce')
+            vi.advanceTimersByTime(100)
+            tabB.opt_out_capturing()
+            tabB.opt_in_capturing({ captureEventName: false })
+
+            // Unload in Tab A should discard stale_before_bounce but STILL capture & beacon $pageleave
+            window.dispatchEvent(new Event('pagehide'))
+            expect(mockBeacon).toHaveBeenCalled()
+            const rawBeaconPayloads = mockBeacon.mock.calls.map(([, body]) => body)
+
+            // shutdown() after cross-tab opt-out -> opt-in must NOT pass { discardBufferedEvents: true }
+            const tabC = await createClient({ request_batching: true }, token, `tabC-shutdown-bounce-${token}`)
+            const disposeSpy = vi.fn()
+            tabC.sessionRecording = { dispose: disposeSpy, discardOnOptOut: vi.fn() } as any
+
+            tabC.capture('stale_before_shutdown_bounce')
+            vi.advanceTimersByTime(100)
+            tabB.opt_out_capturing()
+            tabB.opt_in_capturing({ captureEventName: false })
+
+            await tabC.shutdown()
+            expect(disposeSpy).toHaveBeenCalledWith(undefined)
+
+            vi.useRealTimers()
+            const beaconBodies = await Promise.all(
+                rawBeaconPayloads.map(async (body) => {
+                    const text =
+                        body instanceof Blob
+                            ? await new Promise<string>((resolve, reject) => {
+                                  const reader = new FileReader()
+                                  reader.onload = () => resolve(String(reader.result))
+                                  reader.onerror = reject
+                                  reader.readAsText(body)
+                              })
+                            : String(body)
+                    try {
+                        return JSON.parse(Buffer.from(text, 'base64').toString('utf8'))
+                    } catch {
+                        return parseRequestBody({ body: text })
+                    }
+                })
+            )
+            const serializedBeacons = JSON.stringify(beaconBodies)
+            expect(serializedBeacons).not.toContain('stale_before_bounce')
+            expect(serializedBeacons).toContain('$pageleave')
+        })
+
+        it('sends zero beacons on unload and shutdown in cookieless_mode: on_reject when another tab rejects from non-cookieless', async () => {
+            const token = uuidv7()
+            const tabA = await createClient(
+                { request_batching: true, capture_pageleave: true, cookieless_mode: 'on_reject' },
+                token,
+                `tabA-onreject-unload-${token}`
+            )
+            const tabB = await createClient(
+                { request_batching: true, cookieless_mode: 'on_reject' },
+                token,
+                `tabB-onreject-unload-${token}`
+            )
+            tabA.opt_in_capturing({ captureEventName: false })
+            tabA.capture('non_cookieless_before_reject')
+            tabB.opt_out_capturing()
+
+            window.dispatchEvent(new Event('pagehide'))
+            await tabA.shutdown()
+            await vi.advanceTimersByTimeAsync(10_000)
+
+            expect(mockFetch).not.toHaveBeenCalled()
+            expect(mockBeacon).not.toHaveBeenCalled()
+        })
+
+        it('discards buffered metrics on cross-tab opt-out across visibilitychange, 60s timer, explicit flush(), and retry-later', async () => {
+            const token = uuidv7()
+            const tabA = await createClient({ request_batching: true }, token, `tabA-metrics-${token}`)
+            const tabB = await createClient({ request_batching: true }, token, `tabB-metrics-${token}`)
+
+            // 1. visibilitychange flush after cross-tab opt-out
+            tabA.metrics?.count('orders_created', 1)
+            tabB.opt_out_capturing()
+
+            Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+            document.dispatchEvent(new Event('visibilitychange'))
+            await vi.advanceTimersByTimeAsync(0)
+            expect(mockFetch).not.toHaveBeenCalled()
+            Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+
+            // 2. 60s timer flush after cross-tab opt-out
+            vi.advanceTimersByTime(100)
+            tabA.opt_in_capturing({ captureEventName: false })
+            tabA.metrics?.count('timer_metric', 2)
+            tabB.opt_out_capturing()
+
+            await vi.advanceTimersByTimeAsync(65_000)
+            expect(mockFetch).not.toHaveBeenCalled()
+
+            // 3. In-flight retryable 500 callback after cross-tab opt-out must not re-arm retry timer
+            const pending: DeferredResponse[] = []
+            mockFetch.mockImplementation(
+                (url, init) =>
+                    new Promise<Response>((resolve) => {
+                        pending.push({ resolve, url: String(url), body: parseRequestBody(init) })
+                    })
+            )
+
+            vi.advanceTimersByTime(100)
+            tabA.opt_in_capturing({ captureEventName: false })
+            tabA.metrics?.count('in_flight_metric', 3)
+            const flushPromise = tabA.metrics?.flush()
+            await vi.advanceTimersByTimeAsync(0)
+            expect(pending).toHaveLength(1)
+
+            tabB.opt_out_capturing()
+            pending[0].resolve(jsonResponse(500))
+            await flushPromise
+
+            mockFetch.mockClear()
+            await vi.advanceTimersByTimeAsync(300_000)
+            expect(mockFetch).not.toHaveBeenCalled()
+        })
+
+        it('delivers fresh logs and metrics captured after a cross-tab opt-out -> opt-in bounce, cross-tab opt-out -> reset(), and cross-tab cookieless_mode: on_reject', async () => {
+            const token = uuidv7()
+            const tabA = await createClient({ request_batching: true }, token, `tabA-fresh-${token}`)
+            const tabB = await createClient({ request_batching: true }, token, `tabB-fresh-${token}`)
+
+            // 1. Cross-tab opt-out -> opt-in bounce without any prior capture/flush in Tab A
+            vi.advanceTimersByTime(100)
+            tabB.opt_out_capturing()
+            tabB.opt_in_capturing({ captureEventName: false })
+
+            tabA.captureLog({ body: 'fresh_capture_log_after_bounce' })
+            tabA.logger.info('fresh_logger_info_after_bounce')
+            ;(tabA.logs as any).captureConsoleLog({ body: 'fresh_console_log_after_bounce' })
+            tabA.metrics?.count('fresh_metric_after_bounce', 1)
+            await vi.advanceTimersByTimeAsync(5000)
+            await tabA.metrics?.flush()
+
+            const bounceLogBodies = JSON.stringify(
+                mockFetch.mock.calls
+                    .filter(([u]) => String(u).includes('/i/v1/logs'))
+                    .map(([, init]) => parseRequestBody(init))
+            )
+            const bounceMetricBodies = JSON.stringify(
+                mockFetch.mock.calls
+                    .filter(([u]) => String(u).includes('/i/v1/metrics'))
+                    .map(([, init]) => parseRequestBody(init))
+            )
+            expect(bounceLogBodies).toContain('fresh_capture_log_after_bounce')
+            expect(bounceLogBodies).toContain('fresh_logger_info_after_bounce')
+            expect(bounceLogBodies).toContain('fresh_console_log_after_bounce')
+            expect(bounceMetricBodies).toContain('fresh_metric_after_bounce')
+
+            // 2. Cross-tab opt-out followed by reset() in Tab A under default config
+            mockFetch.mockClear()
+            vi.advanceTimersByTime(100)
+            tabB.opt_out_capturing()
+            tabA.reset()
+
+            tabA.captureLog({ body: 'fresh_capture_log_after_reset' })
+            tabA.logger.info('fresh_logger_info_after_reset')
+            ;(tabA.logs as any).captureConsoleLog({ body: 'fresh_console_log_after_reset' })
+            tabA.metrics?.count('fresh_metric_after_reset', 1)
+            await vi.advanceTimersByTimeAsync(5000)
+            await tabA.metrics?.flush()
+
+            const resetLogBodies = JSON.stringify(
+                mockFetch.mock.calls
+                    .filter(([u]) => String(u).includes('/i/v1/logs'))
+                    .map(([, init]) => parseRequestBody(init))
+            )
+            const resetMetricBodies = JSON.stringify(
+                mockFetch.mock.calls
+                    .filter(([u]) => String(u).includes('/i/v1/metrics'))
+                    .map(([, init]) => parseRequestBody(init))
+            )
+            expect(resetLogBodies).toContain('fresh_capture_log_after_reset')
+            expect(resetLogBodies).toContain('fresh_logger_info_after_reset')
+            expect(resetLogBodies).toContain('fresh_console_log_after_reset')
+            expect(resetMetricBodies).toContain('fresh_metric_after_reset')
+
+            // 3. Cross-tab cookieless_mode: 'on_reject' rejection from non-cookieless state
+            mockFetch.mockClear()
+            const rejectToken = uuidv7()
+            const tabA3 = await createClient(
+                { cookieless_mode: 'on_reject', request_batching: true },
+                rejectToken,
+                `tabA-fresh-reject-${rejectToken}`
+            )
+            const tabB3 = await createClient(
+                { cookieless_mode: 'on_reject', request_batching: true },
+                rejectToken,
+                `tabB-fresh-reject-${rejectToken}`
+            )
+            tabA3.opt_in_capturing({ captureEventName: false })
+            tabA3.captureLog({ body: 'stale_pre_reject_log' })
+            tabA3.metrics?.count('stale_pre_reject_metric', 1)
+
+            vi.advanceTimersByTime(100)
+            tabB3.opt_out_capturing()
+
+            tabA3.captureLog({ body: 'fresh_cookieless_log' })
+            tabA3.logger.info('fresh_cookieless_logger_info')
+            ;(tabA3.logs as any).captureConsoleLog({ body: 'fresh_cookieless_console_log' })
+            tabA3.metrics?.count('fresh_cookieless_metric', 1)
+            expect(tabA3.get_distinct_id()).toBe(COOKIELESS_SENTINEL_VALUE)
+
+            await vi.advanceTimersByTimeAsync(5000)
+            await tabA3.metrics?.flush()
+
+            const rejectLogBodies = JSON.stringify(
+                mockFetch.mock.calls
+                    .filter(([u]) => String(u).includes('/i/v1/logs'))
+                    .map(([, init]) => parseRequestBody(init))
+            )
+            const rejectMetricBodies = JSON.stringify(
+                mockFetch.mock.calls
+                    .filter(([u]) => String(u).includes('/i/v1/metrics'))
+                    .map(([, init]) => parseRequestBody(init))
+            )
+            expect(rejectLogBodies).not.toContain('stale_pre_reject_log')
+            expect(rejectLogBodies).toContain('fresh_cookieless_log')
+            expect(rejectLogBodies).toContain('fresh_cookieless_logger_info')
+            expect(rejectLogBodies).toContain('fresh_cookieless_console_log')
+            expect(rejectMetricBodies).not.toContain('stale_pre_reject_metric')
+            expect(rejectMetricBodies).toContain('fresh_cookieless_metric')
+        })
+
+        it('discards buffered and retrying metrics on 60s timer and in-flight 500 callback across cross-tab cookieless_mode: on_reject and cross-tab opt-out -> opt-in bounce', async () => {
+            // 1. cookieless_mode: 'on_reject' — 60s timer flush
+            const token1 = uuidv7()
+            const tabA1 = await createClient({ cookieless_mode: 'on_reject' }, token1, `tabA-m1-${token1}`)
+            const tabB1 = await createClient({ cookieless_mode: 'on_reject' }, token1, `tabB-m1-${token1}`)
+            tabA1.opt_in_capturing({ captureEventName: false })
+            tabA1.metrics?.count('pre_reject_timer_metric', 1)
+            tabB1.opt_out_capturing()
+
+            await vi.advanceTimersByTimeAsync(65_000)
+            expect(mockFetch).not.toHaveBeenCalled()
+
+            // 2. cookieless_mode: 'on_reject' — in-flight 500 retry callback
+            const pendingReject: DeferredResponse[] = []
+            mockFetch.mockImplementation(
+                (url, init) =>
+                    new Promise<Response>((resolve) => {
+                        pendingReject.push({ resolve, url: String(url), body: parseRequestBody(init) })
+                    })
+            )
+            const token2 = uuidv7()
+            const tabA2 = await createClient({ cookieless_mode: 'on_reject' }, token2, `tabA-m2-${token2}`)
+            const tabB2 = await createClient({ cookieless_mode: 'on_reject' }, token2, `tabB-m2-${token2}`)
+            tabA2.opt_in_capturing({ captureEventName: false })
+            tabA2.metrics?.count('pre_reject_inflight_metric', 1)
+            const rejectFlushPromise = tabA2.metrics?.flush()
+            await vi.advanceTimersByTimeAsync(0)
+            expect(pendingReject).toHaveLength(1)
+
+            tabB2.opt_out_capturing()
+            pendingReject[0].resolve(jsonResponse(500))
+            await rejectFlushPromise
+
+            mockFetch.mockClear()
+            await vi.advanceTimersByTimeAsync(300_000)
+            expect(mockFetch).not.toHaveBeenCalled()
+
+            // 3. Cross-tab opt-out -> opt-in bounce — 60s timer flush
+            mockFetch.mockReset().mockResolvedValue(jsonResponse(200))
+            const token3 = uuidv7()
+            const tabA3 = await createClient({}, token3, `tabA-m3-${token3}`)
+            const tabB3 = await createClient({}, token3, `tabB-m3-${token3}`)
+            tabA3.metrics?.count('pre_bounce_timer_metric', 1)
+            vi.advanceTimersByTime(100)
+            tabB3.opt_out_capturing()
+            tabB3.opt_in_capturing({ captureEventName: false })
+
+            await vi.advanceTimersByTimeAsync(65_000)
+            expect(mockFetch).not.toHaveBeenCalled()
+
+            // 4. Cross-tab opt-out -> opt-in bounce — in-flight 500 retry callback
+            const pendingBounce: DeferredResponse[] = []
+            mockFetch.mockImplementation(
+                (url, init) =>
+                    new Promise<Response>((resolve) => {
+                        pendingBounce.push({ resolve, url: String(url), body: parseRequestBody(init) })
+                    })
+            )
+            const token4 = uuidv7()
+            const tabA4 = await createClient({}, token4, `tabA-m4-${token4}`)
+            const tabB4 = await createClient({}, token4, `tabB-m4-${token4}`)
+            tabA4.metrics?.count('pre_bounce_inflight_metric', 1)
+            const bounceFlushPromise = tabA4.metrics?.flush()
+            await vi.advanceTimersByTimeAsync(0)
+            expect(pendingBounce).toHaveLength(1)
+
+            vi.advanceTimersByTime(100)
+            tabB4.opt_out_capturing()
+            tabB4.opt_in_capturing({ captureEventName: false })
+            pendingBounce[0].resolve(jsonResponse(500))
+            await bounceFlushPromise
+
+            mockFetch.mockClear()
+            await vi.advanceTimersByTimeAsync(300_000)
+            expect(mockFetch).not.toHaveBeenCalled()
+        })
+
+        it('reconciles cross-tab opt-out -> opt-in before checking _cachedPersonProperties in setPersonProperties() and same-ID identify()', async () => {
+            // 1. Direct setPersonProperties()
+            const token1 = uuidv7()
+            const tabA1 = await createClient(
+                { request_batching: true, person_profiles: 'always' },
+                token1,
+                `tabA-set-${token1}`
+            )
+            const tabB1 = await createClient({ request_batching: true }, token1, `tabB-set-${token1}`)
+
+            tabA1.setPersonProperties({ plan: 'pro' })
+            vi.advanceTimersByTime(100)
+            tabB1.opt_out_capturing()
+            tabB1.opt_in_capturing({ captureEventName: false })
+
+            tabA1.setPersonProperties({ plan: 'pro' })
+            await vi.advanceTimersByTimeAsync(5000)
+
+            const setEvents1 = extractEvents(mockFetch.mock.calls).filter((e) => e.event === '$set')
+            expect(setEvents1).toHaveLength(1)
+            expect(setEvents1[0].properties.$set).toEqual({ plan: 'pro' })
+
+            // 2. Same-ID identify(id, props)
+            mockFetch.mockClear()
+            const token2 = uuidv7()
+            const tabA2 = await createClient(
+                { request_batching: true, person_profiles: 'always' },
+                token2,
+                `tabA-id-${token2}`
+            )
+            const tabB2 = await createClient({ request_batching: true }, token2, `tabB-id-${token2}`)
+
+            tabA2.identify('user_123')
+            await vi.advanceTimersByTimeAsync(5000)
+            mockFetch.mockClear()
+
+            tabA2.identify('user_123', { plan: 'enterprise' })
+            vi.advanceTimersByTime(100)
+            tabB2.opt_out_capturing()
+            tabB2.opt_in_capturing({ captureEventName: false })
+
+            tabA2.identify('user_123', { plan: 'enterprise' })
+            await vi.advanceTimersByTimeAsync(5000)
+
+            const setEvents2 = extractEvents(mockFetch.mock.calls).filter((e) => e.event === '$set')
+            expect(setEvents2).toHaveLength(1)
+            expect(setEvents2[0].properties.$set).toEqual({ plan: 'enterprise' })
+        })
+
+        it('does not resurrect deleted cookies or localStorage on cross-tab opt-out under opt_out_persistence_by_default or cookieless_mode: on_reject', async () => {
+            for (const extraConfig of [
+                { opt_out_persistence_by_default: true },
+                { cookieless_mode: 'on_reject' as const },
+            ]) {
+                mockFetch.mockImplementation((url) => {
+                    if (String(url).includes('/flags/')) {
+                        return Promise.resolve(
+                            jsonResponse(200, { featureFlags: { 'beta-ui': true }, errorsWhileComputingFlags: false })
+                        )
+                    }
+                    return Promise.resolve(jsonResponse(200))
+                })
+
+                const token = uuidv7()
+                const storageKey = `ph_${token}_posthog`
+                const baseConfig: Partial<PostHogConfig> = {
+                    request_batching: true,
+                    persistence: 'localStorage+cookie',
+                    advanced_disable_flags: false,
+                    advanced_disable_feature_flags_on_first_load: false,
+                    ...extraConfig,
+                }
+                const tabA = await createClient(baseConfig, token, `tabA-persist-${token}`)
+                const tabB = await createClient(baseConfig, token, `tabB-persist-${token}`)
+                tabA.opt_in_capturing({ captureEventName: false })
+                tabB.opt_in_capturing({ captureEventName: false })
+                await vi.advanceTimersByTimeAsync(100)
+                mockFetch.mockClear()
+
+                expect(tabA.getFeatureFlag('beta-ui')).toBe(true)
+                expect(localStorage.getItem(storageKey)).not.toBeNull()
+
+                tabB.opt_out_capturing()
+                expect(localStorage.getItem(storageKey)).toBeNull()
+                expect(document.cookie).not.toContain(storageKey)
+
+                await vi.advanceTimersByTimeAsync(5000)
+
+                expect(localStorage.getItem(storageKey)).toBeNull()
+                expect(document.cookie).not.toContain(storageKey)
+                expect(tabA.persistence?.get_property('$flag_call_reported')).toBeUndefined()
+            }
+        })
+
+        it('does not re-run full opt-out teardown on repeated opted-out flag, log, and metric calls', async () => {
+            const posthog = await createClient({ request_batching: true })
+            posthog.opt_out_capturing()
+
+            const retryDiscardSpy = vi.spyOn(posthog._retryQueue!, 'discard')
+            const requestDiscardSpy = vi.spyOn(posthog._requestQueue!, 'discard')
+
+            for (let i = 0; i < 5; i++) {
+                posthog.isFeatureEnabled('beta-ui')
+                posthog.captureLog({ body: 'opted out log' })
+                posthog.metrics?.count('opted_out_metric', 1)
+            }
+
+            expect(retryDiscardSpy).not.toHaveBeenCalled()
+            expect(requestDiscardSpy).not.toHaveBeenCalled()
+        })
+
+        it('discards buffered heatmap points on cross-tab cookieless_mode: on_reject', async () => {
+            const token = uuidv7()
+            const tabA = await createClient(
+                { cookieless_mode: 'on_reject', capture_heatmaps: true, request_batching: true },
+                token,
+                `tabA-hm-${token}`
+            )
+            const tabB = await createClient(
+                { cookieless_mode: 'on_reject', request_batching: true },
+                token,
+                `tabB-hm-${token}`
+            )
+            tabA.opt_in_capturing({ captureEventName: false })
+
+            document.body.dispatchEvent(new MouseEvent('click', { clientX: 42, clientY: 84, bubbles: true }))
+            tabB.opt_out_capturing()
+
+            await vi.advanceTimersByTimeAsync(10_000)
+            const heatmaps = extractEvents(mockFetch.mock.calls).filter((e) => e.event === '$$heatmap')
+            expect(heatmaps).toEqual([])
+        })
+    })
 })

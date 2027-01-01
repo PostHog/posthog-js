@@ -17,10 +17,12 @@ export class RequestQueue {
         transportOverride?: QueuedRequestWithOptions['transport']
     ) => void
     private _discardGeneration = 0
+    private _canFlushRequestQueue?: () => boolean
 
     constructor(
         sendRequest: (req: QueuedRequestWithOptions, transportOverride?: QueuedRequestWithOptions['transport']) => void,
-        config?: RequestQueueConfig
+        config?: RequestQueueConfig,
+        canFlush?: () => boolean
     ) {
         this._flushTimeoutMs = clampToRange(
             config?.flush_interval_ms || DEFAULT_FLUSH_INTERVAL_MS,
@@ -30,6 +32,7 @@ export class RequestQueue {
             DEFAULT_FLUSH_INTERVAL_MS
         )
         this._sendRequest = sendRequest
+        this._canFlushRequestQueue = canFlush
     }
 
     enqueue(req: QueuedRequestWithOptions): void {
@@ -48,10 +51,17 @@ export class RequestQueue {
     }
 
     unload(): void {
+        if (this._canFlushRequestQueue && !this._canFlushRequestQueue()) {
+            this.discard()
+            return
+        }
         this._clearFlushTimeout()
         const generation = this._discardGeneration
         for (const req of this._takeEventsFirst()) {
-            if (generation !== this._discardGeneration) {
+            if (
+                generation !== this._discardGeneration ||
+                (this._canFlushRequestQueue && !this._canFlushRequestQueue())
+            ) {
                 break
             }
             // A split beacon's fallback can acknowledge only part of the batch. Keep identifiers pending on unload.
@@ -64,10 +74,17 @@ export class RequestQueue {
         if (this._isPaused) {
             return
         }
+        if (this._canFlushRequestQueue && !this._canFlushRequestQueue()) {
+            this.discard()
+            return
+        }
         this._clearFlushTimeout()
         const generation = this._discardGeneration
         for (const req of this._takeEventsFirst()) {
-            if (generation !== this._discardGeneration) {
+            if (
+                generation !== this._discardGeneration ||
+                (this._canFlushRequestQueue && !this._canFlushRequestQueue())
+            ) {
                 break
             }
             // Async gzip may not finish before a hidden page is frozen. Recordings are too large to gzip synchronously.
@@ -93,11 +110,18 @@ export class RequestQueue {
     }
 
     private _flush(): void {
+        if (this._canFlushRequestQueue && !this._canFlushRequestQueue()) {
+            this.discard()
+            return
+        }
         if (this._queue.length > 0) {
             const requests = this._formatQueue()
             const generation = this._discardGeneration
             for (const key in requests) {
-                if (generation !== this._discardGeneration) {
+                if (
+                    generation !== this._discardGeneration ||
+                    (this._canFlushRequestQueue && !this._canFlushRequestQueue())
+                ) {
                     break
                 }
                 this._sendRequestSafely(requests[key])

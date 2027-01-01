@@ -305,7 +305,7 @@ export class RetryQueue {
                     return
                 }
                 if (response.statusCode !== 200 && (response.statusCode < 400 || response.statusCode >= 500)) {
-                    if (discardGeneration !== this._discardGeneration) {
+                    if (discardGeneration !== this._discardGeneration || this._instance._canFlushQueue?.() === false) {
                         return
                     }
                     const maxRetries = response.statusCode === 0 ? STATUS_CODE_ZERO_MAX_RETRIES : DEFAULT_MAX_RETRIES
@@ -377,6 +377,11 @@ export class RetryQueue {
     }
 
     private _flush(): void {
+        if (this._instance._canFlushQueue?.() === false) {
+            this.discard()
+            return
+        }
+
         const now = Date.now()
         const notToFlush: RetryQueueElement[] = []
         const toFlush = this._queue.filter((item) => {
@@ -392,7 +397,7 @@ export class RetryQueue {
         if (toFlush.length > 0) {
             const generation = this._discardGeneration
             for (const { requestOptions, savedAt } of toFlush) {
-                if (generation !== this._discardGeneration) {
+                if (generation !== this._discardGeneration || this._instance._canFlushQueue?.() === false) {
                     break
                 }
                 this.retriableRequest(requestOptions, undefined, savedAt)
@@ -421,9 +426,14 @@ export class RetryQueue {
             }
         }
 
+        if (this._instance._canFlushQueue?.() === false) {
+            this._queue = []
+            return
+        }
+
         const generation = this._discardGeneration
         for (const { requestOptions } of this._queue) {
-            if (generation !== this._discardGeneration) {
+            if (generation !== this._discardGeneration || this._instance._canFlushQueue?.() === false) {
                 break
             }
             try {

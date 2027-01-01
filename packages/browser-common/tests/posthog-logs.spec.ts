@@ -1074,6 +1074,31 @@ describe('PostHogLogs', () => {
                 }
             })
 
+            it('should discard explicit logs on transport flush and reconnect when opted out (cross-tab opt-out)', () => {
+                const instance = buildClientWithLocalConfig()
+                const sendSpy = vi.spyOn(instance, 'sendRequest')
+                logsFromPersisted = makeLogs(instance)
+                setupLogs(logsFromPersisted)
+                logsFromPersisted.captureLog({ body: 'before cross-tab opt-out' })
+                expect((logsFromPersisted as any)._queue).toHaveLength(1)
+
+                instance.canCapture = false
+                instance.isOptedOut = true
+                logsFromPersisted.flushLogs('sendBeacon')
+                expect((logsFromPersisted as any)._queue).toHaveLength(0)
+                expect(sendSpy).not.toHaveBeenCalled()
+
+                instance.canCapture = true
+                instance.isOptedOut = false
+                logsFromPersisted.captureLog({ body: 'before offline cross-tab opt-out' })
+                expect((logsFromPersisted as any)._queue).toHaveLength(1)
+                instance.canCapture = false
+                instance.isOptedOut = true
+                window.dispatchEvent(new Event('online'))
+                expect((logsFromPersisted as any)._queue).toHaveLength(0)
+                expect(sendSpy).not.toHaveBeenCalled()
+            })
+
             it('should drop the buffer as soon as the user opts out, not on the next log line', () => {
                 const instance = buildClientWithPersistedHint()
                 logsFromPersisted = makeLogs(instance)
@@ -1449,6 +1474,64 @@ describe('PostHogLogs', () => {
                 expect((logs as any)._queue.map((e: any) => e.record.body.stringValue)).toEqual([
                     'explicit after opt-in',
                 ])
+            })
+
+            it('discards queued logs instead of flushing when consent is withdrawn before timer, flushLogs(), flush(), or mid-drain', async () => {
+                // Timer flush
+                logs.captureLog({ body: 'timer-log' })
+                logs.captureConsoleLog({ body: 'timer-console-log' })
+                testClient.canCapture = false
+                testClient.isOptedOut = true
+                await vi.advanceTimersByTimeAsync(5000)
+                expect(send).not.toHaveBeenCalled()
+                expect((logs as any)._queue).toHaveLength(0)
+                expect((logs as any)._consoleQueue).toHaveLength(0)
+
+                // flushLogs() without transport
+                testClient.canCapture = true
+                testClient.isOptedOut = false
+                logs.captureLog({ body: 'flushLogs-log' })
+                testClient.canCapture = false
+                testClient.isOptedOut = true
+                logs.flushLogs()
+                await vi.advanceTimersByTimeAsync(0)
+                expect(send).not.toHaveBeenCalled()
+                expect((logs as any)._queue).toHaveLength(0)
+
+                // flush()
+                testClient.canCapture = true
+                testClient.isOptedOut = false
+                logs.captureLog({ body: 'flush-log' })
+                testClient.canCapture = false
+                testClient.isOptedOut = true
+                await logs.flush()
+                expect(send).not.toHaveBeenCalled()
+                expect((logs as any)._queue).toHaveLength(0)
+
+                // Multi-batch drain stops and discards remaining batches if consent is withdrawn mid-drain
+                testClient.canCapture = true
+                testClient.isOptedOut = false
+                config = { maxBatchRecordsPerPost: 1, maxBufferSize: 10, maxQueueSize: 10 }
+                logs.captureLog({ body: 'batch-1' })
+                logs.captureLog({ body: 'batch-2' })
+
+                let releaseFirst!: (r: any) => void
+                send.mockImplementationOnce(
+                    () =>
+                        new Promise((resolve) => {
+                            releaseFirst = resolve
+                        })
+                )
+                const drainPromise = logs.flush()
+                expect(send).toHaveBeenCalledTimes(1)
+
+                testClient.canCapture = false
+                testClient.isOptedOut = true
+                releaseFirst({ statusCode: 200 })
+                await drainPromise
+
+                expect(send).toHaveBeenCalledTimes(1)
+                expect((logs as any)._queue).toHaveLength(0)
             })
 
             it('does not drop records captured after opting back in mid-flush', async () => {
