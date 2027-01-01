@@ -18,9 +18,8 @@ function doesSurveyDeviceTypesMatch(survey: Survey): boolean {
     return true
   }
 
-  return propertyComparisons[defaultMatchType(survey.conditions.deviceTypesMatchType)](survey.conditions.deviceTypes, [
-    currentDeviceType,
-  ])
+  const comparison = propertyComparisons[defaultMatchType(survey.conditions.deviceTypesMatchType)]
+  return comparison?.(survey.conditions.deviceTypes, [currentDeviceType]) ?? false
 }
 
 function isSurveyFlagEnabled(flagKey: string | undefined, flags: Record<string, FeatureFlagValue>): boolean {

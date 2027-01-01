@@ -1,3 +1,4 @@
+import { isUndefined } from '@posthog/core'
 import { DEFAULT_API_HOST } from '../src/shared/constants'
 import {
     NEXTJS_CLIENT_DEFAULTS,
@@ -5,9 +6,12 @@ import {
     isSecretClientProjectToken,
     isUsableClientProjectToken,
     normalizeConfigValue,
+    resolveClientOptions,
     resolveHostOrDefault,
     resolveProjectToken,
     resolveUiHost,
+    sanitizePublicRegisteredHost,
+    withDefaultTracingHeaders,
 } from '../src/shared/config'
 
 describe('shared config', () => {
@@ -93,6 +97,23 @@ describe('shared config', () => {
         expect(resolveHostOrDefault({ value: 'https://custom.posthog.com' })).toBe(DEFAULT_API_HOST)
     })
 
+    it.each([
+        ['valid https host', 'https://eu.i.posthog.com', 'https://eu.i.posthog.com'],
+        ['valid http host with path @', 'http://localhost:8000/ingest/@org', 'http://localhost:8000/ingest/@org'],
+        ['trimmed valid host', '  https://analytics.example.com/  ', 'https://analytics.example.com/'],
+        ['username and password', 'https://user:secret@analytics.example.com', undefined],
+        ['username only', 'https://token@analytics.example.com', undefined],
+        ['password only', 'https://:secret@analytics.example.com', undefined],
+        ['protocol-relative with credentials', '//user:secret@analytics.example.com', undefined],
+        ['relative path', '/ingest', undefined],
+        ['non-http scheme', 'ftp://analytics.example.com', undefined],
+        ['invalid URL', 'not-a-url', undefined],
+        ['empty string', '   ', undefined],
+        ['undefined', undefined, undefined],
+    ])('sanitizes registered host for browser forwarding (%s)', (_label, input, expected) => {
+        expect(sanitizePublicRegisteredHost(input)).toBe(expected)
+    })
+
     it('disables automatic capture_pageview in NEXTJS_CLIENT_DEFAULTS so PostHogPageView owns pageviews', () => {
         expect(NEXTJS_CLIENT_DEFAULTS.capture_pageview).toBe(false)
         expect(NEXTJS_CLIENT_DEFAULTS.disable_capture_url_hashes).toBe(true)
@@ -129,6 +150,36 @@ describe('shared config', () => {
     })
 
     it.each([
+        [
+            'absolute NEXT_PUBLIC_POSTHOG_HOST over upstreamHost',
+            'https://us.i.posthog.com',
+            'http://posthog.internal:8000',
+            'https://us.posthog.com',
+        ],
+        [
+            'upstreamHost when NEXT_PUBLIC_POSTHOG_HOST is relative',
+            '/ingest',
+            'https://eu.i.posthog.com',
+            'https://eu.posthog.com',
+        ],
+        [
+            'upstreamHost when NEXT_PUBLIC_POSTHOG_HOST is unset',
+            undefined,
+            'https://eu.i.posthog.com',
+            'https://eu.posthog.com',
+        ],
+        ['undefined when both env and upstreamHost are relative', '/ingest', '/proxy', undefined],
+    ])('resolves ui_host with %s', (_label, envHost, upstreamHost, expected) => {
+        if (isUndefined(envHost)) {
+            delete process.env.NEXT_PUBLIC_POSTHOG_HOST
+        } else {
+            process.env.NEXT_PUBLIC_POSTHOG_HOST = envHost
+        }
+
+        expect(resolveUiHost('/ingest', undefined, upstreamHost)).toBe(expected)
+    })
+
+    it.each([
         ['phx_ personal API key', 'phx_', 'phx_super_secret_personal_key'],
         ['phs_ project secret API key', 'phs_', 'phs_super_secret_project_key'],
         ['pha_ OAuth access token', 'pha_', 'pha_super_secret_oauth_access'],
@@ -162,5 +213,24 @@ describe('shared config', () => {
         } finally {
             warnSpy.mockRestore()
         }
+    })
+
+    it('resolves client options with defaults, normalized host, and derived ui_host', () => {
+        process.env.NEXT_PUBLIC_POSTHOG_HOST = 'https://eu.i.posthog.com'
+
+        expect(resolveClientOptions({ api_host: '  /ingest  ', capture_exceptions: false })).toEqual({
+            ...NEXTJS_CLIENT_DEFAULTS,
+            api_host: '/ingest',
+            ui_host: 'https://eu.posthog.com',
+            capture_exceptions: false,
+        })
+    })
+
+    it('adds current hostname to tracing_headers unless already configured', () => {
+        expect(withDefaultTracingHeaders({ api_host: 'https://us.i.posthog.com' })).toEqual({
+            api_host: 'https://us.i.posthog.com',
+            tracing_headers: [window.location.hostname],
+        })
+        expect(withDefaultTracingHeaders({ tracing_headers: [] })).toEqual({ tracing_headers: [] })
     })
 })

@@ -33,9 +33,18 @@ export interface OnRequestErrorBeforeCaptureContext {
 }
 
 export interface OnRequestErrorOptions extends ProjectTokenOptions {
-    /** PostHog host. Defaults to NEXT_PUBLIC_POSTHOG_HOST, then https://us.i.posthog.com. */
+    /**
+     * PostHog host. When omitted, inherits the registered client's host from `registerPostHog()`,
+     * or falls back to `NEXT_PUBLIC_POSTHOG_HOST` then `https://us.i.posthog.com`.
+     */
     host?: string
-    /** Additional posthog-node options for the server-side client. */
+    /**
+     * Additional posthog-node options for the server-side client.
+     *
+     * @deprecated Configure shared `posthog-node` options once via `registerPostHog({ serverOptions })`
+     * in `instrumentation.ts` (supported out of the box in Next.js 15+, and in Next.js 13.2–14 with
+     * `experimental: { instrumentationHook: true }`) and omit `serverOptions` here.
+     */
     serverOptions?: Partial<PostHogOptions>
     /** Set to true to disable server-side exception capture for this handler. */
     disabled?: boolean

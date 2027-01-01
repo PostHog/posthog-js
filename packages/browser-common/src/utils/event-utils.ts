@@ -9,7 +9,15 @@ import {
     SNAPCHAT_CLICK_ID_ALIASES,
 } from './url-masking'
 export { MASKED, PERSONAL_DATA_CAMPAIGN_PARAMS, PERSONAL_DATA_URL_PARAMS } from './url-masking'
-import { hasOwnProperty, isNull, isUndefined, stripLeadingDollar, stripUrlHash } from '@posthog/core'
+import {
+    hasOwnProperty,
+    isNull,
+    isNumber,
+    isString,
+    isUndefined,
+    stripLeadingDollar,
+    stripUrlHash,
+} from '@posthog/core'
 import type { Properties } from '@posthog/types'
 import Config from '../config'
 import { SDK_DIST_CHANNEL } from '../constants'
@@ -301,21 +309,50 @@ export function getBrowserDetectionHints(): BrowserDetectionHints {
     return nav?.brave ? { brave: true } : {}
 }
 
-export function getEventProperties(
-    maskPersonalDataProperties?: boolean,
-    customPersonalDataProperties?: string[],
-    detectGoogleSearchApp?: boolean,
-    disableCaptureUrlHashes: boolean = false
+interface StaticEventPropertiesCache {
+    userAgent: string
+    vendor: string | undefined
+    brave: boolean
+    detectGoogleSearchApp: boolean | undefined
+    userAgentDataPlatform: string | undefined
+    maxTouchPoints: number | undefined
+    screenWidth: number | undefined
+    screenHeight: number | undefined
+    devicePixelRatio: number | undefined
+    properties: Properties
+}
+
+let cachedStaticEventProperties: StaticEventPropertiesCache | undefined
+
+function getStaticEventProperties(
+    ua: string,
+    vendor: string | undefined,
+    brave: boolean,
+    detectGoogleSearchApp: boolean | undefined,
+    userAgentDataPlatform: string | undefined,
+    maxTouchPoints: number | undefined,
+    screenWidth: number | undefined,
+    screenHeight: number | undefined,
+    devicePixelRatio: number | undefined
 ): Properties {
-    if (!userAgent) {
-        return {}
+    if (
+        cachedStaticEventProperties &&
+        cachedStaticEventProperties.userAgent === ua &&
+        cachedStaticEventProperties.vendor === vendor &&
+        cachedStaticEventProperties.brave === brave &&
+        cachedStaticEventProperties.detectGoogleSearchApp === detectGoogleSearchApp &&
+        cachedStaticEventProperties.userAgentDataPlatform === userAgentDataPlatform &&
+        cachedStaticEventProperties.maxTouchPoints === maxTouchPoints &&
+        cachedStaticEventProperties.screenWidth === screenWidth &&
+        cachedStaticEventProperties.screenHeight === screenHeight &&
+        cachedStaticEventProperties.devicePixelRatio === devicePixelRatio
+    ) {
+        return cachedStaticEventProperties.properties
     }
-    const paramsToMask = maskPersonalDataProperties
-        ? [...PERSONAL_DATA_URL_PARAMS, ...(customPersonalDataProperties || [])]
-        : []
-    const [os_name, os_version] = detectOS(userAgent)
-    const [webviewApp, webviewAppVersion] = detectWebviewApp(userAgent)
-    const browserHints = getBrowserDetectionHints()
+
+    const [os_name, os_version] = detectOS(ua)
+    const [webviewApp, webviewAppVersion] = detectWebviewApp(ua)
+    const browserHints: BrowserDetectionHints = brave ? { brave: true } : {}
     const browserOptions: BrowserDetectionOptions = {}
     if (!isUndefined(detectGoogleSearchApp)) {
         browserOptions.detectGoogleSearchApp = detectGoogleSearchApp
@@ -323,12 +360,6 @@ export function getEventProperties(
 
     type DeviceDetectionOptions = NonNullable<Parameters<typeof detectDeviceType>[1]>
     const deviceOptions: DeviceDetectionOptions = {}
-    // oxlint-disable-next-line compat/compat
-    const userAgentDataPlatform = navigator?.userAgentData?.platform
-    const maxTouchPoints = navigator?.maxTouchPoints
-    const screenWidth = window?.screen?.width
-    const screenHeight = window?.screen?.height
-    const devicePixelRatio = window?.devicePixelRatio
     if (!isUndefined(userAgentDataPlatform)) {
         deviceOptions.userAgentDataPlatform = userAgentDataPlatform
     }
@@ -349,36 +380,92 @@ export function getEventProperties(
         stripEmptyProperties({
             $os: os_name,
             $os_version: os_version,
-            $browser: detectBrowser(userAgent, navigator.vendor, browserHints, browserOptions),
+            $browser: detectBrowser(ua, vendor, browserHints, browserOptions),
             $webview_app: webviewApp,
             $webview_app_version: webviewAppVersion,
-            $device: detectDevice(userAgent),
-            $device_type: detectDeviceType(userAgent, deviceOptions),
-            $timezone: getTimezone(),
-            $timezone_offset: getTimezoneOffset(),
+            $device: detectDevice(ua),
+            $device_type: detectDeviceType(ua, deviceOptions),
         }),
         {
-            $current_url: maskQueryParams(
-                disableCaptureUrlHashes ? stripUrlHash(location?.href) : location?.href,
-                paramsToMask,
-                MASKED
-            ),
-            $host: location?.host,
-            $pathname: location?.pathname,
-            $raw_user_agent: userAgent.length > 1000 ? userAgent.substring(0, 997) + '...' : userAgent,
-            $browser_version: detectBrowserVersion(userAgent, navigator.vendor, browserHints, browserOptions),
-            $browser_language: getBrowserLanguage(),
-            $browser_language_prefix: getBrowserLanguagePrefix(),
-            $screen_height: window?.screen.height,
-            $screen_width: window?.screen.width,
-            $viewport_height: window?.innerHeight,
-            $viewport_width: window?.innerWidth,
-            $lib: Config.LIB_NAME,
-            $lib_version: Config.LIB_VERSION,
-            $insert_id: Math.random().toString(36).substring(2, 10) + Math.random().toString(36).substring(2, 10),
-            $time: Date.now() / 1000, // epoch time in seconds
+            $raw_user_agent: ua.length > 1000 ? ua.substring(0, 997) + '...' : ua,
+            $browser_version: detectBrowserVersion(ua, vendor, browserHints, browserOptions),
         }
     )
+
+    cachedStaticEventProperties = {
+        userAgent: ua,
+        vendor,
+        brave,
+        detectGoogleSearchApp,
+        userAgentDataPlatform,
+        maxTouchPoints,
+        screenWidth,
+        screenHeight,
+        devicePixelRatio,
+        properties,
+    }
+
+    return properties
+}
+
+export function getEventProperties(
+    maskPersonalDataProperties?: boolean,
+    customPersonalDataProperties?: string[],
+    detectGoogleSearchApp?: boolean,
+    disableCaptureUrlHashes: boolean = false
+): Properties {
+    if (!userAgent) {
+        return {}
+    }
+    const paramsToMask = maskPersonalDataProperties
+        ? [...PERSONAL_DATA_URL_PARAMS, ...(customPersonalDataProperties || [])]
+        : []
+
+    const nav = typeof navigator !== 'undefined' ? navigator : undefined
+    const vendor = nav?.vendor
+    const brave = !!getBrowserDetectionHints().brave
+    const userAgentDataPlatform = nav?.userAgentData?.platform
+    const maxTouchPoints = nav?.maxTouchPoints
+    const screenWidth = window?.screen?.width
+    const screenHeight = window?.screen?.height
+    const devicePixelRatio = window?.devicePixelRatio
+
+    const staticProperties = getStaticEventProperties(
+        userAgent,
+        vendor,
+        brave,
+        detectGoogleSearchApp,
+        userAgentDataPlatform,
+        maxTouchPoints,
+        screenWidth,
+        screenHeight,
+        devicePixelRatio
+    )
+
+    const timezone = getTimezone()
+    const timezoneOffset = getTimezoneOffset()
+
+    const properties = extend({}, staticProperties, {
+        $timezone: isString(timezone) && timezone.length > 0 ? timezone : undefined,
+        $timezone_offset: isNumber(timezoneOffset) ? timezoneOffset : undefined,
+        $current_url: maskQueryParams(
+            disableCaptureUrlHashes ? stripUrlHash(location?.href) : location?.href,
+            paramsToMask,
+            MASKED
+        ),
+        $host: location?.host,
+        $pathname: location?.pathname,
+        $browser_language: getBrowserLanguage(),
+        $browser_language_prefix: getBrowserLanguagePrefix(),
+        $screen_height: screenHeight,
+        $screen_width: screenWidth,
+        $viewport_height: window?.innerHeight,
+        $viewport_width: window?.innerWidth,
+        $lib: Config.LIB_NAME,
+        $lib_version: Config.LIB_VERSION,
+        $insert_id: Math.random().toString(36).substring(2, 10) + Math.random().toString(36).substring(2, 10),
+        $time: Date.now() / 1000, // epoch time in seconds
+    })
 
     if (Config.SDK_DIST_CHANNEL) {
         properties[SDK_DIST_CHANNEL] = Config.SDK_DIST_CHANNEL

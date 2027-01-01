@@ -149,29 +149,3 @@ export function preserveProviderPromise<Input, Output>(
 
   return providerPromise
 }
-
-/**
- * OpenAI's `Responses.parse` dispatches through `this._client.responses.create`.
- * Temporarily use the provider's original `create` implementation so parsing a
- * wrapped response does not capture the same request twice.
- */
-export function callWithOriginalCreate<Result>(
-  resource: object,
-  originalCreate: unknown,
-  callback: () => Result
-): Result {
-  const resourceRecord = resource as Record<string, unknown>
-  const hadOwnCreate = Object.prototype.hasOwnProperty.call(resource, 'create')
-  const wrappedCreate = resourceRecord['create']
-  resourceRecord['create'] = originalCreate
-
-  try {
-    return callback()
-  } finally {
-    if (hadOwnCreate) {
-      resourceRecord['create'] = wrappedCreate
-    } else {
-      delete resourceRecord['create']
-    }
-  }
-}

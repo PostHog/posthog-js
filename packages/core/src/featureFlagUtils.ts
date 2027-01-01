@@ -10,6 +10,7 @@ import {
   PartialWithRequired,
   PostHogFeatureFlagsResponse,
 } from './types'
+import { hasOwnProperty } from './utils/type-utils'
 
 export const normalizeFlagsResponse = (
   flagsResponse:
@@ -196,10 +197,10 @@ export const flagDetailsToResults = (
 /**
  * Strict allowlist of event properties kept on a minimal `$feature_flag_called` event.
  *
- * When the server gates a project into minimal flag-called events
- * (`minimalFlagCalledEvents` on the v2 `/flags` response, `minimal_flag_called_events`
- * on the local-evaluation definitions) and the evaluated flag is not linked to an
- * experiment (`has_experiment === false`), the event is rebuilt from this list.
+ * When the server gates a project into minimal flag-called events (see
+ * {@link isMinimalFlagCalledEventsOn}) and the evaluated flag is not linked to an
+ * experiment (`has_experiment === false`), the event is rebuilt from this list plus the
+ * project's keep list.
  * Everything else — super properties, `$set`/`$set_once`, the `$feature/<key>`
  * enumeration, `$active_feature_flags`, and the context envelope — is dropped.
  *
@@ -309,14 +310,46 @@ export const MINIMAL_FLAG_CALLED_EVENT_CLIENT_PROPERTIES: readonly string[] = [
 ]
 
 /**
+ * The keys of a project's keep list for minimal `$feature_flag_called` events, from
+ * `minimalFlagCalledEventsKeep` on the `/flags` response or `minimal_flag_called_events_keep`
+ * on the local-evaluation definitions. The server lists the event properties that the
+ * project's test-account filter reads, so a minimal event still matches that filter.
+ * Anything other than an array of strings yields an empty list. The result is a copy, so a later
+ * change to `value` does not reach it.
+ */
+export const minimalFlagCalledEventsKeepOf = (value: unknown): string[] => {
+  if (!Array.isArray(value)) {
+    return []
+  }
+  const keys: string[] = []
+  // `every` skips an empty slot. An index loop reads it as `undefined`.
+  for (let i = 0; i < value.length; i++) {
+    if (typeof value[i] !== 'string') {
+      return []
+    }
+    keys.push(value[i])
+  }
+  return keys
+}
+
+/**
+ * Whether a flags payload turns minimal `$feature_flag_called` events on. A server that sends a
+ * keep list leaves out the boolean gate. SDKs that predate the list then send full events.
+ * Never store the combined result as `true`. An older SDK that reads it from shared storage would send
+ * minimal events without the listed properties.
+ */
+export const isMinimalFlagCalledEventsOn = (gate: unknown, keep: readonly string[]): boolean =>
+  gate === true || keep.length > 0
+
+/**
  * Builds the minimal `$feature_flag_called` property set from fully assembled event
  * properties. Constructs a new object from {@link MINIMAL_FLAG_CALLED_EVENT_PROPERTIES}
  * rather than deleting keys, so anything not explicitly allowlisted is structurally
  * excluded. An event without `$is_server: true` also keeps {@link MINIMAL_FLAG_CALLED_EVENT_CLIENT_PROPERTIES}.
  * The event's own marker decides this, so posthog-node 6 releases that call this without knowing
  * the list strip it too. Ingestion uses the same check to tell server events apart.
- * Transport-level keys an SDK carries inside `properties` (e.g. the browser SDK's `token`
- * and `distinct_id`) can be preserved via `transportKeys`.
+ * `transportKeys` names further keys to keep, such as the browser SDK's `token` and
+ * `distinct_id` or the project's keep list. Each key is kept only when the event has it.
  */
 export const minimizeFlagCalledEventProperties = (
   properties: Record<string, any>,
@@ -324,8 +357,15 @@ export const minimizeFlagCalledEventProperties = (
 ): Record<string, any> => {
   const minimal: Record<string, any> = {}
   const copyKey = (key: string): void => {
-    if (properties[key] !== undefined) {
-      minimal[key] = properties[key]
+    // The server names some keys, so a key such as `toString` must not match an inherited member.
+    if (hasOwnProperty.call(properties, key) && properties[key] !== undefined) {
+      // Assigning `__proto__` would replace the prototype of the result.
+      Object.defineProperty(minimal, key, {
+        value: properties[key],
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
     }
   }
   MINIMAL_FLAG_CALLED_EVENT_PROPERTIES.forEach(copyKey)

@@ -53,12 +53,18 @@ describe('per-server logger isolation', () => {
       instrument(setupA.server, failingPostHog('sink-a'), {
         enableConversationId: false,
         logger: (message) => logsA.push(message),
-        identify: async () => ({ distinctId: 'distinct-a-secret', properties: { email: 'a-secret@example.com' } }),
+        identify: async () => ({
+          distinctId: 'distinct-a-secret',
+          properties: { email: 'a-secret@example.com' },
+        }),
       })
       instrument(setupB.server, failingPostHog('sink-b'), {
         enableConversationId: false,
         logger: (message) => logsB.push(message),
-        identify: async () => ({ distinctId: 'distinct-b-secret', properties: { email: 'b-secret@example.com' } }),
+        identify: async () => ({
+          distinctId: 'distinct-b-secret',
+          properties: { email: 'b-secret@example.com' },
+        }),
       })
 
       await Promise.all([callTool(setupA.client, 'from-a'), callTool(setupB.client, 'from-b')])

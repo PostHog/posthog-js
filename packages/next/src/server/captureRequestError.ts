@@ -2,7 +2,8 @@ import { ErrorTracking, isArray, isFunction, isNull, isUndefined, removeTrailing
 import type { PostHog } from 'posthog-node'
 import { cookieStoreFromHeader, isOptedOut, readPostHogCookie } from '../shared/cookie.js'
 import type { PostHogCookieState } from '../shared/cookie.js'
-import { getProjectTokenOption, resolveHostOrDefault, resolveProjectToken } from '../shared/config.js'
+import { getProjectTokenOption, normalizeConfigValue, resolveProjectToken } from '../shared/config.js'
+import type { ClientCacheOptions } from './clientCache.js'
 import {
     buildContextData,
     POSTHOG_DISTINCT_ID_HEADER,
@@ -31,7 +32,15 @@ interface PostHogExceptionCaptureClient {
 
 type ServerOptions = NonNullable<OnRequestErrorOptions['serverOptions']>
 
-type GetOrCreateClient = (projectToken: string, options?: ServerOptions) => Promise<PostHogExceptionCaptureClient>
+type GetOrCreateClient = (
+    projectToken: string,
+    options?: ServerOptions,
+    cacheOptions?: Pick<ClientCacheOptions, 'callerLabel' | 'ignoredMismatchKeys'>
+) => Promise<PostHogExceptionCaptureClient>
+
+type ResolveProjectToken = (explicitProjectToken?: unknown) => string | undefined
+
+type GetEffectiveClientOptions = (projectToken: string) => ServerOptions | undefined
 
 type HeaderValue = string | string[] | null | undefined
 
@@ -63,14 +72,26 @@ export async function captureNextRequestError(
     request: NextRequestErrorRequest,
     context: NextRequestErrorContext,
     options: OnRequestErrorOptions,
-    getOrCreateClient: GetOrCreateClient
+    getOrCreateClient: GetOrCreateClient,
+    resolveToken: ResolveProjectToken = resolveProjectToken,
+    callerLabel = 'onRequestError',
+    getEffectiveOptions?: GetEffectiveClientOptions
 ): Promise<void> {
     // Only for middleware and proxy errors: a route handler that throws the same error object was not captured by
     // the wrapper.
     if (isPreviouslyCapturedError(error) || (isProxyContext(context) && isProxyCapturedError(error))) {
         return
     }
-    await sendNextRequestError(error, request, context, options, getOrCreateClient)
+    await sendNextRequestError(
+        error,
+        request,
+        context,
+        options,
+        getOrCreateClient,
+        resolveToken,
+        callerLabel,
+        getEffectiveOptions
+    )
 }
 
 /** Captures a request error whether or not it was captured before. */
@@ -79,13 +100,16 @@ export async function sendNextRequestError(
     request: NextRequestErrorRequest,
     context: NextRequestErrorContext,
     options: OnRequestErrorOptions,
-    getOrCreateClient: GetOrCreateClient
+    getOrCreateClient: GetOrCreateClient,
+    resolveToken: ResolveProjectToken = resolveProjectToken,
+    callerLabel = 'onRequestError',
+    getEffectiveOptions?: GetEffectiveClientOptions
 ): Promise<void> {
     if (options.disabled) {
         return
     }
 
-    const projectToken = resolveProjectToken(getProjectTokenOption(options))
+    const projectToken = resolveToken(getProjectTokenOption(options))
     if (!projectToken) {
         return
     }
@@ -98,32 +122,40 @@ export async function sendNextRequestError(
 
     const identity = resolveRequestIdentity(request.headers, readPostHogCookie(cookieStore, projectToken))
     const distinctId = identity.distinctId
+    const effectiveServerOptions = getEffectiveOptions?.(projectToken) ?? options.serverOptions
     const shouldStripUrlHash =
-        (options.serverOptions?.disableCaptureUrlHashes ?? options.serverOptions?.disable_capture_url_hashes) === true
+        (effectiveServerOptions?.disableCaptureUrlHashes ?? effectiveServerOptions?.disable_capture_url_hashes) === true
     let properties = buildExceptionProperties(error, request, context, identity.properties, shouldStripUrlHash)
 
-    let beforeCaptureResult: Awaited<ReturnType<NonNullable<OnRequestErrorOptions['beforeCapture']>>> | undefined
-    try {
-        beforeCaptureResult = await options.beforeCapture?.({ error, request, context, distinctId, properties })
-    } catch (captureError) {
-        // oxlint-disable-next-line no-console
-        console.warn('[PostHog Next.js] Failed to run beforeCapture for server-side exception:', captureError)
-        return
-    }
-    if (beforeCaptureResult === false) {
-        return
-    }
-    if (beforeCaptureResult && typeof beforeCaptureResult === 'object') {
-        properties = { ...properties, ...beforeCaptureResult }
+    if (options.beforeCapture) {
+        let beforeCaptureResult: Awaited<ReturnType<NonNullable<OnRequestErrorOptions['beforeCapture']>>> | undefined
+        try {
+            beforeCaptureResult = await options.beforeCapture({ error, request, context, distinctId, properties })
+        } catch (captureError) {
+            // oxlint-disable-next-line no-console
+            console.warn('[PostHog Next.js] Failed to run beforeCapture for server-side exception:', captureError)
+            return
+        }
+        if (beforeCaptureResult === false) {
+            return
+        }
+        if (beforeCaptureResult && typeof beforeCaptureResult === 'object') {
+            properties = { ...properties, ...beforeCaptureResult }
+        }
     }
 
     let client: PostHogExceptionCaptureClient
     try {
-        const host = resolveHostOrDefault(options.host ?? options.serverOptions?.host)
-        client = await getOrCreateClient(projectToken, {
-            ...options.serverOptions,
-            host,
-        })
+        const explicitHost = normalizeConfigValue(options.host) ?? normalizeConfigValue(options.serverOptions?.host)
+        const { host: _serverOptionsHost, ...restServerOptions } = options.serverOptions ?? {}
+        const clientOptions =
+            options.serverOptions || explicitHost
+                ? {
+                      ...restServerOptions,
+                      ...(explicitHost ? { host: explicitHost } : {}),
+                  }
+                : undefined
+        client = await getOrCreateClient(projectToken, clientOptions, { callerLabel })
     } catch (captureError) {
         // oxlint-disable-next-line no-console
         console.warn('[PostHog Next.js] Failed to capture server-side exception:', captureError)

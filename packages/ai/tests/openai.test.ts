@@ -1,5 +1,16 @@
 import { PostHog } from 'posthog-node'
-import PostHogOpenAI, { WrappedCompletions } from '../src/openai'
+import PostHogOpenAI, {
+  WrappedAudio,
+  WrappedChat,
+  WrappedCompletions,
+  WrappedEmbeddings,
+  WrappedResponses,
+  WrappedTranscriptions,
+} from '../src/openai'
+import { PostHogAzureOpenAI } from '../src/openai/legacy'
+import { resetDeprecationWarnings } from '../src/deprecation'
+import { isInstrumented } from '../src/instrument'
+import { wrapOpenAI } from '../src/openai/wrap'
 import openaiModule from 'openai'
 import type { ChatCompletion, ChatCompletionChunk } from 'openai/resources/chat/completions'
 import type { ParsedResponse } from 'openai/resources/responses/responses'
@@ -51,27 +62,29 @@ vi.mock('@posthog/core', async (importOriginal) => {
 })
 
 vi.mock('openai', () => {
-  // Mock Completions class – `create` is declared on the prototype so that
-  // subclasses can safely `super.create(...)` without it being shadowed by an
-  // instance field (which would overwrite the subclass implementation).
-  class MockCompletions {
-    constructor() {}
+  // Mock resources declare `create` on the prototype so that subclasses can
+  // safely `super.create(...)` without it being shadowed by an instance field,
+  // and so that stubbing the prototype reaches every client built from the mock.
+  class MockResource {
+    _client: unknown
+    constructor(client?: unknown) {
+      this._client = client
+    }
+  }
+
+  class MockCompletions extends MockResource {
     create(..._args: any[]): any {
       /* will be stubbed in beforeEach */
       return undefined
     }
   }
 
-  // Mock Chat class
-  class MockChat {
-    constructor() {}
+  class MockChat extends MockResource {
+    completions: any
     static Completions = MockCompletions
   }
 
-  // Mock Responses class with parse method that will be called by super.parse()
-  class MockResponses {
-    constructor() {}
-    // These need to be on the prototype for super.parse() to work
+  class MockResponses extends MockResource {
     create() {
       return Promise.resolve({})
     }
@@ -80,51 +93,37 @@ vi.mock('openai', () => {
     }
   }
 
-  // Mock Embeddings class
-  class MockEmbeddings {
-    constructor() {}
+  class MockEmbeddings extends MockResource {
     create() {
       return Promise.resolve({})
     }
   }
 
-  // Mock Transcriptions class
-  class MockTranscriptions {
-    constructor() {}
+  class MockTranscriptions extends MockResource {
     create() {
       return Promise.resolve({})
     }
   }
 
-  // Mock Audio class
-  class MockAudio {
-    constructor() {}
+  class MockAudio extends MockResource {
+    transcriptions: any
     static Transcriptions = MockTranscriptions
   }
 
-  // Mock OpenAI class
   class MockOpenAI {
+    baseURL: string
     chat: any
     embeddings: any
     responses: any
     audio: any
-    constructor() {
-      this.chat = {
-        completions: {
-          create: vi.fn(),
-        },
-      }
-      this.embeddings = {
-        create: vi.fn(),
-      }
-      this.responses = {
-        create: vi.fn(),
-      }
-      this.audio = {
-        transcriptions: {
-          create: vi.fn(),
-        },
-      }
+    constructor(options: { baseURL?: string } = {}) {
+      this.baseURL = options.baseURL ?? 'https://api.openai.com/v1'
+      this.chat = new MockChat(this)
+      this.chat.completions = new MockCompletions(this)
+      this.responses = new MockResponses(this)
+      this.embeddings = new MockEmbeddings(this)
+      this.audio = new MockAudio(this)
+      this.audio.transcriptions = new MockTranscriptions(this)
     }
     static Chat = MockChat
     static Responses = MockResponses
@@ -144,6 +143,15 @@ vi.mock('openai', () => {
     Audio: MockAudio,
   }
 })
+
+const ENTRIES = ['class', 'wrap'] as const
+
+const createClient = (entry: (typeof ENTRIES)[number], posthog: PostHog, options: { baseURL?: string } = {}) => {
+  const apiKey = process.env.OPENAI_API_KEY || 'test-api-key'
+  return entry === 'class'
+    ? new PostHogOpenAI({ apiKey, posthog, ...options })
+    : wrapOpenAI(new openaiModule({ apiKey, ...options }), { posthog })
+}
 
 /**
  * Helper function to create an async iterator from stream chunks
@@ -306,9 +314,9 @@ const createMockStreamChunks = (options: {
   return chunks
 }
 
-describe('PostHogOpenAI - Jest test suite', () => {
+describe.each(ENTRIES)('PostHogOpenAI - Jest test suite (%s entry)', (entry) => {
   let mockPostHogClient: PostHog
-  let client: PostHogOpenAI
+  let client: ReturnType<typeof createClient>
 
   beforeAll(() => {
     if (!process.env.OPENAI_API_KEY) {
@@ -321,10 +329,7 @@ describe('PostHogOpenAI - Jest test suite', () => {
 
     // Reset the default mocks
     mockPostHogClient = new (PostHog as any)()
-    client = new PostHogOpenAI({
-      apiKey: process.env.OPENAI_API_KEY || 'test-api-key',
-      posthog: mockPostHogClient as any,
-    })
+    client = createClient(entry, mockPostHogClient)
 
     // Default chat completion mock for non-streaming responses
     mockOpenAiChatResponse = {
@@ -1272,6 +1277,29 @@ describe('PostHogOpenAI - Jest test suite', () => {
     expect(response).toEqual(mockOpenAiParsedResponse)
     expect(mockPostHogClient.capture).not.toHaveBeenCalled()
     expect(mockPostHogClient.captureImmediate).not.toHaveBeenCalled()
+  })
+
+  test('parse and create running concurrently capture two events', async () => {
+    const ResponsesMock: any = openaiModule.Responses
+    // Like the SDK, parse creates the response through its client's `responses.create`.
+    ResponsesMock.prototype.parse = vi.fn(function (this: any, body: unknown, options: unknown) {
+      return this._client.responses.create(body, options)
+    })
+
+    await Promise.all([
+      client.responses.parse({
+        model: 'gpt-4o-2024-08-06',
+        input: 'Parse this',
+        text: { format: { type: 'text' } },
+        posthogDistinctId: 'parse-user',
+      } as any),
+      client.responses.create({ model: 'gpt-4o-2024-08-06', input: 'Create this', posthogDistinctId: 'create-user' }),
+    ])
+
+    expect(ResponsesMock.prototype.create).toHaveBeenCalledTimes(2)
+    expect(mockPostHogClient.capture).toHaveBeenCalledTimes(2)
+    const distinctIds = (mockPostHogClient.capture as vi.Mock).mock.calls.map(([event]) => event.distinctId)
+    expect(distinctIds.sort()).toEqual(['create-user', 'parse-user'])
   })
 
   describe('Responses terminal statuses', () => {
@@ -2938,8 +2966,7 @@ describe('PostHogOpenAI - Jest test suite', () => {
   })
 })
 
-// No API key: drive the wrapper with a fake parent to assert $ai_base_url carries its base URL.
-describe('PostHogOpenAI - $ai_base_url', () => {
+describe.each(ENTRIES)('PostHogOpenAI - $ai_base_url (%s entry)', (entry) => {
   it('emits the wrapped client base URL', async () => {
     const ph = new (PostHog as any)()
     const ChatMock: any = openaiModule.Chat
@@ -2959,10 +2986,252 @@ describe('PostHogOpenAI - $ai_base_url', () => {
       usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
     })
 
-    const wrapped = new WrappedCompletions({ baseURL: 'https://gateway.posthog.com/v1' } as any, ph as any)
-    await wrapped.create({ model: 'gpt-4', messages: [{ role: 'user', content: 'hi' }] } as any)
+    const client = createClient(entry, ph, { baseURL: 'https://gateway.posthog.com/v1' })
+    await client.chat.completions.create({ model: 'gpt-4', messages: [{ role: 'user', content: 'hi' }] })
 
     const { properties } = (ph.capture as vi.Mock).mock.calls[0][0]
     expect(properties['$ai_base_url']).toBe('https://gateway.posthog.com/v1')
+  })
+})
+
+const stubResourceResponses = () => {
+  const mocks: any = openaiModule
+  mocks.Chat.Completions.prototype.create = vi.fn().mockResolvedValue({
+    id: 'chatcmpl-x',
+    model: 'gpt-4',
+    object: 'chat.completion',
+    created: 0,
+    choices: [
+      { index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'hi', refusal: null }, logprobs: null },
+    ],
+    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+  })
+  mocks.Responses.prototype.create = vi.fn().mockResolvedValue({
+    id: 'resp_x',
+    model: 'gpt-4',
+    status: 'completed',
+    output: [],
+    usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
+  })
+  mocks.Embeddings.prototype.create = vi.fn().mockResolvedValue({
+    object: 'list',
+    data: [{ object: 'embedding', embedding: [0.1], index: 0 }],
+    model: 'text-embedding-3-small',
+    usage: { prompt_tokens: 1, total_tokens: 1 },
+  })
+  mocks.Audio.Transcriptions.prototype.create = vi.fn().mockResolvedValue({ text: 'hi' })
+  return mocks
+}
+
+const chatParams = { model: 'gpt-4', messages: [{ role: 'user' as const, content: 'hi' }] }
+
+describe('PostHogOpenAI - deprecated class', () => {
+  beforeEach(() => {
+    resetDeprecationWarnings()
+    vi.clearAllMocks()
+    stubResourceResponses()
+  })
+
+  it('keeps a subclass with private fields working and captures once', async () => {
+    class Mine extends PostHogOpenAI {
+      #secret = 1
+      helper() {
+        return this.#secret
+      }
+      ask() {
+        return this.chat.completions.create({ ...chatParams, posthogDistinctId: 'u' })
+      }
+    }
+    const posthog = new (PostHog as any)()
+    const client = new Mine({ apiKey: 'test-api-key', posthog })
+
+    expect(client.helper()).toBe(1)
+    expect(client instanceof Mine).toBe(true)
+    await client.ask()
+
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+    const [providerParams] = (openaiModule as any).Chat.Completions.prototype.create.mock.calls[0]
+    expect(Object.keys(providerParams).filter((key) => key.startsWith('posthog'))).toEqual([])
+  })
+
+  it('wrapOpenAI returns the instance for its own posthog client and captures to another one only', async () => {
+    const posthog = new (PostHog as any)()
+    const other = new (PostHog as any)()
+    const client = new PostHogOpenAI({ apiKey: 'test-api-key', posthog })
+
+    const same = wrapOpenAI(client, { posthog })
+    expect(same).toBe(client)
+    await same.chat.completions.create(chatParams)
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+
+    await wrapOpenAI(client, { posthog: other }).chat.completions.create(chatParams)
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+    expect(other.capture).toHaveBeenCalledTimes(1)
+  })
+
+  it('captures one event for responses.parse, whose SDK method calls the instrumented responses.create', async () => {
+    const mocks = stubResourceResponses()
+    mocks.Responses.prototype.parse = vi.fn(function (this: any, body: unknown, options: unknown) {
+      return this._client.responses.create(body, options)
+    })
+    const posthog = new (PostHog as any)()
+    const client = new PostHogOpenAI({ apiKey: 'test-api-key', posthog })
+
+    await client.responses.parse({ model: 'gpt-4', input: 'hi', posthogDistinctId: 'u' } as any)
+
+    expect(mocks.Responses.prototype.create).toHaveBeenCalledTimes(1)
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+
+    const other = new (PostHog as any)()
+    await wrapOpenAI(client, { posthog: other }).responses.parse({ model: 'gpt-4', input: 'hi' } as any)
+
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
+    expect(other.capture).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns an instrumented OpenAI instance', () => {
+    const client = new PostHogOpenAI({ apiKey: 'test-api-key', posthog: new (PostHog as any)() })
+    expect(client instanceof openaiModule).toBe(true)
+    expect(client instanceof PostHogOpenAI).toBe(true)
+    expect(isInstrumented(client)).toBe(true)
+  })
+
+  it('warns once per class', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const posthog = new (PostHog as any)()
+    new PostHogOpenAI({ apiKey: 'test-api-key', posthog })
+    new PostHogOpenAI({ apiKey: 'test-api-key', posthog })
+    new PostHogAzureOpenAI({ apiKey: 'test-api-key', posthog })
+    wrapOpenAI(new openaiModule({ apiKey: 'test-api-key' }), { posthog })
+
+    expect(warn.mock.calls).toEqual([
+      [
+        '[PostHog AI] PostHogOpenAI is deprecated and will be removed in the next major version. Wrap your own client instead: wrapOpenAI(new OpenAI(options), { posthog }).',
+      ],
+      [
+        '[PostHog AI] PostHogAzureOpenAI is deprecated and will be removed in the next major version. Wrap your own client instead: wrapOpenAI(new AzureOpenAI(options), { posthog }).',
+      ],
+    ])
+    warn.mockRestore()
+  })
+})
+
+describe('wrapOpenAI - OpenAILike clients', () => {
+  it('leaves out the covered methods the client does not have', () => {
+    const create = () => Promise.resolve({})
+    const client = {
+      baseURL: 'https://compatible.example/v1',
+      chat: { completions: { create } },
+      responses: { create },
+      embeddings: { create },
+    }
+
+    const wrapped = wrapOpenAI(client, { posthog: new (PostHog as any)() })
+
+    expect(typeof wrapped.responses.create).toBe('function')
+    expect(typeof wrapped.responses.parse).toBe('undefined')
+  })
+
+  it('keeps withOptions clones on the posthog client given at wrap time', async () => {
+    const completion = {
+      id: 'chatcmpl_snapshot',
+      object: 'chat.completion',
+      created: 0,
+      model: 'gpt-4',
+      choices: [{ index: 0, message: { role: 'assistant', content: 'hi' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    }
+    class Compatible {
+      baseURL = 'https://compatible.example/v1'
+      chat = { completions: { create: () => Promise.resolve(completion) } }
+      withOptions() {
+        return new Compatible()
+      }
+    }
+    const original = new (PostHog as any)()
+    const replacement = new (PostHog as any)()
+    const options = { posthog: original }
+    const wrapped = wrapOpenAI(new Compatible(), options)
+    options.posthog = replacement
+
+    await wrapped.withOptions().chat.completions.create(chatParams)
+
+    expect(original.capture).toHaveBeenCalledTimes(1)
+    expect(replacement.capture).not.toHaveBeenCalled()
+  })
+})
+
+describe('OpenAI Wrapped* deprecated resource classes', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    stubResourceResponses()
+  })
+
+  const file = () => Object.assign(new Blob(['audio'], { type: 'audio/wav' }), { name: 'audio.wav' })
+  const shims: {
+    Shim: new (client: any, posthog: any) => any
+    sdk: () => abstract new (...args: any[]) => unknown
+    call: (resource: any) => Promise<unknown>
+  }[] = [
+    { Shim: WrappedChat, sdk: () => openaiModule.Chat, call: (resource) => resource.completions.create(chatParams) },
+    {
+      Shim: WrappedCompletions,
+      sdk: () => openaiModule.Chat.Completions,
+      call: (resource) => resource.create(chatParams),
+    },
+    {
+      Shim: WrappedResponses,
+      sdk: () => openaiModule.Responses,
+      call: (resource) => resource.create({ model: 'gpt-4', input: 'hi' }),
+    },
+    {
+      Shim: WrappedEmbeddings,
+      sdk: () => openaiModule.Embeddings,
+      call: (resource) => resource.create({ model: 'text-embedding-3-small', input: 'hi' }),
+    },
+    {
+      Shim: WrappedAudio,
+      sdk: () => openaiModule.Audio,
+      call: (resource) => resource.transcriptions.create({ model: 'whisper-1', file: file() }),
+    },
+    {
+      Shim: WrappedTranscriptions,
+      sdk: () => openaiModule.Audio.Transcriptions,
+      call: (resource) => resource.create({ model: 'whisper-1', file: file() }),
+    },
+  ]
+
+  it.each(shims)(
+    '$Shim.name stays an SDK resource that captures and keeps subclass methods',
+    async ({ Shim, sdk, call }) => {
+      class Mine extends Shim {
+        own() {
+          return 'own'
+        }
+      }
+      const posthog = new (PostHog as any)()
+      const resource = new Mine(new openaiModule({ apiKey: 'test-api-key' }), posthog)
+
+      expect(resource instanceof Shim).toBe(true)
+      expect(resource instanceof sdk()).toBe(true)
+      expect(resource.own()).toBe('own')
+      await call(resource)
+
+      expect(posthog.capture).toHaveBeenCalledTimes(1)
+    }
+  )
+  it('lets a subclass override create and reach the instrumented one through super', async () => {
+    class Marked extends WrappedCompletions {
+      async create(body: any, options?: any): Promise<any> {
+        return { marker: true, result: await super.create(body, options) }
+      }
+    }
+    const posthog = new (PostHog as any)()
+
+    const result = await new Marked(new openaiModule({ apiKey: 'test-api-key' }), posthog).create(chatParams)
+
+    expect(result.marker).toBe(true)
+    expect(result.result.id).toBe('chatcmpl-x')
+    expect(posthog.capture).toHaveBeenCalledTimes(1)
   })
 })

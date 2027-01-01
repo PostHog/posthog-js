@@ -6,6 +6,7 @@ import snapshot, {
   cleanupSnapshot,
   needMaskingText,
   classMatchesRegex,
+  createIgnoreInputFn,
   slimDOMDefaults,
   IGNORED_NODE,
   DEFAULT_MAX_DEPTH,
@@ -20,6 +21,8 @@ import snapshot, {
 import rebuild, {
   buildNodeWithSN,
   adaptCssForReplay,
+  adaptStyleTextNodes,
+  recordStyleTextMutation,
   createCache,
 } from './rebuild';
 export * from './types';
@@ -37,6 +40,8 @@ export {
   rebuild,
   buildNodeWithSN,
   adaptCssForReplay,
+  adaptStyleTextNodes,
+  recordStyleTextMutation,
   createCache,
   transformAttribute,
   ignoreAttribute,
@@ -44,6 +49,7 @@ export {
   cleanupSnapshot,
   needMaskingText,
   classMatchesRegex,
+  createIgnoreInputFn,
   slimDOMDefaults,
   IGNORED_NODE,
   DEFAULT_MAX_DEPTH,

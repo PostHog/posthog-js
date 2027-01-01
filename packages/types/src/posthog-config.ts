@@ -671,6 +671,11 @@ export interface SessionRecordingOptions {
     blockSelector?: string | null
 
     /**
+     * Keeps the value of a matching input or textarea out of the recording. Snapshots show asterisks in its place,
+     * and typing is not recorded. Put the class on the input itself, not on a wrapper.
+     * Snapshots still show the choice in a radio button, checkbox or select, and a copy of the value in another
+     * attribute. Use `ph-no-capture` for those.
+     *
      * Derived from `rrweb.record` options
      * @see https://github.com/rrweb-io/rrweb/blob/master/guide.md
      * @default 'ph-ignore-input'
@@ -721,7 +726,8 @@ export interface SessionRecordingOptions {
      * Derived from `rrweb.record` options. Selects which input types to mask by input attribute,
      * for use when `maskAllInputs` is `false`. Password inputs are always masked by default: the
      * SDK adds `password: true` to a partial override, so set `password: false` explicitly if you
-     * must record password fields.
+     * must record password fields. The `password` option also covers inputs whose `autocomplete` is
+     * `current-password`, `new-password` or `one-time-code`.
      * @see https://github.com/rrweb-io/rrweb/blob/master/guide.md
      * @see https://posthog.com/docs/session-replay/privacy
      */

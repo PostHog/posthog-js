@@ -8,16 +8,16 @@ If you only use the plugin through `posthog-react-native`, you don't need any Ja
 
 ### Requirements
 
-|                                                     | 2.x                                                             | 3.0                                        |
-| --------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------ |
-| React Native (`react-native`, `react-native-macos`) | Any on Android, 0.71 on iOS                                     | 0.75 or later                              |
-| iOS deployment target                               | 13.0                                                            | 15.0                                       |
-| macOS deployment target                             | 10.15                                                           | 12.0                                       |
-| How `posthog-ios` is installed                      | CocoaPods trunk, or Swift Package Manager with `posthog.useSpm` | Swift Package Manager                      |
-| `posthog-ios` version                               | 3.x                                                             | 4.6.0 or later 4.6.x                       |
-| `posthog-android` version                           | 3.x                                                             | 4.2.3 or later 4.2.x (4.4.x from 3.1.0)    |
-| `posthog-react-native` version                      | 4.47.0 or later                                                 | 4.88.4 or later                            |
-| Xcode                                               | Set by `posthog-ios` 3.x                                        | 26 or later (26.3 or later with CocoaPods) |
+|                                                     | 2.x                                                             | 3.0                                                         |
+| --------------------------------------------------- | --------------------------------------------------------------- | ----------------------------------------------------------- |
+| React Native (`react-native`, `react-native-macos`) | Any on Android, 0.71 on iOS                                     | 0.75 or later                                               |
+| iOS deployment target                               | 13.0                                                            | 15.0                                                        |
+| macOS deployment target                             | 10.15                                                           | 12.0                                                        |
+| How `posthog-ios` is installed                      | CocoaPods trunk, or Swift Package Manager with `posthog.useSpm` | Swift Package Manager                                       |
+| `posthog-ios` version                               | 3.x                                                             | 4.6.0 or later 4.6.x                                        |
+| `posthog-android` version                           | 3.x                                                             | 4.2.3 or later 4.2.x (4.4.0+ from 3.1.0, 4.4.2+ from 3.2.0) |
+| `posthog-react-native` version                      | 4.47.0 or later                                                 | 4.88.4 or later                                             |
+| Xcode                                               | Set by `posthog-ios` 3.x                                        | 26 or later (26.3 or later with CocoaPods)                  |
 
 Android `minSdk` stays at 23. `posthog-react-native` still accepts this plugin through its optional `>= 2.12.7` peer range, so upgrading the plugin alone doesn't raise it. 3.0 reads the project token only from `projectToken`, which posthog-react-native sends from 4.88.4. With an older posthog-react-native, the plugin logs `setup() needs sdkOptions.projectToken` and leaves native PostHog off: no session replay, native crash reports or fatal JavaScript error capture. JavaScript events are unaffected.
 
@@ -121,7 +121,7 @@ Apps on React Native's full Swift Package Manager integration, with no CocoaPods
 
 #### `posthog-android` 4.0
 
-If native code in your app, or a native library it uses, calls `posthog-android` directly, update it for 4.0. Code compiled against 3.x fails at runtime with errors such as `NoSuchMethodError`. The plugin requires `posthog-android` `[4.4.0, 4.5.0)` strictly from 3.1.0 (`[4.2.3, 4.3.0)` in 3.0), so Gradle resolves 4.4.x even when your build declares 3.x, and the build fails if another dependency requires 4.5 or later. A later plugin release raises the range once it supports 4.5. See the [posthog-android migration guide](https://github.com/PostHog/posthog-android/blob/android-v4.0.0/MIGRATION.md).
+If native code in your app, or a native library it uses, calls `posthog-android` directly, update it for 4.0. Code compiled against 3.x fails at runtime with errors such as `NoSuchMethodError`. The plugin requires `posthog-android` `[4.4.2, 4.5.0)` strictly from 3.2.0 (`[4.4.0, 4.5.0)` in 3.1, `[4.2.3, 4.3.0)` in 3.0), so Gradle resolves 4.4.x even when your build declares 3.x, and the build fails if another dependency requires 4.5 or later. A later plugin release raises the range once it supports 4.5. See the [posthog-android migration guide](https://github.com/PostHog/posthog-android/blob/android-v4.0.0/MIGRATION.md).
 
 ### API changes
 

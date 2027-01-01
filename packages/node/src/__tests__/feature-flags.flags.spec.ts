@@ -1384,6 +1384,7 @@ describe('getFeatureFlagResult', () => {
 describe('minimal $feature_flag_called events', () => {
   const remoteFlagsResponse = (options: {
     minimalFlagCalledEvents?: boolean
+    keep?: string[]
     hasExperiment?: boolean
   }): PostHogV2FlagsResponse => ({
     flags: {
@@ -1411,6 +1412,7 @@ describe('minimal $feature_flag_called events', () => {
     ...(options.minimalFlagCalledEvents === undefined
       ? {}
       : { minimalFlagCalledEvents: options.minimalFlagCalledEvents }),
+    ...(options.keep === undefined ? {} : { minimalFlagCalledEventsKeep: options.keep }),
   })
 
   const createClient = (options: Partial<PostHogOptions> = {}): { posthog: PostHog; captured: any[] } => {
@@ -1658,6 +1660,61 @@ describe('minimal $feature_flag_called events', () => {
       await posthog.shutdown()
     })
 
+    it('turns minimal events on from the keep list and keeps the listed properties the event has', async () => {
+      mockedFetch.mockImplementation(
+        apiImplementationV4(remoteFlagsResponse({ keep: ['environment', 'not_on_event'], hasExperiment: false }))
+      )
+      const { posthog, captured } = createClient()
+      posthog.register({ super_prop: 'super_value', environment: 'staging' })
+
+      await posthog.getFeatureFlagResult('test-flag', 'some-distinct-id')
+      await waitForPromises()
+
+      const message = findFlagCalledEvent(captured)
+      expect(message.properties).toMatchObject({ $feature_flag: 'test-flag', environment: 'staging' })
+      expect(message.properties).not.toHaveProperty('not_on_event')
+      expect(message.properties).not.toHaveProperty('super_prop')
+      expect(message.properties).not.toHaveProperty('$feature/test-flag')
+
+      await posthog.shutdown()
+    })
+
+    it('sends the full event for an empty keep list without the gate field', async () => {
+      mockedFetch.mockImplementation(apiImplementationV4(remoteFlagsResponse({ keep: [], hasExperiment: false })))
+      const { posthog, captured } = createClient()
+      posthog.register({ super_prop: 'super_value' })
+
+      await posthog.getFeatureFlagResult('test-flag', 'some-distinct-id')
+      await waitForPromises()
+
+      expect(findFlagCalledEvent(captured).properties).toMatchObject({ super_prop: 'super_value' })
+
+      await posthog.shutdown()
+    })
+
+    it('drops the keep list when a later flags response omits it', async () => {
+      mockedFetch.mockImplementation(
+        apiImplementationV4(remoteFlagsResponse({ keep: ['environment'], hasExperiment: false }))
+      )
+      const { posthog, captured } = createClient()
+      posthog.register({ super_prop: 'super_value', environment: 'staging' })
+
+      await posthog.getFeatureFlagResult('test-flag', 'user-1')
+      await waitForPromises()
+      expect(findFlagCalledEvent(captured).properties).not.toHaveProperty('super_prop')
+
+      mockedFetch.mockImplementation(
+        apiImplementationV4(remoteFlagsResponse({ minimalFlagCalledEvents: true, hasExperiment: false }))
+      )
+      await posthog.getFeatureFlagResult('test-flag', 'user-2')
+      await waitForPromises()
+
+      const minimalMessage = captured.filter((m) => m.event === '$feature_flag_called')[1]
+      expect(minimalMessage.properties).not.toHaveProperty('environment')
+
+      await posthog.shutdown()
+    })
+
     it('lets beforeSend re-add a property stripped by minimization', async () => {
       mockedFetch.mockImplementation(
         apiImplementationV4(remoteFlagsResponse({ minimalFlagCalledEvents: true, hasExperiment: false }))
@@ -1689,7 +1746,11 @@ describe('minimal $feature_flag_called events', () => {
   })
 
   describe('local evaluation', () => {
-    const localFlagsPayload = (options: { minimalFlagCalledEvents?: boolean; hasExperiment?: boolean }): any => ({
+    const localFlagsPayload = (options: {
+      minimalFlagCalledEvents?: boolean
+      keep?: string[]
+      hasExperiment?: boolean
+    }): any => ({
       flags: [
         {
           id: 55,
@@ -1705,6 +1766,7 @@ describe('minimal $feature_flag_called events', () => {
       ...(options.minimalFlagCalledEvents === undefined
         ? {}
         : { minimal_flag_called_events: options.minimalFlagCalledEvents }),
+      ...(options.keep === undefined ? {} : { minimal_flag_called_events_keep: options.keep }),
     })
 
     it('sends exactly the allowlisted properties when the definitions payload carries the gate', async () => {
@@ -1801,6 +1863,230 @@ describe('minimal $feature_flag_called events', () => {
       expect(message.properties.$feature_flag_has_experiment).toBe(false)
       expect(message.properties).not.toHaveProperty('super_prop')
       expect(message.properties).not.toHaveProperty('$feature/simple-flag')
+
+      await posthog.shutdown()
+    })
+
+    it('turns minimal events on from the keep list in the definitions payload', async () => {
+      mockedFetch.mockImplementation(
+        apiImplementation({
+          localFlags: localFlagsPayload({ keep: ['environment', 'not_on_event'], hasExperiment: false }),
+        })
+      )
+      const { posthog, captured } = createClient({ personalApiKey: 'TEST_PERSONAL_API_KEY' })
+      posthog.register({ super_prop: 'super_value', environment: 'staging' })
+
+      await posthog.getFeatureFlagResult('simple-flag', 'some-distinct-id')
+      await waitForPromises()
+
+      const message = findFlagCalledEvent(captured)
+      expect(message.properties).toMatchObject({ $feature_flag: 'simple-flag', environment: 'staging' })
+      expect(message.properties).not.toHaveProperty('not_on_event')
+      expect(message.properties).not.toHaveProperty('super_prop')
+
+      await posthog.shutdown()
+    })
+
+    it('publishes the gate as received and the keep list to the cache provider', async () => {
+      mockedFetch.mockImplementation(
+        apiImplementation({ localFlags: localFlagsPayload({ keep: ['environment'], hasExperiment: false }) })
+      )
+      const onFlagDefinitionsReceived = vi.fn()
+      const { posthog } = createClient({
+        personalApiKey: 'TEST_PERSONAL_API_KEY',
+        flagDefinitionCacheProvider: {
+          getFlagDefinitions: () => undefined,
+          shouldFetchFlagDefinitions: () => true,
+          onFlagDefinitionsReceived,
+          shutdown: () => {},
+        },
+      })
+
+      await posthog.getFeatureFlagResult('simple-flag', 'some-distinct-id')
+
+      // An older SDK that reads this entry sees no gate and sends full events.
+      expect(onFlagDefinitionsReceived).toHaveBeenCalledWith(
+        expect.objectContaining({
+          minimal_flag_called_events: false,
+          minimalFlagCalledEvents: false,
+          minimal_flag_called_events_keep: ['environment'],
+        })
+      )
+
+      await posthog.shutdown()
+    })
+
+    it('reads the keep list from cached definitions when the cache provider skips fetching', async () => {
+      mockedFetch.mockImplementation(apiImplementation({ localFlags: { flags: [] } }))
+      const { posthog, captured } = createClient({
+        personalApiKey: 'TEST_PERSONAL_API_KEY',
+        flagDefinitionCacheProvider: {
+          getFlagDefinitions: () => ({
+            ...localFlagsPayload({ keep: ['environment'], hasExperiment: false }),
+            group_type_mapping: {},
+            cohorts: {},
+          }),
+          shouldFetchFlagDefinitions: () => false,
+          onFlagDefinitionsReceived: () => {},
+          shutdown: () => {},
+        },
+      })
+      posthog.register({ super_prop: 'super_value', environment: 'staging' })
+
+      await posthog.getFeatureFlagResult('simple-flag', 'some-distinct-id')
+      await waitForPromises()
+
+      const message = findFlagCalledEvent(captured)
+      expect(message.properties).toMatchObject({ environment: 'staging' })
+      expect(message.properties).not.toHaveProperty('super_prop')
+
+      await posthog.shutdown()
+    })
+
+    it.each<[string, unknown, boolean]>([
+      ['no list', undefined, false],
+      ['an empty list', [], true],
+      ['a list of strings', ['environment', 'realm'], true],
+      ['a list with a non-string entry', ['environment', 42], false],
+      ['a string in place of a list', 'environment', false],
+      ['an empty string in place of a list', '', false],
+      ['null in place of a list', null, false],
+    ])('publishes definitions fetched with %s to the cache provider', async (_, fetched, isPublished) => {
+      mockedFetch.mockImplementation(
+        apiImplementation({ localFlags: localFlagsPayload({ keep: fetched as string[], hasExperiment: false }) })
+      )
+      const onFlagDefinitionsReceived = vi.fn()
+      const { posthog } = createClient({
+        personalApiKey: 'TEST_PERSONAL_API_KEY',
+        flagDefinitionCacheProvider: {
+          getFlagDefinitions: () => undefined,
+          shouldFetchFlagDefinitions: () => true,
+          onFlagDefinitionsReceived,
+          shutdown: () => {},
+        },
+      })
+
+      await posthog.reloadFeatureFlags()
+
+      const published = onFlagDefinitionsReceived.mock.calls[0][0]
+      expect('minimal_flag_called_events_keep' in published).toBe(isPublished)
+      expect(published.minimal_flag_called_events_keep).toEqual(isPublished ? fetched : undefined)
+      expect(published.minimal_flag_called_events).toBe(false)
+      expect(published.minimalFlagCalledEvents).toBe(false)
+
+      await posthog.shutdown()
+    })
+
+    it.each<[string, (list: unknown[]) => void]>([
+      ['left alone', () => {}],
+      ['emptied', (list) => (list.length = 0)],
+      ['given a replaced entry', (list) => (list[0] = 'plan')],
+    ])('keeps the cached keep list it loaded when the provider array is later %s', async (_, mutate) => {
+      const keep: unknown[] = ['environment']
+      mockedFetch.mockImplementation(apiImplementation({ localFlags: { flags: [] } }))
+      const { posthog, captured } = createClient({
+        personalApiKey: 'TEST_PERSONAL_API_KEY',
+        flagDefinitionCacheProvider: {
+          getFlagDefinitions: () => ({
+            ...localFlagsPayload({ hasExperiment: false }),
+            minimal_flag_called_events_keep: keep as string[],
+            group_type_mapping: {},
+            cohorts: {},
+          }),
+          shouldFetchFlagDefinitions: () => false,
+          onFlagDefinitionsReceived: () => {},
+          shutdown: () => {},
+        },
+      })
+      await posthog.reloadFeatureFlags()
+
+      mutate(keep)
+      posthog.capture({
+        distinctId: 'user-1',
+        event: '$feature_flag_called',
+        properties: {
+          $feature_flag: 'simple-flag',
+          $feature_flag_has_experiment: false,
+          environment: 'staging',
+          plan: 'team',
+        },
+      })
+      await waitForPromises()
+
+      const message = findFlagCalledEvent(captured)
+      expect(message.properties).toMatchObject({ environment: 'staging' })
+      expect(message.properties).not.toHaveProperty('plan')
+
+      await posthog.shutdown()
+    })
+
+    it('sends the full event for cached definitions whose keep list is an empty slot', async () => {
+      mockedFetch.mockImplementation(apiImplementation({ localFlags: { flags: [] } }))
+      const { posthog, captured } = createClient({
+        personalApiKey: 'TEST_PERSONAL_API_KEY',
+        flagDefinitionCacheProvider: {
+          getFlagDefinitions: () => ({
+            ...localFlagsPayload({ keep: Array(1), hasExperiment: false }),
+            group_type_mapping: {},
+            cohorts: {},
+          }),
+          shouldFetchFlagDefinitions: () => false,
+          onFlagDefinitionsReceived: () => {},
+          shutdown: () => {},
+        },
+      })
+      await posthog.reloadFeatureFlags()
+
+      posthog.capture({
+        distinctId: 'user-1',
+        event: '$feature_flag_called',
+        properties: { $feature_flag: 'simple-flag', $feature_flag_has_experiment: false, plan: 'team' },
+      })
+      await waitForPromises()
+
+      expect(findFlagCalledEvent(captured).properties).toMatchObject({ plan: 'team' })
+
+      await posthog.shutdown()
+    })
+
+    it.each([
+      ['keeps the keep list when a definitions reload is not modified', { localFlagsStatus: 304 }, true],
+      ['keeps the keep list when a definitions reload is unauthorized', { localFlagsStatus: 401 }, true],
+      ['drops the keep list when a definitions reload is quota limited', { localFlagsStatus: 402 }, false],
+      [
+        'drops the keep list when a definitions reload omits it',
+        { localFlags: localFlagsPayload({ hasExperiment: false }) },
+        false,
+      ],
+    ])('%s', async (_, reload, staysMinimal) => {
+      mockedFetch.mockImplementation(
+        apiImplementation({ localFlags: localFlagsPayload({ keep: ['environment'], hasExperiment: false }) })
+      )
+      const { posthog, captured } = createClient({ personalApiKey: 'TEST_PERSONAL_API_KEY' })
+      await posthog.reloadFeatureFlags()
+      const captureFlagCalled = (distinctId: string): void =>
+        posthog.capture({
+          distinctId,
+          event: '$feature_flag_called',
+          properties: {
+            $feature_flag: 'simple-flag',
+            $feature_flag_has_experiment: false,
+            environment: 'staging',
+            plan: 'team',
+          },
+        })
+
+      captureFlagCalled('user-1')
+      mockedFetch.mockImplementation(apiImplementation(reload))
+      await posthog.reloadFeatureFlags()
+      captureFlagCalled('user-2')
+      await waitForPromises()
+
+      const [before, after] = captured.filter((m) => m.event === '$feature_flag_called')
+      expect(before.properties).toMatchObject({ environment: 'staging' })
+      expect(before.properties).not.toHaveProperty('plan')
+      expect(after.properties).toMatchObject({ environment: 'staging' })
+      expect('plan' in after.properties).toBe(!staysMinimal)
 
       await posthog.shutdown()
     })

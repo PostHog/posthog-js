@@ -1,20 +1,14 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { inertSpan, isFunction, isNull, type Span, type StartSpanOptions } from '@posthog/core'
 import { FeatureFlagEvaluations, type IPostHog } from 'posthog-node'
+import {
+    ASYNC_SINGLETON_MUTATORS,
+    SYNC_SINGLETON_MUTATORS,
+    guardSingletonMutators,
+    interceptSingletonMutator,
+} from './guardSingletonMutators.js'
 
-const SYNC_SINGLETON_MUTATORS = new Set<string | symbol>(['overrideFeatureFlags', 'debug', 'setPersistedProperty'])
-
-const ASYNC_SINGLETON_MUTATORS = new Set<string | symbol>([
-    'register',
-    'unregister',
-    'registerOptions',
-    'unregisterOptions',
-    'optOut',
-    'optIn',
-    'disable',
-    'enable',
-    'shutdown',
-])
+export { guardSingletonMutators }
 
 const OPTED_OUT_SYNC_NOOPS = new Set<string | symbol>([
     'capture',
@@ -104,54 +98,6 @@ function wrapOptedOutFlagEvaluations(evaluations: FeatureFlagEvaluations): Featu
 
 const activeProxyScopes = new AsyncLocalStorage<ReadonlySet<symbol>>()
 const activePassThrough = new AsyncLocalStorage<Span | undefined>()
-
-function interceptSingletonMutator(prop: string | symbol): ((...args: unknown[]) => unknown) | undefined {
-    if (SYNC_SINGLETON_MUTATORS.has(prop)) {
-        return () => {
-            // oxlint-disable-next-line no-console
-            console.warn(
-                `[PostHog Next.js] "${String(prop)}()" is ignored on a request-scoped client because it would mutate the shared PostHog singleton across requests.`
-            )
-            return undefined
-        }
-    }
-    if (ASYNC_SINGLETON_MUTATORS.has(prop)) {
-        return async () => {
-            // oxlint-disable-next-line no-console
-            console.warn(
-                `[PostHog Next.js] "${String(prop)}()" is ignored on a request-scoped client because it would mutate the shared PostHog singleton across requests.`
-            )
-            return undefined
-        }
-    }
-    if (prop === 'on') {
-        return () => {
-            // oxlint-disable-next-line no-console
-            console.warn(
-                '[PostHog Next.js] "on()" is ignored on a request-scoped client because it would mutate the shared PostHog singleton across requests.'
-            )
-            return () => {}
-        }
-    }
-    return undefined
-}
-
-/**
- * Wraps the shared client in a Proxy that blocks mutators capable of affecting
- * other requests, without altering the active AsyncLocalStorage context.
- */
-export function guardSingletonMutators(client: IPostHog): IPostHog {
-    return new Proxy(client, {
-        get(target, prop) {
-            const mutator = interceptSingletonMutator(prop)
-            if (mutator) {
-                return mutator
-            }
-            const value = Reflect.get(target, prop, target)
-            return isFunction(value) ? value.bind(target) : value
-        },
-    }) as IPostHog
-}
 
 /**
  * Returns a request-scoped opted-out `IPostHog` wrapper that drops captures
