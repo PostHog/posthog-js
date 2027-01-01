@@ -33,6 +33,7 @@ type PostHogRollupPlugin = Plugin & {
         | undefined
 }
 
+const AUTO_WORKER_TOKEN = Symbol('posthog-rollup-plugin-auto-worker')
 const JS_CHUNK_REGEX = /\.(js|mjs|cjs)$/
 
 // Matches a leading hashbang plus the whole directive prologue — comments and
@@ -165,6 +166,8 @@ export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
         // only its own line. Concurrent outputs sharing a file name can also hash each other's line,
         // which renames a chunk more often than needed but never keeps a stale name.
         const pendingSnippetLinesByPreliminaryFileName = new Map<string, string[]>()
+        const selfToken = isWorker ? Symbol('posthog-auto-worker-instance') : undefined
+        let disabledInBuild = false
 
         function rememberChunkId(preliminaryFileName: string, chunkId: string) {
             const chunkIds = chunkIdsByPreliminaryFileName.get(preliminaryFileName) ?? new Set<string>()
@@ -172,11 +175,36 @@ export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
             chunkIdsByPreliminaryFileName.set(preliminaryFileName, chunkIds)
         }
 
+        function updateWorkerDedup(plugins: readonly unknown[] | undefined) {
+            if (!isWorker || !plugins) return
+            const workerPlugins = plugins.filter(
+                (candidate): candidate is { name?: unknown; [AUTO_WORKER_TOKEN]?: symbol } =>
+                    typeof candidate === 'object' &&
+                    candidate !== null &&
+                    (candidate as { name?: unknown }).name === 'posthog-rollup-plugin'
+            )
+            const hasExplicitPlugin = workerPlugins.some((candidate) => !candidate[AUTO_WORKER_TOKEN])
+            const firstAutoToken = workerPlugins.find((candidate) => candidate[AUTO_WORKER_TOKEN])?.[AUTO_WORKER_TOKEN]
+            disabledInBuild = hasExplicitPlugin || (firstAutoToken !== undefined && firstAutoToken !== selfToken)
+        }
+
         return {
             name: 'posthog-rollup-plugin',
+            ...(selfToken ? { [AUTO_WORKER_TOKEN]: selfToken } : {}),
 
-            buildStart() {
-                if (!isWorker) {
+            configResolved(resolvedConfig: { plugins?: readonly unknown[] }) {
+                disabledInBuild = false
+                updateWorkerDedup(resolvedConfig?.plugins)
+            },
+
+            buildStart(inputOptions?: { plugins?: unknown[] }) {
+                if (isWorker) {
+                    if (inputOptions?.plugins) {
+                        disabledInBuild = false
+                        updateWorkerDedup(inputOptions.plugins)
+                    }
+                } else {
+                    disabledInBuild = false
                     releaseIdPromise = undefined
                     chunkFingerprint = createChunkFingerprint()
                     warnedAboutMissingRelease = false
@@ -188,7 +216,7 @@ export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
             outputOptions: {
                 order: 'post' as const,
                 handler(this: unknown, options: OutputOptions) {
-                    if (!posthogOptions.sourcemaps.enabled) return options
+                    if (!posthogOptions.sourcemaps.enabled || disabledInBuild) return options
 
                     const withSourcemaps = {
                         ...options,
@@ -228,7 +256,7 @@ export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
                     outputOptions?: NormalizedOutputOptions,
                     meta?: { chunks: Record<string, RenderedChunk> }
                 ) {
-                    if (!posthogOptions.sourcemaps.enabled) return null
+                    if (!posthogOptions.sourcemaps.enabled || disabledInBuild) return null
                     if (!JS_CHUNK_REGEX.test(chunk.fileName)) return null
                     // Already carries an id (watch-mode re-render, another tool)
                     const existingChunkId = determineChunkIdFromSource(code)
@@ -288,6 +316,7 @@ export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
 
             // Rollup's contract for this hook is `string | void`, so nothing to add is `undefined`.
             augmentChunkHash(chunk: RenderedChunk) {
+                if (disabledInBuild) return undefined
                 const lines = pendingSnippetLinesByPreliminaryFileName.get(chunk.fileName)
                 return lines && Array.from(new Set(lines)).sort().join('\n')
             },
@@ -303,6 +332,7 @@ export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
             generateBundle: {
                 order: 'pre' as const,
                 handler(options: OutputOptions, bundle: { [fileName: string]: OutputAsset | OutputChunk }) {
+                    if (disabledInBuild) return
                     const postBanner = (options as RolldownOutputOptions).postBanner
                     const snippetLines =
                         typeof postBanner === 'function' ? snippetLinesByOutput.get(postBanner) : undefined
