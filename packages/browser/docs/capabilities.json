@@ -67,6 +67,7 @@
     "new PostHog(...)": "setup",
     "posthog": "setup",
     "utils": [
+        "obscurePath",
         "sampleByDistinctId",
         "sampleBySessionId",
         "sampleByEvent",

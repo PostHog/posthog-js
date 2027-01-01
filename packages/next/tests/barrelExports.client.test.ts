@@ -20,9 +20,10 @@ vi.mock('@posthog/react', () => ({
     useFeatureFlagResult: vi.fn(),
     useActiveFeatureFlags: vi.fn(),
     PostHogFeature: vi.fn(() => null),
+    PostHogErrorBoundary: class PostHogErrorBoundary {},
 }))
 vi.mock('posthog-js', () => {
-    const posthog = { __loaded: false, init: vi.fn() }
+    const posthog = { __loaded: false, init: vi.fn(), captureException: vi.fn() }
     return { __esModule: true, default: posthog, posthog }
 })
 
@@ -38,6 +39,7 @@ describe('client barrels (browser exports condition)', () => {
             ['PostHogProvider', 'function'],
             ['PostHogPageView', 'function'],
             ['getClientPostHog', 'function'],
+            ['PostHogErrorBoundary', 'function'],
             ['DEFAULT_INGEST_PATH', 'string'],
         ])('exposes %s as %s', (name, expectedType) => {
             expect(typeof asRecord(pagesClient)[name]).toBe(expectedType)
@@ -56,10 +58,12 @@ describe('client barrels (browser exports condition)', () => {
         it.each([
             ['PostHogPageView', 'function'],
             ['getClientPostHog', 'function'],
+            ['captureGlobalError', 'function'],
             ['usePostHog', 'function'],
             ['useFeatureFlag', 'function'],
             ['useActiveFeatureFlags', 'function'],
             ['PostHogFeature', 'function'],
+            ['PostHogErrorBoundary', 'function'],
             ['DEFAULT_INGEST_PATH', 'string'],
         ])('exposes %s as %s', (name, expectedType) => {
             expect(typeof asRecord(indexClient)[name]).toBe(expectedType)

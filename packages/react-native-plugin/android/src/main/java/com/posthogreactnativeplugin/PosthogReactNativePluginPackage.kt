@@ -13,8 +13,10 @@ class PosthogReactNativePluginPackage : BaseReactPackage() {
   ): NativeModule? =
     if (name == PosthogReactNativePluginModule.NAME) PosthogReactNativePluginModule(reactContext) else null
 
-  override fun getReactModuleInfoProvider(): ReactModuleInfoProvider =
-    ReactModuleInfoProvider {
+  override fun getReactModuleInfoProvider(): ReactModuleInfoProvider {
+    // Install before NetworkingModule builds its first request; initialize() runs lazily on first JS call.
+    installClientBuilderHookOnce()
+    return ReactModuleInfoProvider {
       mapOf(
         PosthogReactNativePluginModule.NAME to
           ReactModuleInfo(
@@ -27,4 +29,5 @@ class PosthogReactNativePluginPackage : BaseReactPackage() {
           ),
       )
     }
+  }
 }

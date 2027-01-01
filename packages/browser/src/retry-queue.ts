@@ -122,7 +122,7 @@ export class RetryQueue {
                 this._replayHandoffKey,
                 {
                     batchGroup,
-                    url: removeURLParam(url, 'retry_count'),
+                    url: this._replayHandoffUrl(removeURLParam(url, 'retry_count')),
                     data,
                     retriesPerformedSoFar,
                     retryAt,
@@ -151,6 +151,10 @@ export class RetryQueue {
         sessionStore._remove(this._replayHandoffKey)
     }
 
+    private _replayHandoffUrl(url: string): string {
+        return this._instance.requestRouter?.replayHandoffUrl(url) ?? url
+    }
+
     private _restoreReplayHandoff(options: RetriableRequestWithOptions): void {
         this._checkedReplayHandoff = true
         if (!this._canHandOffReplay()) {
@@ -163,7 +167,7 @@ export class RetryQueue {
             !saved ||
             !options.batchGroup ||
             saved.batchGroup !== options.batchGroup ||
-            saved.url !== options.url ||
+            saved.url !== this._replayHandoffUrl(options.url) ||
             !isNumber(saved.savedAt) ||
             !isReplayHandoffFresh(saved.savedAt, Date.now()) ||
             !isNumber(saved.retryAt) ||

@@ -27,9 +27,11 @@ import {
   recordFailure,
   resultOf,
 } from './batch'
+import { CLOUD_APP_HOSTS, EU_APP_HOST, US_APP_HOST } from '../cloud-app-hosts'
+import { parseJson, replyFields, text } from '../json-reply'
 import { EmailError } from './errors'
 import { importReactRenderer } from './react-renderer-import'
-import { type Reply, parseJson, replyError, replyFields, text, warningsOf } from './replies'
+import { type Reply, replyError, warningsOf } from './replies'
 import type {
   BatchEmailOptions,
   BatchEmailRecipient,
@@ -57,15 +59,6 @@ const BATCH_PATH = '/api/messaging/send/email_batch/'
 const UPLOADS_PATH = '/api/messaging/attachments/uploads/'
 const STATUS_PATH = '/api/messaging/emails/{messageId}/'
 const PREFERENCES_PATH = '/api/messaging/preferences/'
-const US_APP_HOST = 'https://us.posthog.com'
-const EU_APP_HOST = 'https://eu.posthog.com'
-const CLOUD_APP_HOSTS: Record<string, string> = {
-  'https://us.i.posthog.com': US_APP_HOST,
-  'https://us.posthog.com': US_APP_HOST,
-  'https://app.posthog.com': US_APP_HOST,
-  'https://eu.i.posthog.com': EU_APP_HOST,
-  'https://eu.posthog.com': EU_APP_HOST,
-}
 const MAX_RETRY_DELAY_MS = 30_000
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TEMPLATE_KEY_PATTERN = /^[a-zA-Z0-9_-]{1,400}$/

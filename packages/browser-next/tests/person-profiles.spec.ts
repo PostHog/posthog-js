@@ -545,7 +545,7 @@ describe('analytics person profiles', () => {
     })
 
     it('retries a property update after rate limiting without treating the attempt as admitted', async () => {
-        const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+        const now = vi.spyOn(performance, 'now').mockReturnValue(1_000)
         const { client, requests } = await create()
         for (let index = 0; index < 100; index++) client.capture('burst')
         client.setPersonProperties({ plan: 'paid' })

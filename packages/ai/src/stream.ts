@@ -7,6 +7,34 @@ type StreamFactory<Item, StreamType extends AsyncIterable<Item>> = (
   controller: AbortController
 ) => StreamType
 
+type StreamConstructor<Item> = new (
+  iterator: () => AsyncIterator<Item>,
+  controller: AbortController
+) => AsyncIterable<Item>
+
+const isStreamConstructor = <Item>(candidate: unknown): candidate is StreamConstructor<Item> =>
+  typeof candidate === 'function' && typeof candidate.prototype?.[Symbol.asyncIterator] === 'function'
+
+/**
+ * Rebuilds a stream of the same class as `source`, so wrappers need no runtime
+ * import of the provider SDK. Falls back to a plain async iterable when the
+ * source is not an SDK `Stream` instance.
+ */
+export function sdkStreamFactory<Item, StreamType extends SDKStream<Item>>(
+  source: StreamType
+): StreamFactory<Item, StreamType> {
+  const constructor: unknown = source.constructor
+  if (isStreamConstructor<Item>(constructor)) {
+    // The guard proves the source's own class built it, which the compiler cannot connect to StreamType.
+    return (iterator, controller) => new constructor(iterator, controller) as StreamType
+  }
+  return (iterator, controller) => {
+    const plain: SDKStream<Item> = { controller, [Symbol.asyncIterator]: iterator }
+    // Reached only when the source is not an SDK Stream, so StreamType is itself the plain iterable shape.
+    return plain as StreamType
+  }
+}
+
 /**
  * Splits an SDK stream into a monitoring branch and a caller branch without
  * allowing either branch to read ahead of the other. Unlike the SDKs' `tee()`

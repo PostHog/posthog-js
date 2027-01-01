@@ -79,6 +79,18 @@ export interface FormattedDocumentContent {
   }
 }
 
+export interface FormattedFileDataContent {
+  type: 'image' | 'video' | 'audio' | 'file'
+  file_data: { mime_type?: string; file_uri?: string; display_name?: string }
+}
+
+export type FormattedGeminiPart =
+  | FormattedFileDataContent
+  | { type: 'executable_code'; executable_code: { id?: string; language?: string; code?: string } }
+  | { type: 'code_execution_result'; code_execution_result: { id?: string; outcome?: string; output?: string } }
+  | { type: 'tool_call'; tool_call: { id?: string; tool_type?: string; args?: Record<string, unknown> } }
+  | { type: 'tool_response'; tool_response: { id?: string; tool_type?: string; response?: Record<string, unknown> } }
+
 /**
  * Union type for all formatted content items
  */
@@ -90,6 +102,7 @@ export type FormattedContentItem =
   | FormattedAudioContent
   | FormattedRefusalContent
   | FormattedDocumentContent
+  | FormattedGeminiPart
 
 /**
  * Array of formatted content items

@@ -111,6 +111,8 @@ describeIfBuilt('Built dist artifacts (skipped when dist/ missing)', () => {
         'client/getClientPostHog.d.ts',
         'server/getClientPostHog.server.js',
         'server/getClientPostHog.server.d.ts',
+        'client/PostHogErrorBoundary.js',
+        'client/PostHogErrorBoundary.d.ts',
         'pages.client.js',
         'pages.client.d.ts',
         'pages.edge.js',
@@ -131,6 +133,8 @@ describeIfBuilt('Built dist artifacts (skipped when dist/ missing)', () => {
         'server-entry.edge.d.ts',
         'server-entry.browser.js',
         'server-entry.browser.d.ts',
+        'client/captureGlobalError.js',
+        'client/captureGlobalError.d.ts',
     ]
     it.each(expectedArtifacts)('emits dist/%s', async (artifact) => {
         const stat = await fs.stat(path.join(DIST_DIR, artifact))
@@ -152,6 +156,14 @@ describeIfBuilt('Built dist artifacts (skipped when dist/ missing)', () => {
         expect(imports.has('posthog-node')).toBe(false)
         expect(imports.has('server-only')).toBe(false)
     })
+
+    it.each(['client/hooks.js', 'client/PostHogErrorBoundary.js'])(
+        "preserves the 'use client' directive at the top of dist/%s",
+        async (file) => {
+            const code = await fs.readFile(path.join(DIST_DIR, file), 'utf8')
+            expect(code.trimStart()).toMatch(/^['"]use client['"];?/)
+        }
+    )
 })
 
 const SPECIFIER_PATTERN = /(?:from|import\(|^import|export[^']*from)\s*\(?\s*['"]([^'"]+)['"]/gm
@@ -210,10 +222,7 @@ describeIfBuilt('Transitive import closure of each built barrel', () => {
             'pages.edge.js',
             { 'server-only': false, 'posthog-node': false, 'posthog-node/edge': false, 'next/cache.js': false },
         ],
-        [
-            'index.edge.js',
-            { 'server-only': false, 'posthog-js': false, 'posthog-node': true, 'posthog-node/edge': false },
-        ],
+        ['index.edge.js', { 'server-only': false, 'posthog-node': true, 'posthog-node/edge': false }],
         ['server.edge.js', { 'server-only': false, 'posthog-node': true, 'posthog-node/edge': false }],
         ['instrumentation.js', { 'server-only': false, 'posthog-node': true, 'posthog-node/edge': false }],
         ['instrumentation.edge.js', { 'server-only': false, 'posthog-node': true, 'posthog-node/edge': false }],

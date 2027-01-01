@@ -33,6 +33,8 @@ import {
   getFlagValuesFromFlags,
   getPayloadsFromFlags,
   getVariantFromValue,
+  isMinimalFlagCalledEventsOn,
+  minimalFlagCalledEventsKeepOf,
   normalizeFlagsResponse,
   parsePayload,
   updateFlagValue,
@@ -1244,6 +1246,7 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
               flags: this.getKnownFeatureFlagDetails()?.flags ?? {},
               requestError: result.error,
               minimalFlagCalledEvents: storedDetails?.minimalFlagCalledEvents,
+              minimalFlagCalledEventsKeep: storedDetails?.minimalFlagCalledEventsKeep,
               noFlagsCached: !storedDetails || holdsNoCachedFlags(storedDetails),
             })
           }
@@ -1259,6 +1262,7 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
               flags: this.getKnownFeatureFlagDetails()?.flags ?? {},
               quotaLimited: res.quotaLimited,
               minimalFlagCalledEvents: storedDetails?.minimalFlagCalledEvents,
+              minimalFlagCalledEventsKeep: storedDetails?.minimalFlagCalledEventsKeep,
               noFlagsCached: !storedDetails || holdsNoCachedFlags(storedDetails),
             })
           }
@@ -1300,14 +1304,17 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
           // config and must see the version matching the new flag values.
           this.cacheSessionReplay('flags', res)
           this.syncRemoteConfigSessionRecording(res)
+          const minimalFlagCalledEventsKeep = minimalFlagCalledEventsKeepOf(res.minimalFlagCalledEventsKeep)
           this.setKnownFeatureFlagDetails({
             flags: newFeatureFlagDetails.flags,
             requestId: res.requestId,
             evaluatedAt: res.evaluatedAt,
             errorsWhileComputingFlags: res.errorsWhileComputingFlags,
             quotaLimited: res.quotaLimited,
-            // Absence of the field always flips the gate off — fail safe to full events.
+            // Absence of both fields turns minimal events off, so full events are sent.
             minimalFlagCalledEvents: res.minimalFlagCalledEvents === true,
+            minimalFlagCalledEventsKeep:
+              minimalFlagCalledEventsKeep.length > 0 ? minimalFlagCalledEventsKeep : undefined,
           })
           // Mark that we hit the /flags endpoint so we can capture this in the $feature_flag_called event
           this.setPersistedProperty(PostHogPersistedProperty.FlagsEndpointWasHit, true)
@@ -1388,7 +1395,14 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
   }
 
   protected isMinimalFlagCalledEventsEnabled(): boolean {
-    return this.getStoredFlagDetails()?.minimalFlagCalledEvents === true
+    return isMinimalFlagCalledEventsOn(
+      this.getStoredFlagDetails()?.minimalFlagCalledEvents,
+      this.getMinimalFlagCalledEventsKeep()
+    )
+  }
+
+  protected getMinimalFlagCalledEventsKeep(): readonly string[] {
+    return minimalFlagCalledEventsKeepOf(this.getStoredFlagDetails()?.minimalFlagCalledEventsKeep)
   }
 
   protected getKnownFeatureFlags(): PostHogFlagsResponse['featureFlags'] | undefined {

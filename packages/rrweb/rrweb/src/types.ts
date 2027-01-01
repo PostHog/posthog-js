@@ -3,6 +3,7 @@ import type {
   MaskInputOptions,
   SlimDOMOptions,
   MaskInputFn,
+  IgnoreInputFn,
   SelectMaskingFn,
   MaskTextFn,
   MaskAttributeFn,
@@ -51,7 +52,7 @@ export type recordOptions<T> = {
   checkoutEveryNms?: number;
   blockClass?: blockClass;
   blockSelector?: string;
-  ignoreClass?: string;
+  ignoreClass?: string | RegExp;
   ignoreSelector?: string;
   maskTextClass?: maskTextClass;
   maskTextSelector?: string;
@@ -137,8 +138,7 @@ export type observerParam = {
   selectionCb: selectionCallback;
   blockClass: blockClass;
   blockSelector: string | null;
-  ignoreClass: string;
-  ignoreSelector: string | null;
+  ignoreInputFn: IgnoreInputFn;
   maskTextClass: maskTextClass;
   maskTextSelector: string | null;
   maskInputOptions: MaskInputOptions;
@@ -197,6 +197,7 @@ export type MutationBufferParam = Pick<
   | 'maskTextFn'
   | 'maskInputFn'
   | 'selectMaskingFn'
+  | 'ignoreInputFn'
   | 'maskAllElementAttributes'
   | 'maskAttributeFn'
   | 'keepIframeSrcFn'

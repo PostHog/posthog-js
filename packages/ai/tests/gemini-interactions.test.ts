@@ -1,5 +1,6 @@
+import { GoogleGenAI } from '@google/genai'
 import { PostHog } from 'posthog-node'
-import { PostHogGoogleGenAI } from '../src/gemini'
+import { PostHogGoogleGenAI, wrapGoogleGenAI } from '../src/gemini'
 
 const provider = vi.hoisted(() => ({
   create: vi.fn(),
@@ -17,6 +18,7 @@ vi.mock('posthog-node', () => ({
 vi.mock('@google/genai', () => ({
   ContinuationInterruptedError: class extends Error {},
   GoogleGenAI: class {
+    apiClient = { clientOptions: { httpOptions: {} } }
     interactions = { create: provider.create }
     models = { generateContent: provider.generateContent }
   },
@@ -42,19 +44,24 @@ function captured(client: PostHog) {
   return (client.capture as vi.Mock).mock.calls[0][0]
 }
 
-function setup() {
+const ENTRIES = ['class', 'wrap'] as const
+
+function setup(entry: (typeof ENTRIES)[number]) {
   const posthog = new PostHog('test-key')
-  const gemini = new PostHogGoogleGenAI({ apiKey: 'test-api-key', posthog })
+  const gemini: any =
+    entry === 'class'
+      ? new PostHogGoogleGenAI({ apiKey: 'test-api-key', posthog })
+      : wrapGoogleGenAI(new GoogleGenAI({ apiKey: 'test-api-key' }), { posthog })
   return { posthog, gemini }
 }
 
-describe('Gemini Interactions API', () => {
+describe.each(ENTRIES)('Gemini Interactions API (%s entry)', (entry) => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
 
   test('passes the exact provider request, omits monitoring fields, and captures one unary turn', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     provider.create.mockResolvedValue(textInteraction)
     const request = {
       model: 'gemini-3.8-flash',
@@ -97,7 +104,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('passes SDK request options as the second provider argument', async () => {
-    const { gemini } = setup()
+    const { gemini } = setup(entry)
     provider.create.mockResolvedValue(textInteraction)
     const options = { timeout: 1000, maxRetries: 0 }
 
@@ -108,7 +115,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('passes Interactions modality usage and aggregate token totals to the captured event', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     const usage = {
       total_input_tokens: 15,
       total_output_tokens: 11,
@@ -136,7 +143,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('counts tool-use tokens as input tokens', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     const usage = {
       total_input_tokens: 20,
       total_output_tokens: 195,
@@ -154,7 +161,7 @@ describe('Gemini Interactions API', () => {
     })
   })
   test('counts tool-use tokens as input tokens in a stream', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     const usage = {
       total_input_tokens: 20,
       total_output_tokens: 195,
@@ -196,7 +203,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('does not invent a completion id for a stateless provider response', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     provider.create.mockResolvedValue({
       model: 'gemini-3.1-flash-lite',
       status: 'completed',
@@ -211,7 +218,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('captures thought summaries as reasoning', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     provider.create.mockResolvedValue({
       ...textInteraction,
       steps: [
@@ -246,7 +253,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('captures streamed thought summaries and starts the time to first token at the first one', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     let now = 1_000
     const dateNow = vi.spyOn(Date, 'now').mockImplementation(() => now)
     try {
@@ -311,7 +318,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('records the actual Interactions generation settings', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     provider.create.mockResolvedValue(textInteraction)
 
     await gemini.interactions.create({
@@ -326,17 +333,32 @@ describe('Gemini Interactions API', () => {
   test.each([
     { model: 'gemini-3.8-flash', input: 'Hello', background: true },
     { agent: 'my-agent', input: 'Hello' },
-  ])('rejects unsupported lifecycle modes before calling the provider', async (request) => {
-    const { posthog, gemini } = setup()
+  ])('passes unsupported lifecycle modes to the provider without capturing', async (request) => {
+    const { posthog, gemini } = setup(entry)
+    const queued = { id: 'v1_untraced', status: 'in_progress' }
+    provider.create.mockResolvedValue(queued)
+    const options = { timeout: 1000 }
 
-    await expect((gemini.interactions.create as any)(request)).rejects.toThrow(/foreground model calls only/)
+    const result = await gemini.interactions.create({ ...request, posthogDistinctId: 'user-1' }, options)
 
-    expect(provider.create).not.toHaveBeenCalled()
+    expect(result).toBe(queued)
+    expect(provider.create).toHaveBeenCalledTimes(1)
+    expect(provider.create).toHaveBeenCalledWith(request, options)
     expect(posthog.capture).not.toHaveBeenCalled()
   })
 
+  test('returns the provider promise itself for calls it does not trace', () => {
+    const { gemini } = setup(entry)
+    const providerPromise = { then: vi.fn(), withResponse: vi.fn() }
+    provider.create.mockReturnValue(providerPromise)
+
+    expect(gemini.interactions.create({ model: 'gemini-3.8-flash', input: 'Hello', background: true })).toBe(
+      providerPromise
+    )
+  })
+
   test('does not report a queued response as a completed generation', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     const queued = { id: 'v1_queued', model: 'gemini-3.8-flash', status: 'queued' }
     provider.create.mockResolvedValue(queued)
 
@@ -350,7 +372,7 @@ describe('Gemini Interactions API', () => {
     ['models/gemini-2.5-flash', 1],
     ['models/gemini-3.8-flash', 3],
   ])('prices %s grounding according to its billing unit', async (model, expected) => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     provider.create.mockResolvedValue({
       ...textInteraction,
       model,
@@ -363,7 +385,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('never sends MCP server credentials or URLs to PostHog', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     provider.create.mockResolvedValue(textInteraction)
     const tool = {
       type: 'mcp_server' as const,
@@ -380,7 +402,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('never sends retrieval tool API keys or custom configuration to PostHog', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     provider.create.mockResolvedValue(textInteraction)
     const tool = {
       type: 'retrieval' as const,
@@ -396,7 +418,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('records client-side tool calls and result inputs with their matching call id', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     const functionCall = {
       id: 'call_weather',
       type: 'function_call',
@@ -452,7 +474,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('keeps object tool results structured and linked to their call', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     const input = [{ type: 'function_result', name: 'get_weather', call_id: 'call_weather', result: { degrees_c: 18 } }]
     provider.create.mockResolvedValue(textInteraction)
 
@@ -470,7 +492,7 @@ describe('Gemini Interactions API', () => {
   test.each([false, true])(
     'keeps media tool results linked and applies full capture (enabled=%s)',
     async (fullCapture) => {
-      const { posthog, gemini } = setup()
+      const { posthog, gemini } = setup(entry)
       ;(posthog as PostHog & { enableFullAiCapture?: boolean }).enableFullAiCapture = fullCapture
       const imageData = 'A'.repeat(80)
       const input = [
@@ -511,7 +533,7 @@ describe('Gemini Interactions API', () => {
   test.each([false, true])(
     'keeps direct text and image input blocks together without changing the provider request (full capture=%s)',
     async (fullCapture) => {
-      const { posthog, gemini } = setup()
+      const { posthog, gemini } = setup(entry)
       ;(posthog as PostHog & { enableFullAiCapture?: boolean }).enableFullAiCapture = fullCapture
       const imageData = 'A'.repeat(80)
       const input = [
@@ -541,7 +563,7 @@ describe('Gemini Interactions API', () => {
     { type: 'video', mime_type: 'video/mp4' },
     { type: 'document', mime_type: 'application/pdf' },
   ])('keeps direct text and $type input in one user message', async ({ type, mime_type }) => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     const mediaData = 'A'.repeat(80)
     const input = [
       { type: 'text', text: 'Describe this file' },
@@ -571,7 +593,7 @@ describe('Gemini Interactions API', () => {
   ])(
     'assembles image stream deltas without changing provider events (privacy=$privacy, full capture=$fullCapture)',
     async ({ privacy, fullCapture }) => {
-      const { posthog, gemini } = setup()
+      const { posthog, gemini } = setup(entry)
       ;(posthog as PostHog & { enableFullAiCapture?: boolean }).enableFullAiCapture = fullCapture
       const imageData = 'A'.repeat(80)
       const events = [
@@ -630,7 +652,7 @@ describe('Gemini Interactions API', () => {
   )
 
   test('keeps an image-only partial stream when the provider ends before completion', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     const imageData = 'A'.repeat(80)
     const events = [
       { event_type: 'interaction.created', interaction: { id: 'v1_partial_image', model: 'gemini-3.8-flash' } },
@@ -668,7 +690,7 @@ describe('Gemini Interactions API', () => {
   ])(
     'keeps streamed audio chunks in capture without changing caller events (privacy=$privacy, full capture=$fullCapture)',
     async ({ privacy, fullCapture }) => {
-      const { posthog, gemini } = setup()
+      const { posthog, gemini } = setup(entry)
       ;(posthog as PostHog & { enableFullAiCapture?: boolean }).enableFullAiCapture = fullCapture
       const chunks = ['A'.repeat(80), 'B'.repeat(80)]
       const model = 'gemini-3.8-flash-tts'
@@ -739,7 +761,7 @@ describe('Gemini Interactions API', () => {
     { type: 'video', mime_type: 'video/mp4' },
     { type: 'document', mime_type: 'application/pdf' },
   ])('keeps a typed $type delta in partial-stream capture', async ({ type, mime_type }) => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     const data = 'A'.repeat(80)
     const events = [
       { event_type: 'interaction.created', interaction: { id: 'v1_media_stream', model: 'gemini-3.8-flash' } },
@@ -773,7 +795,7 @@ describe('Gemini Interactions API', () => {
   ])(
     'handles short MIME-less audio chunks (privacy=$privacy, full capture=$fullCapture)',
     async ({ privacy, fullCapture, expected }) => {
-      const { posthog, gemini } = setup()
+      const { posthog, gemini } = setup(entry)
       ;(posthog as PostHog & { enableFullAiCapture?: boolean }).enableFullAiCapture = fullCapture
       const events = [
         { event_type: 'interaction.created', interaction: { id: 'v1_short_audio', model: 'gemini-3.8-flash-tts' } },
@@ -806,7 +828,7 @@ describe('Gemini Interactions API', () => {
   )
 
   test('preserves stream events and assembles text and split tool arguments without summing interim usage', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     const events = [
       {
         event_type: 'interaction.created',
@@ -872,7 +894,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('preserves the SDK readable-stream API and does not mutate received events', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     const start = {
       event_type: 'step.start',
       index: 0,
@@ -915,7 +937,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('supports tee without duplicating telemetry', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     const events = [
       { event_type: 'interaction.created', interaction: { model: 'gemini-3.1-flash-lite' } },
       {
@@ -950,7 +972,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('supports cancellation without reporting incomplete usage as complete', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     provider.create.mockResolvedValue(
       (async function* () {
         yield { event_type: 'interaction.created', interaction: { model: 'gemini-3.1-flash-lite' } }
@@ -972,7 +994,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('redacts telemetry only, without changing the provider request or result', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     provider.create.mockResolvedValue(textInteraction)
     const result = await (gemini as any).interactions.create({
       model: 'gemini-3.8-flash',
@@ -991,7 +1013,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('applies default binary redaction to system instructions too', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     provider.create.mockResolvedValue(textInteraction)
     const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUA'
 
@@ -1006,7 +1028,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('redacts streamed output and tool arguments without changing the events', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     const events = [
       {
         event_type: 'interaction.created',
@@ -1054,7 +1076,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('captures thrown provider errors once and rethrows the same error', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     const error = Object.assign(new Error('provider failed'), { status: 429 })
     provider.create.mockRejectedValue(error)
 
@@ -1067,7 +1089,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('captures an in-band stream error once without misreporting it as a success', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     const events = [
       {
         event_type: 'interaction.created',
@@ -1097,7 +1119,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('does not copy sensitive error details into telemetry in privacy mode', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     provider.create.mockResolvedValue(
       (async function* () {
         yield {
@@ -1124,7 +1146,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('captures a provider stream exception once and rethrows the original error', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     const error = new Error('stream disconnected')
     provider.create.mockResolvedValue(
       (async function* () {
@@ -1155,7 +1177,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test.each(['failed', 'cancelled'])('does not count a terminal %s status as success', async (status) => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     provider.create.mockResolvedValue(
       (async function* () {
         yield {
@@ -1192,7 +1214,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('captures once when a caller stops consuming the stream early', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     provider.create.mockResolvedValue(
       (async function* () {
         yield {
@@ -1221,38 +1243,50 @@ describe('Gemini Interactions API', () => {
     expect(properties.$ai_output_tokens).toBeUndefined()
   })
 
-  test('rejects the experimental SDK 1.x unary response instead of capturing empty output', async () => {
-    const { posthog, gemini } = setup()
-    provider.create.mockResolvedValue({ id: 'old_interaction', outputs: [{ text: 'Old shape' }] })
+  test('returns the experimental SDK 1.x unary response without capturing empty output', async () => {
+    const { posthog, gemini } = setup(entry)
+    const oldInteraction = { id: 'old_interaction', outputs: [{ text: 'Old shape' }] }
+    provider.create.mockResolvedValue(oldInteraction)
 
-    await expect(gemini.interactions.create({ model: 'gemini-2.5-flash', input: 'Hello' })).rejects.toThrow(
-      /@google\/genai 2\.18\.0 or newer/
-    )
+    const result = await gemini.interactions.create({
+      model: 'gemini-2.5-flash',
+      input: 'Hello',
+      posthogDistinctId: 'user-1',
+    })
 
-    expect(captured(posthog).properties.$ai_is_error).toBe(true)
+    expect(result).toBe(oldInteraction)
+    expect(provider.create).toHaveBeenCalledWith({ model: 'gemini-2.5-flash', input: 'Hello' })
+    expect(posthog.capture).not.toHaveBeenCalled()
   })
 
-  test('rejects the experimental SDK 1.x stream event names', async () => {
-    const { posthog, gemini } = setup()
+  test('streams the experimental SDK 1.x events without capturing', async () => {
+    const { posthog, gemini } = setup(entry)
+    const oldEvents = [
+      { event_type: 'interaction.start', interaction: { id: 'old_interaction' } },
+      { event_type: 'content.delta', delta: { text: 'Old shape' } },
+    ]
     provider.create.mockResolvedValue(
       (async function* () {
-        yield { event_type: 'interaction.start', interaction: { id: 'old_interaction' } }
-        yield { event_type: 'content.delta', delta: { text: 'Old shape' } }
+        yield* oldEvents
       })()
     )
 
-    const stream = await gemini.interactions.create({ model: 'gemini-2.5-flash', input: 'Hello', stream: true })
-    await expect(async () => {
-      for await (const _event of stream) {
-        // Advance to the unsupported event.
-      }
-    }).rejects.toThrow(/@google\/genai 2\.18\.0 or newer/)
+    const stream = await gemini.interactions.create({
+      model: 'gemini-2.5-flash',
+      input: 'Hello',
+      stream: true,
+      posthogDistinctId: 'user-1',
+    })
+    const received: unknown[] = []
+    for await (const event of stream) received.push(event)
 
-    expect(captured(posthog).properties.$ai_is_error).toBe(true)
+    expect(received).toEqual(oldEvents)
+    expect(provider.create.mock.calls[0][0]).toEqual({ model: 'gemini-2.5-flash', input: 'Hello', stream: true })
+    expect(posthog.capture).not.toHaveBeenCalled()
   })
 
   test('keeps the request timeout and caller signal when adding stream cancellation', async () => {
-    const { gemini } = setup()
+    const { gemini } = setup(entry)
     provider.create.mockResolvedValue((async function* () {})())
     const timeout = vi.spyOn(AbortSignal, 'timeout')
     const caller = new AbortController()
@@ -1284,8 +1318,13 @@ describe('Gemini Interactions API', () => {
       },
     }))
     try {
-      const { PostHogGoogleGenAI: LegacyGemini } = await import('../src/gemini')
-      const gemini = new LegacyGemini({ apiKey: 'test-api-key', posthog: new PostHog('test-key') })
+      const { PostHogGoogleGenAI: LegacyGemini, wrapGoogleGenAI: wrapLegacy } = await import('../src/gemini')
+      const { GoogleGenAI: LegacyGoogleGenAI } = await import('@google/genai')
+      const posthog = new PostHog('test-key')
+      const gemini: any =
+        entry === 'class'
+          ? new LegacyGemini({ apiKey: 'test-api-key', posthog })
+          : wrapLegacy(new LegacyGoogleGenAI({ apiKey: 'test-api-key' }), { posthog })
       provider.create.mockResolvedValue((async function* () {})())
 
       await gemini.interactions.create({ model: 'gemini-3.8-flash', input: 'Hello', stream: true })
@@ -1303,7 +1342,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('sums usage and keeps every hop output from an automatically continued stream', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     const hopUsage = (input: number, output: number) => ({
       total_input_tokens: input,
       total_output_tokens: output,
@@ -1356,7 +1395,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('keeps the legacy models path working alongside interactions', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     provider.generateContent.mockResolvedValue({
       candidates: [{ content: { parts: [{ text: 'Legacy works' }] } }],
       usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 2 },
@@ -1371,7 +1410,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('preserves assistant history and matching function-call IDs in telemetry without changing the request', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     const input = [
       { type: 'user_input', content: [{ type: 'text', text: 'Weather in Paris?' }] },
       { type: 'model_output', content: [{ type: 'text', text: 'I will check.' }] },
@@ -1401,7 +1440,7 @@ describe('Gemini Interactions API', () => {
   test.each(['early return', 'provider error', 'end of stream'])(
     'retains the latest cumulative step-stop usage after %s without counting per-step usage twice',
     async (ending) => {
-      const { posthog, gemini } = setup()
+      const { posthog, gemini } = setup(entry)
       const error = new Error('connection interrupted')
       const usage = { total_input_tokens: 12, total_output_tokens: 5, total_cached_tokens: 3, total_thought_tokens: 2 }
       provider.create.mockResolvedValue(
@@ -1444,7 +1483,7 @@ describe('Gemini Interactions API', () => {
   )
 
   test('does not invent cumulative usage from step_usage on an interrupted stream', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     provider.create.mockResolvedValue(
       (async function* () {
         yield { event_type: 'interaction.created', interaction: { id: 'v1_step_usage' } }
@@ -1462,7 +1501,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test.each(['success', 'error'])('preserves the exact provider %s when input sanitization throws', async (outcome) => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     const telemetryError = new Error('sanitizer cannot read content')
     const input = {
       get content() {
@@ -1484,7 +1523,7 @@ describe('Gemini Interactions API', () => {
   test.each(['success', 'error'])(
     'preserves streamed events and the original %s when final telemetry preparation throws',
     async (outcome) => {
-      const { gemini } = setup()
+      const { gemini } = setup(entry)
       const input = {
         get content() {
           throw new Error('sanitizer cannot read content')
@@ -1515,7 +1554,7 @@ describe('Gemini Interactions API', () => {
   )
 
   test('keeps stream telemetry accumulation failures from replacing caller events', async () => {
-    const { gemini } = setup()
+    const { gemini } = setup(entry)
     const malformed = {
       event_type: 'step.start',
       index: 0,
@@ -1543,7 +1582,7 @@ describe('Gemini Interactions API', () => {
   test.each([false, true])(
     'retains newer delta cumulative usage when terminal usage is missing (completed=%s)',
     async (completed) => {
-      const { posthog, gemini } = setup()
+      const { posthog, gemini } = setup(entry)
       const latestUsage = { total_input_tokens: 12, total_output_tokens: 6, total_cached_tokens: 3 }
       provider.create.mockResolvedValue(
         (async function* () {
@@ -1576,7 +1615,7 @@ describe('Gemini Interactions API', () => {
   )
 
   test('prefers terminal usage over earlier cumulative snapshots instead of summing them', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     provider.create.mockResolvedValue(
       (async function* () {
         yield { event_type: 'interaction.created', interaction: { id: 'v1_final_usage' } }
@@ -1599,7 +1638,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('forwards the cancellation reason during a pending provider reader read and releases its lock', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     let finishPull!: () => void
     const cancel = vi.fn(() => finishPull())
     const source = new ReadableStream({
@@ -1641,7 +1680,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('does not close or enqueue after cancellation while immediate telemetry is still pending', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     let finishCapture!: () => void
     ;(posthog.captureImmediate as vi.Mock).mockImplementation(
       () =>
@@ -1673,7 +1712,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('preserves an SDK async iterator error mapping after its direct reader rejects', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     const rawError = new Error('raw transport error')
     const sdkError = new Error('SDK normalized error')
     const source = new ReadableStream({
@@ -1703,7 +1742,7 @@ describe('Gemini Interactions API', () => {
   })
 
   test('preserves a provider cancellation failure and still releases its lock and captures once', async () => {
-    const { posthog, gemini } = setup()
+    const { posthog, gemini } = setup(entry)
     const cancelError = new Error('provider cancellation failed')
     const cancel = vi.fn(() => {
       throw cancelError
@@ -1727,7 +1766,7 @@ describe('Gemini Interactions API', () => {
   test.each(['status', 'steps'])(
     'preserves unary result identity when telemetry reads a throwing %s getter',
     async (key) => {
-      const { gemini } = setup()
+      const { gemini } = setup(entry)
       const result = { ...textInteraction }
       Object.defineProperty(result, key, {
         get() {
@@ -1743,7 +1782,7 @@ describe('Gemini Interactions API', () => {
   test.each([2, 3, 4, 5, 6, 7])(
     'never cancels a detached reader during SDK error normalization after %s microtasks',
     async (ticks) => {
-      const { posthog, gemini } = setup()
+      const { posthog, gemini } = setup(entry)
       const rawError = new Error('original transport error')
       const mappedError = new Error('SDK error')
       let controller!: ReadableStreamDefaultController<any>

@@ -39,13 +39,14 @@ export function matchCohort(
       `cohort ${cohortId} not found in local cohorts - likely a static cohort that requires server evaluation`
     )
   }
-  return matchPropertyGroup(
+  const inCohort = matchPropertyGroup(
     cohortProperties[cohortId],
     propertyValues,
     cohortProperties,
     debugMode,
     propertyMatchingVersion
   )
+  return property.operator === 'not_in' ? !inCohort : inCohort
 }
 
 export function matchPropertyGroup(

@@ -185,7 +185,14 @@ export const detectBrowser = function (
   // https://developer.samsung.com/internet/user-agent-string-format
   else if (includes(user_agent, SAMSUNG_BROWSER)) {
     return SAMSUNG_INTERNET
-  } else if (includes(user_agent, EDGE) || includes(user_agent, 'Edg/')) {
+  } else if (
+    // `Edg/` on desktop, `EdgA/` on Android and `EdgiOS/` on iOS (those two must win over
+    // the Chrome / Safari branches below), `Edge/` for legacy EdgeHTML
+    includes(user_agent, EDGE) ||
+    includes(user_agent, 'Edg/') ||
+    includes(user_agent, 'EdgA/') ||
+    includes(user_agent, 'EdgiOS/')
+  ) {
     return MICROSOFT_EDGE
   }
   // Chromium forks and Chromium-based apps that DO stamp themselves into the
@@ -254,7 +261,7 @@ export const detectBrowser = function (
 
 const versionRegexes: Record<string, RegExp[]> = {
   [INTERNET_EXPLORER_MOBILE]: [/* @__PURE__ */ new RegExp('rv:' + BROWSER_VERSION_REGEX_SUFFIX)],
-  [MICROSOFT_EDGE]: [/* @__PURE__ */ new RegExp(EDGE + '?\\/' + BROWSER_VERSION_REGEX_SUFFIX)],
+  [MICROSOFT_EDGE]: [/* @__PURE__ */ new RegExp('Edg(?:e|A|iOS)?\\/' + BROWSER_VERSION_REGEX_SUFFIX)],
   [CHROME]: [/* @__PURE__ */ new RegExp('(' + CHROME + '|CrMo)\\/' + BROWSER_VERSION_REGEX_SUFFIX)],
   [CHROME_IOS]: [/* @__PURE__ */ new RegExp('CriOS\\/' + BROWSER_VERSION_REGEX_SUFFIX)],
   'UC Browser': [/* @__PURE__ */ new RegExp('(UCBrowser|UCWEB)\\/' + BROWSER_VERSION_REGEX_SUFFIX)],
@@ -461,10 +468,10 @@ export const detectDevice = function (user_agent: string): string {
   } else if (/(Android|ZTE)/i.test(user_agent)) {
     if (
       !new RegExp(MOBILE).test(user_agent) ||
-      /(9138B|TB782B|Nexus [97]|pixel c|HUAWEISHT|BTV|noble nook|smart ultra 6)/i.test(user_agent)
+      /(9138B|TB782B|Nexus [97]|pixel (c|tablet)|HUAWEISHT|BTV|noble nook|smart ultra 6)/i.test(user_agent)
     ) {
       if (
-        (/pixel[\daxl ]{1,6}/i.test(user_agent) && !/pixel c/i.test(user_agent)) ||
+        (/pixel[\daxl ]{1,6}/i.test(user_agent) && !/pixel (c|tablet)/i.test(user_agent)) ||
         /(huaweimed-al00|tah-|APA|SM-G92|i980|zte|U304AA)/i.test(user_agent) ||
         (/lmy47v/i.test(user_agent) && !/QTAQZ3/i.test(user_agent))
       ) {

@@ -203,14 +203,18 @@ describe('client-identity', () => {
     it('reads the MCP-Protocol-Version header, the only per-request carrier a legacy request has', () => {
       const identity = resolveClientIdentity({
         request: requestWithMeta(undefined),
-        extra: { requestInfo: { headers: { 'mcp-protocol-version': '2025-11-25' } } } as CompatibleRequestHandlerExtra,
+        extra: {
+          requestInfo: { headers: { 'mcp-protocol-version': '2025-11-25' } },
+        } as CompatibleRequestHandlerExtra,
       })
       expect(identity).toEqual({ protocolVersion: '2025-11-25' })
     })
 
     it('reads the same header off a v2 context, where it is a WHATWG Headers', () => {
       const extra = {
-        http: { req: new Request('https://example.com/mcp', { headers: { 'MCP-Protocol-Version': '2026-07-28' } }) },
+        http: {
+          req: new Request('https://example.com/mcp', { headers: { 'MCP-Protocol-Version': '2026-07-28' } }),
+        },
       } as unknown as CompatibleRequestHandlerExtra
       expect(resolveClientIdentity({ request: requestWithMeta(undefined), extra })?.protocolVersion).toBe('2026-07-28')
     })

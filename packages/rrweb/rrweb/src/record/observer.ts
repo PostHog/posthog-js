@@ -1,10 +1,10 @@
 import {
-  type MaskInputOptions,
   maskInputValue,
   getInputMaskOptions,
   updateSelectMaskingState,
   Mirror,
   getInputType,
+  shouldMaskInputValue,
   stringifyStylesheet,
   rememberStyleRuleSource,
   rememberStylesheetSource,
@@ -458,8 +458,7 @@ function initInputObserver({
   mirror,
   blockClass,
   blockSelector,
-  ignoreClass,
-  ignoreSelector,
+  ignoreInputFn,
   maskInputOptions,
   maskInputFn,
   selectMaskingFn,
@@ -550,10 +549,7 @@ function initInputObserver({
       return;
     }
 
-    if (
-      target.classList.contains(ignoreClass) ||
-      (ignoreSelector && target.matches(ignoreSelector))
-    ) {
+    if (ignoreInputFn(target)) {
       return;
     }
     const type: Lowercase<string> = getInputType(target) || '';
@@ -568,9 +564,12 @@ function initInputObserver({
     ) {
       return;
     }
-    const shouldMaskInput =
-      inputMaskOptions[tagName.toLowerCase() as keyof MaskInputOptions] ||
-      inputMaskOptions[type as keyof MaskInputOptions];
+    const shouldMaskInput = shouldMaskInputValue(
+      target,
+      inputMaskOptions,
+      tagName,
+      type,
+    );
     let selectedOptions =
       tagName === 'SELECT'
         ? getSelectedOptions(target as HTMLSelectElement)
@@ -632,7 +631,11 @@ function initInputObserver({
       doc
         .querySelectorAll(`input[type="radio"][name="${name}"]`)
         .forEach((el) => {
-          if (el !== target) {
+          if (el === target) return;
+          if (isBlocked(el, blockClass, blockSelector, true)) {
+            // It is no longer checked, so record it if the user picks it after it is unblocked.
+            lastInputValueMap.delete(el);
+          } else {
             const text = (el as HTMLInputElement).value;
             cbWithDedup(
               el,

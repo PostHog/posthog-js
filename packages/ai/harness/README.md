@@ -55,6 +55,11 @@ pnpm_config_enable_global_virtual_store=false pnpm --filter @posthog/ai test:cas
 That command does **not** guarantee network isolation. CI uses the container
 command, which also tests that an external TCP connection is denied.
 
+The replay scenarios run once per entry point, selected by the `ENTRY` environment variable
+of the scenario process. `class` is the default and builds the deprecated `@posthog/ai` client classes.
+`wrap` builds the provider SDK client and passes it to `wrapOpenAI`, `wrapAnthropic` or `wrapGoogleGenAI`.
+Both entries must produce the same events against the same recordings.
+
 Run this suite separately from `test:unit`: the existing build-artifact tests
 delete and rebuild `dist`, which the replay scenarios import.
 
@@ -342,7 +347,8 @@ exercise the default export in both JavaScript module formats. Models generation
 streaming, and embeddings run
 against a local HTTP server on both SDK versions and both JavaScript module
 formats; 2.18.0 additionally checks unary/streaming Interactions, while 1.52.0
-checks the deliberate rejection of its experimental Interactions schema.
+checks that its experimental Interactions schema is returned unchanged without an
+event.
 Temporary installs, packed tarballs, and compiler/runtime logs remain at the
 printed artifact path for diagnosis. Registry access is normally required for
 installation; set `GEMINI_CONSUMER_OFFLINE=1` only when the package store already

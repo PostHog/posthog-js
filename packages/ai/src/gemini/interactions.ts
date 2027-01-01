@@ -1,19 +1,22 @@
-import * as genai from '@google/genai'
-import type { GoogleGenAI } from '@google/genai'
 import type { PostHog } from 'posthog-node'
 import { captureAiGeneration } from '../captureAiGeneration'
+import { typedHandler, type Handler } from '../instrument'
 import { sanitizeGemini } from '../sanitization'
 import type { FormattedMessage, TokenUsage } from '../types'
 import { extractPosthogParams, withPrivacyMode, type MonitoringParams } from '../utils'
+import type { GeminiClientInternals } from './apiClient'
+import type {
+  CreateOptions,
+  CreateParams,
+  CreateResult,
+  InstrumentedInteractionStream,
+  InteractionEvent,
+} from './types'
 
-type Create = GoogleGenAI['interactions']['create']
-type CreateParams = Parameters<Create>[0]
-type ForegroundParams = CreateParams & { model: string; agent?: never; background?: false }
-type CreateOptions = Parameters<Create>[1]
-type CreateResult = Awaited<ReturnType<Create>>
-type Interaction = Exclude<CreateResult, AsyncIterable<unknown>>
-type InteractionStream = Extract<CreateResult, AsyncIterable<unknown>>
-type InteractionEvent = InteractionStream extends AsyncIterable<infer Event> ? Event : never
+export interface InteractionsHandlerContext {
+  posthog: PostHog
+  internals: GeminiClientInternals
+}
 
 type RecordValue = Record<string, unknown>
 
@@ -265,10 +268,6 @@ function createStreamAbort(options: CreateOptions, clientTimeout?: number): Stre
   }
 }
 
-// @google/genai 2.32 added automatic continuation (and this export). Its streams queue cancellation behind a
-// pending network read, so only they need a request abort signal. Older SDKs keep their own timeout behaviour.
-const needsRequestAbort = 'ContinuationInterruptedError' in genai
-
 function isFailure(status: unknown): boolean {
   return status === 'failed' || status === 'cancelled' || status === 'incomplete' || status === 'budget_exceeded'
 }
@@ -283,421 +282,403 @@ interface StreamStep {
   argumentChunks?: string
 }
 
-export class WrappedInteractions {
-  constructor(
-    private readonly client: GoogleGenAI,
-    private readonly phClient: PostHog,
-    private readonly clientTimeout?: number
-  ) {}
+export function interactionsCreate(context: InteractionsHandlerContext): Handler {
+  return typedHandler(
+    (
+      original: (params: CreateParams, options?: CreateOptions) => Promise<CreateResult>,
+      target: object,
+      [params, options]: [CreateParams & MonitoringParams, CreateOptions?]
+    ): Promise<CreateResult | InstrumentedInteractionStream> => {
+      const { providerParams: request, posthogParams } = extractPosthogParams(params)
+      const requestData = record(request) ?? {}
+      const callProvider = (providerOptions: CreateOptions | undefined) =>
+        providerOptions === undefined
+          ? original.apply(target, [request])
+          : original.apply(target, [request, providerOptions])
+      // Background and agent interactions are not traced, but the caller's provider call must still go through, and
+      // its promise is returned as is so SDK helpers such as `withResponse()` stay available.
+      if (requestData.background === true || typeof requestData.model !== 'string' || requestData.agent !== undefined) {
+        return callProvider(options)
+      }
+      return traced()
 
-  public create(
-    params: ForegroundParams & MonitoringParams & { stream: true },
-    options?: CreateOptions
-  ): Promise<ReadableStream<InteractionEvent> & AsyncIterable<InteractionEvent>>
-  public create(
-    params: ForegroundParams & MonitoringParams & { stream?: false },
-    options?: CreateOptions
-  ): Promise<Interaction>
-  public create(
-    params: ForegroundParams & MonitoringParams,
-    options?: CreateOptions
-  ): Promise<Interaction | (ReadableStream<InteractionEvent> & AsyncIterable<InteractionEvent>)>
-  public async create(
-    params: ForegroundParams & MonitoringParams,
-    options?: CreateOptions
-  ): Promise<Interaction | (ReadableStream<InteractionEvent> & AsyncIterable<InteractionEvent>)> {
-    const { providerParams, posthogParams } = extractPosthogParams(params)
-    const request = providerParams as CreateParams
-    const requestData = record(request) ?? {}
-    if (requestData.background === true || typeof requestData.model !== 'string' || requestData.agent !== undefined) {
-      throw new Error('Gemini Interactions tracing supports foreground model calls only')
-    }
-    const startTime = Date.now()
+      async function traced(): Promise<CreateResult | InstrumentedInteractionStream> {
+        const startTime = Date.now()
 
-    const capture = async (
-      interaction?: RecordValue,
-      error?: unknown,
-      output?: FormattedMessage[],
-      firstTokenTime?: number
-    ) => {
-      try {
-        const privateCapture = withPrivacyMode(this.phClient, posthogParams.privacyMode, false) === null
-        const model = string(interaction?.model) ?? string(requestData.model)
-        const generationConfig = record(requestData.generation_config)
-        const modelParameters = privateCapture
-          ? {}
-          : {
-              ...(number(generationConfig?.max_output_tokens) !== undefined
-                ? { max_tokens: generationConfig?.max_output_tokens }
-                : {}),
-              ...(string(generationConfig?.thinking_level) !== undefined
-                ? { thinking_level: generationConfig?.thinking_level }
-                : {}),
-            }
-        await captureAiGeneration(this.phClient, {
-          ...posthogParams,
-          model,
-          provider: 'gemini',
-          input: privateCapture
-            ? null
-            : inputFromRequest(
-                sanitizeGemini(requestData.input, this.phClient),
-                sanitizeGemini(requestData.system_instruction, this.phClient)
-              ),
-          output: privateCapture
-            ? null
-            : sanitizeGemini(
-                output ?? outputFromSteps(interaction?.steps, string(interaction?.output_text)),
-                this.phClient
-              ),
-          latency: (Date.now() - startTime) / 1000,
-          timeToFirstToken: firstTokenTime === undefined ? undefined : (firstTokenTime - startTime) / 1000,
-          baseURL: 'https://generativelanguage.googleapis.com',
-          modelParameters,
-          completionId: string(interaction?.id),
-          stopReason: string(interaction?.status),
-          servedServiceTier: string(interaction?.service_tier),
-          usage: usageFromInteraction(interaction?.usage, model),
-          tools: privateCapture ? undefined : safeTools(requestData.tools),
-          error: privateCapture && error ? new Error('Gemini interaction failed') : error,
-        })
-      } catch {
-        // Telemetry preparation is best effort, including getters, redaction, and capture.
-        // Never replace a provider result/error or expose content in diagnostics.
-      }
-    }
-
-    let streamAbort: StreamAbort | undefined
-    try {
-      if (!this.client.interactions?.create) {
-        throw new Error('Gemini Interactions requires @google/genai 2.18.0 or newer')
-      }
-
-      streamAbort =
-        needsRequestAbort && requestData.stream === true && typeof AbortSignal.any === 'function'
-          ? createStreamAbort(options, this.clientTimeout)
-          : undefined
-      const providerOptions = streamAbort ? streamAbort.options : options
-      const result = await (providerOptions === undefined
-        ? this.client.interactions.create(request)
-        : this.client.interactions.create(request, providerOptions))
-      if (requestData.stream === true) {
-        if (!isStream(result)) throw new Error('Gemini Interactions did not return a stream')
-        streamAbort?.pauseHopTimer()
-        return this.wrapStream(result, capture, streamAbort)
-      }
-      if (isStream(result)) throw new Error('Gemini Interactions returned an unexpected stream')
-
-      const interaction = record(result)
-      let unsupportedSchema = false
-      try {
-        unsupportedSchema = Array.isArray(interaction?.outputs) && !Array.isArray(interaction?.steps)
-      } catch {
-        // Incidental observation failures must not reject a successful provider result.
-        return result as Interaction
-      }
-      if (unsupportedSchema) {
-        throw new Error('Gemini Interactions GA schema requires @google/genai 2.18.0 or newer')
-      }
-      try {
-        const status = interaction?.status
-        if (status !== 'queued' && status !== 'in_progress') {
-          await capture(interaction, isFailure(status) ? new Error(`Gemini interaction ${status}`) : undefined)
-        }
-      } catch {
-        // Reading a provider's status is telemetry preparation too.
-      }
-      return result as Interaction
-    } catch (error) {
-      streamAbort?.pauseHopTimer()
-      let partialInteraction: RecordValue | undefined
-      try {
-        // @google/genai 2.32 reports the completed, billed hops of an interrupted unary continuation.
-        partialInteraction = record(record(error)?.partialInteraction)
-      } catch {
-        // Reading the error is telemetry preparation and must not replace it.
-      }
-      await capture(partialInteraction, error)
-      throw error
-    }
-  }
-
-  private wrapStream(
-    stream: AsyncIterable<InteractionEvent>,
-    capture: (
-      interaction?: RecordValue,
-      error?: unknown,
-      output?: FormattedMessage[],
-      firstTokenTime?: number
-    ) => Promise<void>,
-    streamAbort: StreamAbort | undefined
-  ): ReadableStream<InteractionEvent> & AsyncIterable<InteractionEvent> {
-    // Use the SDK stream's reader: an async generator would queue cancellation behind its next().
-    const reader =
-      'getReader' in stream && typeof stream.getReader === 'function'
-        ? (stream as ReadableStream<InteractionEvent> & AsyncIterable<InteractionEvent>).getReader()
-        : undefined
-    const iterator = reader ? undefined : stream[Symbol.asyncIterator]()
-    let readerReleased = false
-    let errorIterator: AsyncIterator<InteractionEvent> | undefined
-    let readError: unknown
-    const next = async () => {
-      if (!reader) return iterator!.next()
-      try {
-        return await reader.read()
-      } catch (providerError) {
-        if (closed) throw providerError
-        readError = providerError
-        release()
-        try {
-          errorIterator = stream[Symbol.asyncIterator]()
-        } catch {
-          throw providerError
-        }
-        try {
-          // The SDK normalizes errors in its iterator, but not in getReader().
-          // An errored stream retains its error: this read performs no provider I/O.
-          await errorIterator.next()
-        } finally {
+        const capture = async (
+          interaction?: RecordValue,
+          error?: unknown,
+          output?: FormattedMessage[],
+          firstTokenTime?: number
+        ) => {
           try {
-            await errorIterator.return?.()
+            const privateCapture = withPrivacyMode(context.posthog, posthogParams.privacyMode, false) === null
+            const model = string(interaction?.model) ?? string(requestData.model)
+            const generationConfig = record(requestData.generation_config)
+            const modelParameters = privateCapture
+              ? {}
+              : {
+                  ...(number(generationConfig?.max_output_tokens) !== undefined
+                    ? { max_tokens: generationConfig?.max_output_tokens }
+                    : {}),
+                  ...(string(generationConfig?.thinking_level) !== undefined
+                    ? { thinking_level: generationConfig?.thinking_level }
+                    : {}),
+                }
+            await captureAiGeneration(context.posthog, {
+              ...posthogParams,
+              model,
+              provider: 'gemini',
+              input: privateCapture
+                ? null
+                : inputFromRequest(
+                    sanitizeGemini(requestData.input, context.posthog),
+                    sanitizeGemini(requestData.system_instruction, context.posthog)
+                  ),
+              output: privateCapture
+                ? null
+                : sanitizeGemini(
+                    output ?? outputFromSteps(interaction?.steps, string(interaction?.output_text)),
+                    context.posthog
+                  ),
+              latency: (Date.now() - startTime) / 1000,
+              timeToFirstToken: firstTokenTime === undefined ? undefined : (firstTokenTime - startTime) / 1000,
+              baseURL: 'https://generativelanguage.googleapis.com',
+              modelParameters,
+              completionId: string(interaction?.id),
+              stopReason: string(interaction?.status),
+              servedServiceTier: string(interaction?.service_tier),
+              usage: usageFromInteraction(interaction?.usage, model),
+              tools: privateCapture ? undefined : safeTools(requestData.tools),
+              error: privateCapture && error ? new Error('Gemini interaction failed') : error,
+            })
           } catch {
-            // Cleanup cannot replace the error from the read.
+            // Telemetry preparation is best effort, including getters, redaction, and capture.
+            // Never replace a provider result/error or expose content in diagnostics.
           }
         }
+
+        let streamAbort: StreamAbort | undefined
+        try {
+          streamAbort =
+            context.internals.supportsContinuation &&
+            requestData.stream === true &&
+            typeof AbortSignal.any === 'function'
+              ? createStreamAbort(options, context.internals.timeout)
+              : undefined
+          const result = await callProvider(streamAbort ? streamAbort.options : options)
+          if (requestData.stream === true) {
+            if (!isStream(result)) throw new Error('Gemini Interactions did not return a stream')
+            streamAbort?.pauseHopTimer()
+            return wrapStream(result, capture, streamAbort)
+          }
+          if (isStream(result)) throw new Error('Gemini Interactions returned an unexpected stream')
+
+          try {
+            const interaction = record(result)
+            // Pre-GA SDKs return the experimental schema, which this wrapper cannot read, so it captures nothing.
+            const unsupportedSchema = Array.isArray(interaction?.outputs) && !Array.isArray(interaction?.steps)
+            const status = interaction?.status
+            if (!unsupportedSchema && status !== 'queued' && status !== 'in_progress') {
+              await capture(interaction, isFailure(status) ? new Error(`Gemini interaction ${status}`) : undefined)
+            }
+          } catch {
+            // Reading a provider's result is telemetry preparation and must not reject a successful call.
+          }
+          return result
+        } catch (error) {
+          streamAbort?.pauseHopTimer()
+          let partialInteraction: RecordValue | undefined
+          try {
+            // @google/genai 2.32 reports the completed, billed hops of an interrupted unary continuation.
+            partialInteraction = record(record(error)?.partialInteraction)
+          } catch {
+            // Reading the error is telemetry preparation and must not replace it.
+          }
+          await capture(partialInteraction, error)
+          throw error
+        }
+      }
+    }
+  )
+}
+
+function wrapStream(
+  stream: AsyncIterable<InteractionEvent>,
+  capture: (
+    interaction?: RecordValue,
+    error?: unknown,
+    output?: FormattedMessage[],
+    firstTokenTime?: number
+  ) => Promise<void>,
+  streamAbort: StreamAbort | undefined
+): InstrumentedInteractionStream {
+  // Use the SDK stream's reader: an async generator would queue cancellation behind its next().
+  const reader =
+    'getReader' in stream && typeof stream.getReader === 'function'
+      ? (stream as InstrumentedInteractionStream).getReader()
+      : undefined
+  const iterator = reader ? undefined : stream[Symbol.asyncIterator]()
+  let readerReleased = false
+  let errorIterator: AsyncIterator<InteractionEvent> | undefined
+  let readError: unknown
+  const next = async () => {
+    if (!reader) return iterator!.next()
+    try {
+      return await reader.read()
+    } catch (providerError) {
+      if (closed) throw providerError
+      readError = providerError
+      release()
+      try {
+        errorIterator = stream[Symbol.asyncIterator]()
+      } catch {
         throw providerError
       }
-    }
-    const cancelSource = async (reason?: unknown) => {
-      if (reader && !readerReleased) await reader.cancel(reason)
-      else if (reader) {
-        // A failed read already released the reader for SDK error normalization.
-        // Its iterator owns the lock now; never cancel through the stale reader.
+      try {
+        // The SDK normalizes errors in its iterator, but not in getReader().
+        // An errored stream retains its error: this read performs no provider I/O.
+        await errorIterator.next()
+      } finally {
         try {
-          await errorIterator?.return?.()
+          await errorIterator.return?.()
         } catch {
-          // The provider stream has already failed; its read error remains authoritative.
+          // Cleanup cannot replace the error from the read.
         }
-        throw readError
-      } else await iterator?.return?.()
-    }
-    const release = () => {
-      if (readerReleased) return
-      try {
-        reader?.releaseLock()
-        readerReleased = true
-      } catch {
-        // Cleanup must not replace the provider outcome.
       }
+      throw providerError
     }
-
-    let interaction: RecordValue | undefined
-    let latestUsage: RecordValue | undefined
-    let finalUsage: RecordValue | undefined
-    const previousHopUsages: RecordValue[] = []
-    let stepOffset = 0
-    let hops = 1
-    let hopBoundary = false
-    let error: unknown
-    let firstTokenTime: number | undefined
-    const steps = new Map<number, StreamStep>()
-    let completed = false
-    let closed = false
-    let cancelled = false
-    let captured = false
-
-    const stepIndex = (value: unknown) => {
-      const index = number(value)
-      return index === undefined ? undefined : index + stepOffset
-    }
-
-    const observe = (event: InteractionEvent) => {
-      let schemaError: Error | undefined
+  }
+  const cancelSource = async (reason?: unknown) => {
+    if (reader && !readerReleased) await reader.cancel(reason)
+    else if (reader) {
+      // A failed read already released the reader for SDK error normalization.
+      // Its iterator owns the lock now; never cancel through the stale reader.
       try {
-        const item = record(event)
-        const eventType = item?.event_type
-        if (
-          eventType === 'interaction.start' ||
-          eventType === 'interaction.complete' ||
-          eventType === 'interaction.delta' ||
-          (typeof eventType === 'string' && eventType.startsWith('content.'))
-        ) {
-          schemaError = new Error('Gemini Interactions GA schema requires @google/genai 2.18.0 or newer')
-        } else {
-          // These are cumulative interaction snapshots, not per-step increments.
-          // step_usage is deliberately excluded: it is not a request-wide total.
-          const usage =
-            record(record(item?.metadata)?.total_usage) ?? (eventType === 'step.stop' ? record(item?.usage) : undefined)
-          if (usage) latestUsage = { ...usage }
+        await errorIterator?.return?.()
+      } catch {
+        // The provider stream has already failed; its read error remains authoritative.
+      }
+      throw readError
+    } else await iterator?.return?.()
+  }
+  const release = () => {
+    if (readerReleased) return
+    try {
+      reader?.releaseLock()
+      readerReleased = true
+    } catch {
+      // Cleanup must not replace the provider outcome.
+    }
+  }
 
-          if (eventType === 'interaction.created') {
-            if (interaction?.status === 'requires_continuation') {
-              // Automatic continuation streams every hop; each hop restarts its step indices and usage.
-              hops++
-              if (finalUsage) previousHopUsages.push(finalUsage)
-              finalUsage = undefined
-              latestUsage = undefined
-              stepOffset = steps.size === 0 ? 0 : Math.max(...steps.keys()) + 1
-              completed = false
-              error = undefined
-            }
-            interaction = { ...record(item?.interaction) }
-            const initialUsage = record(interaction.usage)
-            if (initialUsage) latestUsage = { ...initialUsage }
-          } else if (eventType === 'step.start') {
-            const index = stepIndex(item?.index)
-            const step = record(item?.step)
-            if (index !== undefined)
-              steps.set(index, {
-                ...step,
-                content: Array.isArray(step?.content) ? step.content.map((item) => ({ ...record(item) })) : [],
-                summary: Array.isArray(step?.summary) ? step.summary.map((item) => ({ ...record(item) })) : [],
-              })
-          } else if (eventType === 'step.delta') {
-            const index = stepIndex(item?.index)
-            const delta = record(item?.delta)
-            const step = index === undefined ? undefined : steps.get(index)
-            if (step && delta?.type === 'text' && typeof delta.text === 'string') {
-              const last = step.content?.at(-1)
-              const text = record(last)
-              if (text?.type === 'text') text.text = `${text.text ?? ''}${delta.text}`
-              else step.content?.push({ type: 'text', text: delta.text })
-              firstTokenTime ??= Date.now()
-            } else if (
-              step &&
-              (delta?.type === 'image' ||
-                delta?.type === 'audio' ||
-                delta?.type === 'video' ||
-                delta?.type === 'document')
-            ) {
-              step.content?.push({ ...delta })
-              firstTokenTime ??= Date.now()
-            } else if (step && delta?.type === 'arguments_delta' && typeof delta.arguments === 'string') {
-              step.argumentChunks = `${step.argumentChunks ?? ''}${delta.arguments}`
-              firstTokenTime ??= Date.now()
-            } else if (step && delta?.type === 'thought_summary' && record(delta.content)) {
-              // Thinking starts the time to first token, as it does for generateContent.
-              const part = record(delta.content)!
-              const last = record(step.summary?.at(-1))
-              if (part.type === 'text' && last?.type === 'text' && typeof part.text === 'string') {
-                last.text = `${last.text ?? ''}${part.text}`
-              } else step.summary?.push({ ...part })
-              firstTokenTime ??= Date.now()
-            }
-          } else if (eventType === 'interaction.completed') {
-            const result = record(item?.interaction)
-            interaction = { ...interaction, ...result }
-            completed = interaction.status !== 'queued' && interaction.status !== 'in_progress'
-            const reportedUsage = record(result?.usage)
-            if (reportedUsage) {
-              latestUsage = { ...reportedUsage }
-              if (completed) finalUsage = latestUsage
-            }
-            if (isFailure(interaction.status)) error = new Error(`Gemini interaction ${interaction.status}`)
-            if (!completed) error = new Error('Gemini interaction stream ended without a terminal result')
-            hopBoundary = interaction.status === 'requires_continuation'
-          } else if (eventType === 'error') {
-            error = new Error('Gemini interaction stream failed')
+  let interaction: RecordValue | undefined
+  let latestUsage: RecordValue | undefined
+  let finalUsage: RecordValue | undefined
+  const previousHopUsages: RecordValue[] = []
+  let stepOffset = 0
+  let hops = 1
+  let hopBoundary = false
+  let error: unknown
+  let firstTokenTime: number | undefined
+  const steps = new Map<number, StreamStep>()
+  let completed = false
+  let closed = false
+  let cancelled = false
+  let captured = false
+  let unsupportedSchema = false
+
+  const stepIndex = (value: unknown) => {
+    const index = number(value)
+    return index === undefined ? undefined : index + stepOffset
+  }
+
+  const observe = (event: InteractionEvent) => {
+    if (unsupportedSchema) return
+    try {
+      const item = record(event)
+      const eventType = item?.event_type
+      if (
+        eventType === 'interaction.start' ||
+        eventType === 'interaction.complete' ||
+        eventType === 'interaction.delta' ||
+        (typeof eventType === 'string' && eventType.startsWith('content.'))
+      ) {
+        // Pre-GA SDKs stream the experimental schema, which this wrapper cannot read, so it captures nothing.
+        unsupportedSchema = true
+      } else {
+        // These are cumulative interaction snapshots, not per-step increments.
+        // step_usage is deliberately excluded: it is not a request-wide total.
+        const usage =
+          record(record(item?.metadata)?.total_usage) ?? (eventType === 'step.stop' ? record(item?.usage) : undefined)
+        if (usage) latestUsage = { ...usage }
+
+        if (eventType === 'interaction.created') {
+          if (interaction?.status === 'requires_continuation') {
+            // Automatic continuation streams every hop; each hop restarts its step indices and usage.
+            hops++
+            if (finalUsage) previousHopUsages.push(finalUsage)
+            finalUsage = undefined
+            latestUsage = undefined
+            stepOffset = steps.size === 0 ? 0 : Math.max(...steps.keys()) + 1
+            completed = false
+            error = undefined
           }
+          interaction = { ...record(item?.interaction) }
+          const initialUsage = record(interaction.usage)
+          if (initialUsage) latestUsage = { ...initialUsage }
+        } else if (eventType === 'step.start') {
+          const index = stepIndex(item?.index)
+          const step = record(item?.step)
+          if (index !== undefined)
+            steps.set(index, {
+              ...step,
+              content: Array.isArray(step?.content) ? step.content.map((item) => ({ ...record(item) })) : [],
+              summary: Array.isArray(step?.summary) ? step.summary.map((item) => ({ ...record(item) })) : [],
+            })
+        } else if (eventType === 'step.delta') {
+          const index = stepIndex(item?.index)
+          const delta = record(item?.delta)
+          const step = index === undefined ? undefined : steps.get(index)
+          if (step && delta?.type === 'text' && typeof delta.text === 'string') {
+            const last = step.content?.at(-1)
+            const text = record(last)
+            if (text?.type === 'text') text.text = `${text.text ?? ''}${delta.text}`
+            else step.content?.push({ type: 'text', text: delta.text })
+            firstTokenTime ??= Date.now()
+          } else if (
+            step &&
+            (delta?.type === 'image' ||
+              delta?.type === 'audio' ||
+              delta?.type === 'video' ||
+              delta?.type === 'document')
+          ) {
+            step.content?.push({ ...delta })
+            firstTokenTime ??= Date.now()
+          } else if (step && delta?.type === 'arguments_delta' && typeof delta.arguments === 'string') {
+            step.argumentChunks = `${step.argumentChunks ?? ''}${delta.arguments}`
+            firstTokenTime ??= Date.now()
+          } else if (step && delta?.type === 'thought_summary' && record(delta.content)) {
+            // Thinking starts the time to first token, as it does for generateContent.
+            const part = record(delta.content)!
+            const last = record(step.summary?.at(-1))
+            if (part.type === 'text' && last?.type === 'text' && typeof part.text === 'string') {
+              last.text = `${last.text ?? ''}${part.text}`
+            } else step.summary?.push({ ...part })
+            firstTokenTime ??= Date.now()
+          }
+        } else if (eventType === 'interaction.completed') {
+          const result = record(item?.interaction)
+          interaction = { ...interaction, ...result }
+          completed = interaction.status !== 'queued' && interaction.status !== 'in_progress'
+          const reportedUsage = record(result?.usage)
+          if (reportedUsage) {
+            latestUsage = { ...reportedUsage }
+            if (completed) finalUsage = latestUsage
+          }
+          if (isFailure(interaction.status)) error = new Error(`Gemini interaction ${interaction.status}`)
+          if (!completed) error = new Error('Gemini interaction stream ended without a terminal result')
+          hopBoundary = interaction.status === 'requires_continuation'
+        } else if (eventType === 'error') {
+          error = new Error('Gemini interaction stream failed')
         }
-      } catch {
-        // Observing an event must not prevent the caller from receiving it.
       }
-      // Unsupported provider schemas are intentional API errors, not telemetry failures.
-      if (schemaError) throw schemaError
+    } catch {
+      // Observing an event must not prevent the caller from receiving it.
     }
+  }
 
-    const finish = async (status: 'incomplete' | 'cancelled' | 'failed', providerError?: unknown) => {
-      if (captured) return
-      captured = true
-      streamAbort?.pauseHopTimer()
+  const finish = async (status: 'incomplete' | 'cancelled' | 'failed', providerError?: unknown) => {
+    if (captured) return
+    captured = true
+    streamAbort?.pauseHopTimer()
+    if (unsupportedSchema) return
+    try {
+      const streamedSteps = [...steps.entries()]
+        .sort(([left], [right]) => left - right)
+        .map(([, step]) => ({
+          ...step,
+          arguments: step.argumentChunks === undefined ? step.arguments : functionArguments(step.argumentChunks),
+        }))
+      const output = outputFromSteps(
+        hops === 1 && Array.isArray(interaction?.steps) && interaction.steps.length > 0
+          ? interaction.steps
+          : streamedSteps
+      )
+      const hopUsage = finalUsage ?? latestUsage
+      await capture(
+        {
+          ...interaction,
+          usage: mergeHopUsage(hopUsage ? [...previousHopUsages, hopUsage] : previousHopUsages),
+          ...(completed ? {} : { status }),
+        },
+        providerError ??
+          error ??
+          (!completed && status === 'incomplete'
+            ? new Error('Gemini interaction stream ended without completion')
+            : undefined),
+        output,
+        firstTokenTime
+      )
+    } catch {
+      // Final telemetry preparation must not replace an error, completion, or cancellation.
+    }
+  }
+
+  return new ReadableStream<InteractionEvent>({
+    async pull(controller) {
       try {
-        const streamedSteps = [...steps.entries()]
-          .sort(([left], [right]) => left - right)
-          .map(([, step]) => ({
-            ...step,
-            arguments: step.argumentChunks === undefined ? step.arguments : functionArguments(step.argumentChunks),
-          }))
-        const output = outputFromSteps(
-          hops === 1 && Array.isArray(interaction?.steps) && interaction.steps.length > 0
-            ? interaction.steps
-            : streamedSteps
-        )
-        const hopUsage = finalUsage ?? latestUsage
-        await capture(
-          {
-            ...interaction,
-            usage: mergeHopUsage(hopUsage ? [...previousHopUsages, hopUsage] : previousHopUsages),
-            ...(completed ? {} : { status }),
-          },
-          providerError ??
-            error ??
-            (!completed && status === 'incomplete'
-              ? new Error('Gemini interaction stream ended without completion')
-              : undefined),
-          output,
-          firstTokenTime
-        )
-      } catch {
-        // Final telemetry preparation must not replace an error, completion, or cancellation.
-      }
-    }
-
-    return new ReadableStream<InteractionEvent>({
-      async pull(controller) {
+        if (hopBoundary) {
+          // The SDK opens the next continuation hop during this read, with a fresh client timeout.
+          hopBoundary = false
+          streamAbort?.resetHopTimer()
+        }
+        streamAbort?.resumeHopTimer()
+        let result: IteratorResult<InteractionEvent>
         try {
-          if (hopBoundary) {
-            // The SDK opens the next continuation hop during this read, with a fresh client timeout.
-            hopBoundary = false
-            streamAbort?.resetHopTimer()
-          }
-          streamAbort?.resumeHopTimer()
-          let result: IteratorResult<InteractionEvent>
-          try {
-            result = await next()
-          } finally {
-            streamAbort?.pauseHopTimer()
-          }
-          if (closed) return
-          if (result.done) {
-            closed = true
-            await finish('incomplete')
-            release()
-            if (!cancelled) controller.close()
-          } else {
-            observe(result.value)
-            controller.enqueue(result.value)
-          }
-        } catch (providerError) {
-          if (closed) return
-          closed = true
-          try {
-            await cancelSource(providerError)
-          } catch {
-            // Preserve the original provider/schema error if cleanup also fails.
-          }
-          await finish('failed', providerError)
-          release()
-          if (!cancelled) controller.error(providerError)
+          result = await next()
+        } finally {
+          streamAbort?.pauseHopTimer()
         }
-      },
-      async cancel(reason) {
-        cancelled = true
+        if (closed) return
+        if (result.done) {
+          closed = true
+          await finish('incomplete')
+          release()
+          if (!cancelled) controller.close()
+        } else {
+          observe(result.value)
+          controller.enqueue(result.value)
+        }
+      } catch (providerError) {
         if (closed) return
         closed = true
-        let cancellationError: unknown
         try {
-          const cancelling = cancelSource(reason)
-          streamAbort?.abort()
-          await cancelling
-        } catch (providerError) {
-          cancellationError = providerError
-          throw providerError
-        } finally {
-          await finish('cancelled', cancellationError)
-          release()
+          await cancelSource(providerError)
+        } catch {
+          // Preserve the original provider error if cleanup also fails.
         }
-      },
-    }) as ReadableStream<InteractionEvent> & AsyncIterable<InteractionEvent>
-  }
+        await finish('failed', providerError)
+        release()
+        if (!cancelled) controller.error(providerError)
+      }
+    },
+    async cancel(reason) {
+      cancelled = true
+      if (closed) return
+      closed = true
+      let cancellationError: unknown
+      try {
+        const cancelling = cancelSource(reason)
+        streamAbort?.abort()
+        await cancelling
+      } catch (providerError) {
+        cancellationError = providerError
+        throw providerError
+      } finally {
+        await finish('cancelled', cancellationError)
+        release()
+      }
+    },
+  }) as InstrumentedInteractionStream
 }
