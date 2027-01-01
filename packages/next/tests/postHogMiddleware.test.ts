@@ -1040,5 +1040,54 @@ describe('postHogMiddleware', () => {
             await byPrefix(new MockNextRequest('https://example.com/', { custom_opt_phc_test123: '0' }) as any)
             expect(mockCookiesSet).not.toHaveBeenCalled()
         })
+
+        it('treats conflicting duplicate consent cookies in the raw Cookie header as opted out in either order', async () => {
+            const middleware = postHogMiddleware({ projectToken: 'phc_test123' })
+            const identityCookie = JSON.stringify({ distinct_id: 'user_123' })
+            const encodedIdentity = encodeURIComponent(identityCookie)
+
+            for (const [consentCookies, lastConsentValue] of [
+                [`${CONSENT_COOKIE}=0; ${CONSENT_COOKIE}=1`, '1'],
+                [`${CONSENT_COOKIE}=1; ${CONSENT_COOKIE}=0`, '0'],
+            ] as const) {
+                mockCookiesSet.mockClear()
+                mockCookiesDelete.mockClear()
+                const req = new MockNextRequest(
+                    'https://example.com/',
+                    // Simulate Next.js collapsing duplicates last-wins in request.cookies
+                    { [COOKIE_NAME]: identityCookie, [CONSENT_COOKIE]: lastConsentValue },
+                    { headers: { cookie: `${COOKIE_NAME}=${encodedIdentity}; ${consentCookies}` } }
+                )
+
+                await middleware(req as any)
+                expect(mockCookiesSet).not.toHaveBeenCalled()
+                expect(mockCookiesDelete).toHaveBeenCalledWith(COOKIE_NAME)
+            }
+        })
+
+        it('uses the first duplicate identity cookie from the raw Cookie header when deciding whether to seed', async () => {
+            const middleware = postHogMiddleware({ projectToken: 'phc_test123' })
+            const validIdentity = JSON.stringify({ distinct_id: 'user_123' })
+            const encodedValid = encodeURIComponent(validIdentity)
+
+            // Valid first + corrupt second: first-wins finds a valid identity and does not re-seed
+            const validFirstReq = new MockNextRequest(
+                'https://example.com/',
+                { [COOKIE_NAME]: 'not-json' },
+                { headers: { cookie: `${COOKIE_NAME}=${encodedValid}; ${COOKIE_NAME}=not-json` } }
+            )
+            await middleware(validFirstReq as any)
+            expect(mockCookiesSet).not.toHaveBeenCalled()
+
+            // Corrupt first + valid second: first-wins sees invalid state and seeds an anonymous cookie
+            mockCookiesSet.mockClear()
+            const corruptFirstReq = new MockNextRequest(
+                'https://example.com/',
+                { [COOKIE_NAME]: validIdentity },
+                { headers: { cookie: `${COOKIE_NAME}=not-json; ${COOKIE_NAME}=${encodedValid}` } }
+            )
+            await middleware(corruptFirstReq as any)
+            expect(mockCookiesSet).toHaveBeenCalledWith(COOKIE_NAME, expect.any(String), expect.any(Object))
+        })
     })
 })

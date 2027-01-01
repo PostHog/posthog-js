@@ -268,6 +268,170 @@ describe('cookieStoreFromHeader', () => {
     const store = cookieStoreFromHeader('')
     expect(store.get('foo')).toBeUndefined()
   })
+
+  it('keeps the last duplicate by default and with duplicatePrecedence: "last"', () => {
+    const header = 'foo=first; bar=only; foo=second; foo=third'
+    const defaultStore = cookieStoreFromHeader(header)
+    expect(defaultStore.get('foo')).toEqual({ value: 'third' })
+    expect(defaultStore.get('bar')).toEqual({ value: 'only' })
+
+    const explicitLastStore = cookieStoreFromHeader(header, { duplicatePrecedence: 'last' })
+    expect(explicitLastStore.get('foo')).toEqual({ value: 'third' })
+    expect(explicitLastStore.get('bar')).toEqual({ value: 'only' })
+  })
+
+  it('ignores malformed segments without = in default last-wins mode', () => {
+    const store = cookieStoreFromHeader('foo=bar; foo; orphan; =nameless')
+    expect(store.get('foo')).toEqual({ value: 'bar' })
+    expect(store.get('orphan')).toBeUndefined()
+    expect(store.get('')).toBeUndefined()
+  })
+
+  it('preserves first-wins semantics when callers reverse the Cookie header in default mode', () => {
+    const newer = encodeURIComponent(JSON.stringify({ distinct_id: 'newer-user', $user_state: 'identified' }))
+    const stale = encodeURIComponent(JSON.stringify({ distinct_id: 'stale-user', $user_state: 'identified' }))
+    const header = [
+      `ph_phc_test_posthog=${newer}`,
+      `ph_phc_test_posthog=${stale}`,
+      '__ph_opt_in_out_phc_test=0',
+      '__ph_opt_in_out_phc_test=1',
+    ].join('; ')
+
+    const store = cookieStoreFromHeader(header.split(';').reverse().join(';'))
+    expect(readPostHogCookie(store, 'phc_test')?.distinctId).toBe('newer-user')
+    expect(isOptedOut(store, 'phc_test')).toBe(true)
+  })
+
+  it('prefers the first occurrence when duplicatePrecedence is "first"', () => {
+    const store = cookieStoreFromHeader('foo=first; bar=only; foo=second; foo=third', {
+      duplicatePrecedence: 'first',
+    })
+    expect(store.get('foo')).toEqual({ value: 'first' })
+    expect(store.get('bar')).toEqual({ value: 'only' })
+  })
+
+  it('keeps an empty first value instead of falling back to a later duplicate when duplicatePrecedence is "first"', () => {
+    const store = cookieStoreFromHeader('foo=; foo=later', { duplicatePrecedence: 'first' })
+    expect(store.get('foo')).toEqual({ value: '' })
+  })
+
+  it('deduplicates cookie names after trimming surrounding whitespace when duplicatePrecedence is "first"', () => {
+    const store = cookieStoreFromHeader(' foo = first ; foo=second', { duplicatePrecedence: 'first' })
+    expect(store.get('foo')).toEqual({ value: 'first' })
+  })
+
+  it('keeps a malformed first value rather than falling through to a later duplicate when duplicatePrecedence is "first"', () => {
+    const store = cookieStoreFromHeader('broken=%gg; broken=valid', { duplicatePrecedence: 'first' })
+    expect(store.get('broken')).toEqual({ value: '%gg' })
+  })
+
+  it('ignores malformed segments without = so they cannot shadow a later cookie pair when duplicatePrecedence is "first"', () => {
+    const store = cookieStoreFromHeader('foo; foo=bar; orphan; =nameless', { duplicatePrecedence: 'first' })
+    expect(store.get('foo')).toEqual({ value: 'bar' })
+    expect(store.get('orphan')).toBeUndefined()
+    expect(store.get('')).toBeUndefined()
+  })
+
+  it('does not collide with Object.prototype property names', () => {
+    const empty = cookieStoreFromHeader('')
+    expect(empty.get('toString')).toBeUndefined()
+    expect(empty.get('constructor')).toBeUndefined()
+    expect(empty.get('__proto__')).toBeUndefined()
+    expect(empty.get('hasOwnProperty')).toBeUndefined()
+
+    const header = 'toString=first; toString=second; constructor=one; constructor=two'
+    const lastWins = cookieStoreFromHeader(header)
+    expect(lastWins.get('toString')).toEqual({ value: 'second' })
+    expect(lastWins.get('constructor')).toEqual({ value: 'two' })
+
+    const firstWins = cookieStoreFromHeader(header, { duplicatePrecedence: 'first' })
+    expect(firstWins.get('toString')).toEqual({ value: 'first' })
+    expect(firstWins.get('constructor')).toEqual({ value: 'one' })
+  })
+
+  it('exposes all duplicate values via getAll in header order', () => {
+    const store = cookieStoreFromHeader('foo=first; bar=only; foo=second; foo=third', {
+      duplicatePrecedence: 'first',
+    })
+    expect(store.getAll?.('foo')).toEqual([
+      { name: 'foo', value: 'first' },
+      { name: 'foo', value: 'second' },
+      { name: 'foo', value: 'third' },
+    ])
+    expect(store.getAll?.('bar')).toEqual([{ name: 'bar', value: 'only' }])
+    expect(store.getAll?.('missing')).toEqual([])
+    expect(store.getAll?.('toString')).toEqual([])
+  })
+
+  it.each([
+    ['opt-out before opt-in', '__ph_opt_in_out_phc_test=0; __ph_opt_in_out_phc_test=1', undefined, true],
+    ['opt-in before opt-out', '__ph_opt_in_out_phc_test=1; __ph_opt_in_out_phc_test=0', undefined, true],
+    [
+      'opt-in before opt-out with opt-out default',
+      '__ph_opt_in_out_phc_test=1; __ph_opt_in_out_phc_test=0',
+      { opt_out_capturing_by_default: true },
+      true,
+    ],
+    ['unanimous duplicate opt-in', '__ph_opt_in_out_phc_test=1; __ph_opt_in_out_phc_test=true', undefined, false],
+    [
+      'unanimous duplicate opt-in with opt-out default',
+      '__ph_opt_in_out_phc_test=1; __ph_opt_in_out_phc_test=yes',
+      { opt_out_capturing_by_default: true },
+      false,
+    ],
+    [
+      'empty consent before opt-in with opt-out default',
+      '__ph_opt_in_out_phc_test=; __ph_opt_in_out_phc_test=1',
+      { opt_out_capturing_by_default: true },
+      true,
+    ],
+    [
+      'opt-in before empty consent with opt-out default',
+      '__ph_opt_in_out_phc_test=1; __ph_opt_in_out_phc_test=',
+      { opt_out_capturing_by_default: true },
+      true,
+    ],
+    [
+      'unrecognized consent before opt-in with opt-out default',
+      '__ph_opt_in_out_phc_test=pending; __ph_opt_in_out_phc_test=1',
+      { opt_out_capturing_by_default: true },
+      true,
+    ],
+    ['empty consent before opt-out', '__ph_opt_in_out_phc_test=; __ph_opt_in_out_phc_test=0', undefined, true],
+  ])('fails closed on conflicting duplicate consent cookies in isOptedOut (%s)', (_label, header, config, expected) => {
+    const store = cookieStoreFromHeader(header, { duplicatePrecedence: 'first' })
+    expect(isOptedOut(store, 'phc_test', config)).toBe(expected)
+  })
+
+  it('ignores unrelated cookies returned by a getAll implementation that does not filter by name', () => {
+    const store = {
+      get: (name: string) => (name === '__ph_opt_in_out_phc_test' ? { value: '1' } : undefined),
+      getAll: () => [
+        { name: 'unrelated', value: '0' },
+        { name: '__ph_opt_in_out_phc_test', value: '1' },
+      ],
+    }
+    expect(isOptedOut(store, 'phc_test')).toBe(false)
+  })
+
+  it('supports getAll entries without name and falls back to get() when getAll returns no matching entries', () => {
+    const valueOnlyStore = {
+      get: () => ({ value: '1' }),
+      getAll: () => [{ value: '1' }, { value: '0' }],
+    }
+    expect(isOptedOut(valueOnlyStore, 'phc_test')).toBe(true)
+
+    const emptyGetAllStore = {
+      get: (name: string) => (name === '__ph_opt_in_out_phc_test' ? { value: '0' } : undefined),
+      getAll: () => [],
+    }
+    expect(isOptedOut(emptyGetAllStore, 'phc_test')).toBe(true)
+  })
+
+  it('fails closed on conflicting duplicate consent cookies in default last-wins mode as well', () => {
+    const store = cookieStoreFromHeader('__ph_opt_in_out_phc_test=0; __ph_opt_in_out_phc_test=1')
+    expect(isOptedOut(store, 'phc_test')).toBe(true)
+  })
 })
 
 describe('readPostHogCookie', () => {
@@ -281,6 +445,16 @@ describe('readPostHogCookie', () => {
     const state = readPostHogCookie(store, 'phc_test')
     expect(state?.distinctId).toBe('lambda-user')
     expect(state?.isIdentified).toBe(false)
+  })
+
+  it('uses the first PostHog cookie when duplicates are present in the Cookie header with duplicatePrecedence: "first"', () => {
+    const newer = encodeURIComponent(JSON.stringify({ distinct_id: 'newer-user', $user_state: 'identified' }))
+    const stale = encodeURIComponent(JSON.stringify({ distinct_id: 'stale-user', $user_state: 'identified' }))
+    const store = cookieStoreFromHeader(`ph_phc_test_posthog=${newer}; ph_phc_test_posthog=${stale}`, {
+      duplicatePrecedence: 'first',
+    })
+    const state = readPostHogCookie(store, 'phc_test')
+    expect(state?.distinctId).toBe('newer-user')
   })
 
   it('returns null when the cookie is missing', () => {

@@ -115,7 +115,7 @@ export async function sendNextRequestError(
     }
 
     const cookieHeader = getHeader(request.headers, 'cookie')
-    const cookieStore = cookieStoreFromHeader(cookieHeader ?? '')
+    const cookieStore = cookieStoreFromHeader(cookieHeader ?? '', { duplicatePrecedence: 'first' })
     if (isOptedOut(cookieStore, projectToken, options.consent)) {
         return
     }

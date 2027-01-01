@@ -468,6 +468,171 @@ describe('createPostHog().getPostHog', () => {
             expect(mockWithContext).not.toHaveBeenCalled()
         })
 
+        it('returns an opted-out proxy when the raw Cookie header has conflicting duplicate consent cookies in either order', async () => {
+            const phCookie = encodeURIComponent(JSON.stringify({ distinct_id: 'user_abc' }))
+            for (const [consentCookies, lastConsentValue] of [
+                ['__ph_opt_in_out_phc_test123=0; __ph_opt_in_out_phc_test123=1', '1'],
+                ['__ph_opt_in_out_phc_test123=1; __ph_opt_in_out_phc_test123=0', '0'],
+            ] as const) {
+                // Simulate Next.js collapsing duplicates last-wins in cookies()
+                ;(cookies as vi.Mock).mockResolvedValue(
+                    createMockCookies({
+                        ph_phc_test123_posthog: JSON.stringify({ distinct_id: 'user_abc' }),
+                        __ph_opt_in_out_phc_test123: lastConsentValue,
+                    })
+                )
+                ;(headers as vi.Mock).mockResolvedValue(
+                    createMockHeaders({
+                        cookie: `ph_phc_test123_posthog=${phCookie}; ${consentCookies}`,
+                    })
+                )
+
+                const client = await createPostHog({ projectToken: 'phc_test123' }).getPostHog()
+                expect((client as any).optedOut).toBe(true)
+                client.capture({ distinctId: 'user_abc', event: 'should_not_send' })
+                expect(mockCapture).not.toHaveBeenCalled()
+                expect(mockWithContext).not.toHaveBeenCalled()
+            }
+        })
+
+        it('honors in-request cookie mutations on cookies() over stale incoming Cookie header values', async () => {
+            // 1. Incoming header had opt-out '0', but a Server Action/Route Handler opted in via cookies().set(..., '1')
+            ;(cookies as vi.Mock).mockResolvedValue(
+                createMockCookies({
+                    ph_phc_test123_posthog: JSON.stringify({ distinct_id: 'user_abc' }),
+                    __ph_opt_in_out_phc_test123: '1',
+                })
+            )
+            ;(headers as vi.Mock).mockResolvedValue(
+                createMockHeaders({
+                    cookie: `ph_phc_test123_posthog=${encodeURIComponent(JSON.stringify({ distinct_id: 'user_abc' }))}; __ph_opt_in_out_phc_test123=0`,
+                })
+            )
+
+            const optedInClient = await createPostHog({ projectToken: 'phc_test123' }).getPostHog()
+            expect((optedInClient as any).optedOut).toBeUndefined()
+            optedInClient.capture({ event: 'after_opt_in' })
+            expect(mockWithContext).toHaveBeenCalledWith(
+                expect.objectContaining({ distinctId: 'user_abc' }),
+                expect.any(Function)
+            )
+
+            // 2. Incoming header had corrupt identity cookie, and middleware replaced it via x-middleware-set-cookie
+            mockWithContext.mockClear()
+            ;(cookies as vi.Mock).mockResolvedValue(
+                createMockCookies({
+                    ph_phc_test123_posthog: JSON.stringify({
+                        distinct_id: 'recovered_user',
+                        $device_id: 'recovered_dev',
+                    }),
+                })
+            )
+            ;(headers as vi.Mock).mockResolvedValue(
+                createMockHeaders({
+                    cookie: 'ph_phc_test123_posthog=not-valid-json',
+                })
+            )
+
+            const recoveredClient = await createPostHog({ projectToken: 'phc_test123' }).getPostHog()
+            recoveredClient.capture({ event: 'after_recovery' })
+            expect(mockWithContext).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    distinctId: 'recovered_user',
+                    properties: { $device_id: 'recovered_dev' },
+                }),
+                expect.any(Function)
+            )
+
+            // 3. Incoming header had opt-out '0', and a Server Action deleted it via cookies().delete(...)
+            mockWithContext.mockClear()
+            ;(cookies as vi.Mock).mockResolvedValue(
+                createMockCookies({
+                    ph_phc_test123_posthog: JSON.stringify({ distinct_id: 'user_abc' }),
+                })
+            )
+            ;(headers as vi.Mock).mockResolvedValue(
+                createMockHeaders({
+                    cookie: `ph_phc_test123_posthog=${encodeURIComponent(JSON.stringify({ distinct_id: 'user_abc' }))}; __ph_opt_in_out_phc_test123=0`,
+                })
+            )
+
+            const afterDeleteClient = await createPostHog({ projectToken: 'phc_test123' }).getPostHog()
+            expect((afterDeleteClient as any).optedOut).toBeUndefined()
+            afterDeleteClient.capture({ event: 'after_delete' })
+            expect(mockWithContext).toHaveBeenCalledWith(
+                expect.objectContaining({ distinctId: 'user_abc' }),
+                expect.any(Function)
+            )
+        })
+
+        it('still fails closed when trailing malformed consent segments cause Next.js RequestCookies to differ from cookieStoreFromHeader', async () => {
+            const phCookie = encodeURIComponent(JSON.stringify({ distinct_id: 'user_abc' }))
+            for (const [consentCookies, nextCollapsedValue] of [
+                // @edge-runtime/cookies parses a bare token without '=' as 'true'
+                ['__ph_opt_in_out_phc_test123=0; __ph_opt_in_out_phc_test123', 'true'],
+                // @edge-runtime/cookies skips pairs whose decodeURIComponent throws and keeps the prior '1'
+                ['__ph_opt_in_out_phc_test123=0; __ph_opt_in_out_phc_test123=1; __ph_opt_in_out_phc_test123=%gg', '1'],
+            ] as const) {
+                ;(cookies as vi.Mock).mockResolvedValue(
+                    createMockCookies({
+                        ph_phc_test123_posthog: JSON.stringify({ distinct_id: 'user_abc' }),
+                        __ph_opt_in_out_phc_test123: nextCollapsedValue,
+                    })
+                )
+                ;(headers as vi.Mock).mockResolvedValue(
+                    createMockHeaders({
+                        cookie: `ph_phc_test123_posthog=${phCookie}; ${consentCookies}`,
+                    })
+                )
+
+                const client = await createPostHog({ projectToken: 'phc_test123' }).getPostHog()
+                expect((client as any).optedOut).toBe(true)
+                client.capture({ distinctId: 'user_abc', event: 'should_not_send' })
+                expect(mockCapture).not.toHaveBeenCalled()
+                expect(mockWithContext).not.toHaveBeenCalled()
+            }
+        })
+
+        it('uses the first duplicate identity cookie from the raw Cookie header and falls back to cookies() for middleware-seeded cookies', async () => {
+            const first = encodeURIComponent(JSON.stringify({ distinct_id: 'first_user', $device_id: 'first_device' }))
+            const second = encodeURIComponent(
+                JSON.stringify({ distinct_id: 'second_user', $device_id: 'second_device' })
+            )
+            ;(cookies as vi.Mock).mockResolvedValue(
+                createMockCookies({
+                    ph_phc_test123_posthog: JSON.stringify({ distinct_id: 'second_user', $device_id: 'second_device' }),
+                })
+            )
+            ;(headers as vi.Mock).mockResolvedValue(
+                createMockHeaders({
+                    cookie: `ph_phc_test123_posthog=${first}; ph_phc_test123_posthog=${second}`,
+                })
+            )
+
+            const client = await createPostHog({ projectToken: 'phc_test123' }).getPostHog()
+            client.capture({ event: 'test_event' })
+            expect(mockWithContext).toHaveBeenCalledWith(
+                expect.objectContaining({ distinctId: 'first_user', properties: { $device_id: 'first_device' } }),
+                expect.any(Function)
+            )
+
+            mockWithContext.mockClear()
+            // Incoming header has unrelated cookies only; middleware seeded the PostHog cookie into cookies()
+            ;(cookies as vi.Mock).mockResolvedValue(
+                createMockCookies({
+                    ph_phc_test123_posthog: JSON.stringify({ distinct_id: 'seeded_user', $device_id: 'seeded_device' }),
+                })
+            )
+            ;(headers as vi.Mock).mockResolvedValue(createMockHeaders({ cookie: 'theme=dark' }))
+
+            const seededClient = await createPostHog({ projectToken: 'phc_test123' }).getPostHog()
+            seededClient.capture({ event: 'test_event' })
+            expect(mockWithContext).toHaveBeenCalledWith(
+                expect.objectContaining({ distinctId: 'seeded_user', properties: { $device_id: 'seeded_device' } }),
+                expect.any(Function)
+            )
+        })
+
         it('evaluates flags for explicit distinctId on opted-out proxy without sending $feature_flag_called events', async () => {
             const { createOptedOutPostHogProxy } = await import('../src/server/getPostHog')
             const { PostHog } = await vi.importActual<typeof import('posthog-node')>('posthog-node')

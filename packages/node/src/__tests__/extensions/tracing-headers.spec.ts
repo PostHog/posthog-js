@@ -194,11 +194,14 @@ describe('tracing headers', () => {
 
     it.each([
       ['0', '1', false, false],
-      ['1', '0', true, true],
+      ['1', '0', false, false],
+      ['1', '0', true, false],
+      ['1', '1', true, true],
       ['', '1', true, false],
+      ['1', '', true, false],
       ['unexpected', '1', true, false],
     ])(
-      'uses the first duplicate consent value %j before %j with opt-out default %s',
+      'fails closed on conflicting duplicate consent values %j and %j with opt-out default %s',
       (first, second, optOutCapturingByDefault, linked) => {
         const cookie = `${cookieFor({ distinct_id: 'user', $sesid: [now, 'session', now] })}; __ph_opt_in_out_token=${first}; __ph_opt_in_out_token=${second}`
         expect(getPostHogCookieValues(cookie, 'token', now, 30 * minute, optOutCapturingByDefault)).toEqual(
@@ -230,10 +233,47 @@ describe('tracing headers', () => {
       })
     })
 
+    it('uses the first duplicate PostHog cookie', () => {
+      const first = cookieFor({
+        distinct_id: 'first-user',
+        $user_state: 'identified',
+        $sesid: [now, 'first-session', now],
+      })
+      const second = cookieFor({
+        distinct_id: 'second-user',
+        $user_state: 'identified',
+        $sesid: [now, 'second-session', now],
+      })
+      expect(getPostHogCookieValues(`${first}; ${second}`, 'token', now)).toEqual({
+        distinctId: 'first-user',
+        sessionId: 'first-session',
+      })
+    })
+
     it.each([
       ['no consent cookie', '', false, false],
       ['an opt-out', '__ph_opt_in_out_token=0', false, true],
       ['an opt-in', '__ph_opt_in_out_token=1', false, false],
+      ['duplicate consent with opt-out first', '__ph_opt_in_out_token=0; __ph_opt_in_out_token=1', false, true],
+      [
+        'duplicate consent with opt-in first and opt-out second',
+        '__ph_opt_in_out_token=1; __ph_opt_in_out_token=0',
+        false,
+        true,
+      ],
+      [
+        'duplicate consent with opt-in first and opt-out second when opt-out is the default',
+        '__ph_opt_in_out_token=1; __ph_opt_in_out_token=0',
+        true,
+        true,
+      ],
+      ['unanimous duplicate opt-in', '__ph_opt_in_out_token=1; __ph_opt_in_out_token=1', true, false],
+      [
+        'duplicate consent with empty value first when opt-out is the default',
+        '__ph_opt_in_out_token=; __ph_opt_in_out_token=1',
+        true,
+        true,
+      ],
       ['no consent cookie when opt-out is the default', '', true, true],
       ['an opt-in when opt-out is the default', '__ph_opt_in_out_token=1', true, false],
       ['no Cookie header', undefined, false, false],

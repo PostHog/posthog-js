@@ -1,5 +1,5 @@
 import type { IncomingHttpHeaders } from 'node:http'
-import { cookieStoreFromHeader, getConsentCookieName, getPostHogCookieName, isNoLike, isYesLike } from '@posthog/core'
+import { cookieStoreFromHeader, getPostHogCookieName, isOptedOut } from '@posthog/core'
 
 const TRACING_HEADER_MAX_LENGTH = 1000
 // posthog-js defaults. The browser starts a new session after this much inactivity or session length.
@@ -110,7 +110,7 @@ export function getPostHogCookieValues(
     if (typeof cookieHeader !== 'string') {
       return {}
     }
-    const cookies = readCookieStore(cookieHeader)
+    const cookies = cookieStoreFromHeader(cookieHeader, { duplicatePrecedence: 'first' })
     const raw = cookies.get(getPostHogCookieName(apiKey))?.value
     if (!raw || isOptedOutByCookie(cookies, apiKey, optOutCapturingByDefault)) {
       return {}
@@ -146,18 +146,12 @@ export function getPostHogCookieValues(
   }
 }
 
-function readCookieStore(cookieHeader: string): ReturnType<typeof cookieStoreFromHeader> {
-  // The adapter keeps the last duplicate, while the browser reads the first.
-  return cookieStoreFromHeader(cookieHeader.split(';').reverse().join(';'))
-}
-
 function isOptedOutByCookie(
   cookies: ReturnType<typeof cookieStoreFromHeader>,
   apiKey: string,
   optOutCapturingByDefault: boolean
 ): boolean {
-  const consent = cookies.get(getConsentCookieName(apiKey))?.value ?? ''
-  return isNoLike(consent) || (optOutCapturingByDefault && !isYesLike(consent))
+  return isOptedOut(cookies, apiKey, { opt_out_capturing_by_default: optOutCapturingByDefault })
 }
 
 /**
@@ -172,7 +166,11 @@ export function isPostHogCookieOptedOut(
   try {
     // A request without a Cookie header has no consent cookie either.
     const header = typeof cookieHeader === 'string' ? cookieHeader : ''
-    return isOptedOutByCookie(readCookieStore(header), apiKey, optOutCapturingByDefault)
+    return isOptedOutByCookie(
+      cookieStoreFromHeader(header, { duplicatePrecedence: 'first' }),
+      apiKey,
+      optOutCapturingByDefault
+    )
   } catch {
     return false
   }

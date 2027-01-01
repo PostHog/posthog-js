@@ -3444,15 +3444,20 @@ Converts cookie state into PostHog properties (e.g. `$session_id`, `$device_id`)
 
 ### `cookieStoreFromHeader`
 
-> **cookieStoreFromHeader**(`cookieHeader`): `CookieStore`
+> **cookieStoreFromHeader**(`cookieHeader`, `options?`): `CookieStore`
 
 Adapts a raw `Cookie` header string into a CookieStore.
+
+Pass `{ duplicatePrecedence: 'first' }` to match RFC 6265 §5.4 and browser
+`document.cookie` ordering (more-specific paths first). Omit `options` or pass
+`{ duplicatePrecedence: 'last' }` for the legacy last-wins behavior.
 
 #### Parameters
 
 | Parameter | Type |
 | ------ | ------ |
 | `cookieHeader` | `string` |
+| `options?` | `CookieStoreFromHeaderOptions` |
 
 #### Returns
 
@@ -4040,6 +4045,30 @@ Minimal cookie-reading interface compatible with Next.js `cookies()`,
 ###### Returns
 
 \{ `value`: `string`; \} \| `undefined`
+
+##### getAll()?
+
+> `optional` **getAll**(`name`): readonly `object`[]
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `name` | `string` |
+
+###### Returns
+
+readonly `object`[]
+
+### `CookieStoreFromHeaderOptions`
+
+Options for cookieStoreFromHeader.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-duplicateprecedence"></a> `duplicatePrecedence?` | `"first"` \| `"last"` | Which value `get()` returns when the same cookie name appears more than once in a `Cookie` header. - `'first'` matches RFC 6265 §5.4 and browser `document.cookie` ordering, where more-specific paths appear first. - `'last'` preserves the existing last-wins default for backwards compatibility. `getAll()` always returns every occurrence in header order regardless of this setting. **Default** `'last'` |
 
 ### `EmailReactRenderer`
 
