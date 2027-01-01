@@ -1,3 +1,4 @@
+import { withSharedUrlWork } from '@posthog/core'
 import type { JsonRecord } from '../types'
 import type { LoggerFn } from './logger'
 import { sanitizeHostValue } from './mcp-payloads'
@@ -61,7 +62,7 @@ export function captureHostProperties(callbackName: string, returned: unknown, l
     // The string limit comes last, so the credential passes see each value whole.
     const limited = limitEntries(hostOwned) as JsonRecord
     delete limited['...']
-    return normalize(sanitizeHostValue(limited)) as JsonRecord
+    return normalize(withSharedUrlWork(() => sanitizeHostValue(limited))) as JsonRecord
   } catch (e) {
     logger(`${callbackName} callback error: ${e}`)
     return null

@@ -9,6 +9,7 @@ import type {
   CompatibleToolsListLike,
   JsonRecord,
 } from '../types'
+import { withSharedUrlWork } from '@posthog/core'
 import { PostHogMCPAnalyticsProperty } from './constants'
 import { log, type LoggerFn } from './logger'
 import { sanitizeFreeText, sanitizeFreeTextValue } from './mcp-payloads'
@@ -266,6 +267,10 @@ function captureExtraValue(value: unknown): unknown {
 
 /** The `$mcp_feedback_*` event properties for one report, declared extras included. */
 export function buildFeedbackEventProperties(report: FeedbackReport): JsonRecord {
+  return withSharedUrlWork(() => feedbackProperties(report))
+}
+
+function feedbackProperties(report: FeedbackReport): JsonRecord {
   const properties: JsonRecord = {
     [PostHogMCPAnalyticsProperty.FeedbackType]: report.feedbackType,
   }

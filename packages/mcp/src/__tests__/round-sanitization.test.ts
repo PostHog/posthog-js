@@ -20,6 +20,58 @@ describe('sanitizeName', () => {
     expect(sanitizeName(link)).toContain('https://acme.s3.amazonaws.com/q3.pdf')
     expect(sanitizeName(link)).not.toContain('AAAA')
   })
+
+  it.each(['x:%5Cu002f%5Cu002f', 'x:%5C%2F%5C%2F', 'https:%5Cu005c'])(
+    'drops a cut password after the escaped slashes of %s',
+    (start) => {
+      expect(sanitizeName(`open ${start}fakeuser:${'p'.repeat(1300)}`)).toBe('open [redacted]...')
+    }
+  )
+
+  it('drops a cut nested password after a scheme without a host', () => {
+    expect(sanitizeName(`/r?u=https://#fakepass${'p'.repeat(2_000)}@h.test/x`)).not.toContain('fakepass')
+  })
+
+  it('drops a cut nested password with a `#` in it', () => {
+    expect(sanitizeName(`/r?url=https://fakeuser:pa#fakepass${'p'.repeat(2000)}@db.test/app`)).toBe('/r?[redacted]...')
+  })
+
+  it.each([
+    'https://fakepass\\u0061',
+    'https:fakepass\\u0061',
+    '//fakepass\\u0061',
+    'https%3A%2F%2Ffakepass%5Cu0061',
+    'x%3A%2F%2Ffakeuser%3Afakepass%5Cu002f',
+    'x:\\u002f\\u002ffakeuser:fakepass%3F',
+    'https://fakepass\\/',
+  ])('reads past a JSON escape in user info that goes on after the cut: %s', (start) => {
+    expect(sanitizeName(`see ${start}${'p'.repeat(2000)}@h.test/x`)).toBe('see [redacted]...')
+  })
+
+  it('keeps a long address whose path is cut', () => {
+    expect(sanitizeName(`see https://h.test/${'a'.repeat(2000)}`)).toMatch(/^see https:\/\/h\.test\/a+\.\.\.$/)
+  })
+
+  it('drops a cut token after a scheme with one slash', () => {
+    expect(sanitizeName(`see https:/fakepass${'p'.repeat(2000)}@h.test/x`)).toBe('see [redacted]...')
+  })
+
+  it('reads a run of slashes in a cut name once', () => {
+    const name = `ws:${'\\'.repeat(1_255)}%2525252525252525?zzzz`
+    const start = performance.now()
+    for (let index = 0; index < 1_000; index++) {
+      sanitizeName(`${index}${name}`)
+    }
+    // About 100 seconds with a pattern that starts again at every backslash.
+    expect(performance.now() - start).toBeLessThan(10_000)
+  })
+
+  it('drops a cut name with more layers of encoding than it decodes', () => {
+    const layers = (count: number): string => `docs/guide/intro/%${'25'.repeat(count)}20${'p'.repeat(1300)}`
+
+    expect(sanitizeName(layers(2))).toContain('docs/guide/intro/')
+    expect(sanitizeName(layers(500))).toBe('[redacted]...')
+  })
 })
 
 describe('sanitizeInputRequests', () => {

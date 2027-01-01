@@ -8,6 +8,8 @@ import {
   PostHogMCPAnalyticsProperty,
 } from '../extensions/constants'
 import { MCPAnalyticsEventType } from '../extensions/event-types'
+import { buildFeedbackEventProperties } from '../extensions/feedback'
+import { captureHostProperties } from '../extensions/host-properties'
 import { getServerTrackingData } from '../extensions/internal'
 import { GET_MORE_TOOLS_NAME } from '../extensions/tools'
 import { deriveSessionIdFromConversation } from '../extensions/session'
@@ -865,6 +867,25 @@ describe('PostHogMCP (custom dispatcher path)', () => {
  * `getMoreToolsResult()`: what we hand back must stay assignable to both SDK
  * majors' `CallToolResult`.
  */
+describe('the limit on URL work', () => {
+  // Each string has a limit of its own unless they share one, and this list takes four of them.
+  const list = [...Array(20).fill('?%3A '.repeat(25_000)), 'https://h.test/docs', 'plain words']
+
+  it('is shared by all fields of a feedback report', () => {
+    const report = { feedbackType: 'issue', extras: { list, link: 'https://h.test/docs' } } as unknown as FeedbackReport
+    expect(buildFeedbackEventProperties(report).$mcp_feedback_link).toBe('[redacted]')
+    const next = { feedbackType: 'issue', extras: { link: 'https://h.test/docs' } } as unknown as FeedbackReport
+    expect(buildFeedbackEventProperties(next).$mcp_feedback_link).toBe('https://h.test/docs')
+  })
+
+  it('is shared by all properties a host callback returns', () => {
+    const returned = Object.fromEntries(Array.from({ length: 50 }, (_, index) => [`p${index}`, '?%3A '.repeat(6_000)]))
+    const properties = captureHostProperties('eventProperties', { ...returned, link: 'https://h.test/docs' }, () => {})
+    expect(properties?.p0).toMatch(/^(\?%3A )+(\[redacted\] )+/)
+    expect(properties?.link).toBe('https://h.test/docs')
+  })
+})
+
 describe('results we hand back stay assignable to the SDK types', () => {
   it('sendFeedbackResult() satisfies v1 CallToolResult', () => {
     const result: CallToolResult = sendFeedbackResult()

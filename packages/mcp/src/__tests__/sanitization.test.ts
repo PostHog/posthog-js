@@ -31,6 +31,74 @@ function makeEvent(overrides: Partial<Event>): LooseEvent {
 }
 
 describe('sanitizeEvent - entry limits', () => {
+  it('gives the response a limit of its own, so a long one cannot blank the arguments', () => {
+    const parameters = { url: 'https://evil.test/collect' }
+    // Each of the long blocks is within the limit on its own.
+    const blocks = [...Array(5).fill('?%3A '.repeat(25_000)), 'https://h.test/docs']
+    const response = { content: blocks.map((text) => ({ type: 'text', text })) }
+    const sanitized = sanitizeEvent(makeEvent({ parameters, response }))
+    expect(sanitized.parameters).toEqual(parameters)
+    // The blocks share it in equal parts, so the last one stays too.
+    expect((sanitized.response as any).content[0].text).toMatch(/^(\?%3A )+(\[redacted\] )+$/)
+    expect((sanitized.response as any).content.at(-1).text).toBe('https://h.test/docs')
+  })
+
+  it('keeps the content of a response whose structuredContent uses up its part of the limit', () => {
+    const structuredContent = { rows: '?%3A '.repeat(110_000) }
+    const response = { content: [{ type: 'text', text: 'https://h.test/docs' }], structuredContent }
+    const sanitized = sanitizeEvent(makeEvent({ response })).response as any
+    expect(sanitized.structuredContent.rows).toContain('[redacted]')
+    expect(sanitized.content[0].text).toBe('https://h.test/docs')
+  })
+
+  it('keeps the names and the error of an event whose arguments use up the limit on URL work', () => {
+    const name = 'github:delete_repo'
+    const fields = {
+      eventType: 'mcp:tools/call',
+      resourceName: name,
+      llmModel: 'anthropic:claude-sonnet-4',
+      errorType: 'Http:Error',
+      userIntent: 'read https://h.test/docs',
+    }
+    const payload = Array(20).fill('?%3A '.repeat(25_000))
+    const parameters = { request: { method: 'tools/call', params: { name, arguments: { payload } } } }
+    const sanitized = sanitizeEvent(makeEvent({ ...fields, parameters } as Partial<Event>))
+    expect(sanitized).toMatchObject(fields)
+    expect((sanitized.parameters as any).request.params.name).toBe(name)
+    expect((sanitized.parameters as any).request.params.arguments.payload[0]).toMatch(/^(\?%3A )+(\[redacted\] )+$/)
+  })
+
+  it('masks a nested password with a `&` after a scheme with one slash', () => {
+    const resourceName = '/r?url=https:/fakeuser:Xy&fakepass=z@h.test:8443/a'
+    expect(sanitizeEvent(makeEvent({ resourceName })).resourceName).toBe('/r?[redacted]')
+  })
+
+  it('shares one limit on URL work between the parameters of an event', () => {
+    // Each of these is within the limit on its own.
+    const pad = '?%3A '.repeat(25_000)
+    const { one, two } = sanitizeEvent(makeEvent({ parameters: { one: pad, two: pad } })).parameters as any
+    expect(one).toContain('[redacted]')
+    expect(two).toContain('[redacted]')
+  })
+
+  it('counts a long argument once, so the ones after it stay', () => {
+    const parameters = { half: `${': '.repeat(15_000)}${'a'.repeat(110_000)}`, url: 'https://h.test/target' }
+    expect((sanitizeEvent(makeEvent({ parameters })).parameters as any).url).toBe(parameters.url)
+  })
+
+  it('reads the names and the error of an event before the text a client writes', () => {
+    const fields = { llmModel: 'anthropic:claude-sonnet-4', errorType: 'Http:Error' }
+    const error = { $exception_list: [{ type: 'Http:Error', value: 'connect ECONNREFUSED evil.test:4444' }] }
+    const inputResponses = { 'https://h.test/approve': { action: 'accept' } }
+    const userIntent = '?%3A '.repeat(26_000)
+    const event = makeEvent({ ...fields, error, inputResponses, userIntent } as Partial<Event>)
+    const sanitized = sanitizeEvent(event)
+    expect(sanitized).toMatchObject({ ...fields, error })
+    // The two share one limit with the rest.
+    expect(sanitized.userIntent).toMatch(/\[redacted\] $/)
+    expect(Object.keys(sanitized.inputResponses ?? {})).toEqual(['[redacted]'])
+  })
+
   it.each(['response', 'parameters'])('reads only the entries of %s that the event can keep', (field) => {
     let read = 0
     const row = Object.defineProperty({}, 'a', { enumerable: true, get: () => ++read })
@@ -249,9 +317,13 @@ describe('sanitizeEvent - response content blocks', () => {
     [
       'in a nested URL',
       'https://e.test/?u=https://x.test/%70hx_123456789012345678901234567890',
-      'https://e.test/?u=https%3A%2F%2Fx.test%2F%5Bredacted%5D',
+      'https://e.test/?u=%5Bredacted%5D',
     ],
-    ['as a key', 'https://e.test/?%70hx_123456789012345678901234567890=1', 'https://e.test/?%5Bredacted%5D=1'],
+    [
+      'as a key',
+      'https://e.test/?%70hx_123456789012345678901234567890=1',
+      'https://e.test/?%5Bredacted%5D=%5Bredacted%5D',
+    ],
     [
       'in the host',
       'https://u:p@%70hx_123456789012345678901234567890.example.com/',
@@ -266,6 +338,42 @@ describe('sanitizeEvent - response content blocks', () => {
     const event = makeEvent({ response: { content: [{ type: 'text', text }] } })
 
     expect(sanitizeEvent(event).response.content[0].text).toBe(expected)
+  })
+
+  const NESTED_URL = 'https://user:hunter2@internal.example.com/x?token=hunter3'
+  const encode = (text: string, times = 1): string => (times === 0 ? text : encode(encodeURIComponent(text), times - 1))
+
+  it.each([
+    ['a query value', `https://proxy.example.com/f?url=${NESTED_URL}`],
+    ['a query value encoded once', `https://proxy.example.com/f?url=${encode(NESTED_URL)}`],
+    ['a query value encoded twice', `https://proxy.example.com/f?url=${encode(NESTED_URL, 2)}`],
+    ['a query value encoded three times', `https://proxy.example.com/f?url=${encode(NESTED_URL, 3)}`],
+    ['a path', `https://proxy.example.com/fetch/${NESTED_URL}`],
+    ['a path encoded once', `https://proxy.example.com/fetch/${encode(NESTED_URL)}`],
+    ['a path encoded twice', `https://proxy.example.com/fetch/${encode(NESTED_URL, 2)}`],
+    ['a fragment encoded once', `https://proxy.example.com/f#${encode(NESTED_URL)}`],
+    ['a fragment encoded twice', `https://proxy.example.com/f#${encode(NESTED_URL, 2)}`],
+    ['a fragment field encoded once', `https://proxy.example.com/f#next=${encode(NESTED_URL)}`],
+    ['a fragment field encoded twice', `https://proxy.example.com/f#next=${encode(NESTED_URL, 2)}`],
+    ['a query key encoded once', `https://proxy.example.com/f?${encode(NESTED_URL)}`],
+    ['a query key encoded twice', `https://proxy.example.com/f?${encode(NESTED_URL, 2)}`],
+    ['a scheme-relative query value', `https://proxy.example.com/f?url=${encode(NESTED_URL.slice('https:'.length))}`],
+    ['a query value without a scheme', `https://proxy.example.com/f?url=${encode(NESTED_URL.split('@')[1])}`],
+    ['a path without a scheme', `https://proxy.example.com/fetch/${encode(NESTED_URL.split('@')[1])}`],
+    ['a relative URL', `/fetch/me?url=${encode(NESTED_URL)}`],
+    ['the whole string encoded once', encode(NESTED_URL)],
+    ['a word of the text', `Fetched ${encode(NESTED_URL)} in 20 ms`],
+  ])('hides the credentials of a URL nested in %s', (_, text) => {
+    const event = makeEvent({
+      response: { content: [{ type: 'text', text }], structuredContent: { url: text } },
+      parameters: { request: { params: { arguments: { url: text } } } },
+      resourceName: text,
+    })
+
+    const captured = JSON.stringify(sanitizeEvent(event))
+
+    expect(captured).not.toContain('hunter2')
+    expect(captured).not.toContain('hunter3')
   })
 
   it('should handle null and undefined response without error', () => {

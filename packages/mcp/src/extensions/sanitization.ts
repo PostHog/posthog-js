@@ -3,6 +3,7 @@
 // Copyright (c) 2025 AgentCat, Inc. (formerly MCPcat)
 // Licensed under the MIT License: https://github.com/agentcathq/agentcat-typescript-sdk/blob/main/LICENSE
 
+import { withSharedUrlWork } from '@posthog/core'
 import type { ErrorProperties, Event, McpEvent } from '../types'
 import { MCPAnalyticsEventType } from './event-types'
 import { sanitizeCapturedValue, sanitizeFreeText, sanitizeNameText, sanitizeParameters } from './mcp-payloads'
@@ -25,15 +26,20 @@ function isRecord(value: unknown): value is SanitizedRecord {
  * It should run after customer redaction in the event pipeline.
  */
 export function sanitizeEvent<T extends Event | McpEvent>(event: T): T {
+  const sanitized = withSharedUrlWork(() => sanitizeEventFields(event))
+  // These two are as long as a client or a server likes. With limits of their own, neither
+  // can blank the other, or the names and the error of the event.
+  if (event.parameters != null) {
+    sanitized.parameters = withSharedUrlWork(() => sanitizeParameters(limitEntries(event.parameters)))
+  }
+  if (event.response != null) {
+    sanitized.response = withSharedUrlWork(() => sanitizeResponse(limitEntries(event.response)))
+  }
+  return sanitized
+}
+
+function sanitizeEventFields<T extends Event | McpEvent>(event: T): T {
   const result = { ...event }
-
-  if (result.response != null) {
-    result.response = sanitizeResponse(limitEntries(result.response))
-  }
-
-  if (result.parameters != null) {
-    result.parameters = sanitizeParameters(limitEntries(result.parameters))
-  }
 
   // Every event type, not just `resources/read`: the `$exception` sibling
   // carries the same name, and a tool or prompt name is free text an
@@ -50,23 +56,8 @@ export function sanitizeEvent<T extends Event | McpEvent>(event: T): T {
     result.inputRequests = sanitizeInputRequests(result.inputRequests)
   }
 
-  if (result.inputResponses != null) {
-    result.inputResponses = sanitizeInputResponses(result.inputResponses)
-  }
-
   if (result.inputRequestMethods != null) {
     result.inputRequestMethods = result.inputRequestMethods.map(sanitizeName)
-  }
-
-  // The intent comes straight from an agent-narrated `context` string, so it can
-  // contain a secret the LLM read aloud or personal data it narrated about the
-  // user. `sanitizeFreeText` adds structured PII redaction (emails, phone numbers,
-  // IPs, cards, SSNs) to the passes every captured value gets, in the one order
-  // that works — see its doc comment. PII redaction is scoped to the intent only:
-  // structured tool parameters and responses often hold the same shapes as
-  // legitimate data.
-  if (result.userIntent != null) {
-    result.userIntent = sanitizeFreeText(result.userIntent)
   }
 
   if (result.llmModel != null) {
@@ -79,6 +70,22 @@ export function sanitizeEvent<T extends Event | McpEvent>(event: T): T {
 
   if (result.error != null) {
     result.error = sanitizeExceptionValues(result.error)
+  }
+
+  // Last, as a client writes these two and they can use up the limit on URL work.
+  // The intent comes straight from an agent-narrated `context` string, so it can
+  // contain a secret the LLM read aloud or personal data it narrated about the
+  // user. `sanitizeFreeText` adds structured PII redaction (emails, phone numbers,
+  // IPs, cards, SSNs) to the passes every captured value gets, in the one order
+  // that works — see its doc comment. PII redaction is scoped to the intent only:
+  // structured tool parameters and responses often hold the same shapes as
+  // legitimate data.
+  if (result.userIntent != null) {
+    result.userIntent = sanitizeFreeText(result.userIntent)
+  }
+
+  if (result.inputResponses != null) {
+    result.inputResponses = sanitizeInputResponses(result.inputResponses)
   }
 
   return result
@@ -111,8 +118,11 @@ function sanitizeExceptionValues(error: ErrorProperties): ErrorProperties {
 function sanitizeResponse(response: unknown): unknown {
   // Sanitize each kept block on its own, so the pass never scans the data of replaced blocks.
   if (isRecord(response) && Array.isArray(response.content)) {
-    const result = sanitizeCapturedValue({ ...response, content: [] }) as SanitizedRecord
-    result.content = response.content.map(sanitizeContentBlock)
+    // `structuredContent` often repeats the content, so each gets half of the limit.
+    const result = withSharedUrlWork(() => sanitizeCapturedValue({ ...response, content: [] }), 2) as SanitizedRecord
+    result.content = response.content.map((block, index, blocks) =>
+      withSharedUrlWork(() => sanitizeContentBlock(block), blocks.length - index)
+    )
     return result
   }
   return sanitizeCapturedValue(response)

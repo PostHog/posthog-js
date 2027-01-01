@@ -10,6 +10,7 @@ import {
   sanitizeFreeText as sanitizeCoreFreeText,
   sanitizeFreeTextValue as sanitizeCoreFreeTextValue,
   type TextSanitizationOptions,
+  withSharedUrlWork,
 } from '@posthog/core'
 import { redactJsonMembers } from './json-members'
 import { redactKnownSecrets } from './known-secrets'
@@ -67,25 +68,32 @@ export function sanitizeHostValue(value: unknown): unknown {
 
 function sanitizeWith(value: unknown, options: TextSanitizationOptions): unknown {
   if (Array.isArray(value)) {
-    return value.map((item) => sanitizeWith(item, options))
+    return value.map((item, index) => withSharedUrlWork(() => sanitizeWith(item, options), value.length - index))
   }
   if (!isRecord(value) || value instanceof Date) {
     return sanitizeCoreCapturedValue(value, options)
   }
-  const sanitized = Object.entries(value).map(([key, nested]) => [
-    key,
-    shouldRedactKey(key) ? REDACTED_VALUE : sanitizeWith(nested, options),
-  ])
-  return renameEntries(Object.fromEntries(sanitized), sanitizeName)
+  const entries = Object.entries(value)
+  const names = new Map<string, string>()
+  const sanitized = entries.map(([key, nested], index) =>
+    withSharedUrlWork(() => {
+      // The key first: a long value can use up the share of its entry.
+      names.set(key, sanitizeName(key))
+      return [key, shouldRedactKey(key) ? REDACTED_VALUE : sanitizeWith(nested, options)]
+    }, entries.length - index)
+  )
+  return renameEntries(Object.fromEntries(sanitized), (key) => names.get(key) as string)
 }
 
 /** Parameters as captured. The name of what was called is a name, not a value. */
 export function sanitizeParameters(parameters: unknown): unknown {
+  // The name first: long arguments can use up the limit on URL work.
+  const calledAs = calledName(parameters)
+  const name = calledAs === undefined ? undefined : sanitizeNameText(calledAs)
   const sanitized = sanitizeCapturedValue(parameters)
-  const name = calledName(parameters)
   const params = isRecord(sanitized) && isRecord(sanitized.request) ? sanitized.request.params : undefined
   if (name !== undefined && isRecord(params)) {
-    params.name = sanitizeNameText(name)
+    params.name = name
   }
   return sanitized
 }
@@ -104,7 +112,9 @@ function calledName(parameters: unknown): string | undefined {
  * call at those limits costs.
  */
 export function buildCapturedMcpParameters(request: unknown): JsonRecord {
-  return sanitizeParameters(limitEntries({ request: pickCapturedFields(request) })) as JsonRecord
+  return withSharedUrlWork(() =>
+    sanitizeParameters(limitEntries({ request: pickCapturedFields(request) }))
+  ) as JsonRecord
 }
 
 function pickCapturedFields(request: unknown): unknown {

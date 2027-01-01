@@ -18,10 +18,8 @@ const BASE64_DATA_URL = /^data:[^,\s]*;base64,/i
 /** The characters no URL contains, which end the word a credential is in. */
 const WORD_END = /[\s<>"]/
 const JWT_OPENING = 'eyJ'
-const OPEN_AUTHORITY = /:\/\/[^/?#]*$/
-/** A special scheme needs no `//`, and reads `\` as `/`. */
-const OPEN_SPECIAL_AUTHORITY = /(?:https?|wss?|ftp):[\\/]*[^\\/?#]*$/i
-
+/** Each layer costs one more pass over the word. */
+const MAX_ENCODING_DEPTH = 8
 function isRecord(value: unknown): value is JsonRecord {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
@@ -40,8 +38,10 @@ export function sanitizeName(name: string): string {
  * called `password` does not make the request under it a credential.
  */
 export function sanitizeInputRequests(requests: JsonRecord): JsonRecord {
+  // The names first: a long request can use up the limit on URL work.
+  const names = new Map(Object.keys(requests).map((key) => [key, sanitizeName(key)]))
   const sanitized = Object.entries(requests).map(([key, request]) => [key, sanitizeInputRequest(request)])
-  return renameEntries(Object.fromEntries(sanitized), sanitizeName)
+  return renameEntries(Object.fromEntries(sanitized), (key) => names.get(key) as string)
 }
 
 export function sanitizeInputResponses(responses: JsonRecord): JsonRecord {
@@ -116,8 +116,8 @@ function commonPrefix(left: string, right: string): string {
 /**
  * Where the word running off the end of `head` starts, when it starts inside what
  * is kept and opens a credential whose end the scan never reached: a URL's user
- * info, which only its `@` marks, or a JWT, which needs its second `.`. A URL in
- * a query is read once decoded, so the word is looked at decoded too.
+ * info, which only its `@` marks, or a JWT, which needs its second `.`. An
+ * encoded URL is read decoded, so the word is looked at decoded too.
  */
 function unfinishedCredentialStart(head: string, limit: number): number | undefined {
   let start = head.length
@@ -128,11 +128,56 @@ function unfinishedCredentialStart(head: string, limit: number): number | undefi
     return undefined
   }
   const word = head.slice(start)
-  const opens = (text: string): boolean => OPEN_AUTHORITY.test(text) || OPEN_SPECIAL_AUTHORITY.test(text)
-  return word.includes(JWT_OPENING) || opens(word) || opens(decodeLoosely(word)) ? start : undefined
+  return word.includes(JWT_OPENING) || opensAuthority(word) ? start : undefined
 }
 
-/** Decodes the escapes that are whole, so a cut inside one hides nothing before it. */
+/**
+ * Whether `word` ends inside an authority, read as JSON text and at any depth of its
+ * encoding. Every
+ * layer is looked at: a password's own `%3F` ends the authority one layer too
+ * deep. A word with more layers than anything real has counts as one that does.
+ */
+function opensAuthority(word: string): boolean {
+  let text = word
+  for (let depth = 0; depth < MAX_ENCODING_DEPTH; depth++) {
+    // Each layer as written too: a password's own `%5Cu002f` ends the authority only
+    // when both kinds of escape are read at once.
+    if (endsInAuthority(text) || endsInAuthority(decodeSlashes(text))) {
+      return true
+    }
+    const decoded = decodeLoosely(text)
+    if (decoded === text) {
+      return false
+    }
+    text = decoded
+  }
+  return true
+}
+
+/**
+ * Whether no `/`, `?` or `#` follows the last place an authority can start: at two slashes,
+ * or at a special scheme, which needs none. A backslash does not end one, because it can open
+ * a JSON escape that the scan cut in two. A pattern anchored at the end would try every
+ * slash of a long run.
+ */
+function endsInAuthority(text: string): boolean {
+  let start = Math.max(...['/', '?', '#'].map((end) => text.lastIndexOf(end))) + 1
+  while (start > 0 && /[\\/]/.test(text[start - 1])) {
+    start--
+  }
+  const authority = text.slice(start)
+  return (
+    /[\\/]{2}|(?:https?|wss?|ftp):/i.test(authority) ||
+    /(?:https?|wss?|ftp):$/i.test(text.slice(Math.max(0, start - 'https:'.length), start))
+  )
+}
+
+/** Reads what JSON writes for a slash or a backslash. */
+function decodeSlashes(text: string): string {
+  return text.replace(/\\{1,8}(?:\/|u00(?:2f|5c))/gi, '/')
+}
+
+/** Decodes one layer of the escapes that are whole, so a cut inside one hides nothing before it. */
 function decodeLoosely(text: string): string {
   return text.replace(/%([0-7][0-9a-f])/gi, (_escape, hex: string) => String.fromCharCode(parseInt(hex, 16)))
 }
