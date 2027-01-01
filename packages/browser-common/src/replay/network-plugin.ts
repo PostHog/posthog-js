@@ -17,6 +17,7 @@ import type { IWindow, listenerHandler, RecordPlugin } from './rrweb-types'
 import type { CapturedNetworkRequest, Headers, InitiatorType } from '@posthog/types'
 import type { NetworkRecordOptions } from '../types/network-recording'
 import {
+    bodyTooLargeMarker,
     isArray,
     isBoolean,
     isFormData,
@@ -26,6 +27,7 @@ import {
     isString,
     isUndefined,
     isObject,
+    NEVER_RECORD_BODY_CONTENT_TYPES,
 } from '@posthog/core'
 import { isDocument } from '../utils/type-utils'
 import { createLogger } from '../utils/logger'
@@ -197,16 +199,7 @@ function isRequest(value: unknown): value is Request {
 
 // binary/asset bodies are large and useless for replay debugging (and capturing an image body
 // duplicates what the recording already shows), so we never record them even when recordBody is on
-export const NEVER_RECORD_BODY_CONTENT_TYPES = [
-    'image/',
-    'video/',
-    'audio/',
-    'font/',
-    'application/octet-stream',
-    'application/pdf',
-    'application/zip',
-    'application/wasm',
-]
+export { NEVER_RECORD_BODY_CONTENT_TYPES }
 
 export function shouldRecordBody({
     type,
@@ -219,7 +212,7 @@ export function shouldRecordBody({
     url: string | URL | RequestInfo
     recordBody: NetworkRecordOptions['recordBody']
 }) {
-    function matchesContentType(contentTypes: string[]) {
+    function matchesContentType(contentTypes: readonly string[]) {
         const contentTypeHeader = Object.keys(headers).find((key) => key.toLowerCase() === 'content-type')
         const contentType = contentTypeHeader && headers[contentTypeHeader]
         return contentTypes.some((ct) => contentType?.toLowerCase().includes(ct))
@@ -617,10 +610,6 @@ function bodyReadFailedMessage(reason: unknown): string {
     return `${BODY_READ_FAILED_MESSAGE}: ${reason}`
 }
 
-function bodyTooLargeMessage(limitBytes: number): string {
-    return `[SessionReplay] Body too large to record (> ${limitBytes} bytes)`
-}
-
 // when the body declares a content-length over the limit we can skip reading it entirely.
 // this trusts content-length the same way config.ts enforcePayloadSizeLimit does.
 // known accepted risk: for a compressed response content-length is the compressed size while the
@@ -646,7 +635,7 @@ export function _readBody(r: Request | Response, options: NetworkRecordOptions):
     const limitBytes = effectivePayloadLimitBytes(options)
     // skip the read for bodies the headers already tell us are over the limit
     if (_contentLengthExceedsLimit(r, limitBytes)) {
-        return Promise.resolve(bodyTooLargeMessage(limitBytes))
+        return Promise.resolve(bodyTooLargeMarker(limitBytes))
     }
     return _tryReadBodyStreaming(r, limitBytes)
 }
@@ -760,7 +749,7 @@ export function _tryReadBodyStreaming(r: Request | Response, limitBytes: number)
 
                     if (value) {
                         if (received + value.byteLength > limitBytes) {
-                            done(bodyTooLargeMessage(limitBytes))
+                            done(bodyTooLargeMarker(limitBytes))
                             return
                         }
                         received += value.byteLength

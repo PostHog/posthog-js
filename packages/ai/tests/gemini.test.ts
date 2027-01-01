@@ -417,6 +417,237 @@ describe.each(ENTRIES)('PostHogGemini (%s entry)', (entry) => {
     expect(captureArgs[0].properties['$ai_input_tokens']).toBe(55)
   })
 
+  test('does not count Google Search retrieval tokens as input tokens', async () => {
+    raw.models.generateContent = vi.fn().mockResolvedValue({
+      candidates: [
+        {
+          content: { parts: [{ text: 'Answer' }] },
+          finishReason: 'STOP',
+          groundingMetadata: { webSearchQueries: ['posthog llm analytics'] },
+        },
+      ],
+      usageMetadata: {
+        promptTokenCount: 15,
+        candidatesTokenCount: 8,
+        toolUsePromptTokenCount: 40,
+        totalTokenCount: 63,
+      },
+    })
+
+    await client.models.generateContent({
+      model: 'gemini-2.0-flash-001',
+      contents: 'Search the web',
+      posthogDistinctId: 'test-id',
+    })
+
+    const [captureArgs] = (mockPostHogClient.capture as vi.Mock).mock.calls
+    expect(captureArgs[0].properties['$ai_input_tokens']).toBe(15)
+    expect(captureArgs[0].properties['$ai_web_search_count']).toBe(1)
+    expect(captureArgs[0].properties['$ai_usage'].toolUsePromptTokenCount).toBe(40)
+  })
+
+  test('counts URL context tokens as input tokens when Google Search also ran', async () => {
+    raw.models.generateContent = vi.fn().mockResolvedValue({
+      candidates: [
+        {
+          content: { parts: [{ text: 'Answer' }] },
+          finishReason: 'STOP',
+          groundingMetadata: { webSearchQueries: ['posthog llm analytics'] },
+          urlContextMetadata: {
+            urlMetadata: [{ retrievedUrl: 'https://posthog.com', urlRetrievalStatus: 'URL_RETRIEVAL_STATUS_SUCCESS' }],
+          },
+        },
+      ],
+      usageMetadata: {
+        promptTokenCount: 15,
+        candidatesTokenCount: 8,
+        toolUsePromptTokenCount: 40,
+        totalTokenCount: 63,
+      },
+    })
+
+    await client.models.generateContent({
+      model: 'gemini-2.0-flash-001',
+      contents: 'Read https://posthog.com and search the web',
+      posthogDistinctId: 'test-id',
+    })
+
+    const [captureArgs] = (mockPostHogClient.capture as vi.Mock).mock.calls
+    expect(captureArgs[0].properties['$ai_input_tokens']).toBe(55)
+  })
+
+  test('does not count Google Search retrieval tokens when grounding arrives after usage in a stream', async () => {
+    raw.models.generateContentStream = mockGenerateContentStream([
+      {
+        text: 'Answer',
+        candidates: [{ content: { parts: [{ text: 'Answer' }] } }],
+        usageMetadata: {
+          promptTokenCount: 15,
+          candidatesTokenCount: 8,
+          toolUsePromptTokenCount: 40,
+          totalTokenCount: 63,
+        },
+      },
+      {
+        candidates: [
+          {
+            content: { parts: [] },
+            finishReason: 'STOP',
+            groundingMetadata: { webSearchQueries: ['posthog llm analytics'] },
+          },
+        ],
+      },
+    ])
+
+    const stream = await client.models.generateContentStream({
+      model: 'gemini-2.0-flash-001',
+      contents: 'Search the web',
+      posthogDistinctId: 'test-id',
+    })
+    for await (const _ of stream) {
+      // drain
+    }
+
+    const [captureArgs] = (mockPostHogClient.capture as vi.Mock).mock.calls
+    expect(captureArgs[0].properties['$ai_input_tokens']).toBe(15)
+  })
+
+  test.each([
+    ['web groundingChunks', { groundingChunks: [{ web: { uri: 'https://example.com', title: 'Example' } }] }],
+    ['imageSearchQueries', { imageSearchQueries: ['red fox'] }],
+    [
+      'image groundingChunks',
+      {
+        groundingChunks: [
+          {
+            image: {
+              sourceUri: 'https://example.com',
+              imageUri: 'https://example.com/a.jpg',
+              title: 'Fox',
+              domain: 'example.com',
+            },
+          },
+        ],
+      },
+    ],
+  ])('does not count Google Search retrieval tokens when Search shows up only as %s', async (_, groundingMetadata) => {
+    raw.models.generateContent = vi.fn().mockResolvedValue({
+      candidates: [{ content: { parts: [{ text: 'Answer' }] }, finishReason: 'STOP', groundingMetadata }],
+      usageMetadata: {
+        promptTokenCount: 15,
+        candidatesTokenCount: 8,
+        toolUsePromptTokenCount: 40,
+        totalTokenCount: 63,
+      },
+    })
+
+    await client.models.generateContent({ model: 'gemini-2.5-flash', contents: 'Search', posthogDistinctId: 'test-id' })
+
+    const [captureArgs] = (mockPostHogClient.capture as vi.Mock).mock.calls
+    expect(captureArgs[0].properties['$ai_input_tokens']).toBe(15)
+  })
+
+  test('still counts File Search retrievedContext tool-use tokens as input tokens', async () => {
+    raw.models.generateContent = vi.fn().mockResolvedValue({
+      candidates: [
+        {
+          content: { parts: [{ text: 'Answer' }] },
+          finishReason: 'STOP',
+          groundingMetadata: {
+            groundingChunks: [{ retrievedContext: { uri: 'fileSearchStores/1', title: 'doc.pdf', text: 'excerpt' } }],
+          },
+        },
+      ],
+      usageMetadata: {
+        promptTokenCount: 15,
+        candidatesTokenCount: 8,
+        toolUsePromptTokenCount: 40,
+        totalTokenCount: 63,
+      },
+    })
+
+    await client.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: 'Search files',
+      posthogDistinctId: 'test-id',
+    })
+
+    const [captureArgs] = (mockPostHogClient.capture as vi.Mock).mock.calls
+    expect(captureArgs[0].properties['$ai_input_tokens']).toBe(55)
+  })
+
+  test('counts tool-use prompt tokens as input tokens when Google Search and Code Execution both ran', async () => {
+    raw.models.generateContent = vi.fn().mockResolvedValue({
+      candidates: [
+        {
+          content: {
+            parts: [
+              { executableCode: { language: 'PYTHON', code: 'print(2 + 2)' } },
+              { codeExecutionResult: { outcome: 'OUTCOME_OK', output: '4\n' } },
+              { text: '4' },
+            ],
+          },
+          finishReason: 'STOP',
+          groundingMetadata: { webSearchQueries: ['current exchange rate'] },
+        },
+      ],
+      usageMetadata: {
+        promptTokenCount: 15,
+        candidatesTokenCount: 8,
+        toolUsePromptTokenCount: 40,
+        totalTokenCount: 63,
+      },
+    })
+
+    await client.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: 'Look up the rate and calculate',
+      posthogDistinctId: 'test-id',
+    })
+
+    const [captureArgs] = (mockPostHogClient.capture as vi.Mock).mock.calls
+    expect(captureArgs[0].properties['$ai_input_tokens']).toBe(55)
+  })
+
+  test('uses grounding metadata from a late chunk when a stream errors', async () => {
+    raw.models.generateContentStream = vi.fn().mockImplementation(() => {
+      return (async function* () {
+        yield {
+          text: 'Answer',
+          candidates: [{ content: { parts: [{ text: 'Answer' }] } }],
+          usageMetadata: {
+            promptTokenCount: 15,
+            candidatesTokenCount: 8,
+            toolUsePromptTokenCount: 40,
+            totalTokenCount: 63,
+          },
+        }
+        yield {
+          candidates: [{ content: { parts: [] }, groundingMetadata: { webSearchQueries: ['posthog llm analytics'] } }],
+        }
+        throw new Error('stream failed')
+      })()
+    })
+
+    const stream = await client.models.generateContentStream({
+      model: 'gemini-2.0-flash-001',
+      contents: 'Search the web',
+      posthogDistinctId: 'test-id',
+    })
+    await expect(
+      (async () => {
+        for await (const _ of stream) {
+          // drain
+        }
+      })()
+    ).rejects.toThrow('stream failed')
+
+    const [captureArgs] = (mockPostHogClient.capture as vi.Mock).mock.calls
+    expect(captureArgs[0].properties['$ai_input_tokens']).toBe(15)
+    expect(captureArgs[0].properties['$ai_web_search_count']).toBe(1)
+    expect(captureArgs[0].properties['$ai_is_error']).toBe(true)
+  })
+
   describe('streamed inline data output', () => {
     const imageChunk = (data: string) => ({
       candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data } }] } }],
@@ -496,6 +727,215 @@ describe.each(ENTRIES)('PostHogGemini (%s entry)', (entry) => {
       const properties = await streamProperties([imageChunk(base64Data), finalChunk])
 
       expect(properties['$ai_output_choices'][0].content[0].inline_data.data).toBe(base64Data)
+    })
+  })
+
+  describe('file, code execution and server-side tool parts', () => {
+    const dataUrl = `data:image/png;base64,${'A'.repeat(2000)}`
+    const partCases = [
+      {
+        name: 'a video file',
+        part: { fileData: { fileUri: 'https://files.example/abc', mimeType: 'video/mp4' } },
+        block: { type: 'video', file_data: { file_uri: 'https://files.example/abc', mime_type: 'video/mp4' } },
+      },
+      {
+        name: 'an audio file',
+        part: { fileData: { fileUri: 'https://files.example/abc', mimeType: 'audio/mp3' } },
+        block: { type: 'audio', file_data: { file_uri: 'https://files.example/abc', mime_type: 'audio/mp3' } },
+      },
+      {
+        name: 'an image file with an uppercase MIME type',
+        part: { fileData: { fileUri: 'https://files.example/abc', mimeType: 'IMAGE/PNG' } },
+        block: { type: 'image', file_data: { file_uri: 'https://files.example/abc', mime_type: 'IMAGE/PNG' } },
+      },
+      {
+        name: 'a file with a non-string MIME type',
+        part: { fileData: { fileUri: 'https://files.example/abc', mimeType: 123 } },
+        block: { type: 'file', file_data: { file_uri: 'https://files.example/abc', mime_type: 123 } },
+      },
+      {
+        name: 'a named PDF file',
+        part: { fileData: { fileUri: 'gs://bucket/report.pdf', mimeType: 'application/pdf', displayName: 'report' } },
+        block: {
+          type: 'file',
+          file_data: { file_uri: 'gs://bucket/report.pdf', mime_type: 'application/pdf', display_name: 'report' },
+        },
+      },
+      {
+        name: 'a file without a MIME type',
+        part: { fileData: { fileUri: 'https://www.youtube.com/watch?v=abc' } },
+        block: { type: 'file', file_data: { file_uri: 'https://www.youtube.com/watch?v=abc' } },
+      },
+      {
+        name: 'executable code',
+        part: { executableCode: { id: 'code_1', language: 'PYTHON', code: 'print(1 + 1)' } },
+        block: {
+          type: 'executable_code',
+          executable_code: { id: 'code_1', language: 'PYTHON', code: 'print(1 + 1)' },
+        },
+      },
+      {
+        name: 'a code execution result',
+        part: { codeExecutionResult: { id: 'code_1', outcome: 'OUTCOME_OK', output: '2\n' } },
+        block: {
+          type: 'code_execution_result',
+          code_execution_result: { id: 'code_1', outcome: 'OUTCOME_OK', output: '2\n' },
+        },
+      },
+      {
+        name: 'a server-side tool call',
+        part: { toolCall: { id: 'tool_1', toolType: 'GOOGLE_SEARCH_WEB', args: { maxResults: 3 } } },
+        block: {
+          type: 'tool_call',
+          tool_call: { id: 'tool_1', tool_type: 'GOOGLE_SEARCH_WEB', args: { maxResults: 3 } },
+        },
+      },
+      {
+        name: 'a server-side tool response',
+        part: { toolResponse: { id: 'tool_1', toolType: 'GOOGLE_SEARCH_WEB', response: { pageTitle: 'PostHog' } } },
+        block: {
+          type: 'tool_response',
+          tool_response: { id: 'tool_1', tool_type: 'GOOGLE_SEARCH_WEB', response: { pageTitle: 'PostHog' } },
+        },
+      },
+      {
+        name: 'a server-side tool call with only a type',
+        part: { toolCall: { toolType: 'URL_CONTEXT' } },
+        block: { type: 'tool_call', tool_call: { tool_type: 'URL_CONTEXT' } },
+      },
+      {
+        name: 'a server-side tool response with only a type',
+        part: { toolResponse: { toolType: 'URL_CONTEXT' } },
+        block: { type: 'tool_response', tool_response: { tool_type: 'URL_CONTEXT' } },
+      },
+      {
+        name: 'executable code next to undefined part kinds',
+        part: {
+          inlineData: undefined,
+          functionCall: undefined,
+          functionResponse: undefined,
+          executableCode: { language: 'PYTHON', code: 'print(2)' },
+        },
+        block: { type: 'executable_code', executable_code: { language: 'PYTHON', code: 'print(2)' } },
+      },
+    ]
+
+    const captureParts = async (method: 'generateContent' | 'generateContentStream', parts: any[], options = {}) => {
+      const response = { candidates: [{ content: { role: 'model', parts }, finishReason: 'STOP' }], usageMetadata: {} }
+      raw.models.generateContent = vi.fn().mockResolvedValue(response)
+      raw.models.generateContentStream = mockGenerateContentStream([response])
+      const params = {
+        model: 'gemini-2.5-flash',
+        contents: [{ role: 'user', parts }],
+        posthogDistinctId: 'test-id',
+        ...options,
+      } as any
+      if (method === 'generateContent') {
+        await client.models.generateContent(params)
+      } else {
+        for await (const _chunk of streamChunks(params)) {
+          // consume
+        }
+      }
+      return (mockPostHogClient.capture as vi.Mock).mock.calls[0][0].properties
+    }
+
+    describe.each(['generateContent', 'generateContentStream'] as const)('%s', (method) => {
+      test.each(partCases)('captures $name in the input and the output', async ({ part, block }) => {
+        const original = structuredClone(part)
+        const properties = await captureParts(method, [part])
+
+        expect(properties['$ai_input']).toStrictEqual([{ role: 'user', content: [block] }])
+        expect(properties['$ai_output_choices']).toStrictEqual([{ role: 'assistant', content: [block] }])
+        expect(part).toEqual(original)
+      })
+
+      test('redacts base64 media in code output unless full capture is on', async () => {
+        const parts = [{ codeExecutionResult: { outcome: 'OUTCOME_OK', output: dataUrl } }]
+        const redacted = await captureParts(method, parts)
+        expect(JSON.stringify(redacted)).not.toContain(dataUrl)
+        expect(JSON.stringify(redacted['$ai_output_choices'])).toContain('[base64 image/png redacted]')
+
+        ;(mockPostHogClient.capture as vi.Mock).mockClear()
+        ;(mockPostHogClient as PostHog & { enableFullAiCapture?: boolean }).enableFullAiCapture = true
+        const full = await captureParts(method, parts)
+        expect(full['$ai_input'][0].content[0].code_execution_result.output).toBe(dataUrl)
+        expect(full['$ai_output_choices'][0].content[0].code_execution_result.output).toBe(dataUrl)
+      })
+
+      test('captures none of the parts in privacy mode', async () => {
+        const properties = await captureParts(
+          method,
+          partCases.map(({ part }) => part),
+          { posthogPrivacyMode: true }
+        )
+        expect(properties['$ai_input']).toBeNull()
+        expect(properties['$ai_output_choices']).toBeNull()
+      })
+    })
+
+    describe('streamed part order', () => {
+      const code = { executableCode: { language: 'PYTHON', code: 'print(2+2)' } }
+      const result = { codeExecutionResult: { outcome: 'OUTCOME_OK', output: '4\n' } }
+      const codeBlock = { type: 'executable_code', executable_code: code.executableCode }
+      const resultBlock = { type: 'code_execution_result', code_execution_result: result.codeExecutionResult }
+
+      test.each([
+        {
+          name: 'text around code execution in separate chunks',
+          chunks: [
+            [{ text: 'Compu' }],
+            [{ text: 'ting...' }],
+            [code],
+            [result],
+            [{ text: 'Answer ' }],
+            [{ text: 'is 4.' }],
+          ],
+          content: [
+            { type: 'text', text: 'Computing...' },
+            codeBlock,
+            resultBlock,
+            { type: 'text', text: 'Answer is 4.' },
+          ],
+        },
+        {
+          name: 'text after code in one chunk',
+          chunks: [[code, result, { text: 'Answer is 4.' }]],
+          content: [codeBlock, resultBlock, { type: 'text', text: 'Answer is 4.' }],
+        },
+        {
+          name: 'thoughts around code and text',
+          chunks: [
+            [{ text: 'Run it.', thought: true }, code],
+            [result, { text: 'Check.', thought: true }, { text: '4' }],
+          ],
+          content: [
+            { type: 'reasoning', text: 'Run it.' },
+            codeBlock,
+            resultBlock,
+            { type: 'reasoning', text: 'Check.' },
+            { type: 'text', text: '4' },
+          ],
+        },
+      ])('keeps $name in order', async ({ chunks, content }) => {
+        raw.models.generateContentStream = mockGenerateContentStream(
+          chunks.map((parts) => ({ candidates: [{ content: { role: 'model', parts } }] }))
+        )
+        for await (const _chunk of streamChunks({
+          model: 'gemini-2.5-flash',
+          contents: 'What is 2+2?',
+          posthogDistinctId: 'test-id',
+        })) {
+          // consume
+        }
+        const { properties } = (mockPostHogClient.capture as vi.Mock).mock.calls[0][0]
+        expect(properties['$ai_output_choices']).toEqual([{ role: 'assistant', content }])
+      })
+    })
+
+    test('a stream that only runs code has a time to first token', async () => {
+      const properties = await captureParts('generateContentStream', [{ executableCode: { code: 'print(2)' } }])
+      expect(typeof properties['$ai_time_to_first_token']).toBe('number')
     })
   })
 
@@ -1120,7 +1560,7 @@ describe.each(ENTRIES)('PostHogGemini (%s entry)', (entry) => {
       {
         role: 'assistant',
         content: [
-          { type: 'text', text: 'I can help with that. The weather is sunny.' },
+          { type: 'text', text: 'I can help with that. ' },
           {
             type: 'function',
             function: {
@@ -1128,6 +1568,7 @@ describe.each(ENTRIES)('PostHogGemini (%s entry)', (entry) => {
               arguments: { location: 'New York', units: 'celsius' },
             },
           },
+          { type: 'text', text: 'The weather is sunny.' },
         ],
       },
     ])
@@ -1404,6 +1845,86 @@ describe.each(ENTRIES)('PostHogGemini (%s entry)', (entry) => {
     expect(distinctId).toBe('test-systemInstruction')
     expect(properties['$ai_input']).toEqual([
       { role: 'system', content: 'You are a geography expert.' },
+      { role: 'user', content: 'What is the capital of France?' },
+    ])
+  })
+
+  test.each([
+    {
+      shape: 'a Content with several parts',
+      systemInstruction: { parts: [{ text: 'You are a geography expert. ' }, { text: 'Answer in French.' }] },
+    },
+    {
+      shape: 'an array of parts',
+      systemInstruction: [{ text: 'You are a geography expert. ' }, { text: 'Answer in French.' }],
+    },
+    {
+      shape: 'an array of strings and parts',
+      systemInstruction: ['You are a geography expert. ', { text: 'Answer in French.' }],
+    },
+  ])('captures every part of a systemInstruction given as $shape', async ({ systemInstruction }) => {
+    await client.models.generateContent({
+      model: 'gemini-2.0-flash-001',
+      contents: 'What is the capital of France?',
+      config: { systemInstruction },
+      posthogDistinctId: 'test-system-instruction-parts',
+    })
+
+    const [captureArgs] = (mockPostHogClient.capture as vi.Mock).mock.calls
+    expect(captureArgs[0].properties['$ai_input']).toEqual([
+      { role: 'system', content: 'You are a geography expert. Answer in French.' },
+      { role: 'user', content: 'What is the capital of France?' },
+    ])
+  })
+
+  test.each([
+    {
+      shape: 'a leading empty text part',
+      systemInstruction: { parts: [{ text: '' }, { text: 'Answer in French.' }] },
+      expectedSystem: 'Answer in French.',
+    },
+    {
+      shape: 'mixed inlineData and text parts',
+      systemInstruction: {
+        parts: [
+          { inlineData: { mimeType: 'image/png', data: 'iVBORw0KGgo=' } },
+          { text: 'First. ' },
+          { text: 'Second.' },
+        ],
+      },
+      expectedSystem: 'First. Second.',
+    },
+  ])('extracts text parts from a systemInstruction with $shape', async ({ systemInstruction, expectedSystem }) => {
+    await client.models.generateContent({
+      model: 'gemini-2.0-flash-001',
+      contents: 'What is the capital of France?',
+      config: { systemInstruction },
+      posthogDistinctId: 'test-system-instruction-boundaries',
+    })
+
+    const [captureArgs] = (mockPostHogClient.capture as vi.Mock).mock.calls
+    expect(captureArgs[0].properties['$ai_input']).toEqual([
+      { role: 'system', content: expectedSystem },
+      { role: 'user', content: 'What is the capital of France?' },
+    ])
+  })
+
+  test.each([
+    { shape: 'empty parts', systemInstruction: { parts: [] } },
+    {
+      shape: 'non-text-only parts',
+      systemInstruction: { parts: [{ inlineData: { mimeType: 'image/png', data: 'iVBORw0KGgo=' } }] },
+    },
+  ])('omits system message when systemInstruction has $shape', async ({ systemInstruction }) => {
+    await client.models.generateContent({
+      model: 'gemini-2.0-flash-001',
+      contents: 'What is the capital of France?',
+      config: { systemInstruction },
+      posthogDistinctId: 'test-system-instruction-empty',
+    })
+
+    const [captureArgs] = (mockPostHogClient.capture as vi.Mock).mock.calls
+    expect(captureArgs[0].properties['$ai_input']).toEqual([
       { role: 'user', content: 'What is the capital of France?' },
     ])
   })

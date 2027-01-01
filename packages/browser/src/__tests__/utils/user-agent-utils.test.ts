@@ -119,6 +119,102 @@ describe('user-agent-utils', () => {
                 expectedBrowser: 'Microsoft Edge',
             },
             {
+                name: 'Microsoft Edge (Chromium) on Windows (Edg marker)',
+                userAgent:
+                    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 Edg/126.0.2592.81',
+                vendor: 'Google Inc.',
+                expectedVersion: 126.0,
+                expectedBrowser: 'Microsoft Edge',
+            },
+            {
+                name: 'Microsoft Edge (EdgeHTML) on Windows Phone (Edge marker)',
+                userAgent:
+                    'Mozilla/5.0 (Windows Phone 10.0; Android 6.0.1; Microsoft; Lumia 950) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/52.0.2743.116 Mobile Safari/537.36 Edge/15.15254',
+                vendor: 'Google Inc.',
+                expectedVersion: 15.15254,
+                expectedBrowser: 'Microsoft Edge',
+            },
+            {
+                name: 'Microsoft Edge on iPhone (EdgiOS marker)',
+                userAgent:
+                    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 EdgiOS/125.0.2535.60 Mobile/15E148 Safari/605.1.15',
+                vendor: 'Apple Computer, Inc.',
+                expectedVersion: 125.0,
+                expectedBrowser: 'Microsoft Edge',
+            },
+            {
+                name: 'Microsoft Edge on iPad (EdgiOS marker, no vendor)',
+                userAgent:
+                    'Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 EdgiOS/125.0.2535.60 Mobile/15E148 Safari/605.1.15',
+                vendor: '',
+                expectedVersion: 125.0,
+                expectedBrowser: 'Microsoft Edge',
+            },
+            {
+                name: 'Microsoft Edge on Android phone (EdgA marker)',
+                userAgent:
+                    'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36 EdgA/126.0.0.0',
+                vendor: 'Google Inc.',
+                expectedVersion: 126.0,
+                expectedBrowser: 'Microsoft Edge',
+            },
+            {
+                name: 'Microsoft Edge on Android tablet (EdgA marker, no Mobile token)',
+                userAgent:
+                    'Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 EdgA/126.0.2592.80',
+                vendor: 'Google Inc.',
+                expectedVersion: 126.0,
+                expectedBrowser: 'Microsoft Edge',
+            },
+            {
+                name: 'Chrome on Android without an Edge marker stays Chrome',
+                userAgent:
+                    'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+                vendor: 'Google Inc.',
+                expectedVersion: 126.0,
+                expectedBrowser: 'Chrome',
+            },
+            {
+                name: 'Chrome on iOS stays Chrome iOS',
+                userAgent:
+                    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/126.0.6478.153 Mobile/15E148 Safari/604.1',
+                vendor: 'Apple Computer, Inc.',
+                expectedVersion: 126.0,
+                expectedBrowser: 'Chrome iOS',
+            },
+            {
+                name: 'Samsung Internet on Android stays Samsung Internet',
+                userAgent:
+                    'Mozilla/5.0 (Linux; Android 13; SAMSUNG SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/23.0 Chrome/115.0.0.0 Mobile Safari/537.36',
+                vendor: 'Google Inc.',
+                expectedVersion: 23.0,
+                expectedBrowser: 'Samsung Internet',
+            },
+            {
+                name: 'Firefox on iOS stays Firefox iOS',
+                userAgent:
+                    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/127.0 Mobile/15E148 Safari/605.1.15',
+                vendor: 'Apple Computer, Inc.',
+                expectedVersion: 127.0,
+                expectedBrowser: 'Firefox iOS',
+            },
+            {
+                name: 'Opera on Android stays Opera',
+                userAgent:
+                    'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36 OPR/80.0.4170.63',
+                vendor: 'Google Inc.',
+                expectedVersion: 80.0,
+                expectedBrowser: 'Opera',
+            },
+            {
+                name: 'Safari on iPhone without an Edge marker stays Mobile Safari',
+                userAgent:
+                    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
+                vendor: 'Apple Computer, Inc.',
+                expectedVersion: 17.5,
+                expectedBrowser: 'Mobile Safari',
+            },
+            {
                 name: 'UC Browser',
                 userAgent:
                     'Mozilla/5.0 (Linux; U; Android 4.2.2; en-US; Micromax A116 Build/JDQ39) AppleWebKit/534.30 (KHTML, like Gecko) Version/4.0 UCBrowser/10.7.5.658 U3/0.8.0 Mobile Safari/534.30',

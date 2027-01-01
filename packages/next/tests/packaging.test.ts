@@ -107,6 +107,8 @@ describe('package.json#exports routing', () => {
 
 describeIfBuilt('Built dist artifacts (skipped when dist/ missing)', () => {
     const expectedArtifacts = [
+        'client/PostHogErrorBoundary.js',
+        'client/PostHogErrorBoundary.d.ts',
         'pages.client.js',
         'pages.client.d.ts',
         'pages.edge.js',
@@ -127,11 +129,21 @@ describeIfBuilt('Built dist artifacts (skipped when dist/ missing)', () => {
         'server-entry.edge.d.ts',
         'server-entry.browser.js',
         'server-entry.browser.d.ts',
+        'client/captureGlobalError.js',
+        'client/captureGlobalError.d.ts',
     ]
     it.each(expectedArtifacts)('emits dist/%s', async (artifact) => {
         const stat = await fs.stat(path.join(DIST_DIR, artifact))
         expect(stat.isFile()).toBe(true)
     })
+
+    it.each(['client/hooks.js', 'client/PostHogErrorBoundary.js'])(
+        "preserves the 'use client' directive at the top of dist/%s",
+        async (file) => {
+            const code = await fs.readFile(path.join(DIST_DIR, file), 'utf8')
+            expect(code.trimStart()).toMatch(/^['"]use client['"];?/)
+        }
+    )
 })
 
 const SPECIFIER_PATTERN = /(?:from|import\(|^import|export[^']*from)\s*\(?\s*['"]([^'"]+)['"]/gm

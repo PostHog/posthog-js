@@ -1,5 +1,54 @@
 # posthog-react-native
 
+## 5.7.0
+
+### Minor Changes
+
+- [#6411](https://github.com/PostHog/posthog-js/pull/6411) [`e37b5ad`](https://github.com/PostHog/posthog-js/commit/e37b5ad97d62ecd1162826c4a98f0858a5c68c30) Thanks [@haacked](https://github.com/haacked)! - Keep the properties a project's test-account filter reads on minimal `$feature_flag_called` events, from the keep list in `/flags` responses and local-evaluation definitions.
+  (2026-12-30)
+
+### Patch Changes
+
+- Updated dependencies [[`e37b5ad`](https://github.com/PostHog/posthog-js/commit/e37b5ad97d62ecd1162826c4a98f0858a5c68c30)]:
+  - @posthog/core@1.75.0
+
+## 5.6.5
+
+### Patch Changes
+
+- [#6409](https://github.com/PostHog/posthog-js/pull/6409) [`922102f`](https://github.com/PostHog/posthog-js/commit/922102fc403a5f64cbef4e0b5d80028a6f3e9b40) Thanks [@ryanengland](https://github.com/ryanengland)! - Capture `Application Updated` when the app version changes but the build number stays the same.
+  (2026-12-29)
+- Updated dependencies [[`a5ae2dd`](https://github.com/PostHog/posthog-js/commit/a5ae2dd57e75831a21c4661d5404af9c319aa2b7)]:
+  - @posthog/core@1.74.7
+
+## 5.6.4
+
+### Patch Changes
+
+- [#6291](https://github.com/PostHog/posthog-js/pull/6291) [`137a7ae`](https://github.com/PostHog/posthog-js/commit/137a7ae064453b7222d37f117adecb11f419d6a8) Thanks [@msuozzo](https://github.com/msuozzo)! - Omit unused development JSX metadata and build paths from published JavaScript.
+  (2026-12-29)
+
+- [#6387](https://github.com/PostHog/posthog-js/pull/6387) [`a828ee3`](https://github.com/PostHog/posthog-js/commit/a828ee3cbbc925b779280937b859dc79a39718ea) Thanks [@saahilshah178](https://github.com/saahilshah178)! - Find `hog` and `posthog-cli` in the app's `node_modules` during iOS builds when `npm` and `node` are not on Xcode's PATH
+  (2026-12-29)
+
+## 5.6.3
+
+### Patch Changes
+
+- [#6394](https://github.com/PostHog/posthog-js/pull/6394) [`b309b9d`](https://github.com/PostHog/posthog-js/commit/b309b9dc064678a6ef014540fd0e8b5283193bb6) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - fix: treat `Object.prototype` keys such as `constructor` as unknown property filter operators
+  (2026-12-28)
+- Updated dependencies [[`b309b9d`](https://github.com/PostHog/posthog-js/commit/b309b9dc064678a6ef014540fd0e8b5283193bb6)]:
+  - @posthog/core@1.74.6
+
+## 5.6.2
+
+### Patch Changes
+
+- [#6355](https://github.com/PostHog/posthog-js/pull/6355) [`e7fe6dd`](https://github.com/PostHog/posthog-js/commit/e7fe6dd5eef8093a7ab85c7220f1b62f6d0299af) Thanks [@ioannisj](https://github.com/ioannisj)! - Extend credit card redaction to Mastercard 2-series prefixes (2221-2720) and 19-digit Visa PANs, and require Luhn validation for whole-value autocapture card matches so Luhn-invalid IDs are preserved
+  (2026-12-24)
+- Updated dependencies [[`e7fe6dd`](https://github.com/PostHog/posthog-js/commit/e7fe6dd5eef8093a7ab85c7220f1b62f6d0299af)]:
+  - @posthog/core@1.74.5
+
 ## 5.6.1
 
 ### Patch Changes

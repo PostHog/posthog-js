@@ -889,7 +889,7 @@ describe('record a blocked iframe', () => {
   });
 
   it.each(
-    (['blockSelector', 'maskTextSelector'] as const).flatMap((option) => [
+    (['blockSelector', 'maskTextSelector', 'ignoreSelector'] as const).flatMap((option) => [
       { option, selector: '[', description: 'an invalid selector' },
       {
         option,

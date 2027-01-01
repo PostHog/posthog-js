@@ -666,6 +666,7 @@ describe('portable consent persistence', () => {
         const startedAt = Date.now()
         let captureTime = startedAt
         vi.spyOn(Date, 'now').mockImplementation(() => captureTime)
+        vi.spyOn(performance, 'now').mockImplementation(() => captureTime)
         const first = await createPostHog({
             remoteConfig: localRemoteConfig,
             projectToken: 'ph_test',

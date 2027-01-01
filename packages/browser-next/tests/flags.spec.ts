@@ -255,7 +255,7 @@ describe('flags', () => {
         ['sends it at a capture that leaves a spare token', 2_000, 1],
         ['holds it while each capture uses the only refilled token', 100, 0],
     ])('for a flag read past the client rate limit, %s', async (_, elapsedMs, expectedExposures) => {
-        const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+        const now = vi.spyOn(performance, 'now').mockReturnValue(1_000)
         vi.spyOn(console, 'warn').mockImplementation(() => {})
         const client = await create({ flags: { featureFlagEvaluation: false } })
         const captured = vi.fn()
@@ -266,6 +266,7 @@ describe('flags', () => {
 
         now.mockReturnValue(1_000 + elapsedMs)
         client.capture('next')
+        now.mockRestore()
 
         const events = captured.mock.calls.map(([event]) => event.event)
         expect({

@@ -3,6 +3,7 @@ import type {
   SlimDOMOptions,
   MaskTextFn,
   MaskInputFn,
+  IgnoreInputFn,
   SelectMaskingFn,
   MaskAttributeFn,
   KeepIframeSrcFn,
@@ -26,6 +27,7 @@ import {
   isShadowRoot,
   maskInputValue,
   maskAttributeValue,
+  shouldMaskInputValue,
   isNativeShadowDom,
   stringifyStylesheet,
   hasEmptyShorthandLonghand,
@@ -388,6 +390,21 @@ export function classMatchesRegex(
   return classMatchesRegex(dom.parentNode(node), regex, checkAncestors);
 }
 
+/**
+ * Builds the check for inputs whose value must stay out of the recording.
+ */
+export function createIgnoreInputFn(
+  ignoreClass: string | RegExp,
+  ignoreSelector: string | null,
+): IgnoreInputFn {
+  return (element) =>
+    // Untyped callers can pass a one-item list, which `contains` stringifies.
+    ((ignoreClass as RegExp)?.test
+      ? classMatchesRegex(element, ignoreClass as RegExp, false)
+      : element.classList.contains(ignoreClass as string)) ||
+    (!!ignoreSelector && element.matches(ignoreSelector));
+}
+
 export function needMaskingText(
   node: Node,
   maskTextClass: string | RegExp,
@@ -715,6 +732,7 @@ function serializeNode(
     maskTextFn: MaskTextFn | undefined;
     maskInputFn: MaskInputFn | undefined;
     selectMaskingFn?: SelectMaskingFn;
+    ignoreInputFn?: IgnoreInputFn;
     maskAllElementAttributes: boolean;
     maskAttributeFn: MaskAttributeFn | undefined;
     dataURLOptions?: DataURLOptions;
@@ -740,6 +758,7 @@ function serializeNode(
     maskTextFn,
     maskInputFn,
     selectMaskingFn,
+    ignoreInputFn,
     maskAllElementAttributes = false,
     maskAttributeFn,
     dataURLOptions = {},
@@ -784,6 +803,7 @@ function serializeNode(
           maskInputOptions,
           maskInputFn,
           selectMaskingFn,
+          ignoreInputFn,
           maskAllElementAttributes,
           maskAttributeFn,
           dataURLOptions,
@@ -929,6 +949,7 @@ function serializeElementNode(
     maskInputOptions: MaskInputOptions;
     maskInputFn: MaskInputFn | undefined;
     selectMaskingFn?: SelectMaskingFn;
+    ignoreInputFn?: IgnoreInputFn;
     maskAllElementAttributes: boolean;
     maskAttributeFn: MaskAttributeFn | undefined;
     dataURLOptions?: DataURLOptions;
@@ -952,6 +973,7 @@ function serializeElementNode(
     maskInputOptions = {},
     maskInputFn,
     selectMaskingFn,
+    ignoreInputFn,
     maskAllElementAttributes = false,
     maskAttributeFn,
     dataURLOptions = {},
@@ -1090,21 +1112,29 @@ function serializeElementNode(
         })?.value || ''
       : (n as HTMLInputElement | HTMLTextAreaElement).value;
     const checked = (n as HTMLInputElement).checked;
+    const inputType = getInputType(n as HTMLElement);
+    const ignored = tagName !== 'select' && !!ignoreInputFn?.(n);
+    const masked =
+      ignored || shouldMaskInputValue(n, inputMaskOptions, tagName, inputType);
     if (
       attributes.type !== 'radio' &&
       attributes.type !== 'checkbox' &&
-      attributes.type !== 'submit' &&
-      attributes.type !== 'button' &&
-      (selectedOptions || value)
+      (ignored ||
+        (attributes.type !== 'submit' && attributes.type !== 'button')) &&
+      (selectedOptions ||
+        value ||
+        // A cleared field would otherwise record its default value or child text.
+        (masked && ('value' in attributes || n.firstChild)))
     ) {
       attributes.value = value
         ? maskInputValue({
             element: n as HTMLElement,
-            type: getInputType(n as HTMLElement),
+            type: inputType,
             tagName,
             value,
             maskInputOptions: inputMaskOptions,
             maskInputFn,
+            ignored,
           })
         : '';
     } else if (checked) {
@@ -1504,6 +1534,7 @@ export function serializeNodeWithId(
     maskTextFn: MaskTextFn | undefined;
     maskInputFn: MaskInputFn | undefined;
     selectMaskingFn?: SelectMaskingFn;
+    ignoreInputFn?: IgnoreInputFn;
     maskAllElementAttributes?: boolean;
     maskAttributeFn?: MaskAttributeFn;
     slimDOMOptions: SlimDOMOptions;
@@ -1548,6 +1579,7 @@ export function serializeNodeWithId(
     maskTextFn,
     maskInputFn,
     selectMaskingFn,
+    ignoreInputFn,
     maskAllElementAttributes = false,
     maskAttributeFn,
     slimDOMOptions,
@@ -1624,6 +1656,7 @@ export function serializeNodeWithId(
       maskTextFn,
       maskInputFn,
       selectMaskingFn,
+      ignoreInputFn,
       maskAllElementAttributes,
       maskAttributeFn,
       dataURLOptions,
@@ -1705,6 +1738,7 @@ export function serializeNodeWithId(
       maskTextFn,
       maskInputFn,
       selectMaskingFn,
+      ignoreInputFn,
       maskAllElementAttributes,
       maskAttributeFn,
       slimDOMOptions,
@@ -1792,6 +1826,7 @@ export function serializeNodeWithId(
             maskTextFn,
             maskInputFn,
             selectMaskingFn,
+            ignoreInputFn,
             maskAllElementAttributes,
             maskAttributeFn,
             slimDOMOptions,
@@ -1852,6 +1887,7 @@ export function serializeNodeWithId(
             maskTextFn,
             maskInputFn,
             selectMaskingFn,
+            ignoreInputFn,
             maskAllElementAttributes,
             maskAttributeFn,
             slimDOMOptions,
@@ -1923,6 +1959,7 @@ function snapshot(
     maskTextFn?: MaskTextFn;
     maskInputFn?: MaskInputFn;
     selectMaskingFn?: SelectMaskingFn;
+    ignoreInputFn?: IgnoreInputFn;
     maskAllElementAttributes?: boolean;
     maskAttributeFn?: MaskAttributeFn;
     slimDOM?: 'all' | boolean | SlimDOMOptions;
@@ -1972,6 +2009,7 @@ function snapshot(
     maskTextFn,
     maskInputFn,
     selectMaskingFn,
+    ignoreInputFn,
     maskAllElementAttributes = false,
     maskAttributeFn,
     slimDOM = false,
@@ -2029,6 +2067,7 @@ function snapshot(
       maskTextFn,
       maskInputFn,
       selectMaskingFn,
+      ignoreInputFn,
       maskAllElementAttributes,
       maskAttributeFn,
       slimDOMOptions,

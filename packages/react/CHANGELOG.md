@@ -1,5 +1,14 @@
 # @posthog/react
 
+## 1.11.4
+
+### Patch Changes
+
+- [#6317](https://github.com/PostHog/posthog-js/pull/6317) [`04ae2d4`](https://github.com/PostHog/posthog-js/commit/04ae2d451d1079741e50eb7c9120035f93409429) Thanks [@baggelisp](https://github.com/baggelisp)! - `PostHogFeature` captures `$feature_view` and `$feature_interaction` for the new flag when its `flag` prop changes. `useFeatureFlagEnabled`, `useFeatureFlagVariantKey`, `useFeatureFlagPayload` and `useFeatureFlagResult` no longer return the previous flag's value for one render after `flag` or the client changes.
+  (2026-12-31)
+- Updated dependencies [[`17d9355`](https://github.com/PostHog/posthog-js/commit/17d9355a3760c9443f6f8e0f62674fe4e19050d7), [`8729a97`](https://github.com/PostHog/posthog-js/commit/8729a9701754635a41c5020ade35e784f7fc3bc5), [`708a5a8`](https://github.com/PostHog/posthog-js/commit/708a5a81bdb29be556bd4732388c5d86de344e19), [`04ae2d4`](https://github.com/PostHog/posthog-js/commit/04ae2d451d1079741e50eb7c9120035f93409429), [`30f4225`](https://github.com/PostHog/posthog-js/commit/30f4225a8ee35d6f7b9cabfc8bb6c094ed6b7cd9)]:
+  - posthog-js@1.468.1
+
 ## 1.11.3
 
 ### Patch Changes

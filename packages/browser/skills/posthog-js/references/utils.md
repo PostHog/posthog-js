@@ -248,3 +248,44 @@ version: string;
 ```
 
 The library version.
+
+### `obscurePath`
+
+```ts
+function obscurePath(url: URL, options?: object): URL;
+```
+
+Randomize the pathname for a proxy that decodes this format. The host is public,
+so this provides no confidentiality or authentication. The proxy must forward
+the query string separately. Static assets keep their cache keys by default.
+
+Direct calls use fresh nonces. SDK routes stay stable within a page for batching
+and rotate on reload, including replay. The SDK leaves Conversations widget paths
+unchanged. Older recorders with a different proxy mount may still capture signed
+widget requests. Upgrade all recorders on the page.
+
+Strip the proxy mount and base64url-decode the unpadded segment. The first eight
+bytes are the nonce. XOR the remainder with consecutive SHA-256 blocks over the
+nonce, UTF-8 protocol + "//" + hostname (no port), and a one-byte counter from zero.
+Require four trailing zero bytes, remove them and decode the UTF-8 pathname.
+Reject non-absolute and double-slash paths and verify the resolved origin before
+forwarding. Paths over 8,188 bytes and unsupported runtimes pass through unchanged.
+
+#### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `url` | `URL` | Absolute request URL. The returned copy preserves query and fragment. |
+| `options?` | \{ `obscureStatic?`: `boolean`; \} | Optional path rewriting settings. |
+| `options.obscureStatic?` | `boolean` | Include static assets. Defaults to false. |
+
+#### Returns
+
+`URL`
+
+#### Example
+
+```ts
+import { obscurePath } from 'posthog-js/customizations'
+posthog.init(token, { api_host: 'https://proxy.example.com', ui_host: 'https://us.posthog.com', rewriteRequestPath: obscurePath })
+```

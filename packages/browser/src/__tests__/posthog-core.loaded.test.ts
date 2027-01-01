@@ -3,6 +3,7 @@ import { uuidv7 } from '@posthog/browser-common/utils/uuidv7'
 import { PostHog } from '../posthog-core'
 import { PostHogConfig } from '../types'
 import { isArray } from '@posthog/core'
+import { ScrollManager } from '../scroll-manager'
 
 vi.useFakeTimers()
 
@@ -212,5 +213,17 @@ describe('loaded() with flags', () => {
                 expect(receivedFeatureFlagsSpy).not.toHaveBeenCalled()
             }
         })
+    })
+
+    it.each([
+        [false, 1],
+        [true, 0],
+    ])('with disable_scroll_properties: %s, starts measuring the scroll position %i times', async (disabled, times) => {
+        const start = vi.spyOn(ScrollManager.prototype, 'startMeasuringScrollPosition')
+
+        await createPosthogInstance(uuidv7(), { capture_pageview: false, disable_scroll_properties: disabled })
+
+        expect(start).toHaveBeenCalledTimes(times)
+        start.mockRestore()
     })
 })

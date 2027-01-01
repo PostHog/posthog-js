@@ -1,5 +1,42 @@
 # @posthog/next
 
+## 1.5.1
+
+### Patch Changes
+
+- Updated dependencies [[`e37b5ad`](https://github.com/PostHog/posthog-js/commit/e37b5ad97d62ecd1162826c4a98f0858a5c68c30)]:
+  - @posthog/core@1.75.0
+  - @posthog/browser-common@0.17.0
+  - posthog-js@1.468.0
+  - posthog-node@6.15.0
+
+## 1.5.0
+
+### Minor Changes
+
+- [#6056](https://github.com/PostHog/posthog-js/pull/6056) [`9d5f36f`](https://github.com/PostHog/posthog-js/commit/9d5f36fc25880b81e1fced0705c38a1bfea90a05) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Add `PostHogErrorBoundary` (and `PostHogErrorBoundaryProps` / `PostHogErrorBoundaryFallbackProps`) to `@posthog/next` and `@posthog/next/pages`, rethrowing Next.js control-flow errors (`notFound()`, `redirect()`, etc.)
+  (2026-12-30)
+
+### Patch Changes
+
+- Updated dependencies [[`3ea947a`](https://github.com/PostHog/posthog-js/commit/3ea947a8f4754723262f23dab5fa88e6b3d3044f), [`1f15466`](https://github.com/PostHog/posthog-js/commit/1f154661d885db418a33c33aa11f3de7a30d5485), [`f322412`](https://github.com/PostHog/posthog-js/commit/f322412a67e81ef60e98baa6824fa3e8f1362e9d), [`151ccdd`](https://github.com/PostHog/posthog-js/commit/151ccdd8f2b617758c8adcf32ee1a8d0e6d0d416), [`22ac0d1`](https://github.com/PostHog/posthog-js/commit/22ac0d1676966d40bfc6d2168950260cb8369a31)]:
+  - posthog-js@1.467.18
+  - @posthog/core@1.74.9
+  - @posthog/browser-common@0.16.21
+  - posthog-node@6.14.1
+
+## 1.4.0
+
+### Minor Changes
+
+- [#6057](https://github.com/PostHog/posthog-js/pull/6057) [`2070932`](https://github.com/PostHog/posthog-js/commit/20709321ca83b286f9cbe87551fe19ce6a005c0f) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Add `captureGlobalError` helper for capturing client-side exceptions from Next.js App Router `app/global-error.tsx` without installing `posthog-js` directly.
+  (2026-12-23)
+
+### Patch Changes
+
+- Updated dependencies [[`76bee03`](https://github.com/PostHog/posthog-js/commit/76bee030d05a9760126bec6551cf20175775ec17)]:
+  - posthog-js@1.467.11
+
 ## 1.3.0
 
 ### Minor Changes

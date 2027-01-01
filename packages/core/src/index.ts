@@ -7,6 +7,8 @@ export {
   flagDetailsToResults,
   MINIMAL_FLAG_CALLED_EVENT_CAMPAIGN_PROPERTIES,
   minimizeFlagCalledEventProperties,
+  minimalFlagCalledEventsKeepOf,
+  isMinimalFlagCalledEventsOn,
 } from './featureFlagUtils'
 export {
   assertFeatureFlagFilterSupported,
@@ -116,6 +118,7 @@ export * from './event-options'
 export * from './posthog-core'
 export * from './posthog-core-stateless'
 export * from './privacy'
+export * from './replay/network-privacy'
 export * from './tracing-headers'
 export * from './types'
 export { getValidationError, getLengthFromRules, getRequirementsHint } from './surveys/validation'

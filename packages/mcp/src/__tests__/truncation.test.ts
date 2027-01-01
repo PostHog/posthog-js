@@ -79,6 +79,150 @@ describe('normalize - non-serializable values', () => {
   })
 })
 
+describe('normalize - __proto__ keys', () => {
+  it('drops an own __proto__ key instead of setting the copy prototype', () => {
+    const input = { ['__proto__']: { $session_id: 'forged' }, plan: 'pro' }
+
+    const result = normalize(input) as Record<string, unknown>
+
+    expect(Object.getPrototypeOf(result)).toBe(Object.prototype)
+    expect(Object.keys(result)).toEqual(['plan'])
+  })
+})
+
+describe('truncateEvent - properties over the size bound', () => {
+  const shortValues = Object.fromEntries(
+    Array.from({ length: 100 }, (_, i) => [`key_${i}`, Array(100).fill('x'.repeat(99))])
+  )
+  const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length
+
+  it('drops the largest entries and keeps the small ones', () => {
+    const event = { properties: { ...shortValues, $mcp_input_keys: ['city'], plan: 'pro' } } as unknown as Event
+
+    const { properties } = truncateEvent(event) as { properties: Record<string, unknown> }
+
+    expect(bytes({ properties })).toBeLessThanOrEqual(MAX_EVENT_BYTES)
+    expect(properties).toMatchObject({ $mcp_input_keys: ['city'], plan: 'pro' })
+    expect(Object.keys(properties).length).toBeLessThan(102)
+  })
+
+  it('keeps small entries whatever their keys, and drops the entry with the long key', () => {
+    const event = {
+      properties: { ['k'.repeat(150_000)]: 1, $mcp_input_keys: ['city'], plan: 'pro' },
+    } as unknown as Event
+
+    const { properties } = truncateEvent(event) as { properties: Record<string, unknown> }
+
+    expect(properties).toEqual({ $mcp_input_keys: ['city'], plan: 'pro' })
+  })
+
+  it('drops entries from tens of thousands of keys without measuring the event for each', () => {
+    const event = {
+      properties: Object.fromEntries(Array.from({ length: 20_000 }, (_, i) => [`key_${i}`, 'x'.repeat(20)])),
+    } as unknown as Event
+    const started = performance.now()
+
+    const { properties } = truncateEvent(event) as { properties: Record<string, unknown> }
+
+    expect(bytes({ properties })).toBeLessThanOrEqual(MAX_EVENT_BYTES)
+    expect(Object.keys(properties).length).toBeGreaterThan(1_000)
+    expect(performance.now() - started).toBeLessThan(2_000)
+  })
+
+  it('does not count entries holding undefined, which serialization omits, as freed bytes', () => {
+    const omittedEntries = Array.from({ length: 9_000 }, (_, i) => [`omitted_${'k'.repeat(100)}_${i}`, undefined])
+    const keptEntries = Array.from({ length: 5_000 }, (_, i) => [`key_${i}`, 'x'.repeat(20)])
+    const event = { properties: Object.fromEntries([...omittedEntries, ...keptEntries]) } as unknown as Event
+    const started = performance.now()
+
+    const { properties } = truncateEvent(event) as { properties: Record<string, unknown> }
+
+    expect(bytes({ properties })).toBeLessThanOrEqual(MAX_EVENT_BYTES)
+    expect(Object.keys(properties).length).toBeGreaterThan(1_000)
+    expect(performance.now() - started).toBeLessThan(1_000)
+  })
+
+  it('drops client capabilities rather than host properties when that alone makes the event fit', () => {
+    const clientCapabilities = Object.fromEntries(Array.from({ length: 32 }, (_, i) => [`c${i}`, 'x'.repeat(128)]))
+    const event = {
+      clientCapabilities,
+      serverBuild: 'b'.repeat(100_000),
+      properties: { plan: 'pro' },
+    } as unknown as Event
+
+    const result = truncateEvent(event) as { clientCapabilities?: unknown; properties: unknown }
+
+    expect(result.clientCapabilities).toBeUndefined()
+    expect(result.properties).toEqual({ plan: 'pro' })
+  })
+})
+
+describe('normalize - toJSON', () => {
+  const cyclic = {
+    calls: 0,
+    toJSON(): unknown {
+      this.calls++
+      return { left: this, right: this }
+    },
+  }
+
+  it.each<[string, unknown, unknown]>([
+    ['returns a fresh object', { a: { toJSON: () => ({ b: 1 }) } }, { a: { b: 1 } }],
+    [
+      'returns its owner',
+      {
+        a: {
+          x: 1,
+          toJSON(): unknown {
+            return this
+          },
+        },
+      },
+      { a: { x: 1, toJSON: '[Function: toJSON]' } },
+    ],
+    ['returns undefined, which leaves the key out', { a: { toJSON: () => undefined }, b: 1 }, { b: 1 }],
+    ['is given the key of an array index', [{ toJSON: (key: string) => key }], ['0']],
+    ['returns undefined in an array, which becomes null', [{ toJSON: () => undefined }], [null]],
+    [
+      'throws',
+      {
+        a: {
+          toJSON() {
+            throw new Error('boom')
+          },
+        },
+      },
+      { a: '[Unserializable]' },
+    ],
+    ['returns a promise', { a: { toJSON: () => Promise.reject(new Error('boom')) } }, { a: '[Unserializable]' }],
+    [
+      'is a getter that throws',
+      {
+        a: {
+          get toJSON() {
+            throw new Error('boom')
+          },
+        },
+      },
+      { a: '[Unserializable]' },
+    ],
+  ])('a nested toJSON that %s', (_name, input, expected) => {
+    expect(normalize(input)).toEqual(expected)
+  })
+
+  it('reads a toJSON that returns a wrapper of its owner once, and marks the cycle', () => {
+    expect(normalize({ cyclic })).toEqual({ cyclic: { left: '[Circular ~]', right: '[Circular ~]' } })
+    expect(cyclic.calls).toBe(1)
+  })
+
+  it('does not call a toJSON beyond the depth limit', () => {
+    const toJSON = vi.fn(() => 'x')
+
+    expect(normalize({ a: { toJSON } }, 1)).toEqual({ a: '[Object]' })
+    expect(toJSON).not.toHaveBeenCalled()
+  })
+})
+
 describe('normalize - depth limiting', () => {
   it("should collapse objects beyond max depth to '[Object]'", () => {
     let obj: any = { value: 'deep' }
