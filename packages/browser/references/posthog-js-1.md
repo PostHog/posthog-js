@@ -2073,8 +2073,10 @@ Opts the user out of data capturing and persistence.
 
 Disables event tracking and data persistence (cookies/localStorage) for this PostHog instance.
 If `opt_out_persistence_by_default` is true, SDK persistence will also be disabled.
-Session recording stops. Recording data from before the opt-out is sent if it could already be sent.
-Data that was still held back, by a trigger, a linked flag or the minimum duration, is dropped.
+Pending queued and retrying events, logs, and buffered session recordings are discarded and
+will not be sent (including after a subsequent `opt_in_capturing()`). If you need a final
+pre-opt-out event delivered before opting out, capture it with `{ send_instantly: true }`
+before calling `opt_out_capturing()`.
 
 #### Example
 

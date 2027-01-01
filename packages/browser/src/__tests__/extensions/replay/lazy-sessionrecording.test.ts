@@ -2341,14 +2341,14 @@ describe('Lazy SessionRecording', () => {
                         )
                     })
 
-                    it('keeps the held data when stopped by an opt-out', () => {
+                    it('discards the held data when stopped by an opt-out', () => {
                         vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
                         emitInactiveEvent(startingTimestamp + 100, 'unknown')
                         vi.spyOn(posthog, 'has_opted_out_capturing').mockReturnValue(true)
 
                         lazy().stop()
 
-                        expect(lazy()['_heldBufferCarriedAcrossStop']).toBeDefined()
+                        expect(lazy()['_heldBufferCarriedAcrossStop']).toBeUndefined()
                     })
 
                     it('does not ship the held epoch from before an opt-out during start after a later opt-in', () => {

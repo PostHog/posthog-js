@@ -1740,6 +1740,9 @@ export class PostHog implements PostHogInterface {
     }
 
     _handle_unload(): void {
+        if (this._isShutdown) {
+            return
+        }
         this._isPageUnloading = true
 
         // Optional-call the method, not just the receiver: after a deploy a cached older
@@ -1769,6 +1772,9 @@ export class PostHog implements PostHogInterface {
 
     // A hidden page usually comes back, so this sends the queue without the unload teardown or a $pageleave.
     _handle_visibility_change(): void {
+        if (this._isShutdown) {
+            return
+        }
         if (document?.visibilityState === 'hidden') {
             this._requestQueue?.flush()
         }
@@ -5180,6 +5186,26 @@ export class PostHog implements PostHogInterface {
         return this.config.disable_persistence || (isOptedOut && !!defaultPersistenceDisabled)
     }
 
+    private _clearOptimisticDeduplicationState(): void {
+        this._personProcessingSetOncePropertiesSent = false
+        this._cachedPersonProperties = null
+        // Clears both `$feature_flag_called` and `$experiment_exposure` dedupe entries while
+        // preserving `_flagCallsPendingCapture` and delivery-confirmed `metaIdentifiers`.
+        this.persistence?.unregister(FLAG_CALL_REPORTED)
+    }
+
+    private _discardPendingCapturesForOptOut(): void {
+        this._requestQueue?.discard()
+        this._retryQueue?.discard()
+        this.logs?._onOptOut()
+        this.metrics?.reset()
+        this.webVitalsAutocapture?.clearPendingMetrics()
+        this.heatmaps?.discardPending()
+        this.deadClicksAutocapture?.discardPending()
+        this.exceptionObserver?.reset()
+        this._clearOptimisticDeduplicationState()
+    }
+
     private _sync_opt_out_with_persistence(): boolean {
         const persistenceDisabled = this._is_persistence_disabled()
 
@@ -5189,13 +5215,21 @@ export class PostHog implements PostHogInterface {
             this._retryQueue?.clearStoredReplayHandoff()
         }
 
-        // Release what console capture is holding as soon as capturing is off, rather
-        // than at the next console write.
+        // Discard pending queues, retries, buffers, and optimistic deduplication markers on
+        // explicit opt-out (before disabling persistence so `$flag_call_reported` removal is
+        // persisted when storage stays enabled). When capturing is off due to pending consent
+        // (e.g. `clear_opt_in_out_capturing()` under `opt_out_capturing_by_default`), release
+        // only passive buffers so explicitly captured events/logs can still flush.
         if (!this.is_capturing()) {
-            this.logs?._onOptOut()
-            this.heatmaps?.discardPending()
-            this.deadClicksAutocapture?.discardPending()
-            this.exceptionObserver?.reset()
+            if (this.consent.isExplicitlyOptedOut()) {
+                this._discardPendingCapturesForOptOut()
+            } else {
+                this.logs?._onOptOut(true)
+                this.webVitalsAutocapture?.clearPendingMetrics()
+                this.heatmaps?.discardPending()
+                this.deadClicksAutocapture?.discardPending()
+                this.exceptionObserver?.reset()
+            }
         }
 
         if (this.persistence?._disabled !== persistenceDisabled) {
@@ -5339,8 +5373,10 @@ export class PostHog implements PostHogInterface {
      * @remarks
      * Disables event tracking and data persistence (cookies/localStorage) for this PostHog instance.
      * If `opt_out_persistence_by_default` is true, SDK persistence will also be disabled.
-     * Session recording stops. Recording data from before the opt-out is sent if it could already be sent.
-     * Data that was still held back, by a trigger, a linked flag or the minimum duration, is dropped.
+     * Pending queued and retrying events, logs, and buffered session recordings are discarded and
+     * will not be sent (including after a subsequent `opt_in_capturing()`). If you need a final
+     * pre-opt-out event delivered before opting out, capture it with `{ send_instantly: true }`
+     * before calling `opt_out_capturing()`.
      *
      * @example
      * ```js
@@ -5356,39 +5392,36 @@ export class PostHog implements PostHogInterface {
             return
         }
 
-        if (this.config.cookieless_mode !== COOKIELESS_ON_REJECT && !this.has_opted_out_capturing()) {
-            // while consent still allows it, so what replay recorded before the opt-out is captured like any
-            // other event from before it, and nothing recorded after it can be
-            try {
-                this.sessionRecording?.stopBeforeOptOut()
-            } catch (e) {
-                // the opt-out itself must always take effect
-                logger.error('could not hand over session recording data before opting out', e)
-            }
-        }
-        this.exceptionObserver?.reset()
+        const wasAlreadyCookieless =
+            this.config.cookieless_mode === COOKIELESS_ON_REJECT && this.get_distinct_id() === COOKIELESS_SENTINEL_VALUE
+
         this.consent.optInOut(false)
-        this._sync_opt_out_with_persistence()
 
         if (this.config.cookieless_mode === COOKIELESS_ON_REJECT) {
-            // a repeated reject keeps the cookieless identity, so its pending clicks stay valid
-            if (this.get_distinct_id() !== COOKIELESS_SENTINEL_VALUE) {
-                this.deadClicksAutocapture?.discardPending()
+            if (!wasAlreadyCookieless) {
+                this._discardPendingCapturesForOptOut()
             }
+            this._sync_opt_out_with_persistence()
             this._enterCookielessMode()
-        } else {
-            // opt_in_capturing() runs the same check, which starts a new recording
-            this.sessionRecording?.startIfEnabledOrStop()
+            return
         }
+
+        try {
+            this.sessionRecording?.discardOnOptOut()
+        } catch (e) {
+            // the opt-out itself must always take effect
+            logger.error('could not discard session recording data on opt-out', e)
+        }
+        this._sync_opt_out_with_persistence()
     }
 
     private _enterCookielessMode(): void {
         const sessionRecording = this.sessionRecording
         // Identity changes must not let queued recorder work flush under the cookieless identity.
         sessionRecording?.dispose({ discardBufferedEvents: true })
-        this.heatmaps?.discardPending()
 
         if (this.get_distinct_id() !== COOKIELESS_SENTINEL_VALUE) {
+            this.heatmaps?.discardPending()
             this._reset(true, true)
         }
         this.register({
@@ -5533,8 +5566,9 @@ export class PostHog implements PostHogInterface {
         this._startReplayIfConsentAllows()
     }
 
-    // An opt-out stops replay, so clearing the stored consent has to start it again when that allows
-    // capturing. When it does not, a running recorder stays: it holds what it recorded with consent.
+    // An opt-out stops and discards replay, so clearing stored consent has to start it again when
+    // the default config allows capturing. When clearing consent leaves it pending under
+    // `opt_out_capturing_by_default`, a running recorder stays: it holds what it recorded with consent.
     private _startReplayIfConsentAllows(): void {
         if (!this.has_opted_out_capturing()) {
             this.sessionRecording?.startIfEnabledOrStop()

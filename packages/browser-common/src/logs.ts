@@ -356,20 +356,22 @@ export class PostHogLogs implements Extension {
     }
 
     /**
-     * Releases everything console capture is holding when capturing is turned off: the
-     * pre-load buffer, the `console` patches, and console records already queued — at
-     * that moment rather than whenever the page next writes to the console.
+     * Releases pending log buffers, queues, and flush/retry timers when capturing is
+     * turned off: the pre-load console buffer, `console` patches, passive console queue,
+     * and (unless `passiveOnly` is true) the explicit (`captureLog`/`logger`) queue.
      *
      * @internal
      */
-    _onOptOut(): void {
+    _onOptOut(passiveOnly = false): void {
         this._stopConsoleRecorder()
-        // Console autocapture is passive mirroring the app never asked for, so records
-        // already queued go too. `captureLog`/`logger` records were captured explicitly
-        // while consent stood, so `_queue` is left alone and a flush already armed will
-        // still send them — the same as events queued before an opt-out.
         this._consoleCore?.clearQueue()
         this._consoleQueue = []
+        this._consoleCore?.reset()
+        if (!passiveOnly) {
+            this._core?.clearQueue()
+            this._queue = []
+            this._core?.reset()
+        }
     }
 
     // Withdraws a recorder that nothing but the persisted hint ever granted. A running

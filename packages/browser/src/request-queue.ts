@@ -16,6 +16,7 @@ export class RequestQueue {
         req: QueuedRequestWithOptions,
         transportOverride?: QueuedRequestWithOptions['transport']
     ) => void
+    private _discardGeneration = 0
 
     constructor(
         sendRequest: (req: QueuedRequestWithOptions, transportOverride?: QueuedRequestWithOptions['transport']) => void,
@@ -39,12 +40,23 @@ export class RequestQueue {
         }
     }
 
+    /** Clears pending batched requests and stops the flush timer without sending them. */
+    discard(): void {
+        this._discardGeneration++
+        this._clearFlushTimeout()
+        this._queue = []
+    }
+
     unload(): void {
         this._clearFlushTimeout()
-        this._takeEventsFirst().forEach((req) => {
+        const generation = this._discardGeneration
+        for (const req of this._takeEventsFirst()) {
+            if (generation !== this._discardGeneration) {
+                break
+            }
             // A split beacon's fallback can acknowledge only part of the batch. Keep identifiers pending on unload.
             this._sendRequestSafely({ ...req, callback: undefined }, 'sendBeacon')
-        })
+        }
     }
 
     /** Sends the queue now instead of at the next interval, with the same retries and callbacks. */
@@ -53,12 +65,16 @@ export class RequestQueue {
             return
         }
         this._clearFlushTimeout()
-        this._takeEventsFirst().forEach((req) => {
+        const generation = this._discardGeneration
+        for (const req of this._takeEventsFirst()) {
+            if (generation !== this._discardGeneration) {
+                break
+            }
             // Async gzip may not finish before a hidden page is frozen. Recordings are too large to gzip synchronously.
             this._sendRequestSafely(
                 req.timestampMode === 'capture-body' ? { ...req, preferSyncCompression: true } : req
             )
-        })
+        }
     }
 
     enable(): void {
@@ -79,7 +95,11 @@ export class RequestQueue {
     private _flush(): void {
         if (this._queue.length > 0) {
             const requests = this._formatQueue()
+            const generation = this._discardGeneration
             for (const key in requests) {
+                if (generation !== this._discardGeneration) {
+                    break
+                }
                 this._sendRequestSafely(requests[key])
             }
         }

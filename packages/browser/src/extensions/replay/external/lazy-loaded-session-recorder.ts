@@ -1867,8 +1867,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     // Runs after the final flush, so a non-empty buffer under a hold is data that never shipped.
-    // Rotations still discard it, because the next epoch belongs to another session. An opt-out
-    // keeps it: it was recorded with consent, and it ships only if a later epoch adopts it and is released.
+    // Rotations discard it because the next epoch belongs to another session, and opt-outs discard
+    // buffered/held data via `_checkOptOut()` / `discard()`. A non-opt-out stop keeps it so a later
+    // epoch in the same session can adopt it when its hold releases.
     private _clearOrCarryHeldBuffer() {
         // a core older than this recorder never reports a later opt-out or user switch, so its
         // held data is discarded as it was before held data could be saved
@@ -2121,6 +2122,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._stopGeneration += 1
         this._stopWaitingForNextSession()
         this._heldBufferCarriedAcrossStop = undefined
+        if (this._instance.has_opted_out_capturing()) {
+            this._checkOptOut()
+        }
         if (
             discardProducerEvents &&
             (this._selectMaskingFn || this._instance.config.session_recording.selectMaskingFn)
@@ -2384,21 +2388,46 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         return isNumber(at) ? at : undefined
     }
 
-    // Says whether the visitor is opted out now, and marks the recording as interrupted when they
-    // are, or when the stored time of the last opt-out changed: another tab can opt out and back in
-    // between two checks. The time is only compared for a change, never for order, because the clock
-    // can be set back; a time from before this recorder existed is a stale value coming back.
+    private _discardBufferedDataForOptOut(): void {
+        this._heldBufferCarriedAcrossStop = undefined
+        this._invalidateCompressionQueue()
+        this._clearFlushBufferTimer()
+        this._clearBuffer()
+        sessionStore._remove(this._pendingBufferStorageKey)
+        this._lastParkedBufferSize = undefined
+    }
+
+    // Says whether the visitor is opted out now, marks the recording as interrupted, and discards any
+    // buffered, held, compressing, or parked snapshots when they are opted out or when the stored time
+    // of the last opt-out changed (another tab can opt out and back in between two checks). The time is
+    // only compared for a change, never for order, because the clock can be set back; a time from before
+    // this recorder existed is a stale value coming back.
     private _checkOptOut(): boolean {
         const optedOut = this._instance.has_opted_out_capturing()
         const at = this._storedOptOutAt()
+        let optOutChanged = false
         if (at !== this._handledOptOutAt) {
             this._handledOptOutAt = at
             if (!isUndefined(at) && at >= this._createdAt) {
                 this._optedOutWhileRecording = true
+                optOutChanged = true
             }
         }
         if (optedOut) {
+            if (!this._optedOutWhileRecording) {
+                optOutChanged = true
+            }
             this._optedOutWhileRecording = true
+        }
+        if (
+            optOutChanged ||
+            (optedOut &&
+                (this._buffer.data.length > 0 ||
+                    this._pendingCompressionEvents.length > 0 ||
+                    !!this._heldBufferCarriedAcrossStop ||
+                    !isUndefined(this._lastParkedBufferSize)))
+        ) {
+            this._discardBufferedDataForOptOut()
         }
         return optedOut
     }
@@ -2438,10 +2467,10 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return
         }
 
-        // The core stops the recorder on an opt-out, but cores released before it did not, and an
-        // opt-out in another tab reaches this one only through the shared consent store. An event seen
-        // while opted out is dropped before it is buffered or compressed. Anything already buffered or
-        // compressing passed this check before the opt-out, so it stays, and _flushBuffer holds it.
+        // The core discards the recorder on an opt-out, but cores released before it did not, and an
+        // opt-out in another tab reaches this one only through the shared consent store. `_checkOptOut()`
+        // discards any already-buffered, held, compressing, or parked snapshots and drops events emitted
+        // while opted out before they can be buffered or compressed.
         if (this._checkOptOut()) {
             return
         }
@@ -2892,10 +2921,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return this._buffer
         }
 
-        // what the buffer holds was recorded before the opt-out; capture would drop it now, so keep
-        // it until consent returns. It is not parked on unload: the next page could restore it under
-        // different masking
-        if (this._instance.has_opted_out_capturing()) {
+        // If the visitor opted out (in this tab or another tab, even if they later opted back in),
+        // _checkOptOut() has already discarded any pre-opt-out buffered snapshots.
+        if (this._checkOptOut()) {
             return this._buffer
         }
 
