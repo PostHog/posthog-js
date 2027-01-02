@@ -1,6 +1,6 @@
 import { LangChainCallbackHandler } from '../src/langchain/callbacks'
 import { PostHog } from 'posthog-node'
-import { AIMessage, AIMessageChunk, HumanMessage } from '@langchain/core/messages'
+import { AIMessage, AIMessageChunk, HumanMessage, ToolMessage } from '@langchain/core/messages'
 import { ChatGenerationChunk } from '@langchain/core/outputs'
 import type { ChatGeneration } from '@langchain/core/outputs'
 import { FakeListChatModel } from '@langchain/core/utils/testing'
@@ -572,6 +572,39 @@ describe('LangChainCallbackHandler', () => {
         },
       },
     ])
+  })
+
+  it.each([
+    {
+      shape: 'a successful result',
+      fields: { name: 'get_weather', status: 'success' as const },
+      expected: { name: 'get_weather' },
+    },
+    {
+      shape: 'an error result',
+      fields: { name: 'get_weather', status: 'error' as const },
+      expected: { name: 'get_weather', status: 'error' },
+    },
+    { shape: 'a result with only a tool call id', fields: {}, expected: {} },
+  ])('links a captured tool message to its tool call for $shape', async ({ fields, expected }) => {
+    const model = new FakeListChatModel({ responses: ['It is sunny.'] })
+
+    await model.invoke(
+      [
+        new HumanMessage('Weather in Paris?'),
+        new AIMessage({ content: '', tool_calls: [{ id: 'call_1', name: 'get_weather', args: { city: 'Paris' } }] }),
+        new ToolMessage({ content: 'Sunny', tool_call_id: 'call_1', ...fields }),
+      ],
+      { callbacks: [handler] }
+    )
+
+    const generation = capturedEvents(mockPostHogClient).find(({ event }) => event === '$ai_generation')
+    expect(generation?.properties?.$ai_input[2]).toEqual({
+      role: 'tool',
+      content: 'Sunny',
+      tool_call_id: 'call_1',
+      ...expected,
+    })
   })
 
   it('should handle LLM start with tool calls correctly', () => {
