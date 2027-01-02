@@ -650,6 +650,23 @@ function subtractUTCYears(date: Date, years: number): void {
   date.setUTCFullYear(date.getUTCFullYear() - years, month, day)
 }
 
+const NUMERIC_STRING_PATTERN = /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/
+
+/** Reads a number, or a string that is entirely a decimal number, as a finite number. */
+function parseFiniteNumber(value: unknown): number | null {
+  const isNumeric = typeof value === 'number' || (typeof value === 'string' && NUMERIC_STRING_PATTERN.test(value))
+  const parsed = isNumeric ? Number(value) : NaN
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+function parseNumericFilter(value: FeatureFlagPropertyValue): number {
+  const parsed = parseFiniteNumber(value)
+  if (parsed === null) {
+    throw new InconclusiveMatchError('The numeric condition is not a finite number')
+  }
+  return parsed
+}
+
 function parseDateFilter(value: FeatureFlagPropertyValue): Date {
   if (typeof value === 'boolean') {
     throw new InconclusiveMatchError('Date operations cannot be performed on boolean values')
@@ -684,10 +701,12 @@ export function assertFeatureFlagFilterSupported(
     case 'not_ends_with':
     case 'regex':
     case 'not_regex':
+      return
     case 'gt':
     case 'gte':
     case 'lt':
     case 'lte':
+      parseNumericFilter(value)
       return
     case 'is_date_after':
     case 'is_date_before':
@@ -796,7 +815,7 @@ function matchPropertyValue(
     return targetString === readContextValue(() => exactMatchString(actual)).toLowerCase()
   }
 
-  const compare = (lhs: any, rhs: any, comparisonOperator: string): boolean => {
+  const compare = (lhs: number, rhs: number, comparisonOperator: string): boolean => {
     if (comparisonOperator === 'gt') return lhs > rhs
     if (comparisonOperator === 'gte') return lhs >= rhs
     if (comparisonOperator === 'lt') return lhs < rhs
@@ -847,17 +866,10 @@ function matchPropertyValue(
     case 'gte':
     case 'lt':
     case 'lte': {
-      const parsedValue = typeof value === 'number' ? value : parseFloat(String(value))
-      const parsedOverride =
-        typeof overrideValue === 'number'
-          ? overrideValue
-          : overrideValue != null
-            ? parseFloat(String(overrideValue))
-            : NaN
-      if (Number.isFinite(parsedValue) && Number.isFinite(parsedOverride)) {
-        return compare(parsedOverride, parsedValue, operator)
-      }
-      return compare(String(overrideValue), String(value), operator)
+      const parsedValue = parseNumericFilter(value)
+      const parsedOverride = parseFiniteNumber(overrideValue)
+      // Like the flags service, a property that is not a number never matches.
+      return parsedOverride !== null && compare(parsedOverride, parsedValue, operator)
     }
     case 'is_date_after':
     case 'is_date_before': {

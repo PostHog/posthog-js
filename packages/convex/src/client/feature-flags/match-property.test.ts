@@ -24,16 +24,16 @@ describe('matchProperty — numeric comparisons', () => {
     expect(matchProperty(prop(op, value), { k: override })).toBe(expected)
   })
 
-  test('falls back to lexicographic comparison when neither side is numeric', () => {
-    expect(matchProperty(prop('gt', 'b'), { k: 'c' })).toBe(true)
-    expect(matchProperty(prop('lt', 'b'), { k: 'a' })).toBe(true)
+  test.each(['unknown', '18 years', '1,200'])('never matches the property %j', (override) => {
+    for (const operator of ['gt', 'gte', 'lt', 'lte']) {
+      expect(matchProperty(prop(operator, 18), { k: override })).toBe(false)
+    }
   })
 
-  test('non-numeric strings do not produce NaN-leaked comparisons', () => {
-    // Pre-fix: `parseFloat('abc') = NaN`, `NaN != null` was true, comparisons silently returned
-    // false. Now we fall back to lexicographic comparison so the result is meaningful.
-    expect(matchProperty(prop('gt', 'abc'), { k: 'abd' })).toBe(true)
-    expect(matchProperty(prop('lt', 'abc'), { k: 'abb' })).toBe(true)
+  test.each(['abc', '18 years'])('is inconclusive for the condition %j', (value) => {
+    for (const operator of ['gt', 'gte', 'lt', 'lte']) {
+      expect(() => matchProperty(prop(operator, value), { k: 10 })).toThrow(InconclusiveMatchError)
+    }
   })
 })
 
