@@ -10,6 +10,7 @@ import {
   endSnapshotCostTracking,
   noteVisibilityChange,
   resetStylesheetLoadTracking,
+  createIgnoreInputFn,
 } from '@posthog/rrweb-snapshot';
 import {
   initObservers,
@@ -469,7 +470,9 @@ function record<T = eventWithTime>(
   const privacySelectors: [string, string | null][] = [
     [blockSelectorSource, blockSelector],
     [maskTextSelectorSource, maskTextSelector],
+    ['ignoreSelector', ignoreSelector],
   ];
+  const ignoreInputFn = createIgnoreInputFn(ignoreClass, ignoreSelector);
   for (const [name, selector] of privacySelectors) {
     if (!selector) continue;
     try {
@@ -779,6 +782,7 @@ function record<T = eventWithTime>(
       maskTextFn,
       maskInputFn,
       selectMaskingFn,
+      ignoreInputFn,
       maskAllElementAttributes,
       maskAttributeFn,
       recordCanvas,
@@ -850,6 +854,7 @@ function record<T = eventWithTime>(
           maskTextFn,
           maskInputFn,
           selectMaskingFn,
+          ignoreInputFn,
           maskAllElementAttributes,
           maskAttributeFn,
           slimDOM: slimDOMOptions,
@@ -1174,8 +1179,7 @@ function record<T = eventWithTime>(
           });
         },
         blockClass,
-        ignoreClass,
-        ignoreSelector,
+        ignoreInputFn,
         maskTextClass,
         maskTextSelector,
         maskInputOptions,

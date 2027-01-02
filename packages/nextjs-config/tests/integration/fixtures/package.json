@@ -6,6 +6,7 @@
     "core-js": "3.49.0",
     "cross-spawn": "7.1.1",
     "dompurify": "3.5.0",
+    "fast-sha256": "1.3.0",
     "fflate": "0.4.9",
     "hog": "1.0.0",
     "preact": "10.29.3",

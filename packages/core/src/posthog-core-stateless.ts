@@ -649,7 +649,10 @@ export abstract class PostHogCoreStateless {
       properties.$feature_flag_has_experiment === false &&
       this.isMinimalFlagCalledEventsEnabled()
     ) {
-      properties = minimizeFlagCalledEventProperties(properties, FLAG_CALLED_OPTION_PROPERTIES)
+      properties = minimizeFlagCalledEventProperties(
+        properties,
+        FLAG_CALLED_OPTION_PROPERTIES.concat(this.getMinimalFlagCalledEventsKeep())
+      )
     }
     return {
       distinct_id: payload.distinct_id,
@@ -672,10 +675,15 @@ export abstract class PostHogCoreStateless {
   /**
    * Whether the server has gated this project into minimal `$feature_flag_called` events.
    * Overridden by clients that persist the gate from the v2 `/flags` response
-   * (`minimalFlagCalledEvents`). The base implementation fails safe to full events.
+   * (`minimalFlagCalledEvents` or `minimalFlagCalledEventsKeep`). The base implementation fails safe to full events.
    */
   protected isMinimalFlagCalledEventsEnabled(): boolean {
     return false
+  }
+
+  /** The event property keys a minimal `$feature_flag_called` event keeps beyond the shared allowlist. */
+  protected getMinimalFlagCalledEventsKeep(): readonly string[] {
+    return []
   }
 
   /**

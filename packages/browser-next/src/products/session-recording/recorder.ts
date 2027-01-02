@@ -468,7 +468,7 @@ export class SessionRecorder {
         const masking = this._config?.masking
         const recordOptions: recordOptions = {
             blockClass: options.blockClass ?? 'ph-no-capture',
-            ignoreClass: (options.ignoreClass as string | undefined) ?? 'ph-ignore-input',
+            ignoreClass: options.ignoreClass ?? 'ph-ignore-input',
             maskTextClass: options.maskTextClass ?? 'ph-mask',
             maskInputOptions: { password: true, ...options.maskInputOptions },
             slimDOMOptions: options.slimDOMOptions ?? {},

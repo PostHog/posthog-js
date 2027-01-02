@@ -1,5 +1,97 @@
 # posthog-js
 
+## 1.469.0
+
+### Minor Changes
+
+- [#6412](https://github.com/PostHog/posthog-js/pull/6412) [`dbb8f35`](https://github.com/PostHog/posthog-js/commit/dbb8f352fd7bace2063b4ce3b0ae85881c442d8f) Thanks [@ReeceJones](https://github.com/ReeceJones)! - Add `obscurePath` for reverse proxies that decode randomized request paths.
+  (2026-12-31)
+
+## 1.468.1
+
+### Patch Changes
+
+- [`17d9355`](https://github.com/PostHog/posthog-js/commit/17d9355a3760c9443f6f8e0f62674fe4e19050d7) Thanks [@pauldambra](https://github.com/pauldambra)! - Session replay records a cleared masked field as empty instead of showing its default value
+  (2026-12-31)
+
+- [#6368](https://github.com/PostHog/posthog-js/pull/6368) [`8729a97`](https://github.com/PostHog/posthog-js/commit/8729a9701754635a41c5020ade35e784f7fc3bc5) Thanks [@pauldambra](https://github.com/pauldambra)! - Session replay masks inputs whose `autocomplete` is a password or a one-time code
+  (2026-12-31)
+
+- [#6358](https://github.com/PostHog/posthog-js/pull/6358) [`708a5a8`](https://github.com/PostHog/posthog-js/commit/708a5a81bdb29be556bd4732388c5d86de344e19) Thanks [@pauldambra](https://github.com/pauldambra)! - Session replay masks the value of `ph-ignore-input` fields in snapshots
+  (2026-12-31)
+
+- [#6317](https://github.com/PostHog/posthog-js/pull/6317) [`04ae2d4`](https://github.com/PostHog/posthog-js/commit/04ae2d451d1079741e50eb7c9120035f93409429) Thanks [@baggelisp](https://github.com/baggelisp)! - `PostHogFeature` captures `$feature_view` and `$feature_interaction` for the new flag when its `flag` prop changes. `useFeatureFlagEnabled`, `useFeatureFlagVariantKey`, `useFeatureFlagPayload` and `useFeatureFlagResult` no longer return the previous flag's value for one render after `flag` or the client changes.
+  (2026-12-31)
+
+- [#6372](https://github.com/PostHog/posthog-js/pull/6372) [`30f4225`](https://github.com/PostHog/posthog-js/commit/30f4225a8ee35d6f7b9cabfc8bb6c094ed6b7cd9) Thanks [@pauldambra](https://github.com/pauldambra)! - Session replay no longer records the value of a blocked radio button when another one in its group is picked
+  (2026-12-31)
+- Updated dependencies [[`8729a97`](https://github.com/PostHog/posthog-js/commit/8729a9701754635a41c5020ade35e784f7fc3bc5), [`708a5a8`](https://github.com/PostHog/posthog-js/commit/708a5a81bdb29be556bd4732388c5d86de344e19)]:
+  - @posthog/types@1.430.3
+  - @posthog/browser-common@0.17.1
+
+## 1.468.0
+
+### Minor Changes
+
+- [#6411](https://github.com/PostHog/posthog-js/pull/6411) [`e37b5ad`](https://github.com/PostHog/posthog-js/commit/e37b5ad97d62ecd1162826c4a98f0858a5c68c30) Thanks [@haacked](https://github.com/haacked)! - Keep the properties a project's test-account filter reads on minimal `$feature_flag_called` events, from the keep list in `/flags` responses and local-evaluation definitions.
+  (2026-12-30)
+
+### Patch Changes
+
+- Updated dependencies [[`e37b5ad`](https://github.com/PostHog/posthog-js/commit/e37b5ad97d62ecd1162826c4a98f0858a5c68c30)]:
+  - @posthog/core@1.75.0
+  - @posthog/browser-common@0.17.0
+
+## 1.467.18
+
+### Patch Changes
+
+- [#6357](https://github.com/PostHog/posthog-js/pull/6357) [`3ea947a`](https://github.com/PostHog/posthog-js/commit/3ea947a8f4754723262f23dab5fa88e6b3d3044f) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - Stop heatmap click and mousemove handlers from throwing uncaught errors into the page when recording a point fails.
+  (2026-12-30)
+
+- [#6330](https://github.com/PostHog/posthog-js/pull/6330) [`1f15466`](https://github.com/PostHog/posthog-js/commit/1f154661d885db418a33c33aa11f3de7a30d5485) Thanks [@suryaprakashpandey](https://github.com/suryaprakashpandey)! - Mask personal data query params in the `url.full` attribute of captured logs when `mask_personal_data_properties` is on, including params listed in `custom_personal_data_properties`. Logs previously sent the page URL unmasked.
+  (2026-12-30)
+
+- [#6287](https://github.com/PostHog/posthog-js/pull/6287) [`f322412`](https://github.com/PostHog/posthog-js/commit/f322412a67e81ef60e98baa6824fa3e8f1362e9d) Thanks [@josunghoon53](https://github.com/josunghoon53)! - Detect the Pixel Tablet as a tablet: `$device_type` is now `Tablet` and `$device` is `Android Tablet` instead of `Mobile` and `Android`.
+  (2026-12-30)
+
+- [#6286](https://github.com/PostHog/posthog-js/pull/6286) [`151ccdd`](https://github.com/PostHog/posthog-js/commit/151ccdd8f2b617758c8adcf32ee1a8d0e6d0d416) Thanks [@itsvedantkumar](https://github.com/itsvedantkumar)! - `posthog.reset()` now also clears which surveys were abandoned, so the next person on the same browser sends `survey abandoned` when they leave a survey half answered, even if the previous person already abandoned it.
+  (2026-12-30)
+- Updated dependencies [[`f322412`](https://github.com/PostHog/posthog-js/commit/f322412a67e81ef60e98baa6824fa3e8f1362e9d), [`151ccdd`](https://github.com/PostHog/posthog-js/commit/151ccdd8f2b617758c8adcf32ee1a8d0e6d0d416), [`22ac0d1`](https://github.com/PostHog/posthog-js/commit/22ac0d1676966d40bfc6d2168950260cb8369a31)]:
+  - @posthog/core@1.74.9
+  - @posthog/browser-common@0.16.21
+
+## 1.467.17
+
+### Patch Changes
+
+- [#6391](https://github.com/PostHog/posthog-js/pull/6391) [`617f2ce`](https://github.com/PostHog/posthog-js/commit/617f2ce2773123599bdf1e1a3ab4c82fb888fc2a) Thanks [@Abhist17](https://github.com/Abhist17)! - Keep refilling the exception and session replay rate limits after the system clock moves backward
+  (2026-12-29)
+- Updated dependencies [[`617f2ce`](https://github.com/PostHog/posthog-js/commit/617f2ce2773123599bdf1e1a3ab4c82fb888fc2a)]:
+  - @posthog/core@1.74.8
+
+## 1.467.16
+
+### Patch Changes
+
+- [#6402](https://github.com/PostHog/posthog-js/pull/6402) [`3aef82b`](https://github.com/PostHog/posthog-js/commit/3aef82b089287352049025b64deacecfbae6b712) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Fix scroll depth tracking causing "ResizeObserver loop completed with undelivered notifications" errors on pages where another script changes the page height.
+  (2026-12-29)
+
+- [#6403](https://github.com/PostHog/posthog-js/pull/6403) [`a5ae2dd`](https://github.com/PostHog/posthog-js/commit/a5ae2dd57e75831a21c4661d5404af9c319aa2b7) Thanks [@bujnovskyf](https://github.com/bujnovskyf)! - Recognize Claude, Perplexity and Mistral crawlers and user-triggered fetchers in bot detection.
+  (2026-12-29)
+
+- [#6399](https://github.com/PostHog/posthog-js/pull/6399) [`188ae0b`](https://github.com/PostHog/posthog-js/commit/188ae0b7dba2b1df4d889a773e640baf2a0dc862) Thanks [@sandeep97reddy](https://github.com/sandeep97reddy)! - fix: prevent duplicate site app initialization, duplicate event listeners, and stuck event buffering
+  (2026-12-29)
+- Updated dependencies [[`a5ae2dd`](https://github.com/PostHog/posthog-js/commit/a5ae2dd57e75831a21c4661d5404af9c319aa2b7)]:
+  - @posthog/core@1.74.7
+
+## 1.467.15
+
+### Patch Changes
+
+- [#6298](https://github.com/PostHog/posthog-js/pull/6298) [`41f4965`](https://github.com/PostHog/posthog-js/commit/41f4965b0c5992b3958fde9bf262f45d0c0718f7) Thanks [@clr182](https://github.com/clr182)! - Keep `@media` and `@layer` rules in place in replays when a long `<style>` element was recorded as several text nodes, as iOS Safari does.
+  (2026-12-29)
+
 ## 1.467.14
 
 ### Patch Changes

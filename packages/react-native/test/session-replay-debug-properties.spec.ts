@@ -87,6 +87,7 @@ describe('PostHog RN session replay debug properties', () => {
   let currentSessionRecording: any = { endpoint: '/s/' }
   let currentRemoteConfig: Record<string, any> | undefined
   let minimalFlagCalledEvents = false
+  let minimalFlagCalledEventsKeep: string[] | undefined
 
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] })
@@ -119,6 +120,7 @@ describe('PostHog RN session replay debug properties', () => {
     currentSessionRecording = { endpoint: '/s/' }
     currentRemoteConfig = undefined
     minimalFlagCalledEvents = false
+    minimalFlagCalledEventsKeep = undefined
     ;(globalThis as any).window.fetch = vi.fn(async (url: string) => {
       let res: any = { status: 'ok' }
       if (url.includes('/config') && currentRemoteConfig) {
@@ -129,6 +131,7 @@ describe('PostHog RN session replay debug properties', () => {
           ...(currentFlagDetails ? { flags: currentFlagDetails } : {}),
           sessionRecording: currentSessionRecording,
           minimalFlagCalledEvents,
+          ...(minimalFlagCalledEventsKeep ? { minimalFlagCalledEventsKeep } : {}),
         }
       }
       return { status: 200, json: () => Promise.resolve(res) }
@@ -241,8 +244,13 @@ describe('PostHog RN session replay debug properties', () => {
     expect(captureOne(client, '$screen').properties.$sdk_debug_session_start).toBeDefined()
   })
 
-  it('Minimal feature-flag-called event strips debug properties', async () => {
-    minimalFlagCalledEvents = true
+  it.each([
+    ['strips debug properties', true, undefined, [], 0],
+    ['made minimal by a keep list strips debug properties', false, ['$app_version'], [], 0],
+    ['keeps a listed debug property', false, ['$app_version', '$recording_status'], ['$recording_status'], 1],
+  ])('Minimal feature-flag-called event %s', async (_, gate, keep, expectedKeys, debugPropertyReads) => {
+    minimalFlagCalledEvents = gate
+    minimalFlagCalledEventsKeep = keep
     currentFlags = { 'plain-flag': true }
     currentFlagDetails = {
       'plain-flag': { key: 'plain-flag', enabled: true, metadata: { id: 1, version: 1, has_experiment: false } },
@@ -251,10 +259,12 @@ describe('PostHog RN session replay debug properties', () => {
     await client.reloadFeatureFlagsAsync()
 
     const seen = observe(client)
+    const readDebugProperties = vi.spyOn(client as any, '_sessionReplayDebugProperties')
     client.getFeatureFlag('plain-flag')
     const flagCalled = seen.find((e) => e.event === '$feature_flag_called')
     expect(flagCalled).toBeDefined()
-    expect(debugKeysOf(flagCalled!.properties)).toEqual([])
+    expect(debugKeysOf(flagCalled!.properties)).toEqual(expectedKeys)
+    expect(readDebugProperties).toHaveBeenCalledTimes(debugPropertyReads)
   })
 
   it('Full feature-flag-called event carries debug properties', async () => {

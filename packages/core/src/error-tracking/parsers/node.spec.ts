@@ -2,6 +2,19 @@ import { nodeStackLineParser } from './node'
 
 describe('nodeStackLineParser', () => {
   it.each([
+    ['C:\\app\\node_modules\\dep\\index.js', false],
+    ['C:/app/node_modules/dep/index.js', false],
+    ['/app/node_modules/dep/index.js', false],
+    ['C:\\app\\src\\index.js', true],
+    ['/app/my_node_modules/src/index.js', true],
+  ])('classifies %s by its path segments', (filename, inApp) => {
+    expect(nodeStackLineParser(`at run (${filename}:12:4)`, 'node:javascript')).toMatchObject({
+      filename,
+      in_app: inApp,
+    })
+  })
+
+  it.each([
     ['at async Promise.all (index 3)', 'Promise.all'],
     ['at async Promise.all (index 472)', 'Promise.all'],
     ['at async Promise.any (index 11)', 'Promise.any'],
