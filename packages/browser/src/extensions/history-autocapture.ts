@@ -5,11 +5,36 @@ import { addEventListener } from '@posthog/browser-common/utils/general-utils'
 import { convertToURL } from '@posthog/browser-common/utils/request-utils'
 import { logger } from '@posthog/browser-common/utils/logger'
 import { patch } from './replay/rrweb-plugins/patch'
-import { isNullish, isObject } from '@posthog/core'
+import { isFunction, isNullish, isObject } from '@posthog/core'
 import type { CapturePageviewOptions } from '../types'
 import type { Extension } from './types'
 
 type HistoryLocation = Pick<Location, 'pathname' | 'search' | 'hash'>
+
+const HISTORY_AUTOCAPTURE_MARKER = '__posthog_history_autocapture__'
+
+type HistoryWrapper = {
+    [HISTORY_AUTOCAPTURE_MARKER]?: boolean
+    __posthog_layer__?: { next?: unknown }
+    __rrweb_layer__?: { next?: unknown }
+}
+
+// Check the full wrapper chain instead of just `__posthog_wrapped__`, since other PostHog
+// features (e.g. surveys) also patch `window.history` using the shared `patch` helper.
+function hasHistoryAutocaptureLayer(method: unknown): boolean {
+    const seen: unknown[] = []
+    let current: unknown = method
+    while (isFunction(current) && seen.indexOf(current) === -1) {
+        const wrapped = current as HistoryWrapper
+        if (wrapped[HISTORY_AUTOCAPTURE_MARKER]) {
+            return true
+        }
+        seen.push(current)
+        const layer = wrapped.__posthog_layer__ ?? wrapped.__rrweb_layer__
+        current = layer?.next
+    }
+    return false
+}
 
 /**
  * Captures pageviews when selected URL components change through the history API, browser back/forward navigation,
@@ -79,14 +104,14 @@ export class HistoryAutocapture implements Extension {
     }
 
     private _patchHistoryMethod(method: 'pushState' | 'replaceState'): void {
-        if (!window || (window.history[method] as any)?.__posthog_wrapped__) {
+        if (!window || hasHistoryAutocaptureLayer(window.history[method])) {
             return
         }
 
         // Old fashioned, we could also use arrow functions but I think the closure for a patch is more reliable
         const self = this
         patch(window.history, method, (originalMethod) => {
-            return function patchedHistoryMethod(
+            const patchedHistoryMethod = function patchedHistoryMethod(
                 this: History,
                 state: any,
                 title: string,
@@ -105,6 +130,11 @@ export class HistoryAutocapture implements Extension {
                 // inside the popstate event, are captured right away so code that already ran can't precede them.
                 self._capturePageview(method, !self._isFlushingPageview && window?.event?.type !== 'popstate')
             }
+            Object.defineProperty(patchedHistoryMethod, HISTORY_AUTOCAPTURE_MARKER, {
+                enumerable: false,
+                value: true,
+            })
+            return patchedHistoryMethod
         })
     }
 

@@ -2919,6 +2919,168 @@ describe('useHideSurveyOnURLChange', () => {
 
         expect(mockRemoveSurveyFromFocus).not.toHaveBeenCalled()
     })
+
+    it.each(['pushState', 'replaceState'] as const)(
+        'keeps later %s wrappers intact and restores the original method on out-of-order unmount',
+        (method) => {
+            const surveyA = {
+                ...BASE_SURVEY,
+                id: 'survey-a',
+                conditions: {
+                    cancelEvents: null,
+                    url: 'example.com',
+                    urlMatchType: 'exact' as const,
+                    events: null,
+                    actions: null,
+                },
+            }
+            const surveyB = { ...surveyA, id: 'survey-b' }
+            const removeA = vi.fn()
+            const setVisibleA = vi.fn()
+            const removeB = vi.fn()
+            const setVisibleB = vi.fn()
+            const originalMethod = window.history[method]
+
+            const hookA = renderHook(() =>
+                useHideSurveyOnURLChange({
+                    survey: surveyA,
+                    removeSurveyFromFocus: removeA,
+                    setSurveyVisible: setVisibleA,
+                    isPreviewMode: false,
+                })
+            )
+            const hookB = renderHook(() =>
+                useHideSurveyOnURLChange({
+                    survey: surveyB,
+                    removeSurveyFromFocus: removeB,
+                    setSurveyVisible: setVisibleB,
+                    isPreviewMode: false,
+                })
+            )
+
+            hookA.unmount()
+
+            act(() => {
+                window.history[method]({}, '', '/different-path')
+            })
+
+            expect(removeA).not.toHaveBeenCalled()
+            expect(setVisibleA).not.toHaveBeenCalled()
+            expect(removeB).toHaveBeenCalledWith(surveyB)
+            expect(setVisibleB).toHaveBeenCalledWith(false)
+
+            hookB.unmount()
+
+            expect(window.history[method]).toBe(originalMethod)
+
+            removeA.mockClear()
+            setVisibleA.mockClear()
+            removeB.mockClear()
+            setVisibleB.mockClear()
+            act(() => {
+                window.history[method]({}, '', '/another-path')
+            })
+            expect(removeA).not.toHaveBeenCalled()
+            expect(setVisibleA).not.toHaveBeenCalled()
+            expect(removeB).not.toHaveBeenCalled()
+            expect(setVisibleB).not.toHaveBeenCalled()
+        }
+    )
+
+    it.each(['pushState', 'replaceState'] as const)(
+        'leaves a third-party %s wrapper intact and disables its own callback on unmount',
+        (method) => {
+            const survey = {
+                ...BASE_SURVEY,
+                conditions: {
+                    cancelEvents: null,
+                    url: 'example.com',
+                    urlMatchType: 'exact' as const,
+                    events: null,
+                    actions: null,
+                },
+            }
+
+            const { unmount } = renderHook(() =>
+                useHideSurveyOnURLChange({
+                    survey,
+                    removeSurveyFromFocus: mockRemoveSurveyFromFocus,
+                    setSurveyVisible: mockSetSurveyVisible,
+                    isPreviewMode: false,
+                })
+            )
+
+            const wrappedBySurvey = window.history[method]
+            const thirdParty = vi.fn(function (this: History, ...args: Parameters<History['pushState']>) {
+                return wrappedBySurvey.apply(this, args)
+            })
+            window.history[method] = thirdParty
+
+            unmount()
+
+            expect(window.history[method]).toBe(thirdParty)
+
+            act(() => {
+                window.history[method]({}, '', '/different-path')
+            })
+
+            expect(thirdParty).toHaveBeenCalledTimes(1)
+            expect(mockRemoveSurveyFromFocus).not.toHaveBeenCalled()
+            expect(mockSetSurveyVisible).not.toHaveBeenCalled()
+        }
+    )
+
+    it.each(['pushState', 'replaceState'] as const)(
+        'preserves %s context/return value and skips check when the underlying call throws',
+        (method) => {
+            let shouldThrow = false
+            const underlying = vi.fn(function (this: History) {
+                if (shouldThrow) {
+                    throw new Error('cross-origin')
+                }
+                expect(this).toBe(window.history)
+                return 'ok'
+            })
+            window.history[method] = underlying as unknown as History[typeof method]
+
+            const survey = {
+                ...BASE_SURVEY,
+                conditions: {
+                    cancelEvents: null,
+                    url: 'example.com',
+                    urlMatchType: 'exact' as const,
+                    events: null,
+                    actions: null,
+                },
+            }
+
+            renderHook(() =>
+                useHideSurveyOnURLChange({
+                    survey,
+                    removeSurveyFromFocus: mockRemoveSurveyFromFocus,
+                    setSurveyVisible: mockSetSurveyVisible,
+                    isPreviewMode: false,
+                })
+            )
+
+            const state = { page: 1 }
+            let returnValue: unknown
+            act(() => {
+                returnValue = window.history[method](state, 'Title', '/different-path')
+            })
+            expect(returnValue).toBe('ok')
+            expect(underlying).toHaveBeenCalledWith(state, 'Title', '/different-path')
+            expect(mockSetSurveyVisible).toHaveBeenCalledWith(false)
+
+            mockRemoveSurveyFromFocus.mockClear()
+            mockSetSurveyVisible.mockClear()
+            shouldThrow = true
+
+            expect(() => window.history[method](state, 'Title', '/blocked')).toThrow('cross-origin')
+            expect(mockRemoveSurveyFromFocus).not.toHaveBeenCalled()
+            expect(mockSetSurveyVisible).not.toHaveBeenCalled()
+        }
+    )
 })
 
 describe('preview renders', () => {
