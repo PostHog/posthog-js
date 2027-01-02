@@ -1079,6 +1079,132 @@ describe('CanvasManager WebGPU capture guards', () => {
     manager.reset();
   });
 
+  const recordWebGPUCanvas = (id: number, polled = false) => {
+    const canvas = makeWebGPUCanvas(null);
+    const doc = {
+      hidden: false,
+      querySelectorAll: vi.fn((s: string) =>
+        polled && s === 'canvas' ? [canvas] : [],
+      ),
+    };
+    (canvas as unknown as { ownerDocument: unknown }).ownerDocument = doc;
+    const mirror = createMirror();
+    mirror.add(canvas, { id, type: 2, tagName: 'canvas', attributes: {}, childNodes: [] });
+    const manager = new CanvasManager({
+      recordCanvas: true,
+      mutationCb: vi.fn(),
+      win: { document: doc, OffscreenCanvas: class {} } as never,
+      blockClass: 'rr-block',
+      blockSelector: null,
+      mirror,
+      sampling: 10,
+      dataURLOptions: {},
+    });
+    const worker = workerControl.instances[0];
+    return {
+      canvas,
+      manager,
+      postMessage: worker.postMessage as ReturnType<typeof vi.fn>,
+      encoded: () => worker.onmessage!({ data: { id } } as MessageEvent),
+      grabbed: () =>
+        Promise.all(
+          (createImageBitmap as ReturnType<typeof vi.fn>).mock.results.map(
+            (result) => result.value as Promise<{ close: () => void }>,
+          ),
+        ),
+    };
+  };
+
+  describe('frames drawn while a capture cannot be sent', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout', 'performance'],
+      });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const draw = async (canvas: HTMLCanvasElement) => {
+      contextObserverControl.onWebGPUTexture!(canvas);
+      await vi.advanceTimersByTimeAsync(0);
+    };
+
+    it('sends the newest frame drawn inside the sampling interval when the interval ends', async () => {
+      const { canvas, manager, postMessage, encoded, grabbed } =
+        recordWebGPUCanvas(30);
+
+      await draw(canvas);
+      encoded();
+      await vi.advanceTimersByTimeAsync(20);
+      await draw(canvas);
+      await vi.advanceTimersByTimeAsync(20);
+      await draw(canvas);
+      expect(postMessage).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(60);
+      const bitmaps = await grabbed();
+      expect(postMessage).toHaveBeenCalledTimes(2);
+      expect(postMessage.mock.calls[1][0].bitmap).toBe(bitmaps[2]);
+      expect(bitmaps[1].close).toHaveBeenCalledTimes(1);
+
+      manager.reset();
+    });
+
+    it('sends a frame drawn while a polled frame is still encoding once the worker replies', async () => {
+      const rafs: FrameRequestCallback[] = [];
+      vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+        rafs.push(cb);
+        return rafs.length;
+      });
+      const { canvas, manager, postMessage, encoded, grabbed } =
+        recordWebGPUCanvas(31, true);
+
+      // The context predates recording, so the canvas is untagged and polled.
+      rafs[0](0);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(postMessage).toHaveBeenCalledTimes(1);
+
+      await draw(canvas);
+      expect(postMessage).toHaveBeenCalledTimes(1);
+
+      encoded();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(postMessage).toHaveBeenCalledTimes(2);
+      expect(postMessage.mock.calls[1][0].bitmap).toBe((await grabbed())[1]);
+
+      manager.reset();
+    });
+
+    it.each([
+      [
+        'the canvas is blocked before the interval ends',
+        (canvas: HTMLCanvasElement) => {
+          (
+            canvas as unknown as { classList: { contains: () => boolean } }
+          ).classList = { contains: () => true };
+        },
+      ],
+      ['recording stops', (_: HTMLCanvasElement, manager: CanvasManager) => manager.reset()],
+    ])('discards a held frame when %s', async (_name, interrupt) => {
+      const { canvas, manager, postMessage, encoded, grabbed } =
+        recordWebGPUCanvas(32);
+
+      await draw(canvas);
+      encoded();
+      await vi.advanceTimersByTimeAsync(20);
+      await draw(canvas);
+      interrupt(canvas, manager);
+
+      await vi.advanceTimersByTimeAsync(100);
+      expect(postMessage).toHaveBeenCalledTimes(1);
+      expect((await grabbed())[1].close).toHaveBeenCalledTimes(1);
+
+      manager.reset();
+    });
+  });
+
   it('skips observed WebGPU canvases in takeCanvasSnapshots without deferring untagged 2D canvases', async () => {
     const rafs: FrameRequestCallback[] = [];
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {

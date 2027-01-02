@@ -9,6 +9,7 @@ import type {
   listenerHandler,
   CanvasArg,
   CanvasMasking,
+  CanvasMaskRegion,
   DataURLOptions,
 } from '@posthog/rrweb-types';
 import { isBlocked, isBlockedIncludingShadowHosts } from '../../../utils';
@@ -24,6 +25,15 @@ import ImageBitmapDataURLWorker from '../../workers/image-bitmap-data-url-worker
 import type { ImageBitmapDataURLRequestWorker } from '../../workers/image-bitmap-data-url-worker';
 
 export type RafStamps = { latestId: number; invokeId: number | null };
+
+type GrabbedFrame = {
+  bitmap: ImageBitmap;
+  width: number;
+  height: number;
+  displayWidth: number;
+  displayHeight: number;
+  maskRegions: CanvasMaskRegion[] | undefined;
+};
 
 type pendingCanvasMutationsMap = Map<
   HTMLCanvasElement,
@@ -224,9 +234,29 @@ export class CanvasManager {
     const timeBetweenSnapshots = 1000 / fps;
     const webGPUFrames = new WeakMap<HTMLCanvasElement, number | null>();
     const pending = new Set<HTMLCanvasElement>();
+    // Blocked or unmirrored at the last check: their draws are ignored until
+    // the interval ends, so the DOM is not re-checked on every frame.
+    const unrecordable = new WeakSet<HTMLCanvasElement>();
+    // A draw that cannot be sent yet (inside the sampling interval, or an
+    // encode is in flight) keeps its frame here. The texture is gone after
+    // presentation, so without this the last draw of an animation that stops
+    // would never reach the replay.
+    const heldFrames = new Map<
+      HTMLCanvasElement,
+      Promise<GrabbedFrame | undefined>
+    >();
+    let heldTimer: ReturnType<typeof setTimeout> | undefined;
+    let heldTimerAt = 0;
     let frameObserver: ResizeObserver | undefined;
     let sentinel: HTMLDivElement | undefined;
     let microtaskScheduled = false;
+
+    const dropHeldFrame = (canvas: HTMLCanvasElement) => {
+      const held = heldFrames.get(canvas);
+      if (!held) return;
+      heldFrames.delete(canvas);
+      void held.then((frame) => frame?.bitmap.close());
+    };
 
     const cancelPendingFrames = (releaseObserver = false) => {
       frameObserver?.disconnect();
@@ -235,7 +265,71 @@ export class CanvasManager {
       if (releaseObserver) {
         frameObserver = undefined;
         sentinel = undefined;
+        clearTimeout(heldTimer);
+        heldTimer = undefined;
+        Array.from(heldFrames.keys()).forEach(dropHeldFrame);
       }
+    };
+
+    const armHeldTimer = (at: number) => {
+      if (heldTimer !== undefined && heldTimerAt <= at) return;
+      clearTimeout(heldTimer);
+      heldTimerAt = at;
+      heldTimer = setTimeout(
+        sendHeldFrames,
+        Math.max(0, at - performance.now()),
+      );
+    };
+
+    const nextCaptureAt = (canvas: HTMLCanvasElement) =>
+      (webGPUFrames.get(canvas) ?? -Infinity) + timeBetweenSnapshots;
+
+    const holdFrame = (canvas: HTMLCanvasElement, now: number) => {
+      dropHeldFrame(canvas);
+      heldFrames.set(
+        canvas,
+        grabFrame(canvas).catch((error) => {
+          warnSnapshotFailure(error);
+          return undefined;
+        }),
+      );
+      armHeldTimer(Math.max(now, nextCaptureAt(canvas)));
+    };
+
+    const sendHeldFrames = () => {
+      clearTimeout(heldTimer);
+      heldTimer = undefined;
+      const now = performance.now();
+      Array.from(heldFrames).forEach(([canvas, held]) => {
+        const id = this.mirror.getId(canvas);
+        if (
+          id === -1 ||
+          !canvas.isConnected ||
+          canvas.ownerDocument !== win.document ||
+          isBlockedIncludingShadowHosts(canvas, blockClass, blockSelector)
+        ) {
+          dropHeldFrame(canvas);
+          return;
+        }
+        const at = nextCaptureAt(canvas);
+        if (at > now) {
+          armHeldTimer(at);
+          return;
+        }
+        // The worker's reply for the in-flight frame sends this one.
+        if (snapshotInProgressMap.get(id)) return;
+        heldFrames.delete(canvas);
+        webGPUFrames.set(canvas, now);
+        snapshotInProgressMap.set(id, true);
+        void held.then((frame) => {
+          if (frame && !this.torndown && !workerErrored) {
+            postFrame(id, frame);
+          } else {
+            frame?.bitmap.close();
+            snapshotInProgressMap.set(id, false);
+          }
+        });
+      });
     };
 
     const flushWebGPUFrames = () => {
@@ -247,15 +341,22 @@ export class CanvasManager {
         if (!canvas.isConnected || canvas.ownerDocument !== win.document) {
           continue;
         }
-        if (isBlockedIncludingShadowHosts(canvas, blockClass, blockSelector)) {
-          webGPUFrames.set(canvas, now);
-          continue;
-        }
         const id = this.mirror.getId(canvas);
-        if (id === -1 || snapshotInProgressMap.get(id)) {
+        if (
+          id === -1 ||
+          isBlockedIncludingShadowHosts(canvas, blockClass, blockSelector)
+        ) {
           webGPUFrames.set(canvas, now);
+          unrecordable.add(canvas);
+          dropHeldFrame(canvas);
           continue;
         }
+        unrecordable.delete(canvas);
+        if (snapshotInProgressMap.get(id) || nextCaptureAt(canvas) > now) {
+          holdFrame(canvas, now);
+          continue;
+        }
+        dropHeldFrame(canvas);
         webGPUFrames.set(canvas, now);
         void captureCanvas(canvas);
       }
@@ -310,12 +411,16 @@ export class CanvasManager {
           last !== null &&
           now - last < timeBetweenSnapshots
         ) {
-          return;
-        }
-        if (isBlockedIncludingShadowHosts(canvas, blockClass, blockSelector)) {
+          // The flush holds this draw's frame; it re-checks blocking first.
+          if (unrecordable.has(canvas)) return;
+        } else if (
+          isBlockedIncludingShadowHosts(canvas, blockClass, blockSelector)
+        ) {
           pending.delete(canvas);
           if (!pending.size) cancelPendingFrames();
           webGPUFrames.set(canvas, now);
+          unrecordable.add(canvas);
+          dropHeldFrame(canvas);
           return;
         }
         // Mark the canvas immediately so the polling loop cannot race the draw.
@@ -371,6 +476,7 @@ export class CanvasManager {
     worker.onmessage = (e) => {
       const { id } = e.data;
       snapshotInProgressMap.set(id, false);
+      if (heldFrames.size) sendHeldFrames();
 
       if (!('base64' in e.data)) return;
 
@@ -440,6 +546,70 @@ export class CanvasManager {
       return matchedCanvas;
     };
 
+    const warnSnapshotFailure = (error: unknown) => {
+      if (snapshotFailureWarned) return;
+      snapshotFailureWarned = true;
+      warnCanvasCapture(
+        'dropped a frame because the snapshot failed. A canvas that fails every frame records no canvas frames at all',
+        error,
+      );
+    };
+
+    // Resolves to nothing when the mask provider fails, so the frame is dropped.
+    const grabFrame = async (
+      canvas: HTMLCanvasElement,
+    ): Promise<GrabbedFrame | undefined> => {
+      // createImageBitmap throws if resizing to 0
+      // Fallback to intrinsic size if canvas has not yet rendered
+      const displayWidth = canvas.clientWidth || canvas.width;
+      const displayHeight = canvas.clientHeight || canvas.height;
+      // capture at a (optionally downscaled) resolution; replay upscales it back to the
+      // display size, so playback dimensions/aspect are unchanged, just softer.
+      const width = Math.max(1, Math.round(displayWidth * scale));
+      const height = Math.max(1, Math.round(displayHeight * scale));
+      // computed before the await so regions and display dims describe
+      // the same frame even if the canvas resizes mid-snapshot
+      const maskRegions = computeFrameMaskRegions(
+        options.canvasMasking,
+        canvas,
+        width,
+        height,
+        displayWidth,
+        displayHeight,
+      );
+      if (maskRegions === SKIP_FRAME) {
+        if (!maskSkipWarned) {
+          maskSkipWarned = true;
+          warnCanvasCapture(
+            'dropped a frame because the mask provider did not return valid regions. A provider that always fails records no canvas frames at all',
+          );
+        }
+        return undefined;
+      }
+      const bitmap = await createImageBitmap(
+        canvas,
+        // only ask for a quality resampling filter when we're actually downscaling;
+        // at full resolution this keeps capture identical to before.
+        scale < 1
+          ? {
+              resizeWidth: width,
+              resizeHeight: height,
+              resizeQuality: 'medium',
+            }
+          : { resizeWidth: width, resizeHeight: height },
+      );
+      return { bitmap, width, height, displayWidth, displayHeight, maskRegions };
+    };
+
+    // pass the display size through with the frame so the worker's reply can draw it
+    // back to the right dimensions — no per-id state retained on the main thread.
+    const postFrame = (id: number, frame: GrabbedFrame) => {
+      worker.postMessage(
+        { id, ...frame, dataURLOptions: options.dataURLOptions },
+        [frame.bitmap],
+      );
+    };
+
     const captureCanvas = async (canvas: HTMLCanvasElement) => {
       const id = this.mirror.getId(canvas);
       // every canvas the mirror does not know yet shares id -1: one dedup key in the
@@ -484,69 +654,14 @@ export class CanvasManager {
             context.clear(context.COLOR_BUFFER_BIT);
           }
         }
-        // createImageBitmap throws if resizing to 0
-        // Fallback to intrinsic size if canvas has not yet rendered
-        const displayWidth = canvas.clientWidth || canvas.width;
-        const displayHeight = canvas.clientHeight || canvas.height;
-        // capture at a (optionally downscaled) resolution; replay upscales it back to the
-        // display size, so playback dimensions/aspect are unchanged, just softer.
-        const captureWidth = Math.max(1, Math.round(displayWidth * scale));
-        const captureHeight = Math.max(1, Math.round(displayHeight * scale));
-        // computed before the await so regions and display dims describe
-        // the same frame even if the canvas resizes mid-snapshot
-        const maskRegions = computeFrameMaskRegions(
-          options.canvasMasking,
-          canvas,
-          captureWidth,
-          captureHeight,
-          displayWidth,
-          displayHeight,
-        );
-        if (maskRegions === SKIP_FRAME) {
-          if (!maskSkipWarned) {
-            maskSkipWarned = true;
-            warnCanvasCapture(
-              'dropped a frame because the mask provider did not return valid regions. A provider that always fails records no canvas frames at all',
-            );
-          }
+        const frame = await grabFrame(canvas);
+        if (frame) {
+          postFrame(id, frame);
+        } else {
           snapshotInProgressMap.set(id, false);
-          return;
         }
-        const bitmap = await createImageBitmap(
-          canvas,
-          // only ask for a quality resampling filter when we're actually downscaling;
-          // at full resolution this keeps capture identical to before.
-          scale < 1
-            ? {
-                resizeWidth: captureWidth,
-                resizeHeight: captureHeight,
-                resizeQuality: 'medium',
-              }
-            : { resizeWidth: captureWidth, resizeHeight: captureHeight },
-        );
-        // pass the display size through with the frame so the worker's reply can draw it
-        // back to the right dimensions — no per-id state retained on the main thread.
-        worker.postMessage(
-          {
-            id,
-            bitmap,
-            width: captureWidth,
-            height: captureHeight,
-            displayWidth,
-            displayHeight,
-            dataURLOptions: options.dataURLOptions,
-            maskRegions,
-          },
-          [bitmap],
-        );
       } catch (error) {
-        if (!snapshotFailureWarned) {
-          snapshotFailureWarned = true;
-          warnCanvasCapture(
-            'dropped a frame because the snapshot failed. A canvas that fails every frame records no canvas frames at all',
-            error,
-          );
-        }
+        warnSnapshotFailure(error);
         snapshotInProgressMap.set(id, false);
       }
     };

@@ -267,6 +267,7 @@ it.each([
   'one draw per change starting on the first frame',
   'drawing inside ResizeObserver',
   'drawing inside pre-existing ResizeObserver',
+  'an animation that stops inside the sampling interval',
 ] as const)('replays changing WebGPU pixels with %s', async (scenario) => {
   // SwiftShader Vulkan + ANGLE runs Chromium's real WebGPU API and 2D/ImageBitmap
   // readback on GPU-less Linux CI hosts.
@@ -327,6 +328,8 @@ it.each([
       const cachedSubmit = device.queue.submit.bind(device.queue);
       const onDemand =
         scenario === 'one draw per change starting on the first frame';
+      const stopsEarly =
+        scenario === 'an animation that stops inside the sampling interval';
       const resizeDriven =
         scenario === 'drawing inside ResizeObserver' ||
         scenario === 'drawing inside pre-existing ResizeObserver';
@@ -486,15 +489,21 @@ it.each([
             ) {
               greenStartCount = canvasEventCount;
             }
-            const isGreen = greenStartCount !== null;
-            const finished =
-              greenStartCount !== null && canvasEventCount > greenStartCount;
+            // Green is drawn on the frame after red, then nothing draws again:
+            // the recorder only has the frame it kept from that draw.
+            const isGreen = stopsEarly ? draws >= 1 : greenStartCount !== null;
+            const finished = stopsEarly
+              ? canvasEventCount >= 2
+              : greenStartCount !== null && canvasEventCount > greenStartCount;
             if (finished || now > captureDeadline) {
               resolve();
               return;
             }
             // Poll for encoded frames without drawing the same colour again.
-            if ((onDemand || direct) && draws === (isGreen ? 2 : 1)) {
+            if (
+              (onDemand || direct || stopsEarly) &&
+              draws === (isGreen ? 2 : 1)
+            ) {
               requestAnimationFrame(render);
               return;
             }
