@@ -18,12 +18,18 @@ export interface FlagDefinitionCacheData {
   cohorts: Record<string, PropertyGroup>
   /**
    * Server-controlled gate for minimal `$feature_flag_called` events, from the top-level
-   * `minimal_flag_called_events` field of the flag-definitions payload. If neither this
-   * field nor its legacy alias is present, full events are sent.
+   * `minimal_flag_called_events` field of the flag-definitions payload. If this field,
+   * its legacy alias and `minimal_flag_called_events_keep` are all absent, full events are sent.
    */
   minimal_flag_called_events?: boolean
   /** Legacy alias for minimal_flag_called_events. */
   minimalFlagCalledEvents?: boolean
+  /**
+   * Event property keys that minimal `$feature_flag_called` events keep when the event has them,
+   * from the top-level `minimal_flag_called_events_keep` field of the flag-definitions payload.
+   * A non-empty list also turns minimal events on. Absent when the payload had no list.
+   */
+  minimal_flag_called_events_keep?: string[]
   /** Top-level definitions matching version; absent in older caches means legacy matching. */
   property_matching_version?: number
   /** Legacy alias for property_matching_version. */
@@ -55,7 +61,7 @@ export type FlagDefinitionCacheInput =
  *
  * This interface is designed for server-side environments where multiple workers
  * need to share flag definitions and coordinate fetching to reduce API calls.
- * Without a secretKey or personalApiKey, instances are cache-only readers: each refresh
+ * Without a secretKey, personalApiKey or workloadIdentity, instances are cache-only readers: each refresh
  * reads cached definitions without calling shouldFetchFlagDefinitions or publishing data.
  * Instances with a credential coordinate fetching and publish fresh definitions.
  *
@@ -107,7 +113,7 @@ export interface FlagDefinitionCacheProvider<CacheData extends FlagDefinitionCac
    * Called when the poller is refreshing in-memory flag definitions. If this returns undefined, null or
    * malformed data, throws an error, or returns an async result that does not settle within 10 seconds, the
    * poller will fetch fresh data from the PostHog API if no flag definitions are in memory and a
-   * secretKey or personalApiKey is configured. Otherwise, existing in-memory definitions are
+   * secretKey, personalApiKey or workloadIdentity is configured. Otherwise, existing in-memory definitions are
    * retained until the next refresh.
    *
    * @returns cached definitions if available, undefined (or null) if cache is empty
@@ -118,7 +124,7 @@ export interface FlagDefinitionCacheProvider<CacheData extends FlagDefinitionCac
   /**
    * Determines whether this instance should fetch new flag definitions.
    *
-   * Called only when a secretKey or personalApiKey is configured. Cache-only readers
+   * Called only when a secretKey, personalApiKey or workloadIdentity is configured. Cache-only readers
    * skip this method and read cached definitions directly on each refresh.
    * Use this to implement distributed coordination (e.g., via distributed locks)
    * to ensure only one credentialed instance fetches at a time in a multi-worker setup.

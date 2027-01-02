@@ -1,5 +1,15 @@
 # @posthog/convex
 
+## 3.1.1
+
+### Patch Changes
+
+- [#6406](https://github.com/PostHog/posthog-js/pull/6406) [`9f4d5e8`](https://github.com/PostHog/posthog-js/commit/9f4d5e8aaf0fadcab8a6347ba5da581834628388) Thanks [@taranjotbuilds](https://github.com/taranjotbuilds)! - Local flag evaluation now applies the "not in" operator of a cohort condition. It was evaluated as "in" before. `negation` on a flag's own cohort conditions is now ignored, as in PostHog's `/flags` service. It still applies inside cohorts.
+  (2026-12-29)
+- Updated dependencies [[`a5ae2dd`](https://github.com/PostHog/posthog-js/commit/a5ae2dd57e75831a21c4661d5404af9c319aa2b7)]:
+  - @posthog/core@1.74.7
+  - posthog-node@6.13.6
+
 ## 3.1.0
 
 ### Minor Changes

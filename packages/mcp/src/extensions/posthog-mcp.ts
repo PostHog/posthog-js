@@ -62,6 +62,7 @@ import {
   resolveModel,
   setEventModel,
 } from './model-parameters'
+import { toolResultBytes } from './response-size'
 import { McpEventSink } from './sink'
 import { addInstructionsToOutputSchemas, mirrorInstructionsIntoStructuredContent } from './output-instructions'
 import {
@@ -286,6 +287,7 @@ export class PostHogMCP extends PostHog {
     event.inputResponses = normalizeInputResponses(data.inputResponses)
     event.parameters = data.parameters
     event.response = isRound ? undefined : data.response
+    event.responseBytes = toolResultBytes(event.response)
     event.duration = data.durationMs
     event.isError = data.isError
     event.errorType = data.errorType

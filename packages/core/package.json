@@ -1,6 +1,6 @@
 {
   "name": "@posthog/core",
-  "version": "1.74.6",
+  "version": "1.75.0",
   "bugs": {
     "url": "https://github.com/PostHog/posthog-js/issues"
   },

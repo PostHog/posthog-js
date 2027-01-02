@@ -47,6 +47,7 @@ import {
     isObject,
     getEnabledFromValue,
     getVariantFromValue,
+    minimalFlagCalledEventsKeepOf,
     parsePayload,
     type Logger,
 } from '@posthog/core'
@@ -97,7 +98,8 @@ type FeatureFlagsState = {
     [PERSISTENCE_FEATURE_FLAG_PAYLOADS]?: Record<string, JsonType>
     [PERSISTENCE_FEATURE_FLAG_REQUEST_ID]?: string
     [PERSISTENCE_FEATURE_FLAG_EVALUATED_AT]?: number
-    [PERSISTENCE_MINIMAL_FLAG_CALLED_EVENTS]?: boolean
+    // The keep list when the server sent one, otherwise the boolean gate.
+    [PERSISTENCE_MINIMAL_FLAG_CALLED_EVENTS]?: boolean | string[]
     [PERSISTENCE_FEATURE_FLAG_ERRORS]?: string[]
     [PERSISTENCE_OVERRIDE_FEATURE_FLAGS]?: Record<string, string | boolean>
     [PERSISTENCE_OVERRIDE_FEATURE_FLAG_PAYLOADS]?: Record<string, JsonType>
@@ -215,6 +217,7 @@ export const parseFlagsResponse = (
     }
 
     // using the v2+ api
+    const keep = minimalFlagCalledEventsKeepOf(response.minimalFlagCalledEventsKeep)
     let newFeatureFlags = featureFlags
     let newFeatureFlagPayloads = flagPayloads
     let newFeatureFlagDetails = flagDetails
@@ -251,7 +254,9 @@ export const parseFlagsResponse = (
         [PERSISTENCE_FEATURE_FLAG_DETAILS]: newFeatureFlagDetails || {},
         // Overwritten on every flags response: an absent field flips the gate off, so
         // bootstrap/locally injected flags always fail safe to full events.
-        [PERSISTENCE_MINIMAL_FLAG_CALLED_EVENTS]: response.minimalFlagCalledEvents === true,
+        // The list shares the gate's key because an older SDK that knows the key overwrites it, never sends it
+        // as an event property, and reads anything but `true` as full events.
+        [PERSISTENCE_MINIMAL_FLAG_CALLED_EVENTS]: keep.length ? keep : response.minimalFlagCalledEvents === true,
         ...(requestId ? { [PERSISTENCE_FEATURE_FLAG_REQUEST_ID]: requestId } : {}),
         ...(evaluatedAt ? { [PERSISTENCE_FEATURE_FLAG_EVALUATED_AT]: evaluatedAt } : {}),
     }

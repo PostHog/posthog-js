@@ -28,7 +28,13 @@ import { sanitizeGemini } from '../sanitization'
 import type { TokenUsage, FormattedContent, FormattedContentItem, FormattedMessage } from '../types'
 import { isObject, isString } from '../typeGuards'
 import { formatToolResult } from '../toolResult'
-import { mapGeminiUsage } from './usage'
+import { buildGeminiPartBlock, formatGeminiPartBlock } from './partBlock'
+import {
+  detectGeminiRetrievalTools,
+  geminiToolUseTokensBilled,
+  mapGeminiUsage,
+  emptyGeminiRetrievalTools,
+} from './usage'
 
 export interface ModelsHandlerContext {
   posthog: PostHog
@@ -41,31 +47,14 @@ type GenerateContent = (params: GenerateContentParameters) => Promise<GeminiResp
 type GenerateContentStream = (params: GenerateContentParameters) => Promise<AsyncIterable<GeminiResponse>>
 type EmbedContent = (params: EmbedContentParameters) => Promise<EmbedContentResponse>
 
-/** Append streamed text to the last block of the same type, or start a new one. */
+/** Append streamed text to the last block when it has the same type, or start a new one. */
 function appendStreamedText(content: FormattedContent, type: 'text' | 'reasoning', text: string): void {
-  for (let i = content.length - 1; i >= 0; i--) {
-    const item = content[i]
-    if (item.type === type) {
-      item.text += text
-      return
-    }
+  const last = content[content.length - 1]
+  if (last?.type === type) {
+    last.text += text
+  } else {
+    content.push({ type, text })
   }
-  content.push({ type, text })
-}
-
-/**
- * The chunk's text, read from the first candidate's parts as the SDK's `text` getter does,
- * because that getter calls console.warn for every chunk with a non-text part (a function
- * call, inline data) or more than one candidate. Chunks without candidates use `text`.
- */
-function streamedChunkText(chunk: GeminiResponse): string | undefined {
-  if (!chunk.candidates) {
-    return chunk.text
-  }
-  const texts = (chunk.candidates[0]?.content?.parts ?? [])
-    .filter((part) => typeof part.text === 'string' && part.thought !== true)
-    .map((part) => part.text)
-  return texts.length > 0 ? texts.join('') : undefined
 }
 
 const TOOL_RESULT_MAX_BYTES = 5000
@@ -137,7 +126,11 @@ async function generateContent(
       baseURL: 'https://generativelanguage.googleapis.com',
       modelParameters: getModelParams(params as GenerateContentParameters & MonitoringParams),
       httpStatus: 200,
-      usage: mapGeminiUsage(metadata, { webSearchCount: calculateGoogleWebSearchCount(response) }),
+      usage: mapGeminiUsage(
+        metadata,
+        { webSearchCount: calculateGoogleWebSearchCount(response) },
+        { billToolUseTokens: geminiToolUseTokensBilled(detectGeminiRetrievalTools(response)) }
+      ),
       stopReason: finishReason ?? undefined,
       tools: availableTools,
     })
@@ -171,10 +164,20 @@ async function openMonitoredStream(
   const accumulatedContent: FormattedContent = []
   let firstTokenTime: number | undefined
   let stopReason: string | undefined
-  let usage: TokenUsage = {
-    webSearchCount: 0,
-    rawUsage: undefined,
-  }
+  let webSearchCount = 0
+  // Grounding, URL context and code execution can arrive on a different chunk
+  // than the final usageMetadata, so remember them across the stream and map
+  // the usage only when the event is captured.
+  const retrievalTools = emptyGeminiRetrievalTools()
+  let lastUsageMetadata: GeminiResponse['usageMetadata']
+  const buildUsage = (): TokenUsage =>
+    lastUsageMetadata
+      ? mapGeminiUsage(
+          lastUsageMetadata,
+          { webSearchCount },
+          { billToolUseTokens: geminiToolUseTokensBilled(retrievalTools) }
+        )
+      : { webSearchCount, rawUsage: undefined }
 
   const captureFailure = async (error: unknown): Promise<void> => {
     const latency = (Date.now() - startTime) / 1000
@@ -187,7 +190,7 @@ async function openMonitoredStream(
       latency,
       baseURL: 'https://generativelanguage.googleapis.com',
       modelParameters: getModelParams(params as GenerateContentParameters & MonitoringParams),
-      usage,
+      usage: buildUsage(),
       error,
     })
   }
@@ -204,32 +207,10 @@ async function openMonitoredStream(
     let errored = false
     try {
       for await (const chunk of stream) {
-        const chunkText = streamedChunkText(chunk)
-        // Track first token time when we get text content
-        if (firstTokenTime === undefined && chunkText) {
-          firstTokenTime = Date.now()
-        }
+        detectGeminiRetrievalTools(chunk, retrievalTools)
         const chunkWebSearchCount = calculateGoogleWebSearchCount(chunk)
-        if (chunkWebSearchCount > 0 && chunkWebSearchCount > (usage.webSearchCount ?? 0)) {
-          usage.webSearchCount = chunkWebSearchCount
-        }
-
-        // chunkText skips thought parts, so read thought summaries from the
-        // first candidate's parts (the candidate chunkText reads). Gemini
-        // streams thoughts before the answer, so record them first. The first
-        // thought starts the time to first token, as reasoning does elsewhere.
-        for (const part of chunk.candidates?.[0]?.content?.parts ?? []) {
-          if (part.thought === true && part.text) {
-            if (firstTokenTime === undefined) {
-              firstTokenTime = Date.now()
-            }
-            appendStreamedText(accumulatedContent, 'reasoning', part.text)
-          }
-        }
-
-        // Handle text content
-        if (chunkText) {
-          appendStreamedText(accumulatedContent, 'text', chunkText)
+        if (chunkWebSearchCount > webSearchCount) {
+          webSearchCount = chunkWebSearchCount
         }
 
         // Track finish reason from candidates
@@ -237,35 +218,38 @@ async function openMonitoredStream(
           stopReason = chunk.candidates[0].finishReason
         }
 
-        // Handle function calls from candidates
-        if (chunk.candidates && Array.isArray(chunk.candidates)) {
-          for (const candidate of chunk.candidates) {
-            if (candidate.content && candidate.content.parts) {
-              for (const part of candidate.content.parts) {
-                // Type-safe check for functionCall
-                if ('functionCall' in part) {
-                  if (firstTokenTime === undefined) {
-                    firstTokenTime = Date.now()
-                  }
-                  const funcCall = (part as Part & { functionCall?: { id?: string; name?: string; args?: unknown } })
-                    .functionCall
-                  if (funcCall?.name) {
-                    accumulatedContent.push({
-                      type: 'function',
-                      ...(funcCall.id != null ? { id: funcCall.id } : {}),
-                      function: {
-                        name: funcCall.name,
-                        arguments: funcCall.args || {},
-                      },
-                    })
-                  }
-                } else if (part.inlineData) {
-                  // Image (or other binary) output, formatted and redacted as
-                  // formatResponseGemini does for generateContent.
-                  if (firstTokenTime === undefined) {
-                    firstTokenTime = Date.now()
-                  }
-                  accumulatedContent.push(formatInlineDataBlock(part.inlineData, posthog))
+        // The SDK's `text` getter calls console.warn for non-text parts, so read it only without candidates.
+        if (!chunk.candidates) {
+          if (chunk.text) {
+            firstTokenTime ??= Date.now()
+            appendStreamedText(accumulatedContent, 'text', chunk.text)
+          }
+        } else if (Array.isArray(chunk.candidates)) {
+          for (const [candidateIndex, candidate] of chunk.candidates.entries()) {
+            for (const part of candidate.content?.parts ?? []) {
+              if (candidateIndex === 0 && part.text) {
+                firstTokenTime ??= Date.now()
+                appendStreamedText(accumulatedContent, part.thought === true ? 'reasoning' : 'text', part.text)
+              }
+
+              if (part.functionCall) {
+                firstTokenTime ??= Date.now()
+                const { id, name, args } = part.functionCall
+                if (name) {
+                  accumulatedContent.push({
+                    type: 'function',
+                    ...(id != null ? { id } : {}),
+                    function: { name, arguments: args || {} },
+                  })
+                }
+              } else if (part.inlineData) {
+                firstTokenTime ??= Date.now()
+                accumulatedContent.push(formatInlineDataBlock(part.inlineData, posthog))
+              } else {
+                const block = formatGeminiPartBlock(part, posthog)
+                if (block) {
+                  firstTokenTime ??= Date.now()
+                  accumulatedContent.push(block)
                 }
               }
             }
@@ -274,7 +258,7 @@ async function openMonitoredStream(
 
         // Update usage metadata - handle both old and new field names
         if (chunk.usageMetadata) {
-          usage = mapGeminiUsage(chunk.usageMetadata, { webSearchCount: usage.webSearchCount })
+          lastUsageMetadata = chunk.usageMetadata
         }
         yield chunk
       }
@@ -306,11 +290,7 @@ async function openMonitoredStream(
           baseURL: 'https://generativelanguage.googleapis.com',
           modelParameters: getModelParams(params as GenerateContentParameters & MonitoringParams),
           httpStatus: 200,
-          usage: {
-            ...usage,
-            webSearchCount: usage.webSearchCount,
-            rawUsage: usage.rawUsage,
-          },
+          usage: buildUsage(),
           stopReason,
           tools: availableTools,
         })
@@ -386,11 +366,11 @@ function formatPartsAsContentBlocks(parts: unknown[]): Array<FormattedContentIte
       blocks.push({ type: 'text', text: part })
     }
     // Handle inlineData (images, audio, PDFs)
-    else if (part && typeof part === 'object' && 'inlineData' in part) {
+    else if (part && typeof part === 'object' && 'inlineData' in part && part.inlineData) {
       const inlineData = (part as any).inlineData
       const mimeType = inlineData.mimeType || inlineData.mime_type || 'application/octet-stream'
       blocks.push(buildInlineDataBlock(mimeType, inlineData.data))
-    } else if (part && typeof part === 'object' && 'functionCall' in part) {
+    } else if (part && typeof part === 'object' && 'functionCall' in part && part.functionCall) {
       const functionCall = (part as Part).functionCall
       if (functionCall?.name) {
         blocks.push({
@@ -399,7 +379,7 @@ function formatPartsAsContentBlocks(parts: unknown[]): Array<FormattedContentIte
           function: { name: functionCall.name, arguments: functionCall.args ?? {} },
         })
       }
-    } else if (part && typeof part === 'object' && 'functionResponse' in part) {
+    } else if (part && typeof part === 'object' && 'functionResponse' in part && part.functionResponse) {
       const functionResponse = (part as Part).functionResponse
       if (functionResponse?.name) {
         const content = geminiFunctionResponseContent(functionResponse)
@@ -408,6 +388,11 @@ function formatPartsAsContentBlocks(parts: unknown[]): Array<FormattedContentIte
           ...(functionResponse.id != null && { tool_use_id: functionResponse.id }),
           content,
         })
+      }
+    } else if (isObject(part)) {
+      const block = buildGeminiPartBlock(part)
+      if (block) {
+        blocks.push(block)
       }
     }
   }
@@ -483,29 +468,15 @@ function extractSystemInstruction(params: GenerateContentParameters): string | n
   if (systemInstruction && typeof systemInstruction === 'object' && 'text' in systemInstruction) {
     return systemInstruction.text
   }
-  if (
-    systemInstruction &&
-    typeof systemInstruction === 'object' &&
-    'parts' in systemInstruction &&
-    Array.isArray(systemInstruction.parts)
-  ) {
-    for (const part of systemInstruction.parts) {
-      if (part && typeof part === 'object' && 'text' in part && typeof part.text === 'string') {
-        return part.text
-      }
-    }
+  const parts = Array.isArray(systemInstruction) ? systemInstruction : systemInstruction?.parts
+  if (!Array.isArray(parts)) {
+    return null
   }
-  if (Array.isArray(systemInstruction)) {
-    for (const part of systemInstruction) {
-      if (typeof part === 'string') {
-        return part
-      }
-      if (part && typeof part === 'object' && 'text' in part && typeof part.text === 'string') {
-        return part.text
-      }
-    }
-  }
-  return null
+  // Joined as the ADK plugin joins them.
+  const texts = parts
+    .map((part) => (typeof part === 'string' ? part : part?.text))
+    .filter((text) => typeof text === 'string')
+  return texts.length > 0 ? texts.join('') : null
 }
 
 function boundToolResult(posthog: PostHog, content: unknown): unknown {

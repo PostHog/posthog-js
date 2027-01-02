@@ -7,3 +7,4 @@ export {
     sessionRecordingLoggerForPostHogInstance,
     browserConsoleLogger,
 } from './posthogReduxLogger'
+export { obscurePath } from '../utils/obscure-path'

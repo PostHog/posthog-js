@@ -151,7 +151,7 @@ describe('person-property changes', () => {
     )
 
     it('invalidates the prior signature when a changed local setter is rate limited', async () => {
-        const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+        const now = vi.spyOn(performance, 'now').mockReturnValue(1_000)
         const { client, requests } = await create()
         client.setPersonProperties({ plan: 'paid' })
         await client.flush()

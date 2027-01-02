@@ -1,7 +1,8 @@
 import { safeJsonStringify } from '@posthog/core'
 
 import { EmailError } from './errors'
-import { type Reply, isRecord, parseJson, replyError, replyFields, text, warningsOf } from './replies'
+import { isRecord, parseJson, replyFields, text } from '../json-reply'
+import { type Reply, replyError, warningsOf } from './replies'
 import type { BatchEmailRecipientResult, EmailWarning } from './types'
 
 export const IDEMPOTENCY_KEY_PATTERN = /^[\x21-\x7e]{1,255}$/

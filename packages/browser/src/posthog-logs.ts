@@ -1,6 +1,7 @@
 import { PostHogLogs as SharedLogs } from '@posthog/browser-common/logs'
 import type { ConsoleLogsLoader } from '@posthog/browser-common/logs-types'
 import { createLogger } from '@posthog/browser-common/utils/logger'
+import { MASKED, maskQueryParams, PERSONAL_DATA_URL_PARAMS } from '@posthog/browser-common/utils/url-masking'
 import { isNullish, stripUrlHash } from '@posthog/core'
 import type { LogSdkContext } from './types'
 import type { PostHog } from './posthog-core'
@@ -77,10 +78,17 @@ function getSdkContext(instance: PostHog): LogSdkContext {
         if (!isNullish(sessionStartTimestamp)) context.sessionStartTimestamp = sessionStartTimestamp
         if (!isNullish(lastActivityTimestamp)) context.lastActivityTimestamp = lastActivityTimestamp
     }
-    if (assignableWindow?.location?.href) {
-        context.currentUrl = instance.config.disable_capture_url_hashes
-            ? stripUrlHash(assignableWindow.location.href)
-            : assignableWindow.location.href
+    const href = assignableWindow?.location?.href
+    if (href) {
+        const {
+            disable_capture_url_hashes: disableCaptureUrlHashes,
+            mask_personal_data_properties: maskPersonalDataProperties,
+            custom_personal_data_properties: customPersonalDataProperties,
+        } = instance.config
+        const paramsToMask = maskPersonalDataProperties
+            ? [...PERSONAL_DATA_URL_PARAMS, ...(customPersonalDataProperties || [])]
+            : []
+        context.currentUrl = maskQueryParams(disableCaptureUrlHashes ? stripUrlHash(href) : href, paramsToMask, MASKED)
     }
     if (instance.featureFlags) {
         const flags = instance.featureFlags.getFlags()
