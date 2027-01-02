@@ -106,6 +106,19 @@ const checkStoreIsSupported = (storage: PostHogStorage, key = '__mplssupport__')
   }
 }
 
+const getSupportedWindowStore = (
+  window: Window,
+  name: 'localStorage' | 'sessionStorage'
+): PostHogStorage | undefined => {
+  try {
+    // reading the property throws a SecurityError when the browser blocks storage
+    const store = createStorageLike(window[name])
+    return checkStoreIsSupported(store) ? store : undefined
+  } catch (err) {
+    return undefined
+  }
+}
+
 let localStore: PostHogStorage | undefined = undefined
 let sessionStore: PostHogStorage | undefined = undefined
 
@@ -143,13 +156,11 @@ const createMemoryStorage = (): PostHogStorage => {
 export const getStorage = (type: PostHogOptions['persistence'], window: Window | undefined): PostHogStorage => {
   if (window) {
     if (!localStore) {
-      const _localStore = createStorageLike(window.localStorage)
-      localStore = checkStoreIsSupported(_localStore) ? _localStore : undefined
+      localStore = getSupportedWindowStore(window, 'localStorage')
     }
 
     if (!sessionStore) {
-      const _sessionStore = createStorageLike(window.sessionStorage)
-      sessionStore = checkStoreIsSupported(_sessionStore) ? _sessionStore : undefined
+      sessionStore = getSupportedWindowStore(window, 'sessionStorage')
     }
   }
 
