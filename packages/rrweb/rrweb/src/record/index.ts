@@ -318,6 +318,30 @@ export function inlineDeferredStylesheets(
   };
 }
 
+const ASCII_WHITESPACE = /[\t\n\f\r ]/;
+const ASCII_EDGE_WHITESPACE = /^[\t\n\f\r ]+|[\t\n\f\r ]+$/g;
+
+// HTML class tokens split only on ASCII whitespace, so non-ASCII spaces like U+00A0 stay part of the class name.
+function trimClassOption<T extends string | RegExp>(option: T): T {
+  return (
+    typeof option === 'string'
+      ? option.replace(ASCII_EDGE_WHITESPACE, '')
+      : option
+  ) as T;
+}
+
+// A class name has no ASCII spaces, so a class option with one, such as `private, .other`, can only be a selector.
+// As part of the selector option it gets the same checks, and it applies to full snapshots too.
+function withClassSelector(
+  selector: string | null,
+  className: string | RegExp,
+): string | null {
+  if (typeof className !== 'string' || !ASCII_WHITESPACE.test(className))
+    return selector;
+  const classSelector = className[0] === '.' ? className : `.${className}`;
+  return selector ? `${selector}, ${classSelector}` : classSelector;
+}
+
 function record<T = eventWithTime>(
   options: recordOptions<T> = {},
 ): listenerHandler | undefined {
@@ -344,12 +368,12 @@ function record<T = eventWithTime>(
     emit,
     checkoutEveryNms,
     checkoutEveryNth,
-    blockClass = 'rr-block',
-    blockSelector = null,
+    blockClass: blockClassOption = 'rr-block',
+    blockSelector: blockSelectorOption = null,
     ignoreClass = 'rr-ignore',
     ignoreSelector = null,
-    maskTextClass = 'rr-mask',
-    maskTextSelector = null,
+    maskTextClass: maskTextClassOption = 'rr-mask',
+    maskTextSelector: maskTextSelectorOption = null,
     inlineStylesheet = true,
     inlineStylesheetBudgetRules,
     maskAllInputs,
@@ -393,6 +417,26 @@ function record<T = eventWithTime>(
     ..._dataURLOptions,
   };
 
+  const blockClass = trimClassOption(blockClassOption);
+  const maskTextClass = trimClassOption(maskTextClassOption);
+  const blockSelector = withClassSelector(blockSelectorOption, blockClass);
+  const maskTextSelector = withClassSelector(
+    maskTextSelectorOption,
+    maskTextClass,
+  );
+  const blockSelectorSource =
+    blockSelector !== blockSelectorOption
+      ? blockSelectorOption
+        ? 'blockSelector / blockClass'
+        : 'blockClass'
+      : 'blockSelector';
+  const maskTextSelectorSource =
+    maskTextSelector !== maskTextSelectorOption
+      ? maskTextSelectorOption
+        ? 'maskTextSelector / maskTextClass'
+        : 'maskTextClass'
+      : 'maskTextSelector';
+
   // A cross-origin child cannot see whether the parent blocks it, so the
   // parent has to judge each relayed event. A block selector's past matches
   // cannot be tracked reliably (`:focus-within`, a match that starts and ends
@@ -423,9 +467,13 @@ function record<T = eventWithTime>(
   }
   // The browser rejects a whole selector list if any part is invalid or
   // unsupported, which would silently record everything it should block or mask.
-  const privacySelectors = { blockSelector, maskTextSelector, ignoreSelector };
+  const privacySelectors: [string, string | null][] = [
+    [blockSelectorSource, blockSelector],
+    [maskTextSelectorSource, maskTextSelector],
+    ['ignoreSelector', ignoreSelector],
+  ];
   const ignoreInputFn = createIgnoreInputFn(ignoreClass, ignoreSelector);
-  for (const [name, selector] of Object.entries(privacySelectors)) {
+  for (const [name, selector] of privacySelectors) {
     if (!selector) continue;
     try {
       document.createDocumentFragment().querySelector(selector);
@@ -440,7 +488,7 @@ function record<T = eventWithTime>(
   }
   if (recordCrossOriginIframes !== recordCrossOriginIframesOption) {
     console.warn(
-      'rrweb: cross-origin iframes are not recorded because a blockSelector is set',
+      `rrweb: cross-origin iframes are not recorded because a ${blockSelectorSource} is set`,
     );
   }
   if (!inEmittingFrame && !passEmitsToParent) {
