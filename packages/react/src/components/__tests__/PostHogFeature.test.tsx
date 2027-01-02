@@ -147,6 +147,29 @@ describe('PostHogFeature component', () => {
         expect(posthog.capture).toHaveBeenCalledTimes(1)
     })
 
+    it('should track interactions and call the onClick passed to the component', () => {
+        const onClick = vi.fn()
+        render(featureTree('test', { onClick }))
+
+        fireEvent.click(screen.getByTestId('helloDiv'))
+        fireEvent.click(screen.getByTestId('helloDiv'))
+        expect(onClick).toHaveBeenCalledTimes(2)
+        expect(posthog.capture).toHaveBeenCalledWith('$feature_interaction', {
+            feature_flag: 'test',
+            $set: { '$feature_interaction/test': true },
+        })
+        expect(posthog.capture).toHaveBeenCalledTimes(1)
+    })
+
+    it('should call the onClick passed to the component when interaction tracking is off', () => {
+        const onClick = vi.fn()
+        render(featureTree('test', { onClick, trackInteraction: false, trackView: false }))
+
+        fireEvent.click(screen.getByTestId('helloDiv'))
+        expect(onClick).toHaveBeenCalledTimes(1)
+        expect(posthog.capture).not.toHaveBeenCalled()
+    })
+
     it('should track views and interactions again when the flag prop changes', () => {
         stubVisibleObserver()
 
