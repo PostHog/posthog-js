@@ -273,6 +273,23 @@ describe('setupReactRootErrorHandlers', () => {
         expect(captureException).toHaveBeenCalledWith(error, { $react_error_kind: 'caught' })
     })
 
+    it('never throws when client.captureException throws and still invokes callback with undefined event', () => {
+        const captureException = vi.fn().mockImplementation(() => {
+            throw new Error('capture failure')
+        })
+        const callback = vi.fn()
+        const handlers = setupReactRootErrorHandlers({ captureException } as any, { callback })
+        const error = new Error('original error')
+        const errorInfo = { componentStack: '\n    in BrokenComponent' }
+
+        expect(() => {
+            handlers.onUncaughtError(error, errorInfo)
+        }).not.toThrow()
+
+        expect(captureException).toHaveBeenCalledTimes(1)
+        expect(callback).toHaveBeenCalledWith(undefined, error, errorInfo, 'uncaught')
+    })
+
     describe('React 19 createRoot integration', () => {
         let container: HTMLDivElement
 

@@ -1,5 +1,6 @@
 import type { Component, ErrorInfo } from 'react'
 import type { CaptureResult } from 'posthog-js'
+import type { PostHogErrorBoundary } from '../components/PostHogErrorBoundary'
 import { PostHog } from '../context'
 import { isFunction } from '../utils/type-utils'
 import { addReactComponentStack } from './react-component-stack'
@@ -61,15 +62,24 @@ export const setupReactErrorHandler = (
     }
 }
 
-const isPostHogErrorBoundary = (boundary: any): boolean =>
-    Boolean(boundary && boundary.constructor && boundary.constructor.__isPostHogErrorBoundary === true)
+const isPostHogErrorBoundary = (boundary: unknown): boundary is PostHogErrorBoundary =>
+    Boolean(
+        boundary &&
+        typeof boundary === 'object' &&
+        boundary.constructor &&
+        (boundary.constructor as { __isPostHogErrorBoundary?: unknown }).__isPostHogErrorBoundary === true
+    )
 
 /**
  * Creates React 19 `createRoot` / `hydrateRoot` error handlers (`onUncaughtError`,
  * `onCaughtError`, `onRecoverableError`) that report errors to PostHog.
  *
- * Errors caught by `PostHogErrorBoundary` are automatically skipped in `onCaughtError`
- * to prevent duplicate reporting when combining both APIs.
+ * Designed to pair cleanly with `<PostHogErrorBoundary>`: use `<PostHogErrorBoundary>`
+ * for scoped fallback UI, `resetError`, and per-boundary `additionalProperties`, while
+ * `setupReactRootErrorHandlers` captures uncaught errors, recoverable hydration errors,
+ * and errors caught by non-PostHog error boundaries. Errors caught by
+ * `<PostHogErrorBoundary>` are automatically skipped in `onCaughtError` to prevent
+ * duplicate reporting.
  */
 export const setupReactRootErrorHandlers = (
     client: PostHog,
@@ -83,11 +93,10 @@ export const setupReactRootErrorHandlers = (
         errorInfo: ReactRootErrorInfo | ReactCaughtErrorInfo
     ): void => {
         const properties: Record<string, any> = { $react_error_kind: kind }
-        if (opts.additionalProperties) {
+        const addProps = opts.additionalProperties
+        if (addProps) {
             try {
-                const extra = isFunction(opts.additionalProperties)
-                    ? opts.additionalProperties(error, errorInfo, kind)
-                    : opts.additionalProperties
+                const extra = isFunction(addProps) ? addProps(error, errorInfo, kind) : addProps
                 if (extra && typeof extra === 'object') {
                     Object.assign(properties, extra)
                 }
@@ -95,10 +104,15 @@ export const setupReactRootErrorHandlers = (
                 // Never allow user property resolvers to re-enter React's root error path.
             }
         }
-        const event = client.captureException(
-            addReactComponentStack(error, errorInfo && errorInfo.componentStack),
-            properties
-        )
+        let event: CaptureResult | undefined
+        try {
+            event = client.captureException(
+                addReactComponentStack(error, errorInfo && errorInfo.componentStack),
+                properties
+            )
+        } catch {
+            // Never allow capture failures to re-enter React's root error path.
+        }
         if (opts.callback) {
             try {
                 opts.callback(event, error, errorInfo, kind)
