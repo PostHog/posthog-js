@@ -758,7 +758,13 @@ export class LangChainCallbackHandler extends BaseCallbackHandler {
         messageDict = { role: 'system', content: message.content }
         break
       case 'tool':
-        messageDict = { role: 'tool', content: message.content }
+        messageDict = { role: 'tool', content: message.content, tool_call_id: message.tool_call_id }
+        if (message.name) {
+          messageDict.name = message.name
+        }
+        if (message.status === 'error') {
+          messageDict.status = message.status
+        }
         break
       case 'function':
         messageDict = { role: 'function', content: message.content }
