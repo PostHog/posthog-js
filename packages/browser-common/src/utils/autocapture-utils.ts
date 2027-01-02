@@ -616,7 +616,7 @@ export function shouldCaptureDomEvent(
     }
 }
 
-export function isAutocapturePrivacyBlocked(el: Element): boolean {
+export function isAutocapturePrivacyBlocked(el: Element, ignorelist: string[] = []): boolean {
     const seen = new Set<Node>()
     let depth = 0
     let curEl: Element | null = el
@@ -628,7 +628,7 @@ export function isAutocapturePrivacyBlocked(el: Element): boolean {
         }
         seen.add(curEl)
 
-        if (hasPrivacyBlockingClass(curEl)) {
+        if (isPrivacyBlockingElement(curEl, ignorelist)) {
             return true
         }
         const parent: ParentNode | null = curEl.assignedSlot || curEl.parentNode
@@ -637,25 +637,32 @@ export function isAutocapturePrivacyBlocked(el: Element): boolean {
     return false
 }
 
-function hasPrivacyBlockingClass(el: Element): boolean {
+// ignorelist is css_selector_ignorelist: only copied-text checks pass it, every other caller keeps the class rule
+function isPrivacyBlockingElement(el: Element, ignorelist: string[]): boolean {
     const classes = getClassNames(el)
-    return includes(classes, 'ph-sensitive') || includes(classes, 'ph-no-capture')
+    return (
+        includes(classes, 'ph-sensitive') ||
+        includes(classes, 'ph-no-capture') ||
+        ignorelist.some((selector) => elementMatchesCSSSelector(el, selector))
+    )
 }
 
 /*
  * Check whether a selection touches text that autocapture must not send.
  * A selection can start outside a ph-no-capture or ph-sensitive element and run into it,
  * so every element the selection's ranges intersect is checked, not only the event target.
+ * Elements matching css_selector_ignorelist are checked the same way, because their text is still copied.
  * @param {Selection} selection - the selection to check
+ * @param {string[]} ignorelist - css_selector_ignorelist (or its default) to apply to every selected element
  * @returns {boolean} whether the selection is inside, or intersects, a privacy-blocked element
  */
-export function isSelectionPrivacyBlocked(selection: Selection): boolean {
+export function isSelectionPrivacyBlocked(selection: Selection, ignorelist: string[] = []): boolean {
     const scanned = new Set<Node>()
     for (let i = 0; i < (selection.rangeCount || 0); i++) {
         const range = selection.getRangeAt(i)
         // Ancestors of the start boundary contain part of the range but come before it in document order.
         const startElement = closestComposedElement(range.startContainer)
-        if (startElement && isAutocapturePrivacyBlocked(startElement)) {
+        if (startElement && isAutocapturePrivacyBlocked(startElement, ignorelist)) {
             return true
         }
         // WebKit reports a selection inside a shadow root, and browsers report one inside an input or textarea,
@@ -665,7 +672,7 @@ export function isSelectionPrivacyBlocked(selection: Selection): boolean {
             const holder = isCharacterDataLike(startContainer)
                 ? startContainer
                 : startContainer.childNodes[startOffset] || startContainer
-            if (isNodePrivacyBlocked(holder, scanned)) {
+            if (isNodePrivacyBlocked(holder, scanned, ignorelist)) {
                 return true
             }
             continue
@@ -678,7 +685,7 @@ export function isSelectionPrivacyBlocked(selection: Selection): boolean {
             node && node !== end;
             node = node.firstChild || nodeAfterSubtree(node)
         ) {
-            if (isNodePrivacyBlocked(node, scanned)) {
+            if (isNodePrivacyBlocked(node, scanned, ignorelist)) {
                 return true
             }
         }
@@ -689,25 +696,25 @@ export function isSelectionPrivacyBlocked(selection: Selection): boolean {
 // Masking follows the composed tree, like isAutocapturePrivacyBlocked: a slotted node is masked by its slot's
 // ancestors, and a host's open shadow tree can hold masked text that Selection.toString() still returns.
 // The whole shadow tree is checked because ranges can't say which part of it is selected, so this fails closed.
-function isNodePrivacyBlocked(node: Node, scanned: Set<Node>): boolean {
+function isNodePrivacyBlocked(node: Node, scanned: Set<Node>, ignorelist: string[]): boolean {
     const slot = (node as Element | Text).assignedSlot
-    if (slot && isAutocapturePrivacyBlocked(slot)) {
+    if (slot && isAutocapturePrivacyBlocked(slot, ignorelist)) {
         return true
     }
     if (!isElementNode(node)) {
         return false
     }
-    if (hasPrivacyBlockingClass(node)) {
+    if (isPrivacyBlockingElement(node, ignorelist)) {
         return true
     }
-    if (node.shadowRoot && isSubtreePrivacyBlocked(node.shadowRoot, scanned)) {
+    if (node.shadowRoot && isSubtreePrivacyBlocked(node.shadowRoot, scanned, ignorelist)) {
         return true
     }
     // Light DOM nodes projected into a slot are rendered, and selected, as part of the shadow tree.
     const assigned = (isTag(node, 'slot') && (node as HTMLSlotElement).assignedNodes?.()) || []
     for (let i = 0; i < assigned.length; i++) {
         const assignedNode = assigned[i]
-        if (assignedNode && isSubtreePrivacyBlocked(assignedNode, scanned)) {
+        if (assignedNode && isSubtreePrivacyBlocked(assignedNode, scanned, ignorelist)) {
             return true
         }
     }
@@ -716,13 +723,13 @@ function isNodePrivacyBlocked(node: Node, scanned: Set<Node>): boolean {
 
 // Nested hosts slot each other's light DOM, so a subtree can be reached from more than one shadow tree.
 // Each one is walked once per selection, which keeps the scan linear however deeply hosts nest.
-function isSubtreePrivacyBlocked(root: Node, scanned: Set<Node>): boolean {
+function isSubtreePrivacyBlocked(root: Node, scanned: Set<Node>, ignorelist: string[]): boolean {
     if (scanned.has(root)) {
         return false
     }
     for (let node: Node | null = root; node;) {
         const skipChildren = scanned.has(node)
-        if (!skipChildren && isNodePrivacyBlocked(node, scanned)) {
+        if (!skipChildren && isNodePrivacyBlocked(node, scanned, ignorelist)) {
             return true
         }
         node = nextNodeInSubtree(node, root, skipChildren || scanned.has(node))
