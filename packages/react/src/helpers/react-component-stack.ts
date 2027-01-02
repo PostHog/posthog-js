@@ -38,7 +38,11 @@ const setCause = (error: ErrorWithCause, cause: ErrorWithCause): void => {
             if (!isUndefined(currentError.cause)) {
                 cause.cause = currentError.cause
             }
-            currentError.cause = cause
+            try {
+                currentError.cause = cause
+            } catch {
+                // Frozen or non-extensible errors cannot have `cause` assigned; keep the original error.
+            }
             return
         }
 

@@ -1,6 +1,5 @@
 import type { Component, ErrorInfo } from 'react'
 import type { CaptureResult } from 'posthog-js'
-import { PostHogErrorBoundary } from '../components/PostHogErrorBoundary'
 import { PostHog } from '../context'
 import { isFunction } from '../utils/type-utils'
 import { addReactComponentStack } from './react-component-stack'
@@ -62,6 +61,9 @@ export const setupReactErrorHandler = (
     }
 }
 
+const isPostHogErrorBoundary = (boundary: any): boolean =>
+    Boolean(boundary && boundary.constructor && boundary.constructor.__isPostHogErrorBoundary === true)
+
 /**
  * Creates React 19 `createRoot` / `hydrateRoot` error handlers (`onUncaughtError`,
  * `onCaughtError`, `onRecoverableError`) that report errors to PostHog.
@@ -71,9 +73,9 @@ export const setupReactErrorHandler = (
  */
 export const setupReactRootErrorHandlers = (
     client: PostHog,
-    options: SetupReactRootErrorHandlersOptions = {}
+    options?: SetupReactRootErrorHandlersOptions
 ): ReactRootErrorHandlers => {
-    const { additionalProperties, callback, captureCaughtErrors = true, captureRecoverableErrors = true } = options
+    const opts = options || {}
 
     const capture = (
         kind: ReactRootErrorKind,
@@ -81,11 +83,11 @@ export const setupReactRootErrorHandlers = (
         errorInfo: ReactRootErrorInfo | ReactCaughtErrorInfo
     ): void => {
         const properties: Record<string, any> = { $react_error_kind: kind }
-        if (additionalProperties) {
+        if (opts.additionalProperties) {
             try {
-                const extra = isFunction(additionalProperties)
-                    ? additionalProperties(error, errorInfo, kind)
-                    : additionalProperties
+                const extra = isFunction(opts.additionalProperties)
+                    ? opts.additionalProperties(error, errorInfo, kind)
+                    : opts.additionalProperties
                 if (extra && typeof extra === 'object') {
                     Object.assign(properties, extra)
                 }
@@ -93,10 +95,13 @@ export const setupReactRootErrorHandlers = (
                 // Never allow user property resolvers to re-enter React's root error path.
             }
         }
-        const event = client.captureException(addReactComponentStack(error, errorInfo?.componentStack), properties)
-        if (callback) {
+        const event = client.captureException(
+            addReactComponentStack(error, errorInfo && errorInfo.componentStack),
+            properties
+        )
+        if (opts.callback) {
             try {
-                callback(event, error, errorInfo, kind)
+                opts.callback(event, error, errorInfo, kind)
             } catch {
                 // Never allow user callbacks to re-enter React's root error path.
             }
@@ -106,12 +111,12 @@ export const setupReactRootErrorHandlers = (
     return {
         onUncaughtError: (error, errorInfo) => capture('uncaught', error, errorInfo),
         onCaughtError: (error, errorInfo) => {
-            if (errorInfo?.errorBoundary instanceof PostHogErrorBoundary || captureCaughtErrors === false) {
+            if (isPostHogErrorBoundary(errorInfo && errorInfo.errorBoundary) || opts.captureCaughtErrors === false) {
                 return
             }
-            if (isFunction(captureCaughtErrors)) {
+            if (isFunction(opts.captureCaughtErrors)) {
                 try {
-                    if (!captureCaughtErrors(error, errorInfo)) {
+                    if (!opts.captureCaughtErrors(error, errorInfo)) {
                         return
                     }
                 } catch {
@@ -121,7 +126,7 @@ export const setupReactRootErrorHandlers = (
             capture('caught', error, errorInfo)
         },
         onRecoverableError: (error, errorInfo) => {
-            if (captureRecoverableErrors) {
+            if (opts.captureRecoverableErrors !== false) {
                 capture('recoverable', error, errorInfo)
             }
         },

@@ -37,6 +37,7 @@ export const __POSTHOG_ERROR_MESSAGES = {
 }
 
 export class PostHogErrorBoundary extends React.Component<PostHogErrorBoundaryProps, PostHogErrorBoundaryState> {
+    static readonly __isPostHogErrorBoundary = true
     static contextType = PostHogContext
     declare context: React.ContextType<typeof PostHogContext>
 

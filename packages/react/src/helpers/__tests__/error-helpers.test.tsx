@@ -125,6 +125,35 @@ describe('setupReactRootErrorHandlers', () => {
         expect(captureCaughtErrors).not.toHaveBeenCalled()
     })
 
+    it('skips errors caught by PostHogErrorBoundary from another bundled entry point', () => {
+        class OtherEntrypointPostHogErrorBoundary extends React.Component {
+            static readonly __isPostHogErrorBoundary = true
+        }
+
+        const captureException = vi.fn()
+        const handlers = setupReactRootErrorHandlers({ captureException } as any)
+
+        handlers.onCaughtError(new Error('already captured in slim bundle'), {
+            componentStack: '\n    in BrokenComponent',
+            errorBoundary: new OtherEntrypointPostHogErrorBoundary({}),
+        })
+
+        expect(captureException).not.toHaveBeenCalled()
+    })
+
+    it('captures frozen errors without throwing when attaching componentStack', () => {
+        const captureException = vi.fn()
+        const handlers = setupReactRootErrorHandlers({ captureException } as any)
+        const frozenError = Object.freeze(new Error('immutable error'))
+
+        expect(() => {
+            handlers.onUncaughtError(frozenError, { componentStack: '\n    in BrokenComponent' })
+        }).not.toThrow()
+
+        expect(captureException).toHaveBeenCalledTimes(1)
+        expect(captureException).toHaveBeenCalledWith(frozenError, { $react_error_kind: 'uncaught' })
+    })
+
     it('captures errors caught by non-PostHog error boundaries', () => {
         const captureException = vi.fn()
         const handlers = setupReactRootErrorHandlers({ captureException } as any)
