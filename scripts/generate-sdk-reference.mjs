@@ -62,7 +62,7 @@ const PACKAGES = {
         excludeTypes: true,
         mergeConfigProps: true,
         entry: 'src/entrypoints/module.no-external.es.ts',
-        extraEntries: ['src/customizations/before-send.ts'],
+        extraEntries: ['src/customizations/before-send.ts', 'src/utils/obscure-path.ts'],
         splitTopics: true,
     },
     node: {

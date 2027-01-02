@@ -1,3 +1,5 @@
+import { RequestRouter } from '../utils/request-router'
+import { obscurePath } from '../utils/obscure-path'
 import { pickNextRetryDelay, RetryQueue } from '../retry-queue'
 import { uuidv7 } from '@posthog/browser-common/utils/uuidv7'
 import { createPosthogInstance } from './helpers/posthog-instance'
@@ -78,11 +80,12 @@ describe('RetryQueue', () => {
     }
 
     describe('replay retry across a reload', () => {
+        let destination = '/s/'
         function sendSnapshot(uuid: string, windowId = 'tab', snapshotData: unknown[] = [{ type: 2, data: {} }]) {
             retryQueue.retriableRequest({
                 batchKey: 'recordings',
                 batchGroup: 'session-' + windowId,
-                url: '/s/',
+                url: destination,
                 data: [
                     {
                         event: '$snapshot',
@@ -113,6 +116,33 @@ describe('RetryQueue', () => {
         }
 
         afterEach(() => window.sessionStorage.clear())
+
+        it.each(['/s/', '/ses/'])('restores %s on its fresh obscured URL after reload', async (path) => {
+            const setup = (rewriteRequestPath: typeof obscurePath) => {
+                const requestRouter = new RequestRouter({
+                    config: { api_host: 'https://proxy.example.com/ingest', rewriteRequestPath },
+                } as any)
+                retryQueue = new RetryQueue({ ...mockPosthog, requestRouter } as unknown as PostHog)
+                destination = requestRouter.endpointFor('api', path)
+            }
+            retryQueue.unload()
+            try {
+                setup(obscurePath)
+                const first = destination
+                failAndLeave('reload')
+                vi.resetModules()
+                setup((await import('../utils/obscure-path')).obscurePath)
+                expect(destination).not.toBe(first)
+                sendSnapshot('next')
+                fastForwardTimeAndRunTimer(60_000)
+                expect(mockTransport.mock.lastCall?.[0]).toMatchObject({
+                    url: destination + '?retry_count=1',
+                    data: [{ uuid: 'first' }],
+                })
+            } finally {
+                destination = '/s/'
+            }
+        })
 
         it('attempts the unload beacon and retries the same UUID after reload respecting backoff', () => {
             failAndLeave('reload')

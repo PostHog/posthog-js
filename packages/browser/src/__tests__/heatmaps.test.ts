@@ -1,4 +1,4 @@
-import './helpers/mock-logger'
+import { mockLogger } from './helpers/mock-logger'
 
 import { createPosthogInstance } from './helpers/posthog-instance'
 import { uuidv7 } from '@posthog/browser-common/utils/uuidv7'
@@ -155,6 +155,65 @@ describe('heatmaps', () => {
             type: 'mousemove',
             target_fixed: false,
         })
+    })
+
+    it('logs instead of throwing when recording a click fails', async () => {
+        const error = new TypeError('undefined is not a function')
+        vi.spyOn(posthog.scrollManager, 'scrollY').mockImplementationOnce(() => {
+            throw error
+        })
+
+        expect(() => posthog.heatmaps?.['_onClick']?.(createMockMouseEvent())).not.toThrow()
+        expect(mockLogger.error).toHaveBeenCalledWith('failed to record click', error)
+
+        vi.advanceTimersByTime(posthog.heatmaps!.flushIntervalMilliseconds + 1)
+        expect(beforeSendMock).toBeCalledTimes(0)
+
+        // recovers on the next click
+        posthog.heatmaps?.['_onClick']?.(createMockMouseEvent({ clientX: 30, clientY: 40 }))
+        vi.advanceTimersByTime(posthog.heatmaps!.flushIntervalMilliseconds + 1)
+        expect(beforeSendMock).toBeCalledTimes(1)
+        expect(beforeSendMock.mock.lastCall[0].properties.$heatmap_data['http://replaced/']).toEqual([
+            { x: 30, y: 40, target_fixed: false, type: 'click' },
+        ])
+    })
+
+    it('logs instead of throwing when a target clobbers element.closest', async () => {
+        // jsdom does not implement form named-property clobbering, so simulate it
+        const form = document.createElement('form')
+        Object.defineProperty(form, 'closest', { value: document.createElement('input') })
+        document.body.appendChild(form)
+
+        expect(() => posthog.heatmaps?.['_onClick']?.(createMockMouseEvent({ target: form }))).not.toThrow()
+        expect(mockLogger.error).toHaveBeenCalledWith('failed to record click', expect.any(TypeError))
+
+        mockLogger.error.mockClear()
+        expect(() => posthog.heatmaps?.['_onMouseMove']?.(createMockMouseEvent({ target: form }))).not.toThrow()
+        expect(mockLogger.error).toHaveBeenCalledWith('failed to record mousemove', expect.any(TypeError))
+    })
+
+    it('logs instead of throwing when recording a mousemove fails', async () => {
+        const error = new TypeError('undefined is not a function')
+        vi.spyOn(posthog.scrollManager, 'scrollY').mockImplementationOnce(() => {
+            throw error
+        })
+
+        posthog.heatmaps?.['_onMouseMove']?.(createMockMouseEvent())
+
+        expect(() => vi.advanceTimersByTime(500)).not.toThrow()
+        expect(mockLogger.error).toHaveBeenCalledWith('failed to record mousemove', error)
+
+        vi.advanceTimersByTime(posthog.heatmaps!.flushIntervalMilliseconds + 1)
+        expect(beforeSendMock).toBeCalledTimes(0)
+
+        // recovers on the next mousemove
+        posthog.heatmaps?.['_onMouseMove']?.(createMockMouseEvent({ clientX: 30, clientY: 40 }))
+        vi.advanceTimersByTime(500)
+        vi.advanceTimersByTime(posthog.heatmaps!.flushIntervalMilliseconds + 1)
+        expect(beforeSendMock).toBeCalledTimes(1)
+        expect(beforeSendMock.mock.lastCall[0].properties.$heatmap_data['http://replaced/']).toEqual([
+            { x: 30, y: 40, target_fixed: false, type: 'mousemove' },
+        ])
     })
 
     it('should handle empty mouse moves', async () => {

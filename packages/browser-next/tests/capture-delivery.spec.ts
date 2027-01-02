@@ -240,6 +240,7 @@ describe('immediate capture with default delivery', () => {
 
     it('sends the event on reconnect when older offline events fill the first batch', async () => {
         vi.useFakeTimers()
+        const elapsed = vi.spyOn(performance, 'now').mockReturnValue(0)
         try {
             const target = stubWindowEvents()
             const requests: RecordedRequest[] = []
@@ -249,8 +250,9 @@ describe('immediate capture with default delivery', () => {
             })
 
             for (let i = 0; i < 100; i++) posthog.capture('older')
-            // Replenish a rate-limit token after the 100-event burst.
             await vi.advanceTimersByTimeAsync(100)
+            // Replenish a rate-limit token after the 100-event burst.
+            elapsed.mockReturnValue(100)
             posthog.capture('instant', null, { delivery: 'immediate' })
             target.dispatchEvent(new Event('online'))
             await vi.advanceTimersByTimeAsync(0)
@@ -259,6 +261,7 @@ describe('immediate capture with default delivery', () => {
             expect(names(requests)[1]).toEqual(['instant'])
             await posthog.shutdown()
         } finally {
+            elapsed.mockRestore()
             vi.useRealTimers()
         }
     })

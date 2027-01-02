@@ -737,7 +737,7 @@ describe('@posthog/browser core', () => {
 
     it('rate limits a runaway capture loop and emits one bypassed aggregate warning', async () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-        const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+        const now = vi.spyOn(performance, 'now').mockReturnValue(1_000)
         const posthog = await createPostHog({
             projectToken: 'ph_test',
             capturePageview: false,
@@ -758,10 +758,16 @@ describe('@posthog/browser core', () => {
         expect(admitted).toEqual([...Array(100).fill(true), false, false])
         expect(warn).toHaveBeenCalledTimes(1)
 
+        // Moving the system clock back must not hold up the refill.
+        const systemClock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() - 3_600_000)
+        expect(posthog.isRateLimited).toBe(true)
         now.mockReturnValue(1_100)
+        expect(posthog.isRateLimited).toBe(false)
         expect(posthog.capture('after_refill')).toBe(true)
         expect(observed.at(-1)).toBe('after_refill')
         await posthog.dispose()
+        systemClock.mockRestore()
+        now.mockRestore()
     })
 
     it('persists opt-out without clearing identity state', async () => {

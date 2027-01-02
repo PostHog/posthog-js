@@ -489,6 +489,7 @@ describe('browser-next session state', () => {
     })
 
     it('does not overwrite newer session authority written between preview and admission commit', async () => {
+        const elapsed = vi.spyOn(performance, 'now').mockReturnValue(0)
         const storage = new MemoryStorage()
         const posthog = await createPostHog({
             projectToken: 'ph_test',
@@ -503,6 +504,7 @@ describe('browser-next session state', () => {
         await sibling.capture('adopt')
         for (let index = 0; index < 999; index++) {
             vi.setSystemTime(START + (index + 1) * 100)
+            elapsed.mockReturnValue((index + 1) * 100)
             await posthog.capture(`queued-${index}`)
         }
         const observed: string[] = []

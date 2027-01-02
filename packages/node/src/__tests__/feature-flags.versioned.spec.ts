@@ -176,6 +176,44 @@ describe('versioned definitions in the Node poller', () => {
     }
   })
 
+  test('a cached entry without the keep list drops the ETag, so the next fetch restores the list', async () => {
+    let stored: FlagDefinitionCacheData | undefined
+    let shouldFetch = true
+    const fetch = vi.fn(async (_url: string, options: { headers: Record<string, string> }) => ({
+      ...response(2, options.headers['If-None-Match'] ? 304 : 200),
+      json: async () => ({ ...envelope(2), minimal_flag_called_events_keep: ['environment'] }),
+    }))
+    const onMinimalFlagCalledEvents = vi.fn()
+    const instance = new FeatureFlagsPoller({
+      pollingInterval: 60000,
+      personalApiKey: 'personal',
+      projectApiKey: 'project',
+      host: 'https://example.com',
+      fetch,
+      onMinimalFlagCalledEvents,
+      cacheProvider: {
+        shouldFetchFlagDefinitions: () => shouldFetch,
+        getFlagDefinitions: () => stored,
+        onFlagDefinitionsReceived: (data) => {
+          stored = JSON.parse(JSON.stringify(data))
+        },
+        shutdown: vi.fn(),
+      },
+    })
+    pollers.push(instance)
+    await instance.loadFeatureFlags()
+
+    // A worker on a release that does not know the list writes the entry without it.
+    delete stored!.minimal_flag_called_events_keep
+    shouldFetch = false
+    await instance.loadFeatureFlags(true)
+    expect(onMinimalFlagCalledEvents).toHaveBeenLastCalledWith(false, [])
+
+    shouldFetch = true
+    await instance.loadFeatureFlags(true)
+    expect(onMinimalFlagCalledEvents).toHaveBeenLastCalledWith(false, ['environment'])
+  })
+
   test.each(['empty', 'failed'])('%s cache reads preserve the loaded snapshot/version', async (kind) => {
     let shouldFetch = true
     const fetch = vi.fn(async () => response(2))

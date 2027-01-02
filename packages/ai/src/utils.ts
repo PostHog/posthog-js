@@ -10,6 +10,7 @@ import { v4 as uuidv4 } from 'uuid'
 import { isString } from './typeGuards'
 import { redactGeminiToolDefinition } from './mcpCredentials'
 import { redactBase64DataUrl } from './sanitization'
+import { formatGeminiPartBlock } from './gemini/partBlock'
 import { isFullAiCaptureEnabled, type FullAiCaptureGate } from './captureAiEvent'
 import { isPrivacyModeEnabled, type PrivacyModeGate } from './privacyMode'
 
@@ -346,6 +347,11 @@ export const formatResponseGemini = (response: any, client?: FullAiCaptureGate):
             })
           } else if (part.inlineData) {
             content.push(formatInlineDataBlock(part.inlineData, client))
+          } else {
+            const block = formatGeminiPartBlock(part, client)
+            if (block) {
+              content.push(block)
+            }
           }
         }
 

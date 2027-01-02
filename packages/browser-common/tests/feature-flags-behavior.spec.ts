@@ -3127,6 +3127,30 @@ describe('featureflags', () => {
 
             expect(client.kv.get('$minimal_flag_called_events')).toBe(false)
         })
+
+        it('persists the keep list in place of the gate', () => {
+            receiveFlags({ minimalFlagCalledEventsKeep: ['$host', 'environment'] })
+
+            expect(client.kv.get('$minimal_flag_called_events')).toEqual(['$host', 'environment'])
+        })
+
+        it.each([
+            ['omits the list', {}],
+            ['sends an empty list', { minimalFlagCalledEventsKeep: [] }],
+            ['sends a list that is not an array', { minimalFlagCalledEventsKeep: '$host' }],
+        ])('clears the keep list when a new flags response %s', (_, response) => {
+            receiveFlags({ minimalFlagCalledEventsKeep: ['$host'] })
+            receiveFlags(response)
+
+            expect(client.kv.get('$minimal_flag_called_events')).toBe(false)
+        })
+
+        it('clears the keep list on a legacy v1 array response', () => {
+            receiveFlags({ minimalFlagCalledEventsKeep: ['$host'] })
+            featureFlags.receivedFeatureFlags({ featureFlags: ['test-flag'] } as any)
+
+            expect(client.kv.get('$minimal_flag_called_events')).toBe(false)
+        })
     })
 })
 

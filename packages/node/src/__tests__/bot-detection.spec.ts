@@ -177,6 +177,7 @@ describe('bot detection and pageview collection (Node SDK)', () => {
         'LinkedInBot/1.0',
         'Chrome-Lighthouse',
         'HeadlessChrome/91.0.4472.124',
+        'Claude-User',
       ]
 
       for (const ua of botUserAgents) {

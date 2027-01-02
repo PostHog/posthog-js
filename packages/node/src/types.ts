@@ -24,6 +24,7 @@ export type EventOptions = V1EventOptions
 
 import type { EmailReactRenderer, Emails } from './emails/types'
 import type { FeatureFlagEvaluations } from './feature-flag-evaluations'
+import type { WorkloadIdentity } from './workload-identity/types'
 import type { FlagDefinitionCacheInput, FlagDefinitionCacheProvider } from './extensions/feature-flags/cache'
 
 export type IdentifyMessage = {
@@ -333,6 +334,32 @@ export type PostHogOptions = Omit<
   /** Storage backend for client opt-out state and super properties. Node holds state in memory only, so it resets on restart. */
   persistence?: 'memory'
   /**
+   * Properties added to every event from the moment the client is created. They go into the same store as
+   * `register()`, so a later `register()` overrides a key and `unregister()` removes it. Values set on the
+   * event or in context win over them.
+   *
+   * @example
+   * ```ts
+   * new PostHog('<ph_project_api_key>', { superProperties: { environment: 'production' } })
+   * ```
+   */
+  superProperties?: PostHogEventProperties
+  /**
+   * Capture options added to every event from the moment the client is created. They go into the same store as
+   * `registerOptions()`, so a later `registerOptions()` overrides a key and `unregisterOptions()` removes it.
+   * Options set on the event or in context win over them.
+   *
+   * A `$identify`, `$create_alias`, `$merge_dangerously`, `$groupidentify`, `$set` or `$set_once` event whose
+   * call leaves `process_person_profile` unset gets `true` instead of a value set here, unless its distinct id
+   * is generated.
+   *
+   * @example
+   * ```ts
+   * new PostHog('<ph_project_api_key>', { superOptions: { cookieless_mode: true } })
+   * ```
+   */
+  superOptions?: EventOptions
+  /**
    * Whether to strip URL fragments (`#...`) from automatically captured request URLs.
    *
    * @default false
@@ -535,7 +562,18 @@ export type PostHogOptions = Omit<
    */
   personalApiKey?: string
   /**
-   * Your PostHog app host, such as `https://posthog.example.com`. `emails.send` sends there.
+   * Loads local evaluation flag definitions with a short-lived PostHog token instead of a stored `secretKey`.
+   * The client gets it by exchanging the OIDC token that the platform issues to the workload, such as a
+   * Kubernetes service account token.
+   *
+   * It can't be combined with `secretKey` or `personalApiKey`, so `getRemoteConfigPayload()` and `emails` are
+   * unavailable. Event capture and remote flag evaluation keep using the project API key. The constructor throws
+   * on an invalid configuration. A failed exchange never stops flag evaluation.
+   */
+  workloadIdentity?: WorkloadIdentity
+  /**
+   * Your PostHog app host, such as `https://posthog.example.com`. `emails.send` sends there, and
+   * `workloadIdentity` exchanges its tokens there unless it sets `exchangeHost`.
    *
    * Needed only when `host` is not PostHog Cloud, for example a reverse proxy, which must not
    * receive the secret key. On PostHog Cloud, the client derives `https://us.posthog.com` or
@@ -612,7 +650,7 @@ export type PostHogOptions = Omit<
    */
   fetch?: (url: string, options: PostHogFetchOptions) => Promise<PostHogFetchResponse>
   /**
-   * Whether to poll feature flag definitions for local evaluation when `secretKey`, `personalApiKey`, or `flagDefinitionCacheProvider` is set. Set to `false` when `secretKey` is only for `getRemoteConfigPayload()` or `emails`.
+   * Whether to poll feature flag definitions for local evaluation when `secretKey`, `personalApiKey`, `workloadIdentity`, or `flagDefinitionCacheProvider` is set. Set to `false` when `secretKey` is only for `getRemoteConfigPayload()` or `emails`.
    *
    * @default true
    */
@@ -623,7 +661,7 @@ export type PostHogOptions = Omit<
    * Allows custom caching strategies (Redis, database, etc.) for flag definitions
    * in multi-worker environments. If not provided, defaults to in-memory cache.
    *
-   * Without a secretKey or personalApiKey, this instance only reads cached definitions on
+   * Without a secretKey, personalApiKey or workloadIdentity, this instance only reads cached definitions on
    * each refresh; it does not call shouldFetchFlagDefinitions or publish definitions.
    * With a credential, it uses the provider's fetch decision to coordinate fetching
    * fresh definitions from PostHog and publishing them to the cache.

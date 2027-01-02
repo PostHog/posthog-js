@@ -76,6 +76,7 @@ export const PostHogMCPAnalyticsProperty = {
   ProtocolVersion: '$mcp_protocol_version',
   ResourceName: '$mcp_resource_name',
   Response: '$mcp_response',
+  ResponseBytes: '$mcp_response_bytes',
   ServerBuild: '$mcp_server_build',
   ServerName: '$mcp_server_name',
   ServerVersion: '$mcp_server_version',

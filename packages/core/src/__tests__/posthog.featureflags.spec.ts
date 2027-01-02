@@ -934,7 +934,8 @@ describe('PostHog Feature Flags v4', () => {
       })
 
       describe('minimal $feature_flag_called events', () => {
-        const flagsResponseJson = (options: { minimalFlagCalledEvents?: boolean; hasExperiment?: boolean }): any => ({
+        type MinimalFlagsOptions = { minimalFlagCalledEvents?: boolean; keep?: unknown; hasExperiment?: boolean }
+        const flagsResponseJson = (options: MinimalFlagsOptions): any => ({
           flags: {
             'feature-1': {
               key: 'feature-1',
@@ -955,9 +956,10 @@ describe('PostHog Feature Flags v4', () => {
           ...(options.minimalFlagCalledEvents === undefined
             ? {}
             : { minimalFlagCalledEvents: options.minimalFlagCalledEvents }),
+          ...(options.keep === undefined ? {} : { minimalFlagCalledEventsKeep: options.keep }),
         })
 
-        const mockFlagsEndpoint = (options: { minimalFlagCalledEvents?: boolean; hasExperiment?: boolean }): void => {
+        const mockFlagsEndpoint = (options: MinimalFlagsOptions): void => {
           mocks.fetch.mockImplementation((url) => {
             if (url.includes('/flags/?v=2')) {
               return Promise.resolve({
@@ -1067,6 +1069,98 @@ describe('PostHog Feature Flags v4', () => {
           expect(properties).toMatchObject({
             super_prop: 'super_value',
             '$feature/feature-1': true,
+          })
+        })
+
+        describe('keep list', () => {
+          const getFlagCalledPropertiesWithTestAccountProperties = async (): Promise<Record<string, any>> => {
+            posthog.register({ environment: 'staging', realm: 'cloud' })
+            return await getFlagCalledProperties()
+          }
+
+          it('turns minimal events on and keeps the listed properties the event has', async () => {
+            mockFlagsEndpoint({ keep: ['environment', 'not_on_event'], hasExperiment: false })
+
+            const properties = await getFlagCalledPropertiesWithTestAccountProperties()
+
+            expect(properties).toMatchObject({ environment: 'staging', $feature_flag: 'feature-1' })
+            expect(properties).not.toHaveProperty('not_on_event')
+            expect(properties).not.toHaveProperty('realm')
+            expect(properties).not.toHaveProperty('super_prop')
+            expect(properties).not.toHaveProperty('$feature/feature-1')
+          })
+
+          it('keeps the listed properties when the gate field is also true', async () => {
+            mockFlagsEndpoint({ minimalFlagCalledEvents: true, keep: ['realm'], hasExperiment: false })
+
+            const properties = await getFlagCalledPropertiesWithTestAccountProperties()
+
+            expect(properties).toMatchObject({ realm: 'cloud' })
+            expect(properties).not.toHaveProperty('environment')
+          })
+
+          it.each([
+            ['an empty list', []],
+            ['a list that is not an array', 'environment'],
+            ['a list with an entry that is not a string', ['environment', 1]],
+          ])('sends the full event for %s without the gate field', async (_, keep) => {
+            mockFlagsEndpoint({ keep, hasExperiment: false })
+
+            const properties = await getFlagCalledPropertiesWithTestAccountProperties()
+
+            expect(properties).toMatchObject({ super_prop: 'super_value', '$feature/feature-1': true })
+          })
+
+          it('sends the full event when the flag has an experiment', async () => {
+            mockFlagsEndpoint({ keep: ['environment'], hasExperiment: true })
+
+            const properties = await getFlagCalledPropertiesWithTestAccountProperties()
+
+            expect(properties).toMatchObject({ super_prop: 'super_value', realm: 'cloud' })
+          })
+
+          it('stores the gate field as received next to the list', async () => {
+            mockFlagsEndpoint({ keep: ['environment'], hasExperiment: false })
+            await posthog.reloadFeatureFlagsAsync()
+
+            expect(posthog.getPersistedProperty(PostHogPersistedProperty.FeatureFlagDetails)).toMatchObject({
+              minimalFlagCalledEvents: false,
+              minimalFlagCalledEventsKeep: ['environment'],
+            })
+          })
+
+          it('turns minimal events off when a later response has no list', async () => {
+            mockFlagsEndpoint({ keep: ['environment'], hasExperiment: false })
+            await posthog.reloadFeatureFlagsAsync()
+
+            mockFlagsEndpoint({ hasExperiment: false })
+
+            const properties = await getFlagCalledPropertiesWithTestAccountProperties()
+
+            expect(properties).toMatchObject({ super_prop: 'super_value', '$feature/feature-1': true })
+            expect(
+              posthog.getPersistedProperty<any>(PostHogPersistedProperty.FeatureFlagDetails).minimalFlagCalledEventsKeep
+            ).toBeUndefined()
+          })
+
+          it.each([
+            ['a failed load', { status: 500, json: () => Promise.resolve({}) }],
+            ['a quota-limited load', { status: 200, json: () => Promise.resolve({ quotaLimited: ['feature_flags'] }) }],
+          ])('keeps the stored list after %s', async (_, failedResponse) => {
+            mockFlagsEndpoint({ keep: ['environment'], hasExperiment: false })
+            await posthog.reloadFeatureFlagsAsync()
+            mocks.fetch.mockImplementation((url) =>
+              Promise.resolve(
+                url.includes('/flags/?v=2')
+                  ? { text: () => Promise.resolve('error'), ...failedResponse }
+                  : { status: 200, text: () => Promise.resolve('ok'), json: () => Promise.resolve({ status: 'ok' }) }
+              )
+            )
+
+            const properties = await getFlagCalledPropertiesWithTestAccountProperties()
+
+            expect(properties).toMatchObject({ environment: 'staging' })
+            expect(properties).not.toHaveProperty('super_prop')
           })
         })
 
