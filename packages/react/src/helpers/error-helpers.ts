@@ -1,7 +1,54 @@
-import type { ErrorInfo } from 'react'
-import { PostHog } from '../context'
+import type { Component, ErrorInfo } from 'react'
 import type { CaptureResult } from 'posthog-js'
+import { PostHogErrorBoundary } from '../components/PostHogErrorBoundary'
+import { PostHog } from '../context'
+import { isFunction } from '../utils/type-utils'
 import { addReactComponentStack } from './react-component-stack'
+
+export type ReactRootErrorKind = 'uncaught' | 'caught' | 'recoverable'
+
+export type ReactRootErrorInfo = {
+    componentStack?: string | null
+}
+
+export type ReactCaughtErrorInfo = ReactRootErrorInfo & {
+    errorBoundary?: Component<any, any>
+}
+
+export type ReactRootErrorHandlers = {
+    onUncaughtError: (error: unknown, errorInfo: ReactRootErrorInfo) => void
+    onCaughtError: (error: unknown, errorInfo: ReactCaughtErrorInfo) => void
+    onRecoverableError: (error: unknown, errorInfo: ReactRootErrorInfo) => void
+}
+
+export type SetupReactRootErrorHandlersOptions = {
+    /** Additional properties to include on captured exception events. */
+    additionalProperties?:
+        | Record<string, any>
+        | ((
+              error: unknown,
+              errorInfo: ReactRootErrorInfo | ReactCaughtErrorInfo,
+              kind: ReactRootErrorKind
+          ) => Record<string, any> | undefined)
+    /** Optional callback invoked after an error is captured. */
+    callback?: (
+        event: CaptureResult | undefined,
+        error: unknown,
+        errorInfo: ReactRootErrorInfo | ReactCaughtErrorInfo,
+        kind: ReactRootErrorKind
+    ) => void
+    /**
+     * Whether to capture errors caught by non-PostHog error boundaries.
+     * Errors caught by `PostHogErrorBoundary` are always skipped to avoid duplicate reporting.
+     * @default true
+     */
+    captureCaughtErrors?: boolean | ((error: unknown, errorInfo: ReactCaughtErrorInfo) => boolean)
+    /**
+     * Whether to capture recoverable errors (such as hydration mismatches).
+     * @default true
+     */
+    captureRecoverableErrors?: boolean
+}
 
 export const setupReactErrorHandler = (
     client: PostHog,
@@ -12,5 +59,71 @@ export const setupReactErrorHandler = (
         if (callback) {
             callback(event, error, errorInfo)
         }
+    }
+}
+
+/**
+ * Creates React 19 `createRoot` / `hydrateRoot` error handlers (`onUncaughtError`,
+ * `onCaughtError`, `onRecoverableError`) that report errors to PostHog.
+ *
+ * Errors caught by `PostHogErrorBoundary` are automatically skipped in `onCaughtError`
+ * to prevent duplicate reporting when combining both APIs.
+ */
+export const setupReactRootErrorHandlers = (
+    client: PostHog,
+    options: SetupReactRootErrorHandlersOptions = {}
+): ReactRootErrorHandlers => {
+    const { additionalProperties, callback, captureCaughtErrors = true, captureRecoverableErrors = true } = options
+
+    const capture = (
+        kind: ReactRootErrorKind,
+        error: unknown,
+        errorInfo: ReactRootErrorInfo | ReactCaughtErrorInfo
+    ): void => {
+        const properties: Record<string, any> = { $react_error_kind: kind }
+        if (additionalProperties) {
+            try {
+                const extra = isFunction(additionalProperties)
+                    ? additionalProperties(error, errorInfo, kind)
+                    : additionalProperties
+                if (extra && typeof extra === 'object') {
+                    Object.assign(properties, extra)
+                }
+            } catch {
+                // Never allow user property resolvers to re-enter React's root error path.
+            }
+        }
+        const event = client.captureException(addReactComponentStack(error, errorInfo?.componentStack), properties)
+        if (callback) {
+            try {
+                callback(event, error, errorInfo, kind)
+            } catch {
+                // Never allow user callbacks to re-enter React's root error path.
+            }
+        }
+    }
+
+    return {
+        onUncaughtError: (error, errorInfo) => capture('uncaught', error, errorInfo),
+        onCaughtError: (error, errorInfo) => {
+            if (errorInfo?.errorBoundary instanceof PostHogErrorBoundary || captureCaughtErrors === false) {
+                return
+            }
+            if (isFunction(captureCaughtErrors)) {
+                try {
+                    if (!captureCaughtErrors(error, errorInfo)) {
+                        return
+                    }
+                } catch {
+                    // Fall through to capture the original error if the filter throws.
+                }
+            }
+            capture('caught', error, errorInfo)
+        },
+        onRecoverableError: (error, errorInfo) => {
+            if (captureRecoverableErrors) {
+                capture('recoverable', error, errorInfo)
+            }
+        },
     }
 }
