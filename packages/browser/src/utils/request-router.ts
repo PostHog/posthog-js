@@ -75,9 +75,9 @@ export class RequestRouter {
     get region(): RequestRouterRegion {
         // We don't need to compute this every time so we cache the result
         if (!this._regionCache[this.apiHost]) {
-            if (/https:\/\/(app|us|us-assets)(\.i)?\.posthog\.com/i.test(this.apiHost)) {
+            if (/^https:\/\/(app|us|us-assets)(\.i)?\.posthog\.com(?::443)?$/i.test(this.apiHost)) {
                 this._regionCache[this.apiHost] = RequestRouterRegion.US
-            } else if (/https:\/\/(eu|eu-assets)(\.i)?\.posthog\.com/i.test(this.apiHost)) {
+            } else if (/^https:\/\/(eu|eu-assets)(\.i)?\.posthog\.com(?::443)?$/i.test(this.apiHost)) {
                 this._regionCache[this.apiHost] = RequestRouterRegion.EU
             } else {
                 this._regionCache[this.apiHost] = RequestRouterRegion.CUSTOM

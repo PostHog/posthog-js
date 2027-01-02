@@ -1,4 +1,4 @@
-import { RequestRouter, RequestRouterTarget } from '../../utils/request-router'
+import { RequestRouter, RequestRouterRegion, RequestRouterTarget } from '../../utils/request-router'
 
 describe('request-router', () => {
     const router = (
@@ -43,6 +43,19 @@ describe('request-router', () => {
         ['https://my-custom-domain.com', 'ui', 'https://my-custom-domain.com'],
         ['https://my-custom-domain.com', 'assets', 'https://my-custom-domain.com'],
         ['https://my-custom-domain.com', 'api', 'https://my-custom-domain.com'],
+
+        // custom domains / paths containing PostHog Cloud URL substrings
+        ['https://us.i.posthog.com.proxy.example.com', 'api', 'https://us.i.posthog.com.proxy.example.com'],
+        ['https://us.i.posthog.com.proxy.example.com', 'assets', 'https://us.i.posthog.com.proxy.example.com'],
+        ['https://eu.posthog.com-proxy.internal', 'api', 'https://eu.posthog.com-proxy.internal'],
+        ['https://proxy.example.com/https://us.posthog.com', 'api', 'https://proxy.example.com/https://us.posthog.com'],
+        ['https://us.posthog.com/ingest', 'api', 'https://us.posthog.com/ingest'],
+        ['https://us.i.posthog.com:8443', 'api', 'https://us.i.posthog.com:8443'],
+
+        // default HTTPS port and uppercase hosts still resolve to Cloud regions
+        ['https://us.i.posthog.com:443', 'api', 'https://us.i.posthog.com'],
+        ['https://eu.posthog.com:443', 'assets', 'https://eu-assets.i.posthog.com'],
+        ['https://EU.I.POSTHOG.COM:443/', 'api', 'https://eu.i.posthog.com'],
     ]
 
     it.each(testCases)(
@@ -51,6 +64,19 @@ describe('request-router', () => {
             expect(router(host).endpointFor(target)).toEqual(expectation)
         }
     )
+
+    it.each([
+        ['https://us.i.posthog.com.proxy.example.com', RequestRouterRegion.CUSTOM],
+        ['https://eu.posthog.com-proxy.internal', RequestRouterRegion.CUSTOM],
+        ['https://proxy.example.com/https://us.posthog.com', RequestRouterRegion.CUSTOM],
+        ['https://us.posthog.com/ingest', RequestRouterRegion.CUSTOM],
+        ['https://us.i.posthog.com:8443', RequestRouterRegion.CUSTOM],
+        ['https://us.i.posthog.com?proxy=1', RequestRouterRegion.CUSTOM],
+        ['https://us.i.posthog.com:443', RequestRouterRegion.US],
+        ['https://eu.posthog.com:443/', RequestRouterRegion.EU],
+    ])('should classify region for %s as %s', (host, expectedRegion) => {
+        expect(router(host).region).toEqual(expectedRegion)
+    })
 
     it.each([
         ['https://app.posthog.com/', 'https://us.i.posthog.com/'],
