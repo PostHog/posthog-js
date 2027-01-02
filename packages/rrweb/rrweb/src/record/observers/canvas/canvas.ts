@@ -33,6 +33,7 @@ type WebGPUCanvasLike = {
 type WebGPUCanvasContextLike = {
   canvas?: unknown;
   configure?: (configuration: GPUCanvasConfigurationLike) => void;
+  getCurrentTexture?: () => unknown;
 };
 
 function getNormalizedContextName(contextType: string) {
@@ -73,14 +74,14 @@ function initCanvasWebGPUContextObserver(
   win: IWindow,
   blockClass: blockClass,
   blockSelector: string | null,
-): listenerHandler | undefined {
-  const GPUCanvasContext = (
-    win as IWindow & {
-      GPUCanvasContext?: {
-        prototype?: WebGPUCanvasContextLike;
-      };
-    }
-  ).GPUCanvasContext;
+  handlers: listenerHandler[],
+  onTexture?: (canvas: HTMLCanvasElement) => void,
+): void {
+  const { GPUCanvasContext } = win as IWindow & {
+    GPUCanvasContext?: {
+      prototype?: WebGPUCanvasContextLike;
+    };
+  };
 
   if (
     !GPUCanvasContext?.prototype ||
@@ -89,7 +90,30 @@ function initCanvasWebGPUContextObserver(
     return;
   }
 
-  return patch(
+  if (
+    onTexture &&
+    typeof GPUCanvasContext.prototype.getCurrentTexture === 'function'
+  ) {
+    handlers.push(
+      patch(
+        GPUCanvasContext.prototype,
+        'getCurrentTexture',
+        (original: () => unknown) =>
+          function (this: WebGPUCanvasContextLike) {
+            const texture = original.call(this);
+            try {
+              const canvas = getCanvasFromWebGPUContext(this);
+              if (canvas && isCanvasNode(canvas)) onTexture(canvas);
+            } catch {
+              // Never break the host page's WebGPU rendering.
+            }
+            return texture;
+          },
+      ),
+    );
+  }
+
+  const restoreConfigure = patch(
     GPUCanvasContext.prototype,
     'configure',
     function (
@@ -133,6 +157,7 @@ function initCanvasWebGPUContextObserver(
       };
     },
   );
+  handlers.push(restoreConfigure);
 }
 
 export default function initCanvasContextObserver(
@@ -140,18 +165,18 @@ export default function initCanvasContextObserver(
   blockClass: blockClass,
   blockSelector: string | null,
   setPreserveDrawingBufferToTrue: boolean,
+  onWebGPUTexture?: (canvas: HTMLCanvasElement) => void,
 ): listenerHandler {
   const handlers: listenerHandler[] = [];
   try {
     if (setPreserveDrawingBufferToTrue) {
-      const restoreWebGPUConfigureHandler = initCanvasWebGPUContextObserver(
+      initCanvasWebGPUContextObserver(
         win,
         blockClass,
         blockSelector,
+        handlers,
+        onWebGPUTexture,
       );
-      if (restoreWebGPUConfigureHandler) {
-        handlers.push(restoreWebGPUConfigureHandler);
-      }
     }
 
     const restoreHandler = patch(

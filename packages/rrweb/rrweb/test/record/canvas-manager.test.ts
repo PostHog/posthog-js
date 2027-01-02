@@ -4,15 +4,27 @@ import type { CanvasMaskRegion } from '@posthog/rrweb-types';
 import { CanvasManager } from '../../src/record/observers/canvas/canvas-manager';
 import MutationBuffer from '../../src/record/mutation';
 
-// Exposes the context observer's restore function so tests can assert the
-// getContext patch is undone on every path that gives up on canvas capture.
-const contextObserverControl = vi.hoisted(() => ({ reset: vi.fn() }));
+// Exposes the context observer's restore function and WebGPU callbacks so tests
+// can assert teardown and drive WebGPU capture deterministically without a GPU.
+const contextObserverControl = vi.hoisted(() => ({
+  reset: vi.fn(),
+  onWebGPUTexture: undefined as ((canvas: HTMLCanvasElement) => void) | undefined,
+}));
 
 vi.mock('../../src/record/observers/canvas/canvas', async (importOriginal) => ({
   ...(await importOriginal<
     typeof import('../../src/record/observers/canvas/canvas')
   >()),
-  default: () => contextObserverControl.reset,
+  default: (
+    _win: unknown,
+    _blockClass: unknown,
+    _blockSelector: unknown,
+    _setPreserveDrawingBufferToTrue: unknown,
+    onWebGPUTexture?: (canvas: HTMLCanvasElement) => void,
+  ) => {
+    contextObserverControl.onWebGPUTexture = onWebGPUTexture;
+    return contextObserverControl.reset;
+  },
 }));
 
 vi.mock('../../src/record/observers/canvas/2d', () => ({
@@ -69,6 +81,7 @@ describe('CanvasManager FPS observer', () => {
     workerControl.throwOnConstruct = false;
     workerControl.instances = [];
     contextObserverControl.reset.mockClear();
+    contextObserverControl.onWebGPUTexture = undefined;
     warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     vi.stubGlobal(
@@ -779,5 +792,516 @@ describe('MutationBuffer canvas reference balance', () => {
     buffer.reset();
 
     expect(canvasManager.reset).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('CanvasManager WebGPU capture guards', () => {
+  beforeEach(() => {
+    workerControl.throwOnConstruct = false;
+    workerControl.instances = [];
+    contextObserverControl.reset.mockClear();
+    contextObserverControl.onWebGPUTexture = undefined;
+    vi.stubGlobal('Node', { ELEMENT_NODE: 1, DOCUMENT_FRAGMENT_NODE: 11 });
+    vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1));
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(async () => ({ close: vi.fn() })),
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const makeWebGPUCanvas = (ownerDocument: unknown) =>
+    ({
+      nodeType: 1,
+      ELEMENT_NODE: 1,
+      width: 32,
+      height: 32,
+      clientWidth: 32,
+      clientHeight: 32,
+      isConnected: true,
+      ownerDocument,
+      parentNode: null,
+      classList: { contains: () => false },
+      closest: () => null,
+      matches: () => false,
+    }) as unknown as HTMLCanvasElement;
+
+  const flushMicrotasks = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
+  it('skips WebGPU canvases mounted in a different document (e.g. a blocked iframe)', async () => {
+    const mainDoc = { hidden: false, querySelectorAll: vi.fn(() => []) };
+    const iframeDoc = { hidden: false, querySelectorAll: vi.fn(() => []) };
+    const win = {
+      document: mainDoc,
+      OffscreenCanvas: class {},
+    };
+    const mirror = createMirror();
+    const iframeCanvas = makeWebGPUCanvas(iframeDoc);
+    mirror.add(iframeCanvas, { id: 42, type: 2, tagName: 'canvas', attributes: {}, childNodes: [] });
+
+    new CanvasManager({
+      recordCanvas: true,
+      mutationCb: vi.fn(),
+      win: win as never,
+      blockClass: 'rr-block',
+      blockSelector: null,
+      mirror,
+      sampling: 10,
+      dataURLOptions: {},
+    });
+
+    contextObserverControl.onWebGPUTexture!(iframeCanvas);
+    await flushMicrotasks();
+
+    expect(createImageBitmap).not.toHaveBeenCalled();
+    expect(workerControl.instances[0].postMessage).not.toHaveBeenCalled();
+  });
+
+  it('coalesces texture reads via a detached depth-256 ResizeObserver sentinel without patching window.ResizeObserver', async () => {
+    const createDetachedNode = () => {
+      const node: { parent: unknown; appendChild: (child: any) => any } = {
+        parent: null,
+        appendChild(child: any) {
+          child.parent = node;
+          return child;
+        },
+      };
+      return node;
+    };
+    const doc = {
+      hidden: false,
+      createElement: vi.fn(createDetachedNode),
+      querySelectorAll: vi.fn(() => []),
+    };
+    let deliver!: () => void;
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    class FakeResizeObserver {
+      constructor(callback: () => void) {
+        deliver = callback;
+      }
+      observe = observe;
+      disconnect = disconnect;
+    }
+    const win = {
+      ResizeObserver: FakeResizeObserver,
+      document: doc,
+      OffscreenCanvas: class {},
+    };
+    const mirror = createMirror();
+    const canvas = makeWebGPUCanvas(doc);
+    mirror.add(canvas, { id: 7, type: 2, tagName: 'canvas', attributes: {}, childNodes: [] });
+
+    const manager = new CanvasManager({
+      recordCanvas: true,
+      mutationCb: vi.fn(),
+      win: win as never,
+      blockClass: 'rr-block',
+      blockSelector: null,
+      mirror,
+      sampling: 10,
+      dataURLOptions: {},
+    });
+
+    // Does not patch window.ResizeObserver or allocate sentinel elements until WebGPU draws.
+    expect(win.ResizeObserver).toBe(FakeResizeObserver);
+    expect(doc.createElement).not.toHaveBeenCalled();
+
+    contextObserverControl.onWebGPUTexture!(canvas);
+    contextObserverControl.onWebGPUTexture!(canvas);
+    expect(observe).toHaveBeenCalledTimes(1);
+    // Sentinel is detached and nested 256 levels deep.
+    let depth = 0;
+    let cursor = observe.mock.calls[0][0];
+    while (cursor?.parent) {
+      depth += 1;
+      cursor = cursor.parent;
+    }
+    expect(depth).toBe(256);
+
+    await flushMicrotasks();
+    expect(createImageBitmap).not.toHaveBeenCalled();
+
+    deliver();
+    await flushMicrotasks();
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    expect(createImageBitmap).toHaveBeenCalledTimes(1);
+    expect(workerControl.instances[0].postMessage).toHaveBeenCalledTimes(1);
+
+    const second = makeWebGPUCanvas(doc);
+    mirror.add(second, { id: 8, type: 2, tagName: 'canvas', attributes: {}, childNodes: [] });
+    contextObserverControl.onWebGPUTexture!(second);
+    expect(observe).toHaveBeenCalledTimes(2);
+
+    // Removing the canvas before sentinel delivery drops this acquisition.
+    let connected = false;
+    Object.defineProperty(second, 'isConnected', { get: () => connected });
+    deliver();
+    expect(disconnect).toHaveBeenCalledTimes(2);
+    await flushMicrotasks();
+    expect(createImageBitmap).toHaveBeenCalledTimes(1);
+
+    connected = true;
+    contextObserverControl.onWebGPUTexture!(second);
+    disconnect.mockClear();
+    manager.reset();
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    deliver();
+    await flushMicrotasks();
+    expect(createImageBitmap).toHaveBeenCalledTimes(1);
+  });
+
+  it('pauses WebGPU capture while the document is hidden and resumes when visible', async () => {
+    const doc = { hidden: true, querySelectorAll: vi.fn(() => []) };
+    const win = {
+      document: doc,
+      OffscreenCanvas: class {},
+    };
+    const mirror = createMirror();
+    const canvas = makeWebGPUCanvas(doc);
+    mirror.add(canvas, { id: 9, type: 2, tagName: 'canvas', attributes: {}, childNodes: [] });
+
+    new CanvasManager({
+      recordCanvas: true,
+      mutationCb: vi.fn(),
+      win: win as never,
+      blockClass: 'rr-block',
+      blockSelector: null,
+      mirror,
+      sampling: 1,
+      dataURLOptions: {},
+    });
+
+    contextObserverControl.onWebGPUTexture!(canvas);
+    await flushMicrotasks();
+    expect(createImageBitmap).not.toHaveBeenCalled();
+
+    // Becoming visible immediately captures the next frame without waiting on a throttle window.
+    doc.hidden = false;
+    contextObserverControl.onWebGPUTexture!(canvas);
+    await flushMicrotasks();
+    expect(createImageBitmap).toHaveBeenCalledTimes(1);
+  });
+
+  it('invalidates pending reads and throttles re-checks when a WebGPU canvas is blocked during acquisition', async () => {
+    const doc = {
+      hidden: false,
+      querySelectorAll: vi.fn(() => []),
+    };
+    const win = {
+      document: doc,
+      OffscreenCanvas: class {},
+    };
+    const mirror = createMirror();
+    let blocked = false;
+    const contains = vi.fn(() => blocked);
+    const canvas = makeWebGPUCanvas(doc);
+    (canvas as unknown as { classList: { contains: () => boolean } }).classList =
+      { contains };
+    mirror.add(canvas, {
+      id: 11,
+      type: 2,
+      tagName: 'canvas',
+      attributes: {},
+      childNodes: [],
+    });
+
+    new CanvasManager({
+      recordCanvas: true,
+      mutationCb: vi.fn(),
+      win: win as never,
+      blockClass: 'rr-block',
+      blockSelector: null,
+      mirror,
+      sampling: 1,
+      dataURLOptions: {},
+    });
+
+    // Queue a pending frame, then block and acquire a private frame, then unblock before microtask flush.
+    contextObserverControl.onWebGPUTexture!(canvas);
+    blocked = true;
+    contextObserverControl.onWebGPUTexture!(canvas);
+    const checksAfterBlock = contains.mock.calls.length;
+
+    // Subsequent blocked frames within the FPS window are throttled before re-checking the DOM.
+    contextObserverControl.onWebGPUTexture!(canvas);
+    contextObserverControl.onWebGPUTexture!(canvas);
+    expect(contains.mock.calls.length).toBe(checksAfterBlock);
+
+    blocked = false;
+    await flushMicrotasks();
+    expect(createImageBitmap).not.toHaveBeenCalled();
+  });
+
+  it('throttles unmirrored WebGPU canvases (id === -1) to the configured FPS', async () => {
+    const doc = {
+      hidden: false,
+      querySelectorAll: vi.fn(() => []),
+    };
+    const win = {
+      document: doc,
+      OffscreenCanvas: class {},
+    };
+    const mirror = createMirror();
+    const getIdSpy = vi.spyOn(mirror, 'getId');
+    const canvas = makeWebGPUCanvas(doc); // intentionally not added to mirror
+
+    const manager = new CanvasManager({
+      recordCanvas: true,
+      mutationCb: vi.fn(),
+      win: win as never,
+      blockClass: 'rr-block',
+      blockSelector: null,
+      mirror,
+      sampling: 1,
+      dataURLOptions: {},
+    });
+
+    contextObserverControl.onWebGPUTexture!(canvas);
+    await flushMicrotasks();
+    expect(getIdSpy).toHaveBeenCalledTimes(1);
+
+    // Subsequent acquisitions within 1000ms must not re-schedule or re-check.
+    contextObserverControl.onWebGPUTexture!(canvas);
+    await flushMicrotasks();
+    contextObserverControl.onWebGPUTexture!(canvas);
+    await flushMicrotasks();
+    expect(getIdSpy).toHaveBeenCalledTimes(1);
+    expect(createImageBitmap).not.toHaveBeenCalled();
+
+    manager.reset();
+  });
+
+  const recordWebGPUCanvas = (id: number, polled = false) => {
+    const canvas = makeWebGPUCanvas(null);
+    const doc = {
+      hidden: false,
+      querySelectorAll: vi.fn((s: string) =>
+        polled && s === 'canvas' ? [canvas] : [],
+      ),
+    };
+    (canvas as unknown as { ownerDocument: unknown }).ownerDocument = doc;
+    const mirror = createMirror();
+    mirror.add(canvas, { id, type: 2, tagName: 'canvas', attributes: {}, childNodes: [] });
+    const manager = new CanvasManager({
+      recordCanvas: true,
+      mutationCb: vi.fn(),
+      win: { document: doc, OffscreenCanvas: class {} } as never,
+      blockClass: 'rr-block',
+      blockSelector: null,
+      mirror,
+      sampling: 10,
+      dataURLOptions: {},
+    });
+    const worker = workerControl.instances[0];
+    return {
+      canvas,
+      manager,
+      postMessage: worker.postMessage as ReturnType<typeof vi.fn>,
+      encoded: () => worker.onmessage!({ data: { id } } as MessageEvent),
+      grabbed: () =>
+        Promise.all(
+          (createImageBitmap as ReturnType<typeof vi.fn>).mock.results.map(
+            (result) => result.value as Promise<{ close: () => void }>,
+          ),
+        ),
+    };
+  };
+
+  describe('frames drawn while a capture cannot be sent', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout', 'performance'],
+      });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const draw = async (canvas: HTMLCanvasElement) => {
+      contextObserverControl.onWebGPUTexture!(canvas);
+      await vi.advanceTimersByTimeAsync(0);
+    };
+
+    it('sends the newest frame drawn inside the sampling interval when the interval ends', async () => {
+      const { canvas, manager, postMessage, encoded, grabbed } =
+        recordWebGPUCanvas(30);
+
+      await draw(canvas);
+      encoded();
+      await vi.advanceTimersByTimeAsync(20);
+      await draw(canvas);
+      await vi.advanceTimersByTimeAsync(20);
+      await draw(canvas);
+      expect(postMessage).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(60);
+      const bitmaps = await grabbed();
+      expect(postMessage).toHaveBeenCalledTimes(2);
+      expect(postMessage.mock.calls[1][0].bitmap).toBe(bitmaps[2]);
+      expect(bitmaps[1].close).toHaveBeenCalledTimes(1);
+
+      manager.reset();
+    });
+
+    it('sends a frame drawn while a polled frame is still encoding once the worker replies', async () => {
+      const rafs: FrameRequestCallback[] = [];
+      vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+        rafs.push(cb);
+        return rafs.length;
+      });
+      const { canvas, manager, postMessage, encoded, grabbed } =
+        recordWebGPUCanvas(31, true);
+
+      // The context predates recording, so the canvas is untagged and polled.
+      rafs[0](0);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(postMessage).toHaveBeenCalledTimes(1);
+
+      await draw(canvas);
+      expect(postMessage).toHaveBeenCalledTimes(1);
+
+      encoded();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(postMessage).toHaveBeenCalledTimes(2);
+      expect(postMessage.mock.calls[1][0].bitmap).toBe((await grabbed())[1]);
+
+      manager.reset();
+    });
+
+    it('sends a held frame when the capture ahead of it fails', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      let failFirstGrab!: (error: Error) => void;
+      (createImageBitmap as ReturnType<typeof vi.fn>).mockImplementationOnce(
+        () => new Promise((_, reject) => (failFirstGrab = reject)),
+      );
+      const { canvas, manager, postMessage } = recordWebGPUCanvas(33);
+
+      await draw(canvas);
+      await draw(canvas);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(postMessage).not.toHaveBeenCalled();
+
+      failFirstGrab(new Error('grab failed'));
+      await vi.advanceTimersByTimeAsync(0);
+      const held = await (createImageBitmap as ReturnType<typeof vi.fn>).mock
+        .results[1].value;
+      expect(postMessage).toHaveBeenCalledTimes(1);
+      expect(postMessage.mock.calls[0][0].bitmap).toBe(held);
+
+      manager.reset();
+    });
+
+    it('keeps capturing after the worker rejects a held frame', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { canvas, manager, postMessage, encoded, grabbed } =
+        recordWebGPUCanvas(34);
+
+      await draw(canvas);
+      encoded();
+      await vi.advanceTimersByTimeAsync(20);
+      await draw(canvas);
+      postMessage.mockImplementationOnce(() => {
+        throw new Error('transfer failed');
+      });
+      await vi.advanceTimersByTimeAsync(100);
+      expect((await grabbed())[1].close).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(100);
+      await draw(canvas);
+      expect(postMessage).toHaveBeenCalledTimes(3);
+      expect(postMessage.mock.calls[2][0].bitmap).toBe((await grabbed())[2]);
+
+      manager.reset();
+    });
+
+    it.each([
+      [
+        'the canvas is blocked before the interval ends',
+        (canvas: HTMLCanvasElement) => {
+          (
+            canvas as unknown as { classList: { contains: () => boolean } }
+          ).classList = { contains: () => true };
+        },
+      ],
+      ['recording stops', (_: HTMLCanvasElement, manager: CanvasManager) => manager.reset()],
+    ])('discards a held frame when %s', async (_name, interrupt) => {
+      const { canvas, manager, postMessage, encoded, grabbed } =
+        recordWebGPUCanvas(32);
+
+      await draw(canvas);
+      encoded();
+      await vi.advanceTimersByTimeAsync(20);
+      await draw(canvas);
+      interrupt(canvas, manager);
+
+      await vi.advanceTimersByTimeAsync(100);
+      expect(postMessage).toHaveBeenCalledTimes(1);
+      expect((await grabbed())[1].close).toHaveBeenCalledTimes(1);
+
+      manager.reset();
+    });
+  });
+
+  it('skips observed WebGPU canvases in takeCanvasSnapshots without deferring untagged 2D canvases', async () => {
+    const rafs: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      rafs.push(cb);
+      return rafs.length;
+    });
+    const canvas2d = makeWebGPUCanvas(null);
+    const canvasWebGPU = makeWebGPUCanvas(null);
+    const doc = {
+      hidden: false,
+      querySelectorAll: vi.fn((s: string) =>
+        s === 'canvas' ? [canvas2d, canvasWebGPU] : [],
+      ),
+    };
+    (canvas2d as unknown as { ownerDocument: unknown }).ownerDocument = doc;
+    (canvasWebGPU as unknown as { ownerDocument: unknown }).ownerDocument = doc;
+    const ResizeObserverSpy = vi.fn();
+    const win = {
+      GPUCanvasContext: class {},
+      ResizeObserver: ResizeObserverSpy,
+      document: doc,
+      OffscreenCanvas: class {},
+    };
+    const mirror = createMirror();
+    mirror.add(canvas2d, { id: 20, type: 2, tagName: 'canvas', attributes: {}, childNodes: [] });
+    mirror.add(canvasWebGPU, { id: 21, type: 2, tagName: 'canvas', attributes: {}, childNodes: [] });
+
+    const manager = new CanvasManager({
+      recordCanvas: true,
+      mutationCb: vi.fn(),
+      win: win as never,
+      blockClass: 'rr-block',
+      blockSelector: null,
+      mirror,
+      sampling: 10,
+      dataURLOptions: {},
+    });
+
+    // Observe WebGPU canvas once, then flush its capture and worker reply.
+    contextObserverControl.onWebGPUTexture!(canvasWebGPU);
+    await flushMicrotasks();
+    workerControl.instances[0].onmessage!({ data: { id: 21 } } as MessageEvent);
+    (createImageBitmap as ReturnType<typeof vi.fn>).mockClear();
+
+    // Subsequent rAF ticks poll the untagged 2D canvas directly and skip the observed WebGPU canvas.
+    rafs[rafs.length - 1](100);
+    await flushMicrotasks();
+    expect(createImageBitmap).toHaveBeenCalledTimes(1);
+    expect(createImageBitmap).toHaveBeenCalledWith(canvas2d, expect.anything());
+    expect(ResizeObserverSpy).not.toHaveBeenCalled();
+
+    manager.reset();
   });
 });
