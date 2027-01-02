@@ -4194,12 +4194,10 @@ describe('match properties', () => {
     expect(matchProperty(property_e, { key: '100' })).toBe(false)
     expect(matchProperty(property_e, { key: 100 })).toBe(false)
 
+    // # A condition that is not entirely a number can't be decided locally.
     const property_f = { key: 'key', value: '123aloha', operator: 'gt' }
-    expect(matchProperty(property_f, { key: '123' })).toBe(false)
-    expect(matchProperty(property_f, { key: 122 })).toBe(false)
-
-    // # `parseFloat('123aloha') === 123`, so 129 > 123 numerically.
-    expect(matchProperty(property_f, { key: 129 })).toBe(true)
+    expect(() => matchProperty(property_f, { key: '123' })).toThrow(InconclusiveMatchError)
+    expect(() => matchProperty(property_f, { key: 129 })).toThrow(InconclusiveMatchError)
   })
 
   it('with date operators', () => {
@@ -4400,17 +4398,17 @@ describe('match properties', () => {
     const property_g = { key: 'key', value: 'xyz', operator: 'gte' }
     expect(matchProperty(property_g, { key: null })).toBe(false)
     expect(() => matchProperty(property_g, { key: undefined })).toThrow(InconclusiveMatchError)
-    expect(matchProperty(property_g, { key: 'xyz' })).toBe(true)
+    expect(() => matchProperty(property_g, { key: 'xyz' })).toThrow(InconclusiveMatchError)
 
     const property_h = { key: 'key', value: 'Oo', operator: 'lte' }
     expect(matchProperty(property_h, { key: null })).toBe(false)
     expect(() => matchProperty(property_h, { key: undefined })).toThrow(InconclusiveMatchError)
-    expect(matchProperty(property_h, { key: 'Oo' })).toBe(true)
+    expect(() => matchProperty(property_h, { key: 'Oo' })).toThrow(InconclusiveMatchError)
 
     const property_h_lower = { key: 'key', value: 'oo', operator: 'lte' }
     expect(matchProperty(property_h_lower, { key: null })).toBe(false)
     expect(() => matchProperty(property_h_lower, { key: undefined })).toThrow(InconclusiveMatchError)
-    expect(matchProperty(property_h_lower, { key: 'oo' })).toBe(true)
+    expect(() => matchProperty(property_h_lower, { key: 'oo' })).toThrow(InconclusiveMatchError)
 
     const property_i = { key: 'key', value: '2022-05-01', operator: 'is_date_before' }
     expect(matchProperty(property_i, { key: null })).toBe(false)
@@ -4452,16 +4450,19 @@ describe('match properties', () => {
       expect(matchProperty({ key: 'k', value, operator: op }, { k: override })).toBe(expected)
     })
 
-    it('falls back to lexicographic comparison when neither side is numeric', () => {
-      expect(matchProperty({ key: 'k', value: 'b', operator: 'gt' }, { k: 'c' })).toBe(true)
-      expect(matchProperty({ key: 'k', value: 'b', operator: 'lt' }, { k: 'a' })).toBe(true)
-    })
+    it.each(['unknown', 'N/A', '', '18 years', '1,200', ' 20 ', 'NaN', 'Infinity', true, [20], { a: 1 }])(
+      'never matches the property %j',
+      (override) => {
+        for (const operator of ['gt', 'gte', 'lt', 'lte']) {
+          expect(matchProperty({ key: 'k', value: 18, operator }, { k: override })).toBe(false)
+        }
+      }
+    )
 
-    it('does not leak NaN comparisons when value is a non-numeric string', () => {
-      // Pre-fix: `parseFloat('abc') = NaN`, `NaN != null` was true, comparisons silently returned
-      // false. Now we fall back to lexicographic comparison so the result is meaningful.
-      expect(matchProperty({ key: 'k', value: 'abc', operator: 'gt' }, { k: 'abd' })).toBe(true)
-      expect(matchProperty({ key: 'k', value: 'abc', operator: 'lt' }, { k: 'abb' })).toBe(true)
+    it.each(['abc', '18 years', '', ' 9 ', 'Infinity'])('is inconclusive for the condition %j', (value) => {
+      for (const operator of ['gt', 'gte', 'lt', 'lte']) {
+        expect(() => matchProperty({ key: 'k', value, operator }, { k: 10 })).toThrow(InconclusiveMatchError)
+      }
     })
   })
 
