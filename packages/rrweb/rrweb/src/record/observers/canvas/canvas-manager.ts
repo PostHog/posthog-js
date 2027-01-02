@@ -322,11 +322,16 @@ export class CanvasManager {
         webGPUFrames.set(canvas, now);
         snapshotInProgressMap.set(id, true);
         void held.then((frame) => {
-          if (frame && !this.torndown && !workerErrored) {
+          if (
+            frame &&
+            !this.torndown &&
+            !workerErrored &&
+            !isBlockedIncludingShadowHosts(canvas, blockClass, blockSelector)
+          ) {
             postFrame(id, frame);
           } else {
             frame?.bitmap.close();
-            snapshotInProgressMap.set(id, false);
+            finishSnapshot(id);
           }
         });
       });
@@ -475,8 +480,7 @@ export class CanvasManager {
     };
     worker.onmessage = (e) => {
       const { id } = e.data;
-      snapshotInProgressMap.set(id, false);
-      if (heldFrames.size) sendHeldFrames();
+      finishSnapshot(id);
 
       if (!('base64' in e.data)) return;
 
@@ -604,10 +608,22 @@ export class CanvasManager {
     // pass the display size through with the frame so the worker's reply can draw it
     // back to the right dimensions — no per-id state retained on the main thread.
     const postFrame = (id: number, frame: GrabbedFrame) => {
-      worker.postMessage(
-        { id, ...frame, dataURLOptions: options.dataURLOptions },
-        [frame.bitmap],
-      );
+      try {
+        worker.postMessage(
+          { id, ...frame, dataURLOptions: options.dataURLOptions },
+          [frame.bitmap],
+        );
+      } catch (error) {
+        warnSnapshotFailure(error);
+        frame.bitmap.close();
+        finishSnapshot(id);
+      }
+    };
+
+    // A frame held behind this snapshot can go out now.
+    const finishSnapshot = (id: number) => {
+      snapshotInProgressMap.set(id, false);
+      if (heldFrames.size) sendHeldFrames();
     };
 
     const captureCanvas = async (canvas: HTMLCanvasElement) => {
@@ -638,7 +654,7 @@ export class CanvasManager {
           // Snapshotting a lost context produces a transparent bitmap
           // that poisons the worker's fingerprint dedup map; skip it.
           if (context?.isContextLost?.()) {
-            snapshotInProgressMap.set(id, false);
+            finishSnapshot(id);
             return;
           }
           if (
@@ -658,11 +674,11 @@ export class CanvasManager {
         if (frame) {
           postFrame(id, frame);
         } else {
-          snapshotInProgressMap.set(id, false);
+          finishSnapshot(id);
         }
       } catch (error) {
         warnSnapshotFailure(error);
-        snapshotInProgressMap.set(id, false);
+        finishSnapshot(id);
       }
     };
 

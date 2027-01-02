@@ -1177,6 +1177,52 @@ describe('CanvasManager WebGPU capture guards', () => {
       manager.reset();
     });
 
+    it('sends a held frame when the capture ahead of it fails', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      let failFirstGrab!: (error: Error) => void;
+      (createImageBitmap as ReturnType<typeof vi.fn>).mockImplementationOnce(
+        () => new Promise((_, reject) => (failFirstGrab = reject)),
+      );
+      const { canvas, manager, postMessage } = recordWebGPUCanvas(33);
+
+      await draw(canvas);
+      await draw(canvas);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(postMessage).not.toHaveBeenCalled();
+
+      failFirstGrab(new Error('grab failed'));
+      await vi.advanceTimersByTimeAsync(0);
+      const held = await (createImageBitmap as ReturnType<typeof vi.fn>).mock
+        .results[1].value;
+      expect(postMessage).toHaveBeenCalledTimes(1);
+      expect(postMessage.mock.calls[0][0].bitmap).toBe(held);
+
+      manager.reset();
+    });
+
+    it('keeps capturing after the worker rejects a held frame', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const { canvas, manager, postMessage, encoded, grabbed } =
+        recordWebGPUCanvas(34);
+
+      await draw(canvas);
+      encoded();
+      await vi.advanceTimersByTimeAsync(20);
+      await draw(canvas);
+      postMessage.mockImplementationOnce(() => {
+        throw new Error('transfer failed');
+      });
+      await vi.advanceTimersByTimeAsync(100);
+      expect((await grabbed())[1].close).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(100);
+      await draw(canvas);
+      expect(postMessage).toHaveBeenCalledTimes(3);
+      expect(postMessage.mock.calls[2][0].bitmap).toBe((await grabbed())[2]);
+
+      manager.reset();
+    });
+
     it.each([
       [
         'the canvas is blocked before the interval ends',
