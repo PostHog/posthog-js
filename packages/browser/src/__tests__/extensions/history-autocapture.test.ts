@@ -2,6 +2,7 @@ import type { Mock as VitestMock } from 'vitest'
 import '../helpers/mock-logger'
 import { HistoryAutocapture } from '../../extensions/history-autocapture'
 import { addEventListener } from '@posthog/browser-common/utils/general-utils'
+import { patch } from '@posthog/browser-common/utils/patch'
 import type { PostHogConfig } from '../../types'
 
 // pushState and replaceState pageviews are captured in a microtask
@@ -156,6 +157,89 @@ describe('HistoryAutocapture', () => {
 
             expect(capture).toHaveBeenCalledTimes(1)
         })
+
+        it.each(['pushState', 'replaceState'] as const)(
+            'should still patch %s when another PostHog layer wrapped it first',
+            async (method) => {
+                historyAutocapture.stop()
+                window.history.pushState = originalPushState
+                window.history.replaceState = originalReplaceState
+
+                const otherLayerCall = vi.fn()
+                const unpatchOther = patch(window.history, method, (orig) => {
+                    return function (this: History, ...args: Parameters<History['pushState']>) {
+                        const result = (orig as History['pushState']).apply(this, args)
+                        otherLayerCall()
+                        return result
+                    }
+                })
+
+                try {
+                    const fresh = new HistoryAutocapture(posthog)
+                    fresh.startIfEnabled()
+                    capture.mockClear()
+
+                    mockLocation.pathname = '/wrapped-first'
+                    window.history[method]({ page: 1 }, 'Wrapped', '/wrapped-first')
+                    await flushDeferredPageviews()
+
+                    expect(otherLayerCall).toHaveBeenCalledTimes(1)
+                    expect(capture).toHaveBeenCalledTimes(1)
+                    expect(capture).toHaveBeenCalledWith('$pageview', { navigation_type: method })
+
+                    // Removing the lower layer leaves HistoryAutocapture active.
+                    unpatchOther()
+                    otherLayerCall.mockClear()
+                    capture.mockClear()
+                    mockLocation.pathname = '/after-unpatch-lower'
+                    window.history[method]({ page: 2 }, 'After', '/after-unpatch-lower')
+                    await flushDeferredPageviews()
+
+                    expect(otherLayerCall).not.toHaveBeenCalled()
+                    expect(capture).toHaveBeenCalledTimes(1)
+                    fresh.stop()
+                } finally {
+                    unpatchOther()
+                }
+            }
+        )
+
+        it.each(['pushState', 'replaceState'] as const)(
+            'should not double-patch %s when another PostHog layer sits on top',
+            async (method) => {
+                const otherLayerCall = vi.fn()
+                const unpatchOther = patch(window.history, method, (orig) => {
+                    return function (this: History, ...args: Parameters<History['pushState']>) {
+                        const result = (orig as History['pushState']).apply(this, args)
+                        otherLayerCall()
+                        return result
+                    }
+                })
+
+                try {
+                    historyAutocapture.monitorHistoryChanges()
+                    capture.mockClear()
+
+                    mockLocation.pathname = '/wrapped-on-top'
+                    window.history[method]({ page: 1 }, 'Wrapped', '/wrapped-on-top')
+                    await flushDeferredPageviews()
+
+                    expect(otherLayerCall).toHaveBeenCalledTimes(1)
+                    expect(capture).toHaveBeenCalledTimes(1)
+                    expect(capture).toHaveBeenCalledWith('$pageview', { navigation_type: method })
+
+                    unpatchOther()
+                    capture.mockClear()
+                    mockLocation.pathname = '/after-unpatch-upper'
+                    window.history[method]({ page: 2 }, 'After', '/after-unpatch-upper')
+                    await flushDeferredPageviews()
+
+                    expect(capture).toHaveBeenCalledTimes(1)
+                } finally {
+                    unpatchOther()
+                }
+            }
+        )
 
         it('should apply granular options when configuration changes at runtime', () => {
             restartWithCapturePageview({ path: true })

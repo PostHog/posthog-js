@@ -25,6 +25,7 @@ import {
     SurveyWidgetType,
 } from './survey-constants'
 import { addEventListener } from './utils/general-utils'
+import { patch } from './utils/patch'
 import {
     doesSurveyActivateByAction,
     doesSurveyActivateByEvent,
@@ -1310,6 +1311,26 @@ type UseHideSurveyOnURLChangeProps = {
     posthog?: SurveyRenderContext | undefined
 }
 
+// Wraps a history method in its own closure so an outer non-PostHog wrapper that blocks splicing
+// cannot retain survey state or fire callbacks after unmount.
+function patchHistoryMethod(method: 'pushState' | 'replaceState', onNavigate: () => void): () => void {
+    if (!window?.history) {
+        return () => {}
+    }
+    let active: (() => void) | undefined = onNavigate
+    const unpatch = patch(window.history, method, (original) => {
+        return function (this: History, ...args: Parameters<History['pushState']>) {
+            const result = (original as History['pushState']).apply(this, args)
+            active?.()
+            return result
+        }
+    })
+    return () => {
+        active = undefined
+        unpatch()
+    }
+}
+
 /**
  * This hook handles URL-based survey visibility after the initial mount.
  * The initial URL check is handled by the `getActiveMatchingSurveys` method in  the `PostHogSurveys` class,
@@ -1356,25 +1377,16 @@ export function useHideSurveyOnURLChange({
         // The hashchange event is fired when the fragment identifier of the URL has changed (the part of the URL beginning with and following the # symbol).
         addEventListener(window, 'hashchange', checkUrlMatch)
 
-        // Listen for SPA navigation
-        const originalPushState = window.history.pushState
-        const originalReplaceState = window.history.replaceState
-
-        window.history.pushState = function (...args) {
-            originalPushState.apply(this, args)
-            checkUrlMatch()
-        }
-
-        window.history.replaceState = function (...args) {
-            originalReplaceState.apply(this, args)
-            checkUrlMatch()
-        }
+        // Listen for SPA navigation via composable patching so overlapping surveys,
+        // HistoryAutocapture, and host router wrappers don't clobber each other on unmount.
+        const unpatchPushState = patchHistoryMethod('pushState', checkUrlMatch)
+        const unpatchReplaceState = patchHistoryMethod('replaceState', checkUrlMatch)
 
         return () => {
             window.removeEventListener('popstate', checkUrlMatch)
             window.removeEventListener('hashchange', checkUrlMatch)
-            window.history.pushState = originalPushState
-            window.history.replaceState = originalReplaceState
+            unpatchPushState()
+            unpatchReplaceState()
         }
     }, [isPreviewMode, survey, removeSurveyFromFocus, setSurveyVisible, posthog])
 }
